@@ -68,6 +68,9 @@ type ListRow = BatchRow & { no: number };
         <h1 class="page-title">{{ S.LIST_TITLE }}</h1>
         <p class="page-subtitle">{{ S.LIST_SUBTITLE }}</p>
       </div>
+      <a class="tohfa-btn tohfa-btn-secondary" style="margin-left: auto; text-decoration: none;" routerLink="/payouts">
+        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Accounts &amp; Finance
+      </a>
     </header>
 
     <ul class="kpis" [attr.aria-label]="S.BATCHES">

@@ -102,6 +102,22 @@ import { AUDIT_STRINGS as S } from './audit.strings';
   template: `
     <header class="shell-header">
       <div class="shell-heading">
+        <ng-container *ngIf="showBack">
+          <a
+            *ngIf="backLink !== null; else headerBackButton"
+            class="audit-back-btn"
+            [routerLink]="backLink"
+            [attr.aria-label]="backLabel"
+            (click)="back.emit()"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </a>
+          <ng-template #headerBackButton>
+            <button type="button" class="audit-back-btn" [attr.aria-label]="backLabel" (click)="back.emit()">
+              <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+            </button>
+          </ng-template>
+        </ng-container>
         <span class="audit-title-tile" aria-hidden="true">
           <span class="material-symbols-outlined">{{ icon }}</span>
         </span>

@@ -207,6 +207,9 @@ const KPI_META: Readonly<Record<AuditReportKpiKey, { readonly label: string; rea
     <header class="audit-page-header">
       <div>
         <div class="audit-title-row">
+          <a class="audit-back-btn" [routerLink]="reportHistoryLink" aria-label="Back to Report History">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </a>
           <span class="audit-title-tile" aria-hidden="true">
             <span class="material-symbols-outlined">assignment</span>
           </span>
@@ -321,6 +324,7 @@ export class AuditReportDetailsComponent {
   readonly L = L;
   readonly kpiMeta = KPI_META;
   readonly historyLink = AUDIT_ROUTES.history;
+  readonly reportHistoryLink = AUDIT_ROUTES.reportHistory;
 
   private readonly route = inject(ActivatedRoute);
 

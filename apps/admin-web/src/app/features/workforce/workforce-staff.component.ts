@@ -518,6 +518,13 @@ function createSeedStaff(): StaffMember[] {
         border-radius: 8px;
       }
 
+      .wf-row-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        white-space: nowrap;
+      }
+
       .btn-primary .material-symbols-outlined,
       .btn-outline .material-symbols-outlined,
       .btn-outline-amber .material-symbols-outlined {
@@ -5159,13 +5166,22 @@ function createSeedStaff(): StaffMember[] {
                     </span>
                   </td>
                   <td>
-                    <button
-                      type="button"
-                      class="btn-primary btn-sm"
-                      (click)="openUpdateAttendanceModal(row)"
-                    >
-                      Update
-                    </button>
+                    <div class="wf-row-actions">
+                      <button
+                        type="button"
+                        class="btn-primary btn-sm"
+                        (click)="openUpdateAttendanceModal(row)"
+                      >
+                        Update
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-outline-amber btn-sm"
+                        (click)="openCorrectionView(row, 'today_attendance', '25 Sep 2026')"
+                      >
+                        Correction
+                      </button>
+                    </div>
                   </td>
                 </tr>
                 <tr *ngIf="paginatedTodayStaff().length === 0">
@@ -5853,6 +5869,18 @@ function createSeedStaff(): StaffMember[] {
               <p class="wf-subtitle">Update and submit corrections for an employee's attendance record.</p>
             </div>
           </div>
+          <div class="wf-header-actions">
+            <button type="button" class="btn-outline btn-sm" (click)="cancelCorrection(corrStaff)">
+              <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+              {{
+                correctionReturnView() === 'today_attendance'
+                  ? "Back to Today's Attendance"
+                  : correctionReturnView() === 'attendance_history'
+                    ? 'Back to History'
+                    : 'Back to Profile'
+              }}
+            </button>
+          </div>
         </div>
 
         <div class="corr-grid-main">
@@ -5972,7 +6000,7 @@ function createSeedStaff(): StaffMember[] {
 
             <div class="wizard-footer-bar">
               <div class="wizard-footer-right">
-                <button type="button" class="btn-outline" (click)="openStaffProfile(corrStaff)">
+                <button type="button" class="btn-outline" (click)="cancelCorrection(corrStaff)">
                   Cancel
                 </button>
                 <button type="button" class="btn-primary" (click)="openReviewCorrectionModal(corrStaff)">
@@ -6248,6 +6276,7 @@ export class WorkforceStaffComponent implements OnInit {
   readonly createdStaffSummary = signal<{ staff: StaffMember; displayRole: string } | null>(null);
   readonly attendanceModalStaff = signal<StaffMember | null>(null);
   readonly reviewCorrectionModalStaff = signal<StaffMember | null>(null);
+  readonly correctionReturnView = signal<WorkforceView>('staff_detail');
   readonly toastMessage = signal<string | null>(null);
 
   attModalForm = {
@@ -6690,20 +6719,34 @@ export class WorkforceStaffComponent implements OnInit {
     this.showToast(`${staff.name} attendance updated to ${nextStatus}.`);
   }
 
-  openCorrectionView(staff: StaffMember | null): void {
+  openCorrectionView(
+    staff: StaffMember | null,
+    returnView: WorkforceView = 'staff_detail',
+    recordDate = '25 Sep 2026',
+  ): void {
     const target = staff ?? this.staffList()[0] ?? null;
     if (!target) return;
     this.selectedStaff.set(target);
+    this.correctionReturnView.set(returnView);
     this.correctionForm = {
-      originalDate: '04 Nov 2026',
-      date: '20 Oct 2026',
-      status: 'Present',
+      originalDate: recordDate,
+      date: recordDate,
+      status: target.attendance === 'Not Marked' ? 'Present' : target.attendance,
       checkIn: target.checkInTime || '09:15 AM',
       checkOut: target.checkOutTime || '06:05 PM',
       category: 'Missed Punch / Incorrect Marking',
       remarks: '',
     };
     this.navigateView('attendance_correction', undefined, target.id);
+  }
+
+  cancelCorrection(staff: StaffMember): void {
+    const targetView = this.correctionReturnView();
+    if (targetView === 'today_attendance' || targetView === 'attendance_history') {
+      this.navigateView(targetView);
+      return;
+    }
+    this.openStaffProfile(staff);
   }
 
   openReviewCorrectionModal(staff: StaffMember): void {
@@ -6753,7 +6796,7 @@ export class WorkforceStaffComponent implements OnInit {
   openHistoryCorrection(row: AttendanceHistoryRow): void {
     this.openMenuStaffId.set(null);
     const match = this.staffList().find((s) => s.id === row.staffId) ?? this.staffList()[0] ?? null;
-    this.openCorrectionView(match);
+    this.openCorrectionView(match, 'attendance_history', row.date);
   }
 
   submitCorrection(staff: StaffMember): void {
@@ -6774,7 +6817,12 @@ export class WorkforceStaffComponent implements OnInit {
     this.selectedStaff.set(updated);
     this.reviewCorrectionModalStaff.set(null);
     this.showToast(`Attendance correction confirmed for ${staff.name}.`);
-    this.navigateView('staff_detail', undefined, staff.id);
+    const targetView = this.correctionReturnView();
+    if (targetView === 'today_attendance' || targetView === 'attendance_history') {
+      this.navigateView(targetView);
+    } else {
+      this.navigateView('staff_detail', undefined, staff.id);
+    }
   }
 
   updateAttendance(staff: StaffMember, next: AttendanceStatus): void {

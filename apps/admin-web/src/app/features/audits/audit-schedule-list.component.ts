@@ -83,30 +83,6 @@ const ACTION_LABEL: Readonly<Record<ActionKind, string>> = {
         min-height: calc(var(--space-20) * 2);
         cursor: default;
       }
-      .back-link {
-        display: inline-flex;
-        align-items: center;
-        gap: var(--space-6);
-        min-height: 36px;
-        margin-bottom: var(--space-10);
-        padding: 4px 12px;
-        border: 1px solid var(--tohfa-border);
-        border-radius: var(--r-pill);
-        background: var(--tohfa-surface);
-        font-size: var(--fs-dense);
-        font-weight: var(--fw-bold);
-        color: var(--tohfa-ink);
-        text-decoration: none;
-      }
-      .back-link:hover {
-        border-color: var(--tohfa-amber);
-        background: var(--tohfa-amber-tint);
-        color: var(--tohfa-amber);
-      }
-      .back-link:focus-visible {
-        outline: none;
-        box-shadow: var(--tohfa-focus-ring);
-      }
       .date-range {
         position: relative;
       }
@@ -156,10 +132,10 @@ const ACTION_LABEL: Readonly<Record<ActionKind, string>> = {
   template: `
     <header class="audit-page-header">
       <div>
-        <a class="back-link" routerLink="/audits">
-          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back
-        </a>
         <div class="audit-title-row">
+          <a class="audit-back-btn" routerLink="/audits" aria-label="Back to Audit Management">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </a>
           <span class="material-symbols-outlined audit-title-icon" aria-hidden="true">shield</span>
           <h1 class="audit-title">{{ L.TITLE }}</h1>
         </div>

@@ -277,6 +277,9 @@ const MAX_MARKERS = 3;
     <header class="audit-page-header">
       <div>
         <div class="audit-title-row">
+          <a class="audit-back-btn" routerLink="/dashboard" aria-label="Back to Dashboard">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </a>
           <span class="material-symbols-outlined audit-title-icon" aria-hidden="true">shield</span>
           <h1 class="audit-title">{{ D.TITLE }}</h1>
         </div>

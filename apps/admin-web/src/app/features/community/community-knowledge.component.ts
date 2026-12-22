@@ -11,6 +11,7 @@ type CommunityView =
   | 'dashboard'
   | 'knowledge_library'
   | 'communities'
+  | 'trainings'
   | 'groups'
   | 'article_details'
   | 'community_details'
@@ -144,8 +145,22 @@ export class CommunityKnowledgeComponent implements OnInit, OnDestroy {
   readonly blockChatGroupLabel = signal('');
   groupChatInput = '';
 
-  // Create Content Page State (Article / Announcement / Video)
-  readonly createMode = signal<'Article' | 'Announcement' | 'Video'>('Article');
+  // Create Content Page State (Article / Announcement / Video / Training)
+  readonly createMode = signal<'Article' | 'Announcement' | 'Video' | 'Training'>('Article');
+  readonly libraryAddLabel = computed(() => {
+    switch (this.activeTab()) {
+      case 'articles':
+        return 'Add Article';
+      case 'videos':
+        return 'Add Video';
+      case 'trainings':
+        return 'Add Training';
+      case 'groups':
+        return 'Create Group';
+      default:
+        return 'Add Content';
+    }
+  });
   readonly cropOptions = ['Tomato', 'Beans', 'Cabbage', 'Carrot', 'Potato', 'Garlic'];
   readonly farmingTypeOptions = ['Natural', 'Organic', 'Bio-dynamic'];
   readonly selectedCrops = signal<string[]>([]);
@@ -279,6 +294,14 @@ export class CommunityKnowledgeComponent implements OnInit, OnDestroy {
   readonly commZoneFilter = signal('All');
   readonly commPage = signal(1);
   readonly commPageSize = 5;
+
+  // Trainings Filters & Pagination
+  readonly trainSearch = signal('');
+  readonly trainCategoryFilter = signal('All');
+  readonly trainLanguageFilter = signal('All');
+  readonly trainStatusFilter = signal('All');
+  readonly trainPage = signal(1);
+  readonly trainPageSize = 5;
 
   // Groups Filters & Pagination
   readonly groupSearch = signal('');
@@ -825,6 +848,74 @@ export class CommunityKnowledgeComponent implements OnInit, OnDestroy {
       versionHistory: [{ timestamp: '28 Sep 2026, 09:30', actor: 'Demo TOHFA Admin', label: 'Version 1: Published' }],
     },
     {
+      id: 'CNT-013',
+      contentCode: 'CNT-013 · version 1',
+      title: 'Bio-fertilizer & Panchagavya preparation lab',
+      subtitle: 'Field Workshop · 45m',
+      type: 'Training',
+      category: 'Organic Farming',
+      subCategory: 'Ooty Cluster',
+      cropScope: 'Not crop-specific',
+      language: 'Tamil',
+      author: 'Dr. Ramesh K',
+      reviewer: 'Super Admin',
+      status: 'Published',
+      verified: true,
+      expertVerificationText: 'Expert Verified',
+      views: 194,
+      bookmarks: 34,
+      comments: 9,
+      publishedAt: '11 Oct 2026, 10:00',
+      updatedAt: '11 Oct 2026',
+      visibility: 'Everyone',
+      featured: true,
+      season: 'All Seasons',
+      summary: 'Hands-on training covering farm-level preparation, fermentation milestones, and foliar dilution ratios.',
+      articleBody:
+        'Step-by-step field workshop demonstrating aerobic microbial culturing, dilution schedules, and soil drench intervals for Nilgiri vegetables.',
+      benefits: ['Reduces purchased input cost', 'Boosts root rhizosphere health', 'Zero synthetic residues'],
+      tags: ['Panchagavya', 'Training', 'Ooty'],
+      videoSource: 'Upload',
+      videoUrl: 'https://video.example.org/panchagavya-lab',
+      videoDuration: '45 min 0 s',
+      videoReady: true,
+      versionHistory: [{ timestamp: '11 Oct 2026, 10:00', actor: 'Dr. Ramesh K', label: 'Version 1: Published' }],
+    },
+    {
+      id: 'CNT-014',
+      contentCode: 'CNT-014 · version 1',
+      title: 'Post-harvest cold chain & crate sanitation',
+      subtitle: 'Practical Session · 20m',
+      type: 'Training',
+      category: 'Crop Advisory',
+      subCategory: 'Coonoor Warehouse',
+      cropScope: 'Crop-specific',
+      language: 'English',
+      author: 'Priya S',
+      reviewer: '—',
+      status: 'Pending Review',
+      verified: false,
+      expertVerificationText: 'Pending Expert Review',
+      views: 76,
+      bookmarks: 11,
+      comments: 2,
+      publishedAt: '14 Oct 2026, 15:15',
+      updatedAt: '14 Oct 2026',
+      visibility: 'Everyone',
+      featured: false,
+      season: 'Winter',
+      summary: 'Warehouse intake sanitation standards and pre-cooling crate stacking guidelines for cluster leads.',
+      articleBody:
+        'Practical SOP walkthrough on sanitizing reusable harvest crates, pre-cooling leafy greens, and maintaining cold-room hygiene.',
+      benefits: ['Cuts transit spoilage below 3%', 'Standardizes hub intake quality'],
+      tags: ['Cold Chain', 'Training', 'Coonoor'],
+      videoSource: 'Link',
+      videoUrl: 'https://video.example.org/crate-sanitation',
+      videoDuration: '20 min 0 s',
+      videoReady: true,
+      versionHistory: [{ timestamp: '14 Oct 2026, 15:15', actor: 'Priya S', label: 'Version 1: Submitted for Review' }],
+    },
+    {
       id: 'CNT-010',
       contentCode: 'CNT-010 · version 1',
       title: 'Natural predator release for aphid control',
@@ -1021,6 +1112,37 @@ export class CommunityKnowledgeComponent implements OnInit, OnDestroy {
     Math.min(Math.min(this.commPage(), this.commTotalPages()) * this.commPageSize, this.filteredCommunities().length)
   );
 
+  // Filtered & Paged Trainings Screen
+  readonly filteredTrainings = computed(() => {
+    const q = this.trainSearch().trim().toLowerCase();
+    const cat = this.trainCategoryFilter();
+    const lang = this.trainLanguageFilter();
+    const status = this.trainStatusFilter();
+
+    return this.contentItems().filter((item) => {
+      if (item.type !== 'Training') return false;
+      if (q && !`${item.title} ${item.category} ${item.subCategory} ${item.author}`.toLowerCase().includes(q)) return false;
+      if (cat !== 'All' && item.category !== cat) return false;
+      if (lang !== 'All' && item.language !== lang) return false;
+      if (status !== 'All' && item.status !== status) return false;
+      return true;
+    });
+  });
+
+  readonly trainTotalPages = computed(() => Math.max(1, Math.ceil(this.filteredTrainings().length / this.trainPageSize)));
+  readonly trainPageNumbers = computed(() => Array.from({ length: this.trainTotalPages() }, (_, i) => i + 1));
+  readonly pagedTrainings = computed(() => {
+    const page = Math.min(this.trainPage(), this.trainTotalPages());
+    const start = (page - 1) * this.trainPageSize;
+    return this.filteredTrainings().slice(start, start + this.trainPageSize);
+  });
+  readonly trainRangeStart = computed(() =>
+    this.filteredTrainings().length === 0 ? 0 : (Math.min(this.trainPage(), this.trainTotalPages()) - 1) * this.trainPageSize + 1
+  );
+  readonly trainRangeEnd = computed(() =>
+    Math.min(Math.min(this.trainPage(), this.trainTotalPages()) * this.trainPageSize, this.filteredTrainings().length)
+  );
+
   // Filtered & Paged Groups
   readonly filteredGroups = computed(() => {
     const q = this.groupSearch().trim().toLowerCase();
@@ -1083,9 +1205,12 @@ export class CommunityKnowledgeComponent implements OnInit, OnDestroy {
       const id = params['id'] as string | undefined;
       const typeParam = params['type'] as string | undefined;
 
+      const tabParam = params['tab'] as ContentTab | undefined;
+
       if (
         view === 'knowledge_library' ||
         view === 'communities' ||
+        view === 'trainings' ||
         view === 'groups' ||
         view === 'article_details' ||
         view === 'community_details' ||
@@ -1097,13 +1222,30 @@ export class CommunityKnowledgeComponent implements OnInit, OnDestroy {
         view === 'create_group'
       ) {
         this.currentView.set(view);
+        if (view === 'trainings') {
+          this.activeTab.set('trainings');
+        } else if (view === 'groups') {
+          this.activeTab.set('groups');
+        } else if (view === 'knowledge_library') {
+          if (tabParam === 'articles' || tabParam === 'videos' || tabParam === 'all') {
+            this.activeTab.set(tabParam);
+          } else if (this.activeTab() === 'trainings' || this.activeTab() === 'groups') {
+            this.activeTab.set('all');
+          }
+        }
       } else {
         this.currentView.set('dashboard');
       }
 
       if (view === 'create_content') {
-        const mode: 'Article' | 'Announcement' | 'Video' =
-          typeParam === 'Video' ? 'Video' : typeParam === 'Announcement' ? 'Announcement' : 'Article';
+        const mode: 'Article' | 'Announcement' | 'Video' | 'Training' =
+          typeParam === 'Video'
+            ? 'Video'
+            : typeParam === 'Training'
+              ? 'Training'
+              : typeParam === 'Announcement'
+                ? 'Announcement'
+                : 'Article';
         this.switchCreateMode(mode);
       }
 
@@ -1278,8 +1420,37 @@ export class CommunityKnowledgeComponent implements OnInit, OnDestroy {
   }
 
   selectTab(tab: ContentTab): void {
+    this.openMenuId.set(null);
+    if (tab === 'groups') {
+      this.activeTab.set('groups');
+      this.groupPage.set(1);
+      this.navigateTo('groups');
+      return;
+    }
+    if (tab === 'trainings') {
+      this.activeTab.set('trainings');
+      this.trainPage.set(1);
+      this.navigateTo('trainings');
+      return;
+    }
     this.activeTab.set(tab);
     this.libPage.set(1);
+    if (this.currentView() !== 'knowledge_library') {
+      void this.router.navigate(['/community'], { queryParams: { view: 'knowledge_library', tab } });
+    }
+  }
+
+  openCreateTraining(): void {
+    this.resetCreateForm('Training');
+    void this.router.navigate(['/community'], { queryParams: { view: 'create_content', type: 'Training' } });
+  }
+
+  resetTrainingFilters(): void {
+    this.trainSearch.set('');
+    this.trainCategoryFilter.set('All');
+    this.trainLanguageFilter.set('All');
+    this.trainStatusFilter.set('All');
+    this.trainPage.set(1);
   }
 
   resetLibraryFilters(): void {
@@ -1456,7 +1627,13 @@ export class CommunityKnowledgeComponent implements OnInit, OnDestroy {
   }
 
   openAddContentModal(): void {
-    const mode: 'Article' | 'Announcement' | 'Video' = this.activeTab() === 'videos' ? 'Video' : 'Article';
+    const tab = this.activeTab();
+    if (tab === 'groups') {
+      this.openCreateGroupModal();
+      return;
+    }
+    const mode: 'Article' | 'Announcement' | 'Video' | 'Training' =
+      tab === 'videos' ? 'Video' : tab === 'trainings' ? 'Training' : 'Article';
     this.resetCreateForm(mode);
     void this.router.navigate(['/community'], { queryParams: { view: 'create_content', type: mode } });
   }
@@ -1482,7 +1659,7 @@ export class CommunityKnowledgeComponent implements OnInit, OnDestroy {
     this.showToast('Group chat unblocked.');
   }
 
-  switchCreateMode(mode: 'Article' | 'Announcement' | 'Video'): void {
+  switchCreateMode(mode: 'Article' | 'Announcement' | 'Video' | 'Training'): void {
     this.createMode.set(mode);
     if (mode === 'Announcement' && this.createCategory === 'Organic') {
       this.createCategory = 'Platform Updates';
@@ -1491,7 +1668,7 @@ export class CommunityKnowledgeComponent implements OnInit, OnDestroy {
     }
   }
 
-  resetCreateForm(mode: 'Article' | 'Announcement' | 'Video'): void {
+  resetCreateForm(mode: 'Article' | 'Announcement' | 'Video' | 'Training'): void {
     this.createMode.set(mode);
     this.createTitle = '';
     this.createShortDesc = '';
@@ -1558,7 +1735,14 @@ export class CommunityKnowledgeComponent implements OnInit, OnDestroy {
       id: nextCode,
       contentCode: `${nextCode} · version 1`,
       title,
-      subtitle: mode === 'Video' ? 'Video Guide' : mode === 'Announcement' ? 'Platform Notice' : 'Field Guide',
+      subtitle:
+        mode === 'Video'
+          ? 'Video Guide'
+          : mode === 'Training'
+            ? 'Training Session'
+            : mode === 'Announcement'
+              ? 'Platform Notice'
+              : 'Field Guide',
       type: mode,
       category: this.createCategory,
       subCategory: this.selectedCrops().join(', ') || 'Nilgiris',
@@ -1592,7 +1776,12 @@ export class CommunityKnowledgeComponent implements OnInit, OnDestroy {
 
     this.contentItems.update((list) => [newItem, ...list]);
     this.showToast(`"${title}" ${publishNow ? 'published' : 'submitted for review'}.`);
-    this.navigateTo('knowledge_library');
+    if (mode === 'Training') {
+      this.activeTab.set('trainings');
+      this.navigateTo('trainings');
+    } else {
+      this.navigateTo('knowledge_library');
+    }
   }
 
   openEditContentModal(item: KnowledgeItem): void {

@@ -67,19 +67,19 @@ const DEFAULT_KEY = '';
   ],
   template: `
     <div class="page">
-      <a
-        class="back"
-        [routerLink]="fromDashboard() ? '/dashboard' : '/inventory/stock'"
-        [queryParams]="fromDashboard() ? null : { tab: 'allocation' }"
-      >
-        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ fromDashboard() ? 'Back to Dashboard' : S.BACK_TO_ALLOCATION }}
-      </a>
-
       <header class="page-head">
+        <a
+          class="back-tile"
+          [routerLink]="fromDashboard() ? '/dashboard' : '/inventory/stock'"
+          [queryParams]="fromDashboard() ? null : { tab: 'allocation' }"
+          [attr.aria-label]="fromDashboard() ? 'Back to Dashboard' : S.BACK_TO_ALLOCATION"
+          [attr.title]="fromDashboard() ? 'Back to Dashboard' : S.BACK_TO_ALLOCATION"
+        >
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+        </a>
         <span class="head-chip"><span class="material-symbols-outlined" aria-hidden="true">layers</span></span>
         <div class="page-head-text">
           <h1 class="title">{{ S.SPLIT_TITLE }}</h1>
-          <p class="subtitle">{{ S.SPLIT_SUBTITLE }}</p>
         </div>
       </header>
 

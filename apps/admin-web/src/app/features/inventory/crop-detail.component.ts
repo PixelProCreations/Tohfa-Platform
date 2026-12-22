@@ -139,6 +139,24 @@ interface InfoRow {
         align-items: center;
         gap: var(--space-12);
       }
+      .back-tile {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        border: var(--border-card);
+        border-radius: 10px;
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        text-decoration: none;
+        flex: none;
+      }
+      .back-tile:hover {
+        background: var(--tohfa-amber-tint);
+        border-color: var(--tohfa-amber);
+        color: var(--tohfa-brown);
+      }
       .photo {
         display: inline-flex;
         align-items: center;
@@ -155,7 +173,7 @@ interface InfoRow {
         font-size: var(--icon-dialog-close);
       }
       .page-title {
-        margin: 0 0 var(--space-4);
+        margin: 0;
         font-size: var(--fs-title);
         font-weight: var(--fw-xbold);
         line-height: 1.2;
@@ -435,19 +453,16 @@ interface InfoRow {
   template: `
     <header class="page-head">
       <div class="title-block">
+        <a routerLink="/inventory" class="back-tile" [attr.aria-label]="S.BACK" [title]="S.BACK">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+        </a>
         <span class="photo" role="img" [attr.aria-label]="S.CROP_IMAGE">
           <span class="material-symbols-outlined icon" aria-hidden="true">image</span>
         </span>
-        <div>
-          <h1 class="page-title">{{ cropName() }}</h1>
-          <p class="page-subtitle">{{ S.SUBTITLE }}</p>
-        </div>
+        <h1 class="page-title">{{ cropName() }}</h1>
       </div>
       <div class="head-actions">
-        <a routerLink="/inventory" class="tohfa-btn tohfa-btn-secondary">
-          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ S.BACK }}
-        </a>
-        <a *ngIf="canEditCrop" routerLink="/listings" [queryParams]="editQuery" class="tohfa-btn tohfa-btn-primary">
+        <a *ngIf="canEditCrop" routerLink="/listings" [queryParams]="editCropQuery()" class="tohfa-btn tohfa-btn-primary">
           <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>{{ S.EDIT_CROP }}
         </a>
         <button
@@ -465,7 +480,7 @@ interface InfoRow {
             <a role="menuitem" [routerLink]="['/inventory/batches', id]">{{ S.MENU_LATEST_BATCH }}</a>
           </li>
           <li role="none" *ngIf="canViewLedger">
-            <a role="menuitem" routerLink="/inventory/stock">{{ S.MENU_STOCK_LEDGER }}</a>
+            <a role="menuitem" routerLink="/inventory/stock" [queryParams]="{ tab: 'ledger' }">{{ S.MENU_STOCK_LEDGER }}</a>
           </li>
         </ul>
       </div>
@@ -500,9 +515,6 @@ interface InfoRow {
       <section class="tohfa-card" aria-labelledby="crop-info-title">
         <div class="card-head">
           <h2 class="card-title" id="crop-info-title">{{ S.INFO_TITLE }}</h2>
-          <a *ngIf="canEditCrop" routerLink="/listings" [queryParams]="editQuery" class="tohfa-btn tohfa-btn-outline-amber">
-            <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>{{ S.EDIT_DETAILS }}
-          </a>
         </div>
         <dl class="info">
           <div class="info-row" *ngFor="let r of infoRows()">
@@ -623,8 +635,12 @@ export class CropDetailComponent implements OnInit {
   readonly S = S;
   readonly pageSize = PAGE_SIZE;
   readonly historyBatchLimit = HISTORY_BATCH_LIMIT;
-  /** Crop Types editor in Produce & Crop → Crop Data. */
-  readonly editQuery = { view: 'crop_data', subtab: 'crop_types' };
+  /** Crop Types editor in Produce & Crop → Edit Crop. */
+  readonly editQuery = { view: 'edit_crop' };
+  readonly editCropQuery = computed(() => ({
+    view: 'edit_crop',
+    cropId: this.crop()?.code ?? this.cropId,
+  }));
 
   // UI gating only; every call is re-checked by the API's requirePermission.
   readonly canViewBatches = this.rbac.can('inventory.batch.view');

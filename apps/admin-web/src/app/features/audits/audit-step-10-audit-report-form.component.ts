@@ -19,10 +19,12 @@
  * Reads `:id` (AUDIT_ROUTE_PARAMS.id), default AUD-2026-0042.
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, Input, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Input, computed, effect, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { map } from 'rxjs';
+import { AuditCompletionService } from './audit-completion.service';
+import { mockAuditFullRecord } from './audit-detail-full.mock';
 import { AUDIT_ROUTE_PARAMS, AUDIT_ROUTES } from './audit-nav';
 import { AUDIT_SHARED_STYLES } from './audit-shared.styles';
 import { AuditStepShellComponent } from './audit-step-shell.component';
@@ -85,12 +87,13 @@ interface FieldError {
   ],
   template: `
     <tohfa-audit-step-shell
-      [title]="isExternal ? T.TITLE_EXTERNAL : T.TITLE_INTERNAL"
+      [title]="isExternal ? T.TITLE_EXTERNAL : (fromDetail() ? 'Edit Upcoming Audit Schedule' : T.TITLE_INTERNAL)"
       [icon]="icon"
       [auditId]="audit().id"
       [farmerName]="audit().farmerName"
-      [stepLabel]="isExternal ? T.STEP_PILL_EXTERNAL : T.STEP_PILL_INTERNAL"
-      [backLink]="routes.inspection(audit().id)"
+      [stepLabel]="fromDetail() ? '' : (isExternal ? T.STEP_PILL_EXTERNAL : T.STEP_PILL_INTERNAL)"
+      [backLink]="fromDetail() ? routes.detail(audit().id) : routes.inspection(audit().id)"
+      [backLabel]="fromDetail() ? 'Back to Audit Details' : S.SHELL_BACK"
       [primaryLabel]="S.SHELL_SAVE"
       [autoAnnounce]="false"
       [statusMessage]="status()"
@@ -281,12 +284,48 @@ export class AuditStepAuditReportFormComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly completion = inject(AuditCompletionService);
 
   private readonly auditId = toSignal(
     this.route.paramMap.pipe(map((p) => p.get(AUDIT_ROUTE_PARAMS.id) || AUDIT_STEP_DEFAULT_ID)),
-    { initialValue: AUDIT_STEP_DEFAULT_ID },
+    { initialValue: this.route.snapshot.paramMap.get(AUDIT_ROUTE_PARAMS.id) || AUDIT_STEP_DEFAULT_ID },
+  );
+  readonly fromDetail = toSignal(
+    this.route.queryParamMap.pipe(map((q) => q.get('returnTo') === 'detail')),
+    { initialValue: this.route.snapshot.queryParamMap.get('returnTo') === 'detail' },
   );
   readonly audit = computed(() => mockAuditById(this.auditId()));
+
+  constructor() {
+    effect(
+      () => {
+        if (!this.fromDetail() || this.isExternal) return;
+        const id = this.auditId();
+        const saved = this.completion.getUpcomingSchedule(id);
+        if (saved) {
+          this.state.update((s) => ({
+            ...s,
+            organization: saved.organization,
+            auditDate: saved.auditDate,
+            expiryDate: saved.expiryDate,
+            nextDate: saved.nextDate,
+            remarks: saved.remarks,
+          }));
+          return;
+        }
+        const o = mockAuditFullRecord(id).overview;
+        const baseDate = o.scheduledAt.slice(0, 10);
+        this.state.update((s) => ({
+          ...s,
+          organization: o.externalOrganization ?? 'TOHFA Internal Audit',
+          auditDate: baseDate,
+          nextDate: o.upcomingAuditOn ?? '',
+          remarks: o.notes ?? '',
+        }));
+      },
+      { allowSignalWrites: true },
+    );
+  }
 
   readonly farmFields = computed(() => {
     const a = this.audit();
@@ -371,6 +410,18 @@ export class AuditStepAuditReportFormComponent {
       return;
     }
     this.status.set('');
+    if (this.fromDetail() && !this.isExternal) {
+      const s = this.state();
+      this.completion.setUpcomingSchedule(this.audit().id, {
+        organization: s.organization.trim(),
+        auditDate: s.auditDate,
+        expiryDate: s.expiryDate,
+        nextDate: s.nextDate,
+        remarks: s.remarks.trim(),
+      });
+      void this.router.navigateByUrl(AUDIT_ROUTES.detail(this.audit().id));
+      return;
+    }
     void this.router.navigateByUrl(AUDIT_ROUTES.step(this.audit().id, this.isExternal ? 12 : 11));
   }
 

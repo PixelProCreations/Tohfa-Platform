@@ -37,7 +37,8 @@ interface ZoneHealthItem {
 }
 
 interface ActivityItem {
-  title: string;
+  lead: string;
+  detail?: string;
   meta: string;
   badge?: string;
   badgeType?: 'ok' | 'info' | 'warn' | 'err';
@@ -57,7 +58,6 @@ interface QuickAction {
   link?: string;
   queryParams?: Record<string, string | number>;
   action?: 'workQueue';
-  fullWidth?: boolean;
 }
 
 interface CalendarDayCell {
@@ -465,10 +465,10 @@ interface CalendarDayCell {
         margin-bottom: 0;
       }
 
-      .row-1-6-1 { grid-template-columns: 1.6fr 1fr; }
-      .row-1-1 { grid-template-columns: 1fr 1fr; }
-      .row-1-1-6 { grid-template-columns: 0.9fr 1.6fr; }
-      .row-1-2-1-8 { grid-template-columns: 1fr 1.15fr; }
+      .row-1-6-1 { grid-template-columns: 1.75fr 1fr; }
+      .row-1-1 { grid-template-columns: 1.12fr 1fr; }
+      .row-1-1-6 { grid-template-columns: 0.85fr 1.38fr; }
+      .row-1-2-1-8 { grid-template-columns: 0.96fr 1.04fr; }
 
       /* Cards Common */
       .dash-card {
@@ -635,6 +635,23 @@ interface CalendarDayCell {
         flex: none;
       }
 
+      .inbox-icon.payout,
+      .inbox-icon.promo,
+      .inbox-icon.farmer {
+        background: #FBEEDE;
+        color: #B45F16;
+      }
+
+      .inbox-icon.transfer {
+        background: #E4EDF5;
+        color: #2C6FB0;
+      }
+
+      .inbox-icon.stock {
+        background: #FDECEC;
+        color: #B3261E;
+      }
+
       .inbox-title {
         font-size: var(--fs-dense, 11.5px);
         font-weight: var(--fw-bold, 700);
@@ -751,15 +768,27 @@ interface CalendarDayCell {
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 24px;
+        gap: 22px;
         flex: 1;
-        padding: 6px 0;
+        padding: 10px 4px;
+      }
+
+      .donut-wrap.vertical-stack {
+        flex-direction: column;
+        gap: 20px;
+        padding: 14px 8px;
+      }
+
+      .donut-wrap.vertical-stack .donut-legend {
+        width: 100%;
+        max-width: 240px;
       }
 
       .donut-legend {
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 11px;
+        min-width: 158px;
       }
 
       .donut-legend-item {
@@ -767,28 +796,29 @@ interface CalendarDayCell {
         align-items: center;
         gap: 8px;
         font-size: var(--fs-dense, 11.5px);
-        font-weight: var(--fw-bold, 700);
+        font-weight: var(--fw-semi, 600);
         color: var(--tohfa-ink, #1D2420);
       }
 
       .donut-legend-item span.pct {
         font-weight: var(--fw-xbold, 800);
-        margin-left: 6px;
+        margin-left: auto;
+        padding-left: 10px;
       }
 
       /* Activity Feed */
       .activity-list {
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: 10px;
       }
 
       .activity-item {
         display: flex;
-        align-items: center;
+        align-items: flex-start;
         justify-content: space-between;
         gap: 12px;
-        padding-bottom: 8px;
+        padding-bottom: 9px;
         border-bottom: 1px solid var(--tohfa-divider, #F0EEE4);
       }
 
@@ -801,6 +831,7 @@ interface CalendarDayCell {
         display: flex;
         align-items: flex-start;
         gap: 8px;
+        min-width: 0;
       }
 
       .activity-dot {
@@ -813,18 +844,77 @@ interface CalendarDayCell {
 
       .activity-text {
         font-size: var(--fs-dense, 11.5px);
-        font-weight: var(--fw-semi, 600);
+        font-weight: 500;
+        color: var(--tohfa-slate, #5C6B63);
+        line-height: 1.38;
+      }
+
+      .activity-text strong {
+        font-weight: var(--fw-bold, 700);
         color: var(--tohfa-ink, #1D2420);
-        line-height: 1.35;
       }
 
       .activity-meta {
         font-size: 10px;
-        color: var(--tohfa-slate, #5C6B63);
+        color: var(--tohfa-muted, #8A9286);
         margin-top: 2px;
       }
 
       /* Market Control Card */
+      .market-head-left {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+      }
+
+      .market-head-icon {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        background: #FBEEDE;
+        border: 1px solid #F6D9B3;
+        color: #B45F16;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .market-mode-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin: 12px 0 10px;
+      }
+
+      .market-mode-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 11px 14px;
+        border-radius: 9px;
+        border: 1px solid #E5E2D9;
+        background: #EFEFED;
+        color: #2B332E;
+        font-family: var(--font, 'Poppins', sans-serif);
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+      }
+
+      .market-mode-btn:hover:not(.active) {
+        background: #E8E5DC;
+      }
+
+      .market-mode-btn.active {
+        background: var(--tohfa-amber, #E48932);
+        border-color: var(--tohfa-amber, #E48932);
+        color: #FFFFFF;
+      }
+
       .market-status-bar {
         display: flex;
         align-items: center;
@@ -843,6 +933,7 @@ interface CalendarDayCell {
         border-radius: 999px;
         font-size: 11px;
         font-weight: var(--fw-bold, 700);
+        white-space: nowrap;
       }
 
       .market-open-chip.closed {
@@ -856,16 +947,16 @@ interface CalendarDayCell {
       }
 
       .market-btn-group {
-        display: flex;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
         gap: 10px;
-        margin: 10px 0 12px;
+        margin: 0 0 12px;
       }
 
       .btn-outline-cancel {
-        flex: 1;
         background: var(--tohfa-surface, #FFFFFF);
-        border: 1px solid #E5B4B4;
-        border-radius: var(--r-md, 10px);
+        border: 1px solid #D97E79;
+        border-radius: var(--r-md, 9px);
         padding: 10px 14px;
         font-family: var(--font, 'Poppins', sans-serif);
         font-size: 12px;
@@ -880,10 +971,9 @@ interface CalendarDayCell {
       }
 
       .btn-amber-action {
-        flex: 1.3;
         background: var(--tohfa-amber, #E48932);
         border: none;
-        border-radius: var(--r-md, 10px);
+        border-radius: var(--r-md, 9px);
         padding: 10px 14px;
         font-family: var(--font, 'Poppins', sans-serif);
         font-size: 12px;
@@ -895,6 +985,233 @@ interface CalendarDayCell {
 
       .btn-amber-action:hover {
         background: var(--tohfa-amber-hover, #C97420);
+      }
+
+      /* Order Receiving Permission Controls */
+      .perm-toggle {
+        position: relative;
+        width: 44px;
+        height: 24px;
+        border-radius: 999px;
+        border: none;
+        background: #D1D5DB;
+        padding: 0;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color 0.18s ease;
+      }
+
+      .perm-toggle.on {
+        background: #0F9D58;
+      }
+
+      .perm-toggle-knob {
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #FFFFFF;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+        transition: transform 0.18s ease;
+      }
+
+      .perm-toggle.on .perm-toggle-knob {
+        transform: translateX(20px);
+      }
+
+      .order-option-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin: 0 0 14px;
+      }
+
+      .order-option-card {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        padding: 11px 12px;
+        border-radius: 10px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: #FFFFFF;
+        text-align: left;
+        cursor: pointer;
+        font-family: inherit;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+      }
+
+      .order-option-card:hover:not(.selected) {
+        border-color: #D8C7AE;
+        background: #FCFBF8;
+      }
+
+      .order-option-card.selected {
+        border: 1.5px solid var(--tohfa-amber, #E48932);
+        background: #FDF7EE;
+      }
+
+      .order-radio-outer {
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        border: 1.5px solid #B9BDB4;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        margin-top: 2px;
+        background: #FFFFFF;
+      }
+
+      .order-option-card.selected .order-radio-outer {
+        border-color: var(--tohfa-amber, #E48932);
+      }
+
+      .order-radio-inner {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--tohfa-amber, #E48932);
+      }
+
+      .order-option-clock {
+        color: #5C6B63;
+        flex-shrink: 0;
+        margin-top: 1px;
+      }
+
+      .order-option-card.selected .order-option-clock {
+        color: #C46D1B;
+      }
+
+      .order-option-title {
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1D2420);
+        line-height: 1.25;
+      }
+
+      .order-option-sub {
+        font-size: 10px;
+        font-weight: 500;
+        color: var(--tohfa-slate, #5C6B63);
+        line-height: 1.3;
+        margin-top: 2px;
+      }
+
+      .order-controls-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        align-items: start;
+        margin-bottom: 14px;
+      }
+
+      .order-field-label {
+        display: block;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1D2420);
+        margin-bottom: 6px;
+      }
+
+      .order-select-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+
+      .order-select-lead-icon {
+        position: absolute;
+        left: 11px;
+        color: #8A9286;
+        pointer-events: none;
+        display: inline-flex;
+      }
+
+      .order-select {
+        width: 100%;
+        appearance: none;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 9px;
+        padding: 9px 32px 9px 12px;
+        background: #FFFFFF;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--tohfa-ink, #1D2420);
+        cursor: pointer;
+        outline: none;
+        transition: border-color 0.15s ease;
+      }
+
+      .order-select.with-lead-icon {
+        padding-left: 34px;
+      }
+
+      .order-select:focus {
+        border-color: var(--tohfa-amber, #E48932);
+      }
+
+      .order-select-chevron {
+        position: absolute;
+        right: 11px;
+        color: #5C6B63;
+        pointer-events: none;
+        display: inline-flex;
+      }
+
+      .order-till-banner {
+        margin-top: 10px;
+        background: #E6F5ED;
+        border: 1px solid #BFE4CF;
+        border-radius: 10px;
+        padding: 10px 12px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .order-till-banner-icon {
+        color: #1E8E5A;
+        display: inline-flex;
+        flex-shrink: 0;
+      }
+
+      .order-till-sub {
+        font-size: 10.5px;
+        font-weight: 600;
+        color: #2A7550;
+        line-height: 1.25;
+      }
+
+      .order-till-main {
+        font-size: 12px;
+        font-weight: 800;
+        color: #1E8E5A;
+        line-height: 1.3;
+        margin-top: 1px;
+      }
+
+      .order-schedule-till-title {
+        font-size: 10.5px;
+        font-weight: 600;
+        color: var(--tohfa-slate, #5C6B63);
+        line-height: 1.2;
+      }
+
+      .order-schedule-till-val {
+        font-size: 11.5px;
+        font-weight: 800;
+        color: #1E8E5A;
+        line-height: 1.3;
+        margin-top: 2px;
+      }
+
+      .order-schedule-till-val.paused {
+        color: var(--tohfa-slate, #5C6B63);
       }
 
       .schedule-sec-title {
@@ -966,47 +1283,34 @@ interface CalendarDayCell {
         margin-top: 1px;
       }
 
-      /* Quick Actions Grid (5 + 5 + 4 balanced rows + Full-Width Bottom Bar) */
+      /* Quick Actions Grid (Exact 5x3 = 15 Tiles) */
       .quick-actions-grid {
         display: grid;
-        grid-template-columns: repeat(20, minmax(0, 1fr));
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         gap: 10px;
+        flex: 1;
+        align-content: start;
       }
 
       .action-tile {
-        grid-column: span 4;
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: 11px;
-        padding: 13px 10px;
+        border-radius: 10px;
+        padding: 14px 8px;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
         text-align: center;
         gap: 8px;
-        min-height: 82px;
+        min-height: 88px;
         cursor: pointer;
         text-decoration: none;
         font-family: inherit;
         appearance: none;
         width: 100%;
-        box-shadow: 0 1px 2px rgba(29, 36, 32, 0.03);
+        box-shadow: 0 1px 2px rgba(29, 36, 32, 0.02);
         transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
-      }
-
-      .action-tile:nth-child(n + 11):not(.full-width) {
-        grid-column: span 5;
-      }
-
-      .action-tile.full-width {
-        grid-column: 1 / -1;
-        min-height: 52px;
-        padding: 10px 18px;
-        flex-direction: row;
-        gap: 10px;
-        background: linear-gradient(180deg, #FFFFFF 0%, #FFF9F0 100%);
-        border-color: #EED7BA;
       }
 
       .action-tile:hover {
@@ -1014,10 +1318,6 @@ interface CalendarDayCell {
         background: #FFFBF4;
         box-shadow: 0 4px 12px rgba(92, 52, 16, 0.08);
         transform: translateY(-2px);
-      }
-
-      .action-tile.full-width:hover {
-        background: var(--tohfa-amber-tint, #FBEEDE);
       }
 
       .toast-msg {
@@ -1044,33 +1344,23 @@ interface CalendarDayCell {
       }
 
       .action-tile-icon {
-        width: 34px;
-        height: 34px;
-        border-radius: 9px;
-        background: #FDF6EC;
-        border: 1px solid #F3E4CE;
-        color: var(--tohfa-brown, #8A4E15);
+        width: 24px;
+        height: 24px;
+        color: #B45F16;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
-        transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
-      }
-
-      .action-tile.full-width .action-tile-icon {
-        width: 30px;
-        height: 30px;
-        border-radius: 8px;
+        transition: color 0.16s ease, transform 0.16s ease;
       }
 
       .action-tile:hover .action-tile-icon {
-        background: #FBEEDE;
-        border-color: #E8C79B;
         color: var(--tohfa-amber, #E48932);
+        transform: translateY(-1px);
       }
 
       .action-tile-label {
-        font-size: 11.5px;
+        font-size: 11px;
         font-weight: var(--fw-bold, 700);
         color: var(--tohfa-ink, #1D2420);
         line-height: 1.25;
@@ -1080,11 +1370,7 @@ interface CalendarDayCell {
       @media (max-width: 1200px) {
         .kpi-row { grid-template-columns: repeat(3, 1fr); }
         .row-1-6-1, .row-1-1, .row-1-1-6, .row-1-2-1-8 { grid-template-columns: 1fr; }
-        .quick-actions-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        .action-tile:not(.full-width),
-        .action-tile:nth-child(n + 11):not(.full-width) {
-          grid-column: auto;
-        }
+        .quick-actions-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       }
     `,
   ],
@@ -1258,43 +1544,44 @@ interface CalendarDayCell {
           </div>
         </div>
 
-        <!-- SVG Line Chart with Crisp Paths and Floating Tooltip -->
+        <!-- SVG Line Chart with Crisp Polyline Paths and Floating Tooltip -->
         <div style="position: relative; width: 100%; height: 210px;">
-          <svg width="100%" height="180" viewBox="0 0 650 180" preserveAspectRatio="none" style="overflow: visible;">
+          <svg width="100%" height="182" viewBox="0 0 650 182" preserveAspectRatio="none" style="overflow: visible;">
             <!-- Grid Lines -->
-            <line x1="0" y1="30" x2="650" y2="30" stroke="#F0EEE4" stroke-width="1"></line>
-            <line x1="0" y1="80" x2="650" y2="80" stroke="#F0EEE4" stroke-width="1"></line>
-            <line x1="0" y1="130" x2="650" y2="130" stroke="#F0EEE4" stroke-width="1"></line>
+            <line x1="0" y1="26" x2="650" y2="26" stroke="#F0EEE4" stroke-width="1"></line>
+            <line x1="0" y1="65" x2="650" y2="65" stroke="#F0EEE4" stroke-width="1"></line>
+            <line x1="0" y1="104" x2="650" y2="104" stroke="#F0EEE4" stroke-width="1"></line>
+            <line x1="0" y1="143" x2="650" y2="143" stroke="#F0EEE4" stroke-width="1"></line>
 
             <!-- Sales Line (Amber #E48932) -->
-            <path
-              d="M 20 130 Q 90 115 160 120 T 300 80 T 450 70 T 560 30 T 630 45"
+            <polyline
+              points="18,128 118,112 220,118 320,76 420,90 520,44 620,42"
               fill="none"
               stroke="#E48932"
-              stroke-width="3"
+              stroke-width="2.6"
               stroke-linecap="round"
               stroke-linejoin="round"
-            ></path>
+            ></polyline>
 
             <!-- Procurement Line (Blue #2C6FB0) -->
-            <path
-              d="M 20 160 Q 90 150 160 155 T 300 135 T 450 135 T 560 95 L 630 95"
+            <polyline
+              points="18,162 118,152 220,156 320,136 420,140 520,110 620,104"
               fill="none"
               stroke="#2C6FB0"
-              stroke-width="3"
+              stroke-width="2.6"
               stroke-linecap="round"
               stroke-linejoin="round"
-            ></path>
+            ></polyline>
 
             <!-- End Dots -->
-            <circle cx="560" cy="30" r="4.5" fill="#E48932"></circle>
-            <circle cx="560" cy="95" r="4.5" fill="#2C6FB0"></circle>
+            <circle cx="620" cy="42" r="4.5" fill="#E48932"></circle>
+            <circle cx="620" cy="104" r="4.5" fill="#2C6FB0"></circle>
           </svg>
 
           <!-- Floating Tooltip Box matching Design -->
-          <div style="position: absolute; right: 55px; top: 12px; background: #1D2420; color: #FFFFFF; padding: 6px 12px; border-radius: 7px; font-size: 10px; font-weight: 700; line-height: 1.4; pointer-events: none; box-shadow: 0 4px 12px rgba(0,0,0,0.3);">
+          <div style="position: absolute; right: 24px; top: 6px; background: #1D2420; color: #FFFFFF; padding: 6px 11px; border-radius: 7px; font-size: 10px; font-weight: 700; line-height: 1.4; pointer-events: none; box-shadow: 0 4px 12px rgba(0,0,0,0.28);">
             <div>Sales ₹18.4L (platform)</div>
-            <div style="color: #9AA294;">Procure ₹11.1L (platform)</div>
+            <div style="color: #D2D5CE;">Procure ₹11.1L (platform)</div>
           </div>
 
           <!-- X-Axis Labels -->
@@ -1371,15 +1658,46 @@ interface CalendarDayCell {
       <div class="dash-card">
         <div class="card-head">
           <h3 class="card-title">Approvals Inbox</h3>
-          <a class="card-action-link" routerLink="/approvals" [queryParams]="{ from: 'dashboard' }" style="text-decoration: none;">View All (7)</a>
+          <a class="card-action-link" routerLink="/approvals" [queryParams]="{ from: 'dashboard' }">View All (7)</a>
         </div>
 
         <div class="inbox-list">
           <div class="inbox-item" *ngFor="let item of approvals" (click)="onApprovalItemClick(item)" style="cursor: pointer;">
-            <div class="inbox-icon">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <div class="inbox-icon" [ngClass]="item.icon">
+              <svg *ngIf="item.icon === 'payout'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect width="20" height="14" x="2" y="5" rx="2"></rect>
                 <line x1="2" x2="22" y1="10" y2="10"></line>
+              </svg>
+              <svg *ngIf="item.icon === 'transfer'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"></path>
+                <path d="M15 18H9"></path>
+                <path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"></path>
+                <circle cx="17" cy="18" r="2"></circle>
+                <circle cx="7" cy="18" r="2"></circle>
+              </svg>
+              <svg *ngIf="item.icon === 'promo'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="16" height="20" x="4" y="2" rx="2" ry="2"></rect>
+                <path d="M9 22v-4h6v4"></path>
+                <path d="M8 6h.01"></path>
+                <path d="M16 6h.01"></path>
+                <path d="M12 6h.01"></path>
+                <path d="M12 10h.01"></path>
+                <path d="M12 14h.01"></path>
+                <path d="M16 10h.01"></path>
+                <path d="M16 14h.01"></path>
+                <path d="M8 10h.01"></path>
+                <path d="M8 14h.01"></path>
+              </svg>
+              <svg *ngIf="item.icon === 'stock'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path>
+                <path d="m3.3 7 8.7 5 8.7-5"></path>
+                <path d="M12 22V12"></path>
+              </svg>
+              <svg *ngIf="item.icon === 'farmer'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                <circle cx="9" cy="7" r="4"></circle>
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
               </svg>
             </div>
             <div class="inbox-title">{{ item.title }}</div>
@@ -1427,35 +1745,35 @@ interface CalendarDayCell {
           <h3 class="card-title">Revenue by Channel</h3>
         </div>
 
-        <div class="donut-wrap">
+        <div class="donut-wrap" [class.vertical-stack]="marketControlMode() === 'ordering'">
           <!-- Inline SVG Donut Chart -->
-          <svg width="136" height="136" viewBox="0 0 36 36">
+          <svg [attr.width]="marketControlMode() === 'ordering' ? 142 : 128" [attr.height]="marketControlMode() === 'ordering' ? 142 : 128" viewBox="0 0 36 36">
             <path
               d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
               fill="none"
               stroke="#F0EEE4"
-              stroke-width="5.2"
+              stroke-width="6.2"
             ></path>
             <path
               d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
               fill="none"
               stroke="#E48932"
-              stroke-width="5.2"
+              stroke-width="6.2"
               stroke-dasharray="42, 100"
             ></path>
             <path
               d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
               fill="none"
               stroke="#2C6FB0"
-              stroke-width="5.2"
+              stroke-width="6.2"
               stroke-dasharray="26, 100"
               stroke-dashoffset="-42"
             ></path>
             <path
               d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
               fill="none"
-              stroke="#1E8E5A"
-              stroke-width="5.2"
+              stroke="#C98A02"
+              stroke-width="6.2"
               stroke-dasharray="20, 100"
               stroke-dashoffset="-68"
             ></path>
@@ -1463,7 +1781,7 @@ interface CalendarDayCell {
               d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
               fill="none"
               stroke="#6B4FA0"
-              stroke-width="5.2"
+              stroke-width="6.2"
               stroke-dasharray="12, 100"
               stroke-dashoffset="-88"
             ></path>
@@ -1482,7 +1800,7 @@ interface CalendarDayCell {
               <span class="pct">26%</span>
             </div>
             <div class="donut-legend-item">
-              <span class="legend-dot" style="background: #1E8E5A;"></span>
+              <span class="legend-dot" style="background: #C98A02;"></span>
               <span>Market Sales</span>
               <span class="pct">20%</span>
             </div>
@@ -1495,58 +1813,264 @@ interface CalendarDayCell {
         </div>
       </div>
 
-      <!-- Market Control -->
+      <!-- Market Control / Order Receiving Permission -->
       <div class="dash-card">
-        <div class="card-head" style="margin-bottom: 4px;">
-          <div>
-            <h3 class="card-title">Market Control</h3>
-            <p style="font-size: 11.5px; color: var(--tohfa-slate, #5C6B63); margin: 3px 0 0;">
-              Manage live market availability for customers.
-            </p>
-          </div>
-          <span class="market-open-chip" [class.closed]="!isMarketOpen()">
-            <span class="market-dot" [style.background]="isMarketOpen() ? '#1E8E5A' : '#B3261E'" style="width: 6px; height: 6px; border-radius: 50%;"></span>
-            {{ isMarketOpen() ? 'Market is Open' : 'Market is Closed' }}
-          </span>
-        </div>
-
-        <div class="market-btn-group">
-          <button class="btn-outline-cancel" type="button" (click)="onMarketToggleClick()">
-            {{ isMarketOpen() ? 'Close Market' : 'Open Market' }}
-          </button>
-          <button
-            class="btn-amber-action"
-            type="button"
-            (click)="openMarketSchedule(isMarketOpen() ? 'close' : 'open')"
-          >
-            Schedule Open / Close
-          </button>
-        </div>
-
-        <div class="schedule-sec-title">Upcoming Schedules</div>
-
-        <div class="schedule-item" *ngFor="let s of schedules()" (click)="openMarketSchedule(s.type)">
-          <div class="schedule-left">
-            <div class="schedule-icon" [ngClass]="s.type">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        <div class="card-head" style="margin-bottom: 4px; align-items: flex-start;">
+          <div class="market-head-left">
+            <div class="market-head-icon">
+              <svg *ngIf="marketControlMode() === 'listing'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"></path>
+                <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path>
+                <path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"></path>
+                <path d="M2 7h20"></path>
+                <path d="M22 7v3a2 2 0 0 1-2 2a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12a2 2 0 0 1-2-2V7"></path>
+              </svg>
+              <svg *ngIf="marketControlMode() === 'ordering'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="8" cy="21" r="1"></circle>
+                <circle cx="19" cy="21" r="1"></circle>
+                <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"></path>
               </svg>
             </div>
             <div>
-              <div class="schedule-name">{{ s.name }}</div>
-              <div class="schedule-time">{{ s.time }}</div>
+              <h3 class="card-title">
+                {{ marketControlMode() === 'listing' ? 'Market Control' : 'Order Receiving Permission' }}
+              </h3>
+              <p style="font-size: 11.5px; color: var(--tohfa-slate, #5C6B63); margin: 3px 0 0;">
+                {{
+                  marketControlMode() === 'listing'
+                    ? 'Manage live market availability for customers.'
+                    : 'Allow warehouses to receive customer orders beyond the market time.'
+                }}
+              </p>
             </div>
           </div>
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <span class="badge-pill ok">{{ s.status }}</span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9AA294" stroke-width="2">
-              <circle cx="12" cy="12" r="1"></circle>
-              <circle cx="12" cy="5" r="1"></circle>
-              <circle cx="12" cy="19" r="1"></circle>
-            </svg>
-          </div>
+
+          <span *ngIf="marketControlMode() === 'listing'" class="market-open-chip" [class.closed]="!isMarketOpen()">
+            <span class="market-dot" [style.background]="isMarketOpen() ? '#1E8E5A' : '#B3261E'" style="width: 6px; height: 6px; border-radius: 50%;"></span>
+            {{ isMarketOpen() ? 'Market is Open' : 'Market is Closed' }}
+          </span>
+
+          <button
+            *ngIf="marketControlMode() === 'ordering'"
+            type="button"
+            class="perm-toggle"
+            role="switch"
+            [attr.aria-checked]="orderReceivingEnabled()"
+            aria-label="Toggle order receiving permission"
+            [class.on]="orderReceivingEnabled()"
+            (click)="toggleOrderReceivingPermission()"
+          >
+            <span class="perm-toggle-knob"></span>
+          </button>
         </div>
+
+        <div class="market-mode-row">
+          <button
+            type="button"
+            class="market-mode-btn"
+            [class.active]="marketControlMode() === 'listing'"
+            (click)="setMarketControlMode('listing')"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"></path>
+              <path d="M7 7h.01"></path>
+            </svg>
+            <span>Product Listing (Farmers)</span>
+          </button>
+
+          <button
+            type="button"
+            class="market-mode-btn"
+            [class.active]="marketControlMode() === 'ordering'"
+            (click)="setMarketControlMode('ordering')"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="8" cy="21" r="1"></circle>
+              <circle cx="19" cy="21" r="1"></circle>
+              <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"></path>
+            </svg>
+            <span>Order Receiving (Customers)</span>
+          </button>
+        </div>
+
+        <!-- Product Listing (Farmers) Body -->
+        <ng-container *ngIf="marketControlMode() === 'listing'">
+          <div class="market-btn-group">
+            <button class="btn-outline-cancel" type="button" (click)="onMarketToggleClick()">
+              {{ isMarketOpen() ? 'Close Market' : 'Open Market' }}
+            </button>
+            <button
+              class="btn-amber-action"
+              type="button"
+              (click)="openMarketSchedule(isMarketOpen() ? 'close' : 'open')"
+            >
+              Schedule Open / Close
+            </button>
+          </div>
+
+          <div class="schedule-sec-title">Upcoming Schedules</div>
+
+          <div class="schedule-item" *ngFor="let s of schedules()" (click)="openMarketSchedule(s.type)">
+            <div class="schedule-left">
+              <div class="schedule-icon" [ngClass]="s.type">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+              </div>
+              <div>
+                <div class="schedule-name">{{ s.name }}</div>
+                <div class="schedule-time">{{ s.time }}</div>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span class="badge-pill ok">{{ s.status }}</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9AA294" stroke-width="2">
+                <circle cx="12" cy="12" r="1"></circle>
+                <circle cx="12" cy="5" r="1"></circle>
+                <circle cx="12" cy="19" r="1"></circle>
+              </svg>
+            </div>
+          </div>
+        </ng-container>
+
+        <!-- Order Receiving (Customers) Body -->
+        <ng-container *ngIf="marketControlMode() === 'ordering'">
+          <div class="order-option-grid">
+            <button
+              type="button"
+              class="order-option-card"
+              [class.selected]="orderRuleType() === 'extended'"
+              (click)="selectOrderRuleType('extended')"
+            >
+              <span class="order-radio-outer">
+                <span class="order-radio-inner" *ngIf="orderRuleType() === 'extended'"></span>
+              </span>
+              <span class="order-option-clock">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+              </span>
+              <div>
+                <div class="order-option-title">Extended Time (Run Extra)</div>
+                <div class="order-option-sub">Keep order receiving open for additional time.</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              class="order-option-card"
+              [class.selected]="orderRuleType() === 'early_close'"
+              (click)="selectOrderRuleType('early_close')"
+            >
+              <span class="order-radio-outer">
+                <span class="order-radio-inner" *ngIf="orderRuleType() === 'early_close'"></span>
+              </span>
+              <span class="order-option-clock">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+              </span>
+              <div>
+                <div class="order-option-title">Early Close (Close Sooner)</div>
+                <div class="order-option-sub">Close order receiving earlier than market close.</div>
+              </div>
+            </button>
+          </div>
+
+          <div class="order-controls-grid">
+            <div>
+              <label class="order-field-label" for="extend-by-select">Extend By</label>
+              <div class="order-select-wrap">
+                <select
+                  id="extend-by-select"
+                  class="order-select"
+                  [ngModel]="extendByHours()"
+                  (ngModelChange)="onExtendByChange($event)"
+                >
+                  <option *ngFor="let h of extendHourOptions" [ngValue]="h.hours">{{ h.label }}</option>
+                </select>
+                <span class="order-select-chevron">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </span>
+              </div>
+
+              <div class="order-till-banner">
+                <span class="order-till-banner-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="12" x2="12" y1="16" y2="12"></line>
+                    <line x1="12" x2="12.01" y1="8" y2="8"></line>
+                  </svg>
+                </span>
+                <div>
+                  <div class="order-till-sub">Market Close: 06:00 PM</div>
+                  <div class="order-till-main">Order Receiving Till: {{ orderReceivingTillTime() }}</div>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label class="order-field-label" for="close-at-select">Close At</label>
+              <div class="order-select-wrap">
+                <span class="order-select-lead-icon">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
+                  </svg>
+                </span>
+                <select
+                  id="close-at-select"
+                  class="order-select with-lead-icon"
+                  [ngModel]="earlyCloseTime()"
+                  (ngModelChange)="onEarlyCloseTimeChange($event)"
+                >
+                  <option value="">Select time</option>
+                  <option *ngFor="let slot of earlyCloseOptions" [value]="slot">{{ slot }}</option>
+                </select>
+                <span class="order-select-chevron">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="schedule-sec-title">Upcoming Schedules</div>
+
+          <div class="schedule-item" (click)="openMarketSchedule('close')">
+            <div class="schedule-left">
+              <div class="schedule-icon open">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="8" cy="21" r="1"></circle>
+                  <circle cx="19" cy="21" r="1"></circle>
+                  <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"></path>
+                </svg>
+              </div>
+              <div>
+                <div class="order-schedule-till-title">Order Receiving Till</div>
+                <div class="order-schedule-till-val" [class.paused]="!orderReceivingEnabled()">
+                  {{ orderScheduleSummary() }}
+                </div>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span class="badge-pill" [ngClass]="orderReceivingEnabled() ? 'ok' : 'neutral'">
+                {{ orderReceivingEnabled() ? 'Scheduled' : 'Paused' }}
+              </span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9AA294" stroke-width="2">
+                <circle cx="12" cy="12" r="1"></circle>
+                <circle cx="12" cy="5" r="1"></circle>
+                <circle cx="12" cy="19" r="1"></circle>
+              </svg>
+            </div>
+          </div>
+        </ng-container>
       </div>
     </div>
 
@@ -1563,7 +2087,9 @@ interface CalendarDayCell {
             <div class="activity-left">
               <span class="activity-dot" [style.background]="act.dotColor"></span>
               <div>
-                <div class="activity-text">{{ act.title }}</div>
+                <div class="activity-text">
+                  <strong>{{ act.lead }}</strong><span *ngIf="act.detail"> · {{ act.detail }}</span>
+                </div>
                 <div class="activity-meta">{{ act.meta }}</div>
               </div>
             </div>
@@ -1572,7 +2098,7 @@ interface CalendarDayCell {
         </div>
       </div>
 
-      <!-- Quick Actions (5x3 + Full-Width View Orders Bar) -->
+      <!-- Quick Actions (5x3 Grid) -->
       <div class="dash-card">
         <div class="card-head">
           <h3 class="card-title">Quick Actions</h3>
@@ -1650,6 +2176,11 @@ interface CalendarDayCell {
               <line x1="16" x2="8" y1="13" y2="13"></line>
               <line x1="16" x2="8" y1="17" y2="17"></line>
             </svg>
+            <svg *ngIf="icon === 'create_order'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"></path>
+              <path d="M7 2v20"></path>
+              <path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"></path>
+            </svg>
           </div>
         </ng-template>
 
@@ -1659,7 +2190,6 @@ interface CalendarDayCell {
               *ngIf="qa.action"
               type="button"
               class="action-tile"
-              [class.full-width]="qa.fullWidth"
               (click)="handleQuickAction(qa.action)"
             >
               <ng-container *ngTemplateOutlet="qaIconTpl; context: { $implicit: qa.icon }"></ng-container>
@@ -1671,7 +2201,6 @@ interface CalendarDayCell {
               [routerLink]="qa.link"
               [queryParams]="qa.queryParams ?? null"
               class="action-tile"
-              [class.full-width]="qa.fullWidth"
             >
               <ng-container *ngTemplateOutlet="qaIconTpl; context: { $implicit: qa.icon }"></ng-container>
               <div class="action-tile-label">{{ qa.label }}</div>
@@ -1710,6 +2239,40 @@ export class DashboardComponent implements OnInit {
 
   readonly workQueueModalOpen = signal(false);
   readonly isMarketOpen = signal(true);
+  readonly marketControlMode = signal<'listing' | 'ordering'>('listing');
+  readonly orderReceivingEnabled = signal(true);
+  readonly orderRuleType = signal<'extended' | 'early_close'>('extended');
+  readonly extendByHours = signal(2);
+  readonly earlyCloseTime = signal('');
+  readonly extendHourOptions = [
+    { hours: 1, label: '1 Hour' },
+    { hours: 2, label: '2 Hours' },
+    { hours: 3, label: '3 Hours' },
+    { hours: 4, label: '4 Hours' },
+  ] as const;
+  readonly earlyCloseOptions = ['05:30 PM', '05:00 PM', '04:30 PM', '04:00 PM', '03:30 PM'] as const;
+
+  readonly orderReceivingTillTime = computed(() => {
+    if (this.orderRuleType() === 'early_close' && this.earlyCloseTime()) {
+      return this.earlyCloseTime();
+    }
+    const hour24 = 18 + Number(this.extendByHours() || 0);
+    const h12 = hour24 > 12 ? hour24 - 12 : hour24;
+    const ampm = hour24 >= 12 ? 'PM' : 'AM';
+    return `${String(h12).padStart(2, '0')}:00 ${ampm}`;
+  });
+
+  readonly orderScheduleSummary = computed(() => {
+    const till = this.orderReceivingTillTime();
+    if (!this.orderReceivingEnabled()) {
+      return `${till} (Disabled)`;
+    }
+    if (this.orderRuleType() === 'early_close' && this.earlyCloseTime()) {
+      return `${till} (Early Close)`;
+    }
+    const hrs = Number(this.extendByHours() || 0);
+    return `${till} (Extended +${hrs} ${hrs === 1 ? 'Hour' : 'Hours'})`;
+  });
   readonly marketControlModalOpen = signal(false);
   readonly marketControlModalMode = signal<MarketModalMode>('schedule_open');
   readonly toastMessage = signal<string | null>(null);
@@ -1954,6 +2517,44 @@ export class DashboardComponent implements OnInit {
     }
   }
 
+  setMarketControlMode(mode: 'listing' | 'ordering'): void {
+    this.marketControlMode.set(mode);
+  }
+
+  toggleOrderReceivingPermission(): void {
+    const next = !this.orderReceivingEnabled();
+    this.orderReceivingEnabled.set(next);
+    this.showToast(next ? 'Order receiving permission enabled' : 'Order receiving permission paused');
+  }
+
+  selectOrderRuleType(rule: 'extended' | 'early_close'): void {
+    this.orderRuleType.set(rule);
+    if (rule === 'early_close' && !this.earlyCloseTime()) {
+      this.earlyCloseTime.set('05:00 PM');
+    }
+  }
+
+  onExtendByChange(hours: number | string): void {
+    this.extendByHours.set(Number(hours));
+    this.orderRuleType.set('extended');
+    this.showToast(`Order receiving extended by ${hours} ${Number(hours) === 1 ? 'Hour' : 'Hours'}`);
+  }
+
+  onEarlyCloseTimeChange(time: string): void {
+    this.earlyCloseTime.set(time);
+    if (time) {
+      this.orderRuleType.set('early_close');
+      this.showToast(`Early close set to ${time}`);
+    }
+  }
+
+  private showToast(msg: string): void {
+    this.toastMessage.set(msg);
+    setTimeout(() => {
+      this.toastMessage.set(null);
+    }, 2500);
+  }
+
   onMarketToggleClick(): void {
     if (this.isMarketOpen()) {
       this.marketControlModalMode.set('confirm_close');
@@ -2008,7 +2609,7 @@ export class DashboardComponent implements OnInit {
     { label: 'Approvals Pending', value: '7', sub: 'Needs Super Admin', subType: 'warn', iconType: 'neutral', icon: 'inbox', link: '/approvals', queryParams: { from: 'dashboard' } },
     { label: 'Active Warehouses', value: '4', sub: 'of 5 zones', subType: 'neutral', iconType: 'info', icon: 'warehouse', link: '/warehouses', queryParams: { from: 'dashboard' } },
     { label: 'Platform Revenue', value: '₹18.4L', sub: '+9% MoM', subType: 'ok', iconType: 'neutral', icon: 'revenue', link: '/finance/revenue', queryParams: { from: 'dashboard' } },
-    { label: 'Open Disputes', value: '5', sub: '2 escalated', subType: 'err', iconType: 'err', icon: 'dispute', link: '/customers', queryParams: { from: 'dashboard' } },
+    { label: 'Open Disputes', value: '5', sub: '2 escalated', subType: 'err', iconType: 'err', icon: 'dispute', link: '/customers', queryParams: { view: 'disputes', from: 'dashboard' } },
   ];
 
   readonly approvals: readonly ApprovalItem[] = [
@@ -2064,40 +2665,46 @@ export class DashboardComponent implements OnInit {
 
   readonly activities: readonly ActivityItem[] = [
     {
-      title: 'Farmer payout of ₹14,200 approved · escalated from TOHFA Admin',
-      meta: 'by Super Admin · 10:20 AM',
+      lead: 'Farmer payout of ₹14,200 approved',
+      detail: 'escalated from TOHFA Admin',
+      meta: 'by Demo Super Admin · 10:20 AM',
       badge: 'Approved',
       badgeType: 'ok',
       dotColor: '#1E8E5A',
     },
     {
-      title: 'New TOHFA Admin account created · ta02@tohfa.org',
+      lead: 'New TOHFA Admin account created',
+      detail: 'demo.ta02@tohfa.org',
       meta: '09:48 AM',
       badge: 'Created',
       badgeType: 'info',
       dotColor: '#2C6FB0',
     },
     {
-      title: 'Inter-warehouse transfer approved · Ooty Main → Coonoor Sub, 480 kg',
-      meta: 'by Super Admin · 09:20 AM',
+      lead: 'Inter-warehouse transfer approved',
+      detail: 'Ooty Main → Coonoor Sub, 480 kg',
+      meta: 'by Demo Super Admin · 09:20 AM',
       badge: 'Approved',
       badgeType: 'ok',
       dotColor: '#1E8E5A',
     },
     {
-      title: 'Fair price ceiling updated · Tomato, platform-wide',
+      lead: 'Fair price ceiling updated',
+      detail: 'Tomato, platform-wide',
       meta: '08:55 AM',
       dotColor: '#8A4E15',
     },
     {
-      title: 'Stock adjustment submitted for approval · Kotagiri Sub, -42 kg Carrot',
+      lead: 'Stock adjustment submitted for approval',
+      detail: 'Kotagiri Sub, -42 kg Carrot',
       meta: '08:30 AM',
       badge: 'Pending',
       badgeType: 'warn',
       dotColor: '#C98A02',
     },
     {
-      title: 'Dispute escalated to Super Admin · Listing auto-routed from Farmer Admin\'s own listing',
+      lead: 'Dispute escalated to Super Admin',
+      detail: "Listing auto-routed from Farmer Admin's own listing",
       meta: '08:05 AM',
       badge: 'Escalated',
       badgeType: 'err',
@@ -2106,7 +2713,7 @@ export class DashboardComponent implements OnInit {
   ];
 
   readonly schedules = signal<readonly ScheduleItem[]>([
-    { name: 'Auto Opens', time: 'Nov 18, 2026 · 6:00 AM · Repeats Daily', type: 'open', status: 'Scheduled' },
+    { name: 'Auto Opens', time: 'Nov 19, 2026 · 6:00 AM · Repeats Daily', type: 'open', status: 'Scheduled' },
     { name: 'Auto Closes', time: 'Nov 19, 2026 · 9:00 PM · Repeats Daily', type: 'close', status: 'Scheduled' },
   ]);
 
@@ -2122,9 +2729,9 @@ export class DashboardComponent implements OnInit {
     { label: 'Add Warehouse', icon: 'warehouse', link: '/warehouses/new', queryParams: { from: 'dashboard' } },
     { label: 'Add Expense', icon: 'add', link: '/finance/expenses', queryParams: { add: '1', from: 'dashboard' } },
     { label: 'Receive Goods', icon: 'goods', link: '/goods-receipts', queryParams: { action: 'receive', from: 'dashboard' } },
-    { label: 'Create Order', icon: 'orders', link: '/purchases', queryParams: { view: 'new_sale', from: 'dashboard' } },
+    { label: 'Create Order', icon: 'create_order', link: '/purchases', queryParams: { view: 'new_sale', from: 'dashboard' } },
     { label: 'Produce list', icon: 'list', link: '/listings', queryParams: { view: 'product_listings', from: 'dashboard' } },
     { label: 'Cash Top-Up', icon: 'cash', link: '/wallet/cash-topup', queryParams: { from: 'dashboard' } },
-    { label: 'View Orders', icon: 'orders', link: '/purchases', queryParams: { view: 'orders', tab: 'All', from: 'dashboard' }, fullWidth: true },
+    { label: 'View Orders', icon: 'orders', link: '/purchases', queryParams: { view: 'orders', tab: 'All', from: 'dashboard' } },
   ];
 }

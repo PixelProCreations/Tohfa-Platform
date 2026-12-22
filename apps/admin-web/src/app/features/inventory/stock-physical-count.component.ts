@@ -41,8 +41,18 @@ const REASONS: readonly AdjustmentReason[] = ['COUNTING_ERROR', 'DAMAGED', 'SPOI
   styles: [
     STOCK_TABS_STYLES,
     `
-      .page { padding: var(--space-24) var(--space-28) var(--space-32); display: flex; flex-direction: column; gap: var(--space-16); }
+      .page { padding: 0 0 var(--space-24); display: flex; flex-direction: column; gap: var(--space-16); }
       .page-head { display: flex; align-items: center; gap: var(--space-12); }
+      .back-tile {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 36px; height: 36px; flex: none;
+        border: var(--border-card); border-radius: 10px;
+        background: var(--tohfa-surface); color: var(--tohfa-ink); text-decoration: none;
+      }
+      .back-tile:hover {
+        background: var(--tohfa-amber-tint); border-color: var(--tohfa-amber); color: var(--tohfa-brown);
+      }
+      .back-tile .material-symbols-outlined { font-size: var(--icon-btn); }
       .head-chip {
         width: var(--tohfa-min-touch-target); height: var(--tohfa-min-touch-target); flex: none;
         display: inline-flex; align-items: center; justify-content: center;
@@ -178,11 +188,11 @@ const REASONS: readonly AdjustmentReason[] = ['COUNTING_ERROR', 'DAMAGED', 'SPOI
   template: `
     <div class="page">
       <header class="page-head">
+        <a routerLink="/inventory/stock" [queryParams]="{ tab: 'verify' }" class="back-tile" aria-label="Back to Stock Verification" title="Back to Stock Verification">
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        </a>
         <span class="head-chip" aria-hidden="true"><span class="material-symbols-outlined icon">fact_check</span></span>
-        <div>
-          <h1 class="title">{{ S.COUNT_TITLE }}</h1>
-          <p class="subtitle">{{ S.COUNT_SUBTITLE }}</p>
-        </div>
+        <h1 class="title">{{ S.COUNT_TITLE }}</h1>
       </header>
 
       <div class="row3">
@@ -328,6 +338,25 @@ const REASONS: readonly AdjustmentReason[] = ['COUNTING_ERROR', 'DAMAGED', 'SPOI
         <a class="tohfa-btn btn-plain" routerLink="/inventory/stock" [queryParams]="{ tab: 'ledger' }">
           <span class="material-symbols-outlined icon" aria-hidden="true">receipt_long</span>{{ S.VIEW_LEDGER_HISTORY }}
         </a>
+        <button type="button" class="tohfa-btn tohfa-btn-primary" (click)="approvalModalOpen.set(true)">
+          <span class="material-symbols-outlined icon" aria-hidden="true">check</span>Approval
+        </button>
+      </div>
+
+      <div class="tohfa-dialog-scrim" *ngIf="approvalModalOpen()" (click)="approvalModalOpen.set(false)">
+        <div class="tohfa-dialog" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px;">
+            <h3 style="margin: 0; font-size: 16px; font-weight: 800;">Stock Adjustment Approval</h3>
+            <button type="button" class="tohfa-btn tohfa-btn-secondary" style="min-height: 32px; padding: 0 10px;" (click)="approvalModalOpen.set(false)">Close</button>
+          </div>
+          <p style="margin: 0 0 14px; font-size: 13px; color: var(--tohfa-slate);">
+            Adjustment request {{ session()?.requestCode ?? 'ADJ-000128' }} is queued for dual-control review in Approvals Inbox.
+          </p>
+          <div style="display: flex; justify-content: flex-end; gap: 10px;">
+            <a routerLink="/approvals" class="tohfa-btn tohfa-btn-primary" (click)="approvalModalOpen.set(false)">Open Approvals Inbox</a>
+            <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="approvalModalOpen.set(false)">Done</button>
+          </div>
+        </div>
       </div>
     </div>
   `,
@@ -349,6 +378,7 @@ export class StockPhysicalCountComponent implements OnInit {
   readonly notes = signal('');
   readonly evidence = signal<readonly string[]>([]);
   readonly filesOpen = signal(false);
+  readonly approvalModalOpen = signal(false);
 
   readonly warehouseName = computed(() => {
     const id = this.product()?.warehouseId;

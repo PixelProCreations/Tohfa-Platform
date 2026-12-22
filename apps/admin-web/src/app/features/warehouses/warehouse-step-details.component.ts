@@ -32,9 +32,8 @@ const COORD_DECIMALS = 6;
         display: flex;
         align-items: center;
         gap: var(--space-12);
-        padding: var(--space-16) var(--space-18);
-        background: var(--tohfa-page);
-        border-bottom: var(--border-card);
+        padding: var(--space-18) var(--space-18) 0;
+        background: var(--tohfa-surface);
       }
       .head-chip {
         display: inline-flex;
@@ -43,8 +42,8 @@ const COORD_DECIMALS = 6;
         width: var(--tohfa-min-touch-target);
         height: var(--tohfa-min-touch-target);
         border-radius: var(--r-sm);
-        background: var(--tohfa-neutral-chip-alt);
-        color: var(--tohfa-brown);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
       }
       .eyebrow {
         display: block;
@@ -145,7 +144,6 @@ const COORD_DECIMALS = 6;
         <div>
           <span class="eyebrow">{{ S.CARD_EYEBROW }}</span>
           <h2 class="card-title" id="wh-details-title">{{ S.CARD_TITLE }}</h2>
-          <p class="card-subtitle">{{ S.CARD_SUBTITLE }}</p>
         </div>
       </div>
 

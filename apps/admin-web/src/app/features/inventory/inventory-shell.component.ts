@@ -82,7 +82,18 @@ interface Kpi {
   styles: [
     ALLOCATION_STYLES,
     `
-      .head-actions { display: flex; align-items: center; gap: var(--space-10); }
+      .back-tile {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 36px; height: 36px; flex: none;
+        border: var(--border-card); border-radius: 10px;
+        background: var(--tohfa-surface); color: var(--tohfa-ink);
+        text-decoration: none;
+      }
+      .back-tile:hover {
+        background: var(--tohfa-amber-tint); border-color: var(--tohfa-amber); color: var(--tohfa-brown);
+      }
+      .back-tile .material-symbols-outlined { font-size: var(--icon-btn); }
+      .head-actions { display: flex; align-items: center; gap: var(--space-10); margin-left: auto; }
       .tohfa-btn { min-height: var(--tohfa-min-touch-target); border-radius: var(--tohfa-radius-button); white-space: nowrap; }
       .btn-export {
         background: var(--tohfa-surface); color: var(--tohfa-ink);
@@ -115,10 +126,9 @@ interface Kpi {
 
       /* Warehouse chip select (designs 26, 27) */
       .wh-chip {
-        align-self: flex-start;
         display: inline-flex; align-items: center; gap: var(--space-6);
         min-height: var(--tohfa-min-touch-target); padding: 0 var(--space-12);
-        background: var(--tohfa-surface); border: 1px solid var(--tohfa-amber); border-radius: var(--r-md);
+        background: var(--tohfa-surface); border: var(--border-card); border-radius: var(--r-md);
       }
       .wh-chip:focus-within { box-shadow: var(--tohfa-focus-ring); }
       .wh-chip .material-symbols-outlined { color: var(--tohfa-brown); font-size: var(--icon-row-action); }
@@ -151,10 +161,12 @@ interface Kpi {
   template: `
     <div class="page">
       <header class="page-head">
+        <a routerLink="/inventory" class="back-tile" aria-label="Back to Inventory" title="Back to Inventory">
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        </a>
         <span class="head-chip"><span class="material-symbols-outlined" aria-hidden="true">{{ current().headIcon }}</span></span>
         <div class="page-head-text">
           <h1 class="title">{{ current().title }}</h1>
-          <p class="subtitle">{{ current().subtitle }}</p>
         </div>
         <div class="head-actions" *ngIf="activeTab() === 'stock'">
           <button type="button" class="tohfa-btn btn-export" (click)="exportStock()">
@@ -164,6 +176,13 @@ interface Kpi {
             <span class="material-symbols-outlined" aria-hidden="true">add</span>{{ S.ADD_STOCK }}
           </a>
         </div>
+        <label class="wh-chip head-actions" *ngIf="activeTab() === 'ledger' || activeTab() === 'verify'">
+          <span class="material-symbols-outlined" aria-hidden="true">home</span>
+          <span class="visually-hidden">{{ S.WAREHOUSE_SELECT }}</span>
+          <select [ngModel]="warehouseId()" (ngModelChange)="warehouseId.set($event)">
+            <option *ngFor="let w of warehouses()" [value]="w.id">{{ w.name }}</option>
+          </select>
+        </label>
         <a
           *ngIf="activeTab() === 'allocation' && canSetSplit"
           class="icon-btn"
@@ -184,14 +203,6 @@ interface Kpi {
           </span>
         </li>
       </ul>
-
-      <label class="wh-chip" *ngIf="activeTab() === 'ledger' || activeTab() === 'verify'">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span class="visually-hidden">{{ S.WAREHOUSE_SELECT }}</span>
-        <select [ngModel]="warehouseId()" (ngModelChange)="warehouseId.set($event)">
-          <option *ngFor="let w of warehouses()" [value]="w.id">{{ w.name }}</option>
-        </select>
-      </label>
 
       <nav class="tabs" role="tablist" [attr.aria-label]="A.TABS_LABEL">
         <button

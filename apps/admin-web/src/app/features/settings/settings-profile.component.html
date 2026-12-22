@@ -1,15 +1,6 @@
 <div class="sp-page">
   <!-- OVERVIEW SCREEN (SA-M15-S01) -->
   @if (activeSection() === 'overview') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Settings &amp; Profile</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Dashboard" (click)="goToRoute('/dashboard')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -61,17 +52,6 @@
 
   <!-- 1. MY PROFILE (SA-M15-S02) -->
   @if (activeSection() === 'profile') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">My Profile</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -234,19 +214,6 @@
 
   <!-- 1B. EDIT PROFILE (SA-M15-S03) -->
   @if (activeSection() === 'edit-profile') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('profile')">My Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Edit Profile</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to My Profile" (click)="openSection('profile')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -474,17 +441,6 @@
 
   <!-- 2. NOTIFICATION SETTINGS (SA-M15-S04) -->
   @if (activeSection() === 'notifications') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Notification Settings</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -796,17 +752,6 @@
 
   <!-- 5. SECURITY (SA-M15-S05) -->
   @if (activeSection() === 'security' || activeSection() === 'change-password') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Security</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -816,7 +761,6 @@
       </span>
       <div class="sx-head-text">
         <h1 class="sx-head-title">Security</h1>
-        <p class="sx-head-sub">Manage your account security, login methods, and access monitoring.</p>
       </div>
     </header>
 
@@ -833,6 +777,31 @@
       </div>
       <span class="material-symbols-outlined sp-row-chevron" aria-hidden="true">chevron_right</span>
     </button>
+
+    <!-- Two-Factor Authentication Card -->
+    <div class="sp-security-2fa-card">
+      <div class="sp-row-left">
+        <span class="sp-row-icon-box">
+          <span class="material-symbols-outlined" aria-hidden="true">lock</span>
+        </span>
+        <div class="sp-row-text">
+          <span class="sp-row-title">Two-Factor Authentication</span>
+          <span class="sp-row-sub">Add an extra verification step when signing in to your account.</span>
+        </div>
+      </div>
+      <div class="sp-2fa-actions">
+        <span [class]="twoFactorEnabled() ? 'sp-pill-ok' : 'sp-pill-muted'">
+          {{ twoFactorEnabled() ? '✓ Enabled' : 'Off' }}
+        </span>
+        <button
+          type="button"
+          [class]="twoFactorEnabled() ? 'sp-btn-outline' : 'sp-btn-primary'"
+          (click)="toggleTwoFactor()"
+        >
+          {{ twoFactorEnabled() ? 'Disable 2FA' : 'Enable 2FA' }}
+        </button>
+      </div>
+    </div>
 
     <!-- Login Security & Security Alerts 2-Column Grid -->
     <div class="sp-two-col">
@@ -905,17 +874,6 @@
   <!-- REMAINING SUB-VIEWS (Payment Methods, Sessions) -->
   @if (activeSection() === 'payment-methods' || activeSection() === 'sessions') {
     @if (currentRowMeta(); as meta) {
-      <nav class="sx-crumbs" aria-label="Breadcrumb">
-        <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-          <span class="material-symbols-outlined" aria-hidden="true">home</span>
-          <span>Dashboard</span>
-        </button>
-        <span class="sx-crumb-sep" aria-hidden="true">/</span>
-        <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-        <span class="sx-crumb-sep" aria-hidden="true">/</span>
-        <span class="sx-crumb-current" aria-current="page">{{ meta.title }}</span>
-      </nav>
-
       <header class="sx-head">
         <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
           <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -1010,17 +968,6 @@
 
   <!-- SA-M15-S31: About TOHFA -->
   @if (activeSection() === 'about') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>{{ aboutCopy.crumbDashboard }}</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">{{ aboutCopy.crumbSettings }}</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">{{ aboutCopy.title }}</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" [attr.aria-label]="aboutCopy.backLabel" (click)="openSection('overview')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -1030,7 +977,6 @@
       </span>
       <div class="sx-head-text">
         <h1 class="sx-head-title">{{ aboutCopy.title }}</h1>
-        <p class="sx-head-sub">{{ aboutCopy.subtitle }}</p>
       </div>
     </header>
 
@@ -1051,7 +997,6 @@
               <span class="ab-wordmark-tag">{{ aboutCopy.brandTagline2 }}</span>
             </div>
           </div>
-          <p class="ab-org-name">{{ aboutCopy.orgName }}</p>
         </section>
 
         <section class="sx-card ab-card" aria-labelledby="ab-app-info-title">
@@ -1101,7 +1046,6 @@
         role="dialog"
         aria-modal="true"
         aria-labelledby="lg-title"
-        aria-describedby="lg-subtitle"
         tabindex="-1"
         (click)="$event.stopPropagation()"
         (keydown)="trapDialogFocus($event, legalDialog)"
@@ -1112,7 +1056,6 @@
           </span>
           <div class="lg-head-text">
             <h2 class="lg-title" id="lg-title">{{ doc.title }}</h2>
-            <p class="lg-subtitle" id="lg-subtitle">{{ doc.subtitle }}</p>
           </div>
           <button type="button" class="sx-dialog-close lg-close" [attr.aria-label]="aboutCopy.closeDialog" (click)="closeLegalDoc()">
             <span class="material-symbols-outlined" aria-hidden="true">close</span>
@@ -1214,7 +1157,6 @@
         role="dialog"
         aria-modal="true"
         aria-labelledby="lg-title"
-        aria-describedby="lg-subtitle"
         tabindex="-1"
         (click)="$event.stopPropagation()"
         (keydown)="trapDialogFocus($event, legalDialog)"
@@ -1225,7 +1167,6 @@
           </span>
           <div class="lg-head-text">
             <h2 class="lg-title" id="lg-title">{{ licensesDoc.title }}</h2>
-            <p class="lg-subtitle" id="lg-subtitle">{{ licensesDoc.subtitle }}</p>
           </div>
           <button type="button" class="sx-dialog-close lg-close" [attr.aria-label]="aboutCopy.closeDialog" (click)="closeLegalDoc()">
             <span class="material-symbols-outlined" aria-hidden="true">close</span>
@@ -1274,17 +1215,6 @@
 
   <!-- SA-M15-S21: Bank Account Management -->
   @if (activeSection() === 'bank-accounts') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Bank Account Management</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -1417,94 +1347,6 @@
 
   <!-- SA-M15-S22/S23: Add / Edit Bank Account -->
   @if (activeSection() === 'add-bank-account' || activeSection() === 'edit-bank-account') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('bank-accounts')">Bank Account Management</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">{{ activeSection() === 'edit-bank-account' ? 'Edit Bank Account' : 'Add Bank Account' }}</span>
-    </nav>
-
-    <header class="sx-head">
-      <button type="button" class="sx-head-back" aria-label="Back to Bank Account Management" (click)="openSection('bank-accounts')">
-        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
-      </button>
-      <span class="sx-head-badge">
-        <span class="material-symbols-outlined" aria-hidden="true">{{ activeSection() === 'edit-bank-account' ? 'edit' : 'add_card' }}</span>
-      </span>
-      <div class="sx-head-text">
-        <h1 class="sx-head-title">{{ activeSection() === 'edit-bank-account' ? 'Edit Bank Account' : 'Add Bank Account' }}</h1>
-        <p class="sx-head-sub">Enter the account details exactly as they appear on the bank records.</p>
-      </div>
-    </header>
-
-    <div class="sx-card">
-      <div class="sx-form-grid">
-        <label class="sx-field">
-          <span class="sx-label">Bank Name <span class="sx-req">*</span></span>
-          <input type="text" class="sx-input" [(ngModel)]="bankForm.bankName" placeholder="e.g. HDFC Bank" />
-        </label>
-        <label class="sx-field">
-          <span class="sx-label">Account Holder Name <span class="sx-req">*</span></span>
-          <input type="text" class="sx-input" [(ngModel)]="bankForm.holderName" placeholder="As per bank records" />
-        </label>
-        <label class="sx-field">
-          <span class="sx-label">Account Number <span class="sx-req">*</span></span>
-          <input type="text" inputmode="numeric" class="sx-input" [(ngModel)]="bankForm.accountNumber" />
-        </label>
-        <label class="sx-field">
-          <span class="sx-label">Confirm Account Number <span class="sx-req">*</span></span>
-          <input type="text" inputmode="numeric" class="sx-input" [(ngModel)]="bankForm.confirmAccountNumber" />
-        </label>
-        <div class="sx-field">
-          <label class="sx-label" for="sx-ifsc">IFSC Code <span class="sx-req">*</span></label>
-          <div class="sx-input-row">
-            <input id="sx-ifsc" type="text" class="sx-input" [(ngModel)]="bankForm.ifsc" placeholder="e.g. HDFC0000234" />
-            <button type="button" class="sx-btn sx-btn-outline" (click)="findIfscCode()">Find IFSC</button>
-          </div>
-        </div>
-        <label class="sx-field">
-          <span class="sx-label">Branch</span>
-          <input type="text" class="sx-input" [(ngModel)]="bankForm.branch" />
-        </label>
-        <label class="sx-field">
-          <span class="sx-label">Account Type <span class="sx-req">*</span></span>
-          <select class="sx-input" [(ngModel)]="bankForm.accountType">
-            <option value="Savings Account">Savings Account</option>
-            <option value="Current Account">Current Account</option>
-          </select>
-        </label>
-      </div>
-    </div>
-
-    <div class="sx-footer">
-      <button type="button" class="sx-btn sx-btn-outline" (click)="cancelBankForm()">Cancel</button>
-      <button type="button" class="sx-btn sx-btn-primary" (click)="saveBankAccount()">
-        {{ activeSection() === 'edit-bank-account' ? 'Save Changes' : 'Add Bank Account' }}
-      </button>
-    </div>
-  }
-
-  <!-- SA-M15-S24: Bank Account Details -->
-  @if (activeSection() === 'bank-details') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('bank-accounts')">Bank Account Management</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Account Details</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Bank Account Management" (click)="openSection('bank-accounts')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -1513,63 +1355,225 @@
         <span class="material-symbols-outlined" aria-hidden="true">account_balance</span>
       </span>
       <div class="sx-head-text">
-        <h1 class="sx-head-title">Bank Account Details</h1>
-        <p class="sx-head-sub">Review the account, its verification state and how it is used for settlements.</p>
+        <h1 class="sx-head-title">{{ activeSection() === 'edit-bank-account' ? 'Edit Bank Account' : 'Add Bank Account' }}</h1>
+      </div>
+    </header>
+
+    <div class="sx-card">
+      <div class="sx-form-grid">
+        <label class="sx-field">
+          <span class="sx-label">Bank Name <span class="sx-req">*</span></span>
+          <select class="sx-input" [(ngModel)]="bankForm.bankName">
+            <option value="" disabled>Select bank</option>
+            <option value="HDFC Bank">HDFC Bank</option>
+            <option value="State Bank of India">State Bank of India</option>
+            <option value="ICICI Bank">ICICI Bank</option>
+            <option value="Axis Bank">Axis Bank</option>
+            <option value="Canara Bank">Canara Bank</option>
+            <option value="Indian Bank">Indian Bank</option>
+            <option value="Union Bank of India">Union Bank of India</option>
+          </select>
+        </label>
+        <label class="sx-field">
+          <span class="sx-label">Account Holder Name <span class="sx-req">*</span></span>
+          <input type="text" class="sx-input" [(ngModel)]="bankForm.holderName" placeholder="Enter account holder name" />
+        </label>
+        <label class="sx-field">
+          <span class="sx-label">Account Number <span class="sx-req">*</span></span>
+          <input type="text" inputmode="numeric" class="sx-input" [(ngModel)]="bankForm.accountNumber" placeholder="Enter Account number" />
+        </label>
+        <label class="sx-field">
+          <span class="sx-label">Confirm Account Number <span class="sx-req">*</span></span>
+          <input type="text" inputmode="numeric" class="sx-input" [(ngModel)]="bankForm.confirmAccountNumber" placeholder="Re-enter Account number" />
+        </label>
+        <div class="sx-field">
+          <label class="sx-label" for="sx-ifsc">IFSC Code <span class="sx-req">*</span></label>
+          <div class="sx-input-row">
+            <input id="sx-ifsc" type="text" class="sx-input sx-upper" [(ngModel)]="bankForm.ifsc" placeholder="ENTER IFSC CODE" />
+            <button type="button" class="sx-btn sx-btn-primary" (click)="findIfscCode()">
+              <span class="material-symbols-outlined" aria-hidden="true">search</span>
+              <span>Find IFSC</span>
+            </button>
+          </div>
+        </div>
+        <label class="sx-field">
+          <span class="sx-label">Branch</span>
+          <input type="text" class="sx-input" [(ngModel)]="bankForm.branch" placeholder="Auto-filled or enter branch" />
+        </label>
+        <div class="sx-field sx-field-full">
+          <span class="sx-label">Account Type <span class="sx-req">*</span></span>
+          <div class="sx-acct-type-row" role="radiogroup" aria-label="Account Type">
+            <button
+              type="button"
+              role="radio"
+              class="sx-acct-card"
+              [class.selected]="bankForm.accountType === 'Savings Account'"
+              [attr.aria-checked]="bankForm.accountType === 'Savings Account'"
+              (click)="bankForm.accountType = 'Savings Account'"
+            >
+              <span class="sx-acct-radio"></span>
+              <span class="material-symbols-outlined sx-acct-ico" aria-hidden="true">savings</span>
+              <span>Savings Account</span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              class="sx-acct-card"
+              [class.selected]="bankForm.accountType === 'Current Account'"
+              [attr.aria-checked]="bankForm.accountType === 'Current Account'"
+              (click)="bankForm.accountType = 'Current Account'"
+            >
+              <span class="sx-acct-radio"></span>
+              <span class="material-symbols-outlined sx-acct-ico" aria-hidden="true">account_balance</span>
+              <span>Current Account</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sx-bank-submit-row">
+        <button type="button" class="sx-btn sx-btn-primary sx-bank-submit-btn" (click)="saveBankAccount()">
+          <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
+          <span>{{ activeSection() === 'edit-bank-account' ? 'Save Changes' : 'Add Bank Account' }}</span>
+        </button>
+        <button type="button" class="sx-btn sx-btn-outline" (click)="cancelBankForm()">Cancel</button>
+      </div>
+    </div>
+  }
+
+  <!-- SA-M15-S24: Bank Account Details -->
+  @if (activeSection() === 'bank-details') {
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Bank Account Management" (click)="openSection('bank-accounts')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">account_balance</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Account Details</h1>
       </div>
     </header>
 
     @if (selectedBank(); as bank) {
-      <div class="sx-card">
-        <div class="sx-detail-top">
-          <div class="sx-cell-main">
-            <span class="sx-icon-chip sx-icon-chip-lg"><span class="material-symbols-outlined" aria-hidden="true">account_balance</span></span>
-            <div>
-              <div class="sx-detail-name">{{ bank.bankName }}</div>
-              <div class="sx-cell-sub">{{ bank.holderName }}</div>
-            </div>
-          </div>
-          <div class="sx-pill-row">
+      <div class="sx-card sx-bank-summary-card">
+        <div class="sx-cell-main">
+          <span class="sx-icon-chip sx-icon-chip-lg">
+            <span class="material-symbols-outlined" aria-hidden="true">account_balance</span>
+          </span>
+          <div class="sx-bank-summary-title">
+            <div class="sx-detail-name">{{ bank.bankName }}</div>
             @if (bank.isPrimary) {
-              <span class="sx-pill sx-pill-ok"><span class="material-symbols-outlined" aria-hidden="true">star</span>Primary Account</span>
-            }
-            @if (bank.status === 'Verified') {
-              <span class="sx-pill sx-pill-ok"><span class="material-symbols-outlined" aria-hidden="true">check_circle</span>Verified</span>
-            } @else {
-              <span class="sx-pill sx-pill-warn"><span class="material-symbols-outlined" aria-hidden="true">schedule</span>Pending Verification</span>
+              <span class="sx-pill sx-pill-ok sx-bank-primary-pill">Primary Account</span>
             }
           </div>
         </div>
-
-        <dl class="sx-detail-grid">
-          <div>
-            <dt>Account Number</dt>
-            <dd class="sx-detail-inline">
-              {{ revealAccountNumber ? bank.accountNumberFull : bank.accountMasked }}
-              <button type="button" class="sx-icon-btn" [attr.aria-label]="revealAccountNumber ? 'Hide account number' : 'Show account number'" (click)="revealAccountNumber = !revealAccountNumber">
-                <span class="material-symbols-outlined" aria-hidden="true">{{ revealAccountNumber ? 'visibility_off' : 'visibility' }}</span>
-              </button>
-            </dd>
-          </div>
-          <div><dt>IFSC Code</dt><dd>{{ bank.ifsc }}</dd></div>
-          <div><dt>Branch</dt><dd>{{ bank.branch }}</dd></div>
-          <div><dt>Account Type</dt><dd>{{ bank.accountType }}</dd></div>
-          <div><dt>Added On</dt><dd>{{ bank.addedOn }}</dd></div>
-          <div><dt>Verified On</dt><dd>{{ bank.verifiedOn }}</dd></div>
-        </dl>
+        <div class="sx-pill-row">
+          @if (bank.status === 'Verified') {
+            <span class="sx-pill sx-pill-ok"><span class="material-symbols-outlined" aria-hidden="true">check_circle</span>Verified</span>
+          } @else {
+            <span class="sx-pill sx-pill-warn"><span class="material-symbols-outlined" aria-hidden="true">schedule</span>Pending Verification</span>
+          }
+        </div>
       </div>
 
-      <div class="sx-footer">
-        <button type="button" class="sx-btn sx-btn-danger-outline" (click)="openRemoveBankModal(bank)">
-          <span class="material-symbols-outlined" aria-hidden="true">delete</span>Remove
-        </button>
-        @if (!bank.isPrimary) {
-          <button type="button" class="sx-btn sx-btn-outline" [disabled]="bank.status !== 'Verified'" (click)="openMakePrimaryModal(bank)">
-            <span class="material-symbols-outlined" aria-hidden="true">star</span>Set as Primary
+      <div class="sx-card">
+        <div class="sx-bank-split">
+          <div class="sx-bank-info-box">
+            <div class="sx-perm-head">
+              <h2 class="sx-perm-title">
+                <span class="material-symbols-outlined" aria-hidden="true">account_balance</span>
+                Bank Account Information
+              </h2>
+            </div>
+            <div class="sx-bank-kv-list">
+              <div class="sx-bank-kv-row">
+                <span class="sx-bank-kv-label">Account Holder</span>
+                <span class="sx-bank-kv-val">{{ bank.holderName }}</span>
+                <span class="sx-bank-kv-spacer" aria-hidden="true"></span>
+              </div>
+              <div class="sx-bank-kv-row">
+                <span class="sx-bank-kv-label">Account Number</span>
+                <span class="sx-bank-kv-val">{{ revealAccountNumber ? bank.accountNumberFull : bank.accountMasked }}</span>
+                <button
+                  type="button"
+                  class="sx-inline-sq-btn"
+                  [attr.aria-label]="revealAccountNumber ? 'Hide account number' : 'Show account number'"
+                  (click)="revealAccountNumber = !revealAccountNumber"
+                >
+                  <span class="material-symbols-outlined" aria-hidden="true">{{ revealAccountNumber ? 'visibility_off' : 'visibility' }}</span>
+                </button>
+              </div>
+              <div class="sx-bank-kv-row">
+                <span class="sx-bank-kv-label">IFSC Code</span>
+                <span class="sx-bank-kv-val">{{ bank.ifsc }}</span>
+                <button
+                  type="button"
+                  class="sx-inline-sq-btn"
+                  aria-label="Copy IFSC Code"
+                  (click)="copyIntegrationText('IFSC Code', bank.ifsc)"
+                >
+                  <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+                </button>
+              </div>
+              <div class="sx-bank-kv-row">
+                <span class="sx-bank-kv-label">Branch</span>
+                <span class="sx-bank-kv-val">{{ bank.branch }}</span>
+                <span class="sx-bank-kv-spacer" aria-hidden="true"></span>
+              </div>
+              <div class="sx-bank-kv-row">
+                <span class="sx-bank-kv-label">Account Type</span>
+                <span class="sx-bank-kv-val">{{ bank.accountType }}</span>
+                <span class="sx-bank-kv-spacer" aria-hidden="true"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="sx-bank-status-col">
+            <div class="sx-bank-status-banner" [class.sx-bank-status-warn]="bank.status !== 'Verified'">
+              <span class="sx-bank-status-icon" aria-hidden="true">
+                <span class="material-symbols-outlined">{{ bank.status === 'Verified' ? 'check' : 'schedule' }}</span>
+              </span>
+              <div class="sx-bank-status-text">
+                <h3>{{ bank.status === 'Verified' ? 'Account Verified' : 'Pending Verification' }}</h3>
+                <p>
+                  {{
+                    bank.status === 'Verified'
+                      ? 'This bank account is verified and ready to receive payouts.'
+                      : 'This bank account is pending micro-deposit verification.'
+                  }}
+                </p>
+              </div>
+            </div>
+
+            <div class="sx-bank-meta-row">
+              <div class="sx-bank-meta-tile">
+                <span class="sx-bank-meta-icon" aria-hidden="true">
+                  <span class="material-symbols-outlined">calendar_today</span>
+                </span>
+                <div>
+                  <div class="sx-bank-meta-label">Added On</div>
+                  <div class="sx-bank-meta-val">{{ bank.addedOn }}</div>
+                </div>
+              </div>
+              <div class="sx-bank-meta-tile">
+                <span class="sx-bank-meta-icon" aria-hidden="true">
+                  <span class="material-symbols-outlined">verified_user</span>
+                </span>
+                <div>
+                  <div class="sx-bank-meta-label">Verified On</div>
+                  <div class="sx-bank-meta-val">{{ bank.verifiedOn }}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sx-bank-edit-wrap">
+          <button type="button" class="sx-btn sx-btn-amber-outline sx-btn-block" (click)="openEditBankPage(bank)">
+            <span class="material-symbols-outlined" aria-hidden="true">edit</span>Edit Bank Details
           </button>
-        }
-        <button type="button" class="sx-btn sx-btn-primary" (click)="openEditBankPage(bank)">
-          <span class="material-symbols-outlined" aria-hidden="true">edit</span>Edit Account
-        </button>
+        </div>
       </div>
     } @else {
       <div class="sx-card sx-empty">This bank account no longer exists.</div>
@@ -1578,17 +1582,6 @@
 
   <!-- SA-M15-S27: Roles & Access -->
   @if (activeSection() === 'roles-access') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Roles &amp; Access</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -1598,20 +1591,19 @@
       </span>
       <div class="sx-head-text">
         <h1 class="sx-head-title">Roles &amp; Access</h1>
-        <p class="sx-head-sub">Manage user roles, permissions and access control across the platform.</p>
       </div>
     </header>
 
     <div class="sx-stat-grid sx-stat-grid-2">
-      <div class="sx-stat sx-stat-plain">
+      <div class="sx-stat">
         <span class="sx-stat-icon sx-stat-icon-lg"><span class="material-symbols-outlined" aria-hidden="true">groups</span></span>
         <div>
           <div class="sx-stat-value">{{ roleSummaries.length }}</div>
           <div class="sx-stat-label">Total Roles</div>
         </div>
       </div>
-      <div class="sx-stat sx-stat-plain">
-        <span class="sx-stat-icon sx-stat-icon-lg"><span class="material-symbols-outlined" aria-hidden="true">shield</span></span>
+      <div class="sx-stat">
+        <span class="sx-stat-icon sx-stat-icon-lg"><span class="material-symbols-outlined" aria-hidden="true">verified_user</span></span>
         <div>
           <div class="sx-stat-value sx-stat-value-text">Permission-based</div>
           <div class="sx-stat-label">Access Control</div>
@@ -1619,18 +1611,50 @@
       </div>
     </div>
 
-    <div class="sx-search">
-      <span class="material-symbols-outlined sx-search-icon" aria-hidden="true">search</span>
-      <input
-        type="search"
-        class="sx-search-input"
-        placeholder="Search by role name or description..."
-        aria-label="Search roles"
-        [(ngModel)]="roleSearch"
-      />
-      <button type="button" class="sx-search-filter" aria-label="Clear search" [disabled]="!roleSearch" (click)="roleSearch = ''">
-        <span class="material-symbols-outlined" aria-hidden="true">{{ roleSearch ? 'close' : 'tune' }}</span>
-      </button>
+    <div class="sx-search-wrap">
+      <div class="sx-search">
+        <span class="material-symbols-outlined sx-search-icon" aria-hidden="true">search</span>
+        <input
+          type="search"
+          class="sx-search-input"
+          placeholder="Search by role name or description..."
+          aria-label="Search roles"
+          [(ngModel)]="roleSearch"
+        />
+        @if (roleSearch) {
+          <button type="button" class="sx-search-filter" aria-label="Clear search" (click)="roleSearch = ''">
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+          </button>
+        }
+        <button
+          type="button"
+          class="sx-search-filter"
+          [class.sx-search-filter-active]="roleAccessFilter !== 'All'"
+          aria-label="Filter roles by access type"
+          (click)="roleFilterOpen = !roleFilterOpen"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">tune</span>
+        </button>
+      </div>
+
+      @if (roleFilterOpen) {
+        <div class="sx-filter-menu" role="menu" aria-label="Filter by access type">
+          @for (opt of ['All', 'Full Access', 'Permission-based', 'Restricted']; track opt) {
+            <button
+              type="button"
+              role="menuitemradio"
+              class="sx-filter-item"
+              [class.is-active]="roleAccessFilter === opt"
+              (click)="setRoleAccessFilter($any(opt))"
+            >
+              <span>{{ opt === 'All' ? 'All Access Types' : opt }}</span>
+              @if (roleAccessFilter === opt) {
+                <span class="material-symbols-outlined" aria-hidden="true">check</span>
+              }
+            </button>
+          }
+        </div>
+      }
     </div>
 
     <h2 class="sx-section-title">{{ filteredRoles().length }} Roles</h2>
@@ -1673,7 +1697,7 @@
               </tr>
             } @empty {
               <tr>
-                <td colspan="6" class="sx-empty">No roles match "{{ roleSearch }}".</td>
+                <td colspan="6" class="sx-empty">No roles match the current search or filter.</td>
               </tr>
             }
           </tbody>
@@ -1684,29 +1708,13 @@
     <div class="sx-note-bar">
       <span class="sx-note-text">
         <span class="material-symbols-outlined" aria-hidden="true">info</span>
-        Assign a role to an admin user and fine-tune module-level permissions and access duration.
+        Role access is controlled by assigned permissions and access policies.
       </span>
-      <button type="button" class="sx-btn sx-btn-primary" (click)="openAssignAccess()">
-        <span class="material-symbols-outlined" aria-hidden="true">manage_accounts</span>Assign &amp; Access
-      </button>
     </div>
   }
 
   <!-- SA-M15-S28: Assign & Access -->
   @if (activeSection() === 'assign-access') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('roles-access')">Roles &amp; Access</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Assign &amp; Access</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Roles &amp; Access" (click)="openSection('roles-access')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -1716,7 +1724,6 @@
       </span>
       <div class="sx-head-text">
         <h1 class="sx-head-title">Assign &amp; Access</h1>
-        <p class="sx-head-sub">Assign roles and configure module-level permissions for admin users.</p>
       </div>
     </header>
 
@@ -1845,27 +1852,14 @@
       </div>
     </div>
 
-    <div class="sx-footer">
+    <div class="sx-footer sx-footer-card">
       <button type="button" class="sx-btn sx-btn-outline" (click)="openSection('roles-access')">Cancel</button>
-      <button type="button" class="sx-btn sx-btn-primary" (click)="saveRoleAssignments()">
-        <span class="material-symbols-outlined" aria-hidden="true">check</span>Save Changes
-      </button>
+      <button type="button" class="sx-btn sx-btn-primary" (click)="saveRoleAssignments()">Save Access</button>
     </div>
   }
 
   <!-- SA-M15-S10: System Settings & Audit Log Hub -->
   @if (activeSection() === 'system-audit') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">System Settings &amp; Audit Log</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -1951,19 +1945,6 @@
 
   <!-- SA-M15-S11: System Configuration -->
   @if (activeSection() === 'system-configuration') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">System Configuration</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to System Settings &amp; Audit Log" (click)="openSection('system-audit')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -2103,19 +2084,6 @@
 
   <!-- SA-M15-S12: Audit Log -->
   @if (activeSection() === 'audit-log') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Audit Log</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to System Settings &amp; Audit Log" (click)="openSection('system-audit')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -2378,21 +2346,6 @@
 
   <!-- SA-M15-S13: Log Details -->
   @if (activeSection() === 'log-details' && selectedAuditLog(); as log) {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('audit-log')">Audit Log</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Log Details</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Audit Log" (click)="openSection('audit-log')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -2524,19 +2477,6 @@
 
   <!-- Integration Keys Sub-view -->
   @if (activeSection() === 'integration-keys') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Integration Keys</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to System Settings &amp; Audit Log" (click)="openSection('system-audit')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -2720,21 +2660,6 @@
 
   <!-- Add Integration View (SA-M15-S16) -->
   @if (activeSection() === 'add-integration') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('integration-keys')">Integration Keys</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Add Integration</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Integration Keys" (click)="openSection('integration-keys')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -2923,23 +2848,6 @@
 
   <!-- Edit Integration View (SA-M15-S17) -->
   @if (activeSection() === 'edit-integration' && selectedIntegration(); as row) {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('integration-keys')">Integration Keys</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openIntegrationDetails(row)">{{ row.serviceName }}</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Edit Integration</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Integration Details" (click)="openIntegrationDetails(row)">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -3105,21 +3013,6 @@
 
   <!-- Integration Details & Test Connection (SA-M15-S18 & S19) -->
   @if (activeSection() === 'integration-details' && selectedIntegration(); as row) {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('integration-keys')">Integration Keys</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">{{ row.serviceName }}</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Integration Keys" (click)="openSection('integration-keys')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -3300,19 +3193,6 @@
 
   <!-- SA-M15-S20: Emergency Database Export Screen -->
   @if (activeSection() === 'emergency-export') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Emergency Database Export</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to System Settings &amp; Audit Log" (click)="openSection('system-audit')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -3613,17 +3493,6 @@
 
   <!-- Help & Support Hub (SA-M15-S08) -->
   @if (activeSection() === 'help-support') {
-    <nav class="sx-crumbs" aria-label="Breadcrumb">
-      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
-        <span class="material-symbols-outlined" aria-hidden="true">home</span>
-        <span>Dashboard</span>
-      </button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
-      <span class="sx-crumb-sep" aria-hidden="true">/</span>
-      <span class="sx-crumb-current" aria-current="page">Help &amp; Support</span>
-    </nav>
-
     <header class="sx-head">
       <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
@@ -3879,14 +3748,11 @@
           <span class="material-symbols-outlined" aria-hidden="true">delete</span>
         </span>
         <h3 class="sx-dialog-title" id="sx-remove-bank-title">Remove Bank Account?</h3>
-        <p class="sx-dialog-sub">Are you sure you want to remove this bank account?<br />This action cannot be undone.</p>
 
         <div class="sx-dialog-account">
           <span class="sx-icon-chip sx-icon-chip-lg"><span class="material-symbols-outlined" aria-hidden="true">account_balance</span></span>
           <div class="sx-dialog-account-text">
             <div class="sx-cell-title">{{ bank.bankName }}</div>
-            <div class="sx-cell-sub">A/C No: {{ bank.accountMasked }}</div>
-            <div class="sx-cell-sub">IFSC: {{ bank.ifsc }}</div>
           </div>
           @if (bank.status === 'Verified') {
             <span class="sx-pill sx-pill-ok"><span class="material-symbols-outlined" aria-hidden="true">check_circle</span>Verified</span>
@@ -3900,7 +3766,7 @@
           @if (removeBankBlocked(bank)) {
             <span><strong>This is your Primary Account.</strong> Set another account as Primary before removing it.</span>
           } @else {
-            <span><strong>Note:</strong> If this is your Primary Account, please set another account as Primary before removing it.</span>
+            <span><strong>Note:</strong> If this is your Primary Account, Please set another account as Primary before removing it.</span>
           }
         </div>
 
@@ -3919,28 +3785,25 @@
         <button type="button" class="sx-dialog-close" aria-label="Close dialog" (click)="makePrimaryModalBank.set(null)">
           <span class="material-symbols-outlined" aria-hidden="true">close</span>
         </button>
-        <span class="sx-dialog-hero">
+        <span class="sx-dialog-hero sx-dialog-hero-ok">
           <span class="material-symbols-outlined" aria-hidden="true">star</span>
         </span>
-        <h3 class="sx-dialog-title" id="sx-primary-bank-title">Set as Primary Account?</h3>
-        <p class="sx-dialog-sub">All payouts and settlements will be routed to this account.</p>
+        <h3 class="sx-dialog-title" id="sx-primary-bank-title">Make Primary Account?</h3>
         <div class="sx-dialog-account">
           <span class="sx-icon-chip sx-icon-chip-lg"><span class="material-symbols-outlined" aria-hidden="true">account_balance</span></span>
           <div class="sx-dialog-account-text">
             <div class="sx-cell-title">{{ bank.bankName }}</div>
-            <div class="sx-cell-sub">A/C No: {{ bank.accountMasked }}</div>
-            <div class="sx-cell-sub">IFSC: {{ bank.ifsc }}</div>
           </div>
         </div>
         <div class="sx-dialog-actions">
           <button type="button" class="sx-btn sx-btn-outline sx-btn-block" (click)="makePrimaryModalBank.set(null)">Cancel</button>
-          <button type="button" class="sx-btn sx-btn-primary sx-btn-block" (click)="confirmMakePrimary()">Set as Primary</button>
+          <button type="button" class="sx-btn sx-btn-primary sx-btn-block" (click)="confirmMakePrimary()">Make Primary</button>
         </div>
       </div>
     </div>
   }
 
-  <!-- Bank account added confirmation -->
+  <!-- Bank account added confirmation (SA-M15-S23) -->
   @if (addedBankPreview(); as bank) {
     <div class="sp-modal-backdrop" (click)="closeBankAddedModal()">
       <div class="sx-dialog" role="dialog" aria-modal="true" aria-labelledby="sx-bank-added-title" (click)="$event.stopPropagation()">
@@ -3950,19 +3813,16 @@
         <span class="sx-dialog-hero sx-dialog-hero-ok">
           <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
         </span>
-        <h3 class="sx-dialog-title" id="sx-bank-added-title">Bank Account Added</h3>
-        <p class="sx-dialog-sub">The account has been submitted for verification.</p>
+        <h3 class="sx-dialog-title" id="sx-bank-added-title">Bank Account Added<br />Successfully!</h3>
         <div class="sx-dialog-account">
           <span class="sx-icon-chip sx-icon-chip-lg"><span class="material-symbols-outlined" aria-hidden="true">account_balance</span></span>
           <div class="sx-dialog-account-text">
             <div class="sx-cell-title">{{ bank.bankName }}</div>
-            <div class="sx-cell-sub">A/C No: {{ bank.accountMasked }}</div>
-            <div class="sx-cell-sub">IFSC: {{ bank.ifsc }}</div>
           </div>
-          <span class="sx-pill sx-pill-warn"><span class="material-symbols-outlined" aria-hidden="true">schedule</span>Pending</span>
+          <span class="sx-pill sx-pill-warn"><span class="material-symbols-outlined" aria-hidden="true">schedule</span>Pending Verification</span>
         </div>
         <div class="sx-dialog-actions">
-          <button type="button" class="sx-btn sx-btn-primary sx-btn-block" (click)="closeBankAddedModal()">Back to Bank Accounts</button>
+          <button type="button" class="sx-btn sx-btn-amber-outline sx-btn-block" (click)="closeBankAddedModal()">Back to Bank Accounts</button>
         </div>
       </div>
     </div>
@@ -3979,14 +3839,6 @@
           <span class="material-symbols-outlined" aria-hidden="true">event_available</span>
         </span>
         <h3 class="sx-dialog-title" id="sx-perm-title">Permission Access</h3>
-        <p class="sx-dialog-sub">
-          Set how long the user can access
-          @if (permissionModalTitleTarget(); as target) {
-            <strong>{{ target }}</strong>.
-          } @else {
-            the selected module(s).
-          }
-        </p>
 
         <div class="sx-mode-tabs" role="radiogroup" aria-label="Access duration type">
           @for (mode of permissionModes; track mode) {
@@ -4053,9 +3905,11 @@
               [class.sx-input-error]="permissionModalSubmitted && permissionModalErrors().reason"
               [(ngModel)]="permissionModalDraft.reason"
             ></textarea>
-            <span class="sx-counter" [class.sx-counter-max]="permissionModalDraft.reason.length >= permissionReasonMax">
-              {{ permissionModalDraft.reason.length }} / {{ permissionReasonMax }}
-            </span>
+            @if (permissionModalDraft.reason.length > 0) {
+              <span class="sx-counter" [class.sx-counter-max]="permissionModalDraft.reason.length >= permissionReasonMax">
+                {{ permissionModalDraft.reason.length }} / {{ permissionReasonMax }}
+              </span>
+            }
             @if (permissionModalSubmitted && permissionModalErrors().reason; as err) {
               <span class="sx-field-error" role="alert">{{ err }}</span>
             }

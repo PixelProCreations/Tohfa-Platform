@@ -86,10 +86,10 @@ const PERIODS: readonly RevenuePeriod[] = ['today', 'month'];
         </div>
       </div>
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-        <a *ngIf="fromDashboard" class="tohfa-btn tohfa-btn-outline-amber" routerLink="/dashboard">
-          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Dashboard
+        <a class="tohfa-btn tohfa-btn-secondary" style="text-decoration: none;" [routerLink]="fromDashboard ? '/dashboard' : '/payouts'">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ fromDashboard ? 'Back to Dashboard' : 'Back to Accounts & Finance' }}
         </a>
-        <a class="tohfa-btn tohfa-btn-outline-amber" routerLink="/finance/expenses">
+        <a class="tohfa-btn tohfa-btn-outline-amber" style="text-decoration: none;" routerLink="/finance/expenses">
           <span class="material-symbols-outlined icon" aria-hidden="true">receipt_long</span>{{ S.VIEW_EXPENSES }}
         </a>
       </div>

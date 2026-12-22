@@ -22,7 +22,6 @@ export const FARMERS_STRINGS = {
 
   QUICK_ACTIONS: 'Quick Actions',
   QA_FARM_RECORDS: 'Farm Records',
-  QA_APPROVALS_INBOX: 'Approvals Inbox',
   QA_FARMERS_APPLICATIONS: "Farmer's & Applications",
   QA_ADD_FARMER: 'Add Farmer',
 

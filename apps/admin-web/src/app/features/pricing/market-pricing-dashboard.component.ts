@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, EventEmitter, Output, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
 import { PricingService, type FairPriceCreate } from './pricing.service';
 
 export interface PriceChangeRecord {
@@ -38,8 +39,33 @@ export interface PriceChangeRecord {
       .dashboard-header {
         display: flex;
         align-items: center;
-        gap: 16px;
+        gap: 14px;
         margin-bottom: 24px;
+      }
+
+      .pricing-back-square {
+        width: 36px;
+        height: 36px;
+        border-radius: 9px;
+        background: var(--tohfa-surface, #ffffff);
+        border: 1px solid var(--tohfa-border, #e4e0d3);
+        color: var(--tohfa-ink, #1d2420);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: all 0.15s ease;
+      }
+
+      .pricing-back-square:hover {
+        background: var(--tohfa-amber-tint, #fbeede);
+        border-color: var(--tohfa-amber, #e48932);
+        color: var(--tohfa-amber, #e48932);
+      }
+
+      .pricing-back-square .material-symbols-outlined {
+        font-size: 18px;
       }
 
       .header-icon-wrap {
@@ -617,6 +643,9 @@ export interface PriceChangeRecord {
   template: `
     <!-- ── 1. Page Header ── -->
     <div class="dashboard-header">
+      <button type="button" class="pricing-back-square" (click)="goBackToDashboard()" aria-label="Back to Dashboard">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
       <div class="header-icon-wrap">
         <span class="material-symbols-outlined" aria-hidden="true">sell</span>
       </div>
@@ -926,6 +955,11 @@ export interface PriceChangeRecord {
 })
 export class MarketPricingDashboardComponent {
   private readonly pricingService = inject(PricingService);
+  private readonly router = inject(Router);
+
+  goBackToDashboard(): void {
+    void this.router.navigate(['/dashboard']);
+  }
 
   @Output() navigateTab = new EventEmitter<
     | 'dashboard'

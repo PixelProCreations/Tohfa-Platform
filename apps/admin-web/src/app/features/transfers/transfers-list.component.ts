@@ -83,14 +83,32 @@ interface Kpi {
       .page-head {
         display: flex;
         flex-wrap: wrap;
-        align-items: flex-start;
+        align-items: center;
         justify-content: space-between;
         gap: var(--space-12);
       }
       .head-left {
         display: flex;
-        align-items: flex-start;
+        align-items: center;
         gap: var(--space-12);
+      }
+      .back-tile {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        flex: none;
+        border: var(--border-card);
+        border-radius: 10px;
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        text-decoration: none;
+      }
+      .back-tile:hover {
+        background: var(--tohfa-amber-tint);
+        border-color: var(--tohfa-amber);
+        color: var(--tohfa-brown);
       }
       .head-chip {
         flex: none;
@@ -98,7 +116,7 @@ interface Kpi {
         color: var(--tohfa-amber-active);
       }
       .page-title {
-        margin: 0 0 var(--space-4);
+        margin: 0;
         font-size: var(--fs-title);
         font-weight: var(--fw-xbold);
         line-height: 1.2;
@@ -402,22 +420,20 @@ interface Kpi {
   template: `
     <header class="page-head">
       <div class="head-left">
+        <a
+          [routerLink]="fromDashboard ? '/dashboard' : '/inventory'"
+          class="back-tile"
+          [attr.aria-label]="fromDashboard ? 'Back to Dashboard' : 'Back to Inventory'"
+          [attr.title]="fromDashboard ? 'Back to Dashboard' : 'Back to Inventory'"
+        >
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+        </a>
         <span class="tohfa-kpi-chip head-chip" aria-hidden="true">
           <span class="material-symbols-outlined icon">local_shipping</span>
         </span>
-        <div>
-          <h1 class="page-title">{{ S.LIST_TITLE }}</h1>
-          <p class="page-subtitle">{{ S.LIST_SUBTITLE }}</p>
-        </div>
+        <h1 class="page-title">{{ S.LIST_TITLE }}</h1>
       </div>
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-        <a
-          *ngIf="fromDashboard"
-          routerLink="/dashboard"
-          class="tohfa-btn tohfa-btn-outline-amber"
-        >
-          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Dashboard
-        </a>
         <a *ngIf="canCreate" routerLink="/transfers/new" class="tohfa-btn tohfa-btn-primary">
           <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.CREATE_TRANSFER }}
         </a>

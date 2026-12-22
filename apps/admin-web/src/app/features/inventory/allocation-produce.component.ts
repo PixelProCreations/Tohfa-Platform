@@ -83,15 +83,13 @@ interface ProduceView extends ProduceRow {
   ],
   template: `
     <div class="page">
-      <a class="back" routerLink="/allocations/split">
-        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ S.BACK_TO_SPLIT }}
-      </a>
-
       <header class="page-head">
+        <a class="back-tile" routerLink="/allocations/split" [attr.aria-label]="S.BACK_TO_SPLIT" [attr.title]="S.BACK_TO_SPLIT">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+        </a>
         <span class="head-chip"><span class="material-symbols-outlined" aria-hidden="true">tune</span></span>
         <div class="page-head-text">
           <h1 class="title">{{ S.PRODUCE_TITLE }}</h1>
-          <p class="subtitle">{{ S.PRODUCE_SUBTITLE }}</p>
         </div>
       </header>
 

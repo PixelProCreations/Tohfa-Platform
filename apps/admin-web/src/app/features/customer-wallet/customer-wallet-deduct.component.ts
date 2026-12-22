@@ -92,6 +92,7 @@ const FIELD_ERRORS: Readonly<Record<Field, readonly DeductionError[]>> = {
         align-items: center;
         gap: var(--space-4);
         padding: var(--space-24) var(--space-16);
+        background: var(--tohfa-surface);
         border: 1px solid var(--tohfa-amber);
         border-radius: var(--r-card);
       }
@@ -140,13 +141,15 @@ const FIELD_ERRORS: Readonly<Record<Field, readonly DeductionError[]>> = {
       }
       .chip {
         min-height: var(--tohfa-min-touch-target);
-        padding: var(--space-8);
+        padding: var(--space-10) var(--space-12);
         border: var(--border-card);
         border-radius: var(--tohfa-radius-button);
         background: var(--tohfa-surface);
         color: var(--tohfa-ink);
+        font-family: var(--font);
         font-size: var(--fs-dense);
         font-weight: var(--fw-bold);
+        cursor: pointer;
       }
       .chip:hover {
         background: var(--tohfa-page);
@@ -160,6 +163,26 @@ const FIELD_ERRORS: Readonly<Record<Field, readonly DeductionError[]>> = {
         grid-column: 1 / -1;
         border-style: dashed;
         color: var(--tohfa-slate);
+      }
+      .chip.custom.selected {
+        color: var(--tohfa-brown);
+      }
+      .select-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+      .select-wrap select.tohfa-input {
+        appearance: none;
+        padding-right: var(--space-32);
+        cursor: pointer;
+      }
+      .select-chevron {
+        position: absolute;
+        right: var(--space-12);
+        color: var(--tohfa-slate);
+        font-size: var(--icon-btn);
+        pointer-events: none;
       }
       .field .tohfa-label {
         font-size: var(--fs-badge);
@@ -233,9 +256,11 @@ const FIELD_ERRORS: Readonly<Record<Field, readonly DeductionError[]>> = {
         z-index: 4;
         display: flex;
         justify-content: flex-end;
+        align-items: center;
         gap: var(--space-12);
         padding: var(--space-14) var(--space-18);
-        border-top: var(--border-card);
+        border: var(--border-card);
+        border-radius: var(--r-card);
         background: var(--tohfa-surface);
       }
       .btn-cancel {
@@ -244,17 +269,44 @@ const FIELD_ERRORS: Readonly<Record<Field, readonly DeductionError[]>> = {
         border: var(--border-card);
         padding: var(--space-10) var(--space-24);
         font-size: var(--fs-cell);
+        text-decoration: none;
       }
       .btn-cancel:hover {
         background: var(--tohfa-page);
+        color: var(--tohfa-ink);
+        text-decoration: none;
       }
 
       /* ---------- Review dialog ---------- */
       .dialog {
+        position: relative;
         display: flex;
         flex-direction: column;
         gap: var(--space-14);
         padding: var(--space-24);
+      }
+      .dialog-close {
+        position: absolute;
+        top: var(--space-16);
+        right: var(--space-16);
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border: var(--border-card);
+        border-radius: var(--r-circle);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-slate);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+      }
+      .dialog-close:hover {
+        background: var(--tohfa-page);
+        color: var(--tohfa-ink);
+      }
+      .dialog-close .icon {
+        font-size: 18px;
       }
       .dialog h2 {
         margin: 0;
@@ -312,6 +364,13 @@ const FIELD_ERRORS: Readonly<Record<Field, readonly DeductionError[]>> = {
         <h1 class="page-title">{{ S.DEDUCT_TITLE }}</h1>
         <p class="page-subtitle">{{ S.DEDUCT_SUBTITLE }}</p>
       </div>
+      <a
+        class="tohfa-btn tohfa-btn-secondary"
+        style="margin-left: auto; text-decoration: none;"
+        [routerLink]="wallet() ? ['/wallet/customers', wallet()!.customerId] : ['/wallet/customers']"
+      >
+        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Customer Wallet
+      </a>
     </header>
 
     <p class="tohfa-banner tohfa-banner-danger" *ngIf="error() as e" role="alert">{{ e }}</p>
@@ -381,10 +440,13 @@ const FIELD_ERRORS: Readonly<Record<Field, readonly DeductionError[]>> = {
 
           <div class="field">
             <label class="tohfa-label tohfa-label-required" for="ded-reason">{{ S.REASON_CATEGORY }}</label>
-            <select id="ded-reason" name="reason" class="tohfa-input" [ngModel]="reason()" (ngModelChange)="reason.set($event)" (blur)="touch('reason')">
-              <option value="" disabled>{{ S.REASON_PLACEHOLDER }}</option>
-              <option *ngFor="let r of reasons" [value]="r">{{ S.REASON[r] }}</option>
-            </select>
+            <div class="select-wrap">
+              <select id="ded-reason" name="reason" class="tohfa-input" [ngModel]="reason()" (ngModelChange)="reason.set($event)" (blur)="touch('reason')">
+                <option value="" disabled>{{ S.REASON_PLACEHOLDER }}</option>
+                <option *ngFor="let r of reasons" [value]="r">{{ S.REASON[r] }}</option>
+              </select>
+              <span class="material-symbols-outlined select-chevron" aria-hidden="true">expand_more</span>
+            </div>
             <span class="err" *ngIf="show('reason')">{{ firstError('reason') }}</span>
           </div>
 
@@ -442,6 +504,9 @@ const FIELD_ERRORS: Readonly<Record<Field, readonly DeductionError[]>> = {
 
       <div class="tohfa-dialog-scrim" *ngIf="reviewing()" (click)="closeReview()">
         <div class="tohfa-dialog dialog" role="dialog" aria-modal="true" aria-labelledby="ded-review-title" (click)="$event.stopPropagation()" (keydown.escape)="closeReview()">
+          <button type="button" class="dialog-close" [attr.aria-label]="S.CLOSE" [disabled]="submitting()" (click)="closeReview()">
+            <span class="material-symbols-outlined icon" aria-hidden="true">close</span>
+          </button>
           <h2 id="ded-review-title">{{ S.REVIEW_TITLE }}</h2>
           <p>{{ S.REVIEW_SUB }}</p>
           <dl class="review">

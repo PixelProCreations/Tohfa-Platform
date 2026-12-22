@@ -171,7 +171,7 @@ const COORD_DECIMALS = 6;
             <div class="upload">
               <span class="thumb">
                 <img *ngIf="store.imagePreview() as src; else noPhoto" [src]="src" [alt]="S.IMAGE_CURRENT" />
-                <ng-template #noPhoto>{{ S.PHOTO_PLACEHOLDER }}</ng-template>
+                <ng-template #noPhoto><span class="material-symbols-outlined icon" aria-hidden="true">warehouse</span></ng-template>
               </span>
               <div>
                 <button type="button" class="dropzone" [class.invalid]="imageError()" aria-describedby="whe-image-hint" (click)="file.click()">

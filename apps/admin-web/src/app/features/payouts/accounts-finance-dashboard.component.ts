@@ -216,7 +216,6 @@ const QUICK_ACTIONS: readonly QuickActionItem[] = [
   { id: 'dues-payouts', label: 'Dues & Payouts', icon: 'payments' },
   { id: 'sales-income', label: 'Sales Income & Revenue', icon: 'trending_up' },
   { id: 'profit-loss', label: 'Profit & Loss', icon: 'monetization_on' },
-  { id: 'expenses', label: 'Expenses', icon: 'receipt' },
   { id: 'revenue-expenses', label: 'Revenue & Expenses', icon: 'account_balance' },
   { id: 'customer-wallet', label: 'Customer Wallet', icon: 'account_balance_wallet' },
   { id: 'review-returns', label: 'Review Returns', icon: 'inventory_2' },

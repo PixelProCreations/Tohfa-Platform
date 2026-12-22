@@ -30,6 +30,7 @@ import {
   signal,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { AuditCompletionService } from './audit-completion.service';
 import {
   AUDIT_CORRECTIVE_STATUS_TONE,
   AUDIT_FULL_CERT_STATUS_TONE,
@@ -524,6 +525,9 @@ function kv(label: string, value: string, tone: AuditTone | null = null): KvRow 
     <header class="audit-page-header">
       <div class="head-left">
         <div class="audit-title-row">
+          <a class="audit-back-btn" [routerLink]="routes.schedule" aria-label="Back to Audit Schedule">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </a>
           <span class="material-symbols-outlined audit-title-icon" aria-hidden="true">shield</span>
           <h1 class="audit-title">{{ D.TITLE }}</h1>
         </div>
@@ -832,15 +836,13 @@ function kv(label: string, value: string, tone: AuditTone | null = null): KvRow 
 
     <div class="audit-footer" role="group" [attr.aria-label]="D.FOOTER_LABEL">
       <a class="tohfa-btn audit-btn-outline audit-btn" [routerLink]="routes.dashboard">{{ F.CANCEL }}</a>
-      <!-- Inert: no design for editing a schedule yet. -->
-      <button
-        type="button"
-        class="tohfa-btn tohfa-btn-primary audit-btn inert"
-        aria-disabled="true"
-        [title]="S.NO_DESIGN_YET"
+      <a
+        class="tohfa-btn tohfa-btn-primary audit-btn"
+        [routerLink]="routes.step(audit().id, 10)"
+        [queryParams]="{ returnTo: 'detail' }"
       >
         <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>{{ F.EDIT_UPCOMING_SCHEDULE }}
-      </button>
+      </a>
     </div>
 
     <tohfa-audit-redflag-dialog
@@ -862,6 +864,7 @@ export class AuditDetailFullComponent {
 
   /** The audit id (already resolved by AuditDetailComponent from `:id`). */
   readonly auditId = input.required<string>();
+  private readonly completion = inject(AuditCompletionService);
 
   readonly audit = computed(() => mockAuditById(this.auditId()));
   readonly record = computed(() => mockAuditFullRecord(this.auditId()));
@@ -890,8 +893,12 @@ export class AuditDetailFullComponent {
 
   readonly overviewRows = computed<readonly KvRow[]>(() => {
     const o = this.record().overview;
+    const saved = this.completion.getUpcomingSchedule(this.auditId());
     const scheduled = parseAuditDate(o.scheduledAt);
     const quarter = Math.floor(scheduled.getUTCMonth() / 3) + 1;
+    const upcomingOn = saved?.nextDate || o.upcomingAuditOn;
+    const externalOrg = saved?.organization || o.externalOrganization;
+    const notes = saved?.remarks || o.notes;
     return [
       kv(
         F.SCHEDULE,
@@ -905,9 +912,9 @@ export class AuditDetailFullComponent {
       kv(F.STATUS, auditStatusLabel(o.status), OVERVIEW_STATUS_TONE[o.status]),
       kv(F.QUARTER, F.quarter(quarter, scheduled.getUTCFullYear())),
       kv(F.LEAD_AUDITOR, o.leadAuditor),
-      kv(F.UPCOMING_AUDIT, o.upcomingAuditOn === null ? S.DASH : formatAuditDate(o.upcomingAuditOn)),
-      kv(F.EXTERNAL_ORGANIZATION, o.externalOrganization ?? S.DASH),
-      kv(F.NOTES, o.notes ?? S.DASH),
+      kv(F.UPCOMING_AUDIT, upcomingOn === null ? S.DASH : formatAuditDate(upcomingOn)),
+      kv(F.EXTERNAL_ORGANIZATION, externalOrg ?? S.DASH),
+      kv(F.NOTES, notes ?? S.DASH),
     ];
   });
 

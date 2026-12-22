@@ -21,6 +21,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { RbacService } from '../../core/rbac.service';
 import {
   DataTableCellDirective,
@@ -76,7 +77,7 @@ interface DetailLine {
 @Component({
   selector: 'tohfa-invoices-list',
   standalone: true,
-  imports: [CommonModule, FormsModule, DataTableComponent, DataTableCellDirective],
+  imports: [CommonModule, FormsModule, RouterLink, DataTableComponent, DataTableCellDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     FINANCE_LIST_STYLES,
@@ -219,6 +220,9 @@ interface DetailLine {
         <h1 class="page-title">{{ S.TITLE }}</h1>
         <p class="page-subtitle">{{ S.SUBTITLE }}</p>
       </div>
+      <a class="tohfa-btn tohfa-btn-secondary" style="margin-left: auto; text-decoration: none;" routerLink="/payouts">
+        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Accounts &amp; Finance
+      </a>
     </header>
 
     <ul class="kpis" [attr.aria-label]="S.KPI_REGION">

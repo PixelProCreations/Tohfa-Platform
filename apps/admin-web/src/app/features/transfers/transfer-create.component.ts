@@ -55,8 +55,26 @@ const QUANTITY_ERRORS: readonly DraftError[] = [
       }
       .page-head {
         display: flex;
-        align-items: flex-start;
+        align-items: center;
         gap: var(--space-12);
+      }
+      .back-tile {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        flex: none;
+        border: var(--border-card);
+        border-radius: 10px;
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        text-decoration: none;
+      }
+      .back-tile:hover {
+        background: var(--tohfa-amber-tint);
+        border-color: var(--tohfa-amber);
+        color: var(--tohfa-brown);
       }
       .head-chip {
         flex: none;
@@ -64,7 +82,7 @@ const QUANTITY_ERRORS: readonly DraftError[] = [
         color: var(--tohfa-amber-active);
       }
       .page-title {
-        margin: 0 0 var(--space-4);
+        margin: 0;
         font-size: var(--fs-title);
         font-weight: var(--fw-xbold);
         line-height: 1.2;
@@ -276,15 +294,12 @@ const QUANTITY_ERRORS: readonly DraftError[] = [
       }
 
       .footer {
-        position: sticky;
-        bottom: 0;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
         gap: var(--space-12);
-        padding: var(--space-12) 0;
-        background: var(--tohfa-page);
+        padding: var(--space-6) 0 0;
       }
       .confirm {
         display: inline-flex;
@@ -327,13 +342,13 @@ const QUANTITY_ERRORS: readonly DraftError[] = [
   ],
   template: `
     <header class="page-head">
+      <a routerLink="/transfers" class="back-tile" aria-label="Back to Transfers" title="Back to Transfers">
+        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+      </a>
       <span class="tohfa-kpi-chip head-chip" aria-hidden="true">
         <span class="material-symbols-outlined icon">local_shipping</span>
       </span>
-      <div>
-        <h1 class="page-title">{{ S.CREATE_TITLE }}</h1>
-        <p class="page-subtitle">{{ S.CREATE_SUBTITLE }}</p>
-      </div>
+      <h1 class="page-title">{{ S.CREATE_TITLE }}</h1>
     </header>
 
     <p class="tohfa-banner tohfa-banner-danger" *ngIf="failed()" role="alert">{{ S.CREATE_FAILED }}</p>

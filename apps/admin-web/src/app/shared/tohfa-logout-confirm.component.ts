@@ -106,21 +106,32 @@ const COPY = {
 
       .lo-close {
         position: absolute;
-        top: var(--space-10);
-        right: var(--space-10);
-        width: 24px;
-        height: 24px;
-        display: grid;
-        place-items: center;
-        border: 1.5px solid var(--tohfa-ink);
+        top: var(--space-12);
+        right: var(--space-12);
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        margin: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1.5px solid var(--tohfa-slate);
         border-radius: var(--r-circle);
         background: var(--tohfa-surface);
         color: var(--tohfa-ink);
+        line-height: 1;
         cursor: pointer;
       }
 
+      .lo-close:hover {
+        background: var(--tohfa-page);
+        border-color: var(--tohfa-ink);
+        color: var(--tohfa-ink);
+      }
+
       .lo-close .material-symbols-outlined {
-        font-size: var(--icon-chevron);
+        font-size: var(--icon-btn);
+        line-height: 1;
       }
 
       .lo-hero {
@@ -180,7 +191,7 @@ const COPY = {
 
       .lo-btn-outline {
         background: var(--tohfa-surface);
-        border-color: var(--tohfa-amber-border-alt2);
+        border-color: var(--tohfa-border);
         color: var(--tohfa-ink);
       }
 

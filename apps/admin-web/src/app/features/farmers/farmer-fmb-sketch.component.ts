@@ -200,6 +200,16 @@ const ZOOM_MAX = 6;
       </ng-container>
     </ng-container>
     <ng-template #empty>
+      <svg
+        *ngIf="compact"
+        viewBox="0 0 200 120"
+        preserveAspectRatio="xMidYMid slice"
+        role="img"
+        [attr.aria-label]="S.SKETCH_LABEL"
+      >
+        <rect x="26" y="16" width="84" height="62" rx="4" class="shape" />
+        <rect x="58" y="38" width="96" height="64" rx="4" class="shape alt" />
+      </svg>
       <div class="empty" *ngIf="!compact">
         <span class="material-symbols-outlined icon" aria-hidden="true">map</span>
         <strong>{{ S.SKETCH_EMPTY_TITLE }}</strong>

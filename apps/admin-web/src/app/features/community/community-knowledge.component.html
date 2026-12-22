@@ -20,7 +20,7 @@
         </button>
         <button type="button" class="btn-primary" (click)="openAddContentModal()">
           <span class="material-symbols-outlined">add</span>
-          Add Content
+          {{ libraryAddLabel() }}
         </button>
       </div>
     </div>
@@ -176,17 +176,32 @@
         </button>
         <button type="button" class="btn-primary" (click)="openAddContentModal()">
           <span class="material-symbols-outlined">add</span>
-          Add Content
+          {{ libraryAddLabel() }}
         </button>
       </div>
     </div>
 
     <div class="ck-tabs">
-      <button type="button" class="ck-tab" [class.active]="activeTab() === 'all'" (click)="selectTab('all')">All Content</button>
-      <button type="button" class="ck-tab" [class.active]="activeTab() === 'articles'" (click)="selectTab('articles')">Articles</button>
-      <button type="button" class="ck-tab" [class.active]="activeTab() === 'videos'" (click)="selectTab('videos')">Videos</button>
-      <button type="button" class="ck-tab" [class.active]="activeTab() === 'trainings'" (click)="selectTab('trainings')">Trainings</button>
-      <button type="button" class="ck-tab" [class.active]="activeTab() === 'groups'" (click)="selectTab('groups')">Groups</button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'all'" (click)="selectTab('all')">
+        <span class="material-symbols-outlined">apps</span>
+        All Content
+      </button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'articles'" (click)="selectTab('articles')">
+        <span class="material-symbols-outlined">article</span>
+        Articles
+      </button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'videos'" (click)="selectTab('videos')">
+        <span class="material-symbols-outlined">play_circle</span>
+        Videos
+      </button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'trainings'" (click)="selectTab('trainings')">
+        <span class="material-symbols-outlined">school</span>
+        Trainings
+      </button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'groups'" (click)="selectTab('groups')">
+        <span class="material-symbols-outlined">groups</span>
+        Groups
+      </button>
     </div>
 
     <div class="ck-filter-bar">
@@ -289,6 +304,7 @@
                   [class.pill-announcement]="item.type === 'Announcement'"
                   [class.pill-group-post]="item.type === 'Group Post'"
                 >
+                  <span class="material-symbols-outlined">{{ contentTypeIcon(item.type) }}</span>
                   {{ item.type }}
                 </span>
               </td>
@@ -298,11 +314,16 @@
               </td>
               <td>
                 <span class="lang-cell">
-                  <span class="lang-dot"></span>
+                  <span class="material-symbols-outlined lang-icon" aria-hidden="true">language</span>
                   {{ item.language }}
                 </span>
               </td>
-              <td>{{ item.author }}</td>
+              <td>
+                <span class="author-cell">
+                  <span class="material-symbols-outlined" aria-hidden="true">person_outline</span>
+                  {{ item.author }}
+                </span>
+              </td>
               <td>
                 <span
                   class="pill"
@@ -586,6 +607,224 @@
   </ng-container>
 
   <!-- ===============================================================
+       VIEW 4B: TRAININGS (DEDICATED SCREEN)
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'trainings'">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">school</span>
+        </div>
+        <div>
+          <h1 class="ck-title">Trainings</h1>
+          <p class="ck-subtitle">Manage farmer training modules, field workshops and practical learning sessions.</p>
+        </div>
+      </div>
+      <div class="ck-header-actions">
+        <button type="button" class="btn-secondary" (click)="navigateTo('dashboard')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          Dashboard
+        </button>
+        <button type="button" class="btn-primary" (click)="openCreateTraining()">
+          <span class="material-symbols-outlined">add</span>
+          Add Training
+        </button>
+      </div>
+    </div>
+
+    <div class="ck-tabs">
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'all'" (click)="selectTab('all')">
+        <span class="material-symbols-outlined">apps</span>
+        All Content
+      </button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'articles'" (click)="selectTab('articles')">
+        <span class="material-symbols-outlined">article</span>
+        Articles
+      </button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'videos'" (click)="selectTab('videos')">
+        <span class="material-symbols-outlined">play_circle</span>
+        Videos
+      </button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'trainings'" (click)="selectTab('trainings')">
+        <span class="material-symbols-outlined">school</span>
+        Trainings
+      </button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'groups'" (click)="selectTab('groups')">
+        <span class="material-symbols-outlined">groups</span>
+        Groups
+      </button>
+    </div>
+
+    <div class="ck-filter-bar">
+      <div class="filter-search-wrap">
+        <span class="material-symbols-outlined">search</span>
+        <input
+          type="text"
+          class="filter-input"
+          placeholder="Search trainings by title, trainer or crop..."
+          [ngModel]="trainSearch()"
+          (ngModelChange)="trainSearch.set($event); trainPage.set(1)"
+        />
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">Status</span>
+        <select class="filter-select" [ngModel]="trainStatusFilter()" (ngModelChange)="trainStatusFilter.set($event); trainPage.set(1)">
+          <option value="All">All</option>
+          <option value="Published">Published</option>
+          <option value="Pending Review">Pending Review</option>
+          <option value="Draft">Draft</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">Category</span>
+        <select class="filter-select" [ngModel]="trainCategoryFilter()" (ngModelChange)="trainCategoryFilter.set($event); trainPage.set(1)">
+          <option value="All">All</option>
+          <option value="Organic Farming">Organic Farming</option>
+          <option value="Crop Advisory">Crop Advisory</option>
+          <option value="Pest Management">Pest Management</option>
+          <option value="Soil & Water">Soil &amp; Water</option>
+          <option value="Platform Updates">Platform Updates</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">Language</span>
+        <select class="filter-select" [ngModel]="trainLanguageFilter()" (ngModelChange)="trainLanguageFilter.set($event); trainPage.set(1)">
+          <option value="All">All</option>
+          <option value="English">English</option>
+          <option value="Tamil">Tamil</option>
+        </select>
+      </div>
+
+      <button type="button" class="filter-reset-btn" (click)="resetTrainingFilters()">
+        <span class="material-symbols-outlined">restart_alt</span>
+        Reset
+      </button>
+    </div>
+
+    <div class="ck-table-card">
+      <div class="ck-table-topbar">
+        <div class="ck-count-text">{{ filteredTrainings().length }} trainings</div>
+      </div>
+
+      <div class="ck-table-wrap">
+        <table class="ck-table" *ngIf="pagedTrainings().length > 0; else emptyTrainTpl">
+          <thead>
+            <tr>
+              <th>TRAINING</th>
+              <th>CATEGORY / FOCUS</th>
+              <th>LANGUAGE</th>
+              <th>TRAINER</th>
+              <th>DURATION</th>
+              <th>STATUS</th>
+              <th style="text-align: right;">ACTIONS</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let item of pagedTrainings()" [class.row-highlight]="item.status === 'Pending Review'">
+              <td>
+                <button type="button" class="entity-link-btn" (click)="openArticleDetails(item.id)">
+                  <div class="entity-cell">
+                    <div class="entity-thumb training">
+                      <span class="material-symbols-outlined">school</span>
+                    </div>
+                    <div>
+                      <div class="entity-title">{{ item.title }}</div>
+                      <div class="entity-sub">{{ item.subtitle }}</div>
+                    </div>
+                  </div>
+                </button>
+              </td>
+              <td>
+                <div style="font-weight: 600;">{{ item.category }}</div>
+                <div class="entity-sub">{{ item.subCategory }}</div>
+              </td>
+              <td>
+                <span class="lang-cell">
+                  <span class="material-symbols-outlined lang-icon" aria-hidden="true">language</span>
+                  {{ item.language }}
+                </span>
+              </td>
+              <td>
+                <span class="author-cell">
+                  <span class="material-symbols-outlined" aria-hidden="true">person_outline</span>
+                  {{ item.author }}
+                </span>
+              </td>
+              <td>{{ item.videoDuration }}</td>
+              <td>
+                <span
+                  class="pill"
+                  [class.pill-draft]="item.status === 'Draft'"
+                  [class.pill-published]="item.status === 'Published' || item.status === 'Approved'"
+                  [class.pill-pending]="item.status === 'Pending Review'"
+                >
+                  {{ item.status }}
+                </span>
+              </td>
+              <td class="row-menu-cell" (click)="$event.stopPropagation()">
+                <button type="button" class="icon-kebab-btn" aria-label="Training actions" (click)="toggleMenu(item.id)">
+                  <span class="material-symbols-outlined">more_vert</span>
+                </button>
+
+                <div class="row-dropdown" *ngIf="openMenuId() === item.id">
+                  <button type="button" class="row-dropdown-item" (click)="openArticleDetails(item.id)">
+                    <span class="material-symbols-outlined">school</span>
+                    View Training Details
+                  </button>
+                  <button type="button" class="row-dropdown-item" (click)="openContentDetails(item.id)">
+                    <span class="material-symbols-outlined">fact_check</span>
+                    Review Content Details
+                  </button>
+                  <button type="button" class="row-dropdown-item" (click)="openContentReplies(item.id)">
+                    <span class="material-symbols-outlined">chat_bubble_outline</span>
+                    View Farmer Replies
+                  </button>
+                  <button
+                    type="button"
+                    class="row-dropdown-item"
+                    *ngIf="item.status !== 'Published'"
+                    (click)="updateContentStatus(item.id, 'Published')"
+                  >
+                    <span class="material-symbols-outlined">check_circle</span>
+                    Publish Training
+                  </button>
+                  <button
+                    type="button"
+                    class="row-dropdown-item"
+                    *ngIf="item.status !== 'Draft'"
+                    (click)="updateContentStatus(item.id, 'Draft')"
+                  >
+                    <span class="material-symbols-outlined">edit_note</span>
+                    Move to Draft
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <ng-template #emptyTrainTpl>
+          <div class="empty-state">No trainings match your current filters.</div>
+        </ng-template>
+      </div>
+
+      <div class="ck-pagination" *ngIf="filteredTrainings().length > 0">
+        <div class="ck-page-info">Showing {{ trainRangeStart() }} - {{ trainRangeEnd() }} of {{ filteredTrainings().length }} trainings</div>
+        <div class="ck-page-controls">
+          <button type="button" class="page-btn" [disabled]="trainPage() <= 1" (click)="trainPage.set(trainPage() - 1)">&lt;</button>
+          <button *ngFor="let p of trainPageNumbers()" type="button" class="page-btn" [class.active]="p === trainPage()" (click)="trainPage.set(p)">
+            {{ p }}
+          </button>
+          <button type="button" class="page-btn" [disabled]="trainPage() >= trainTotalPages()" (click)="trainPage.set(trainPage() + 1)">&gt;</button>
+        </div>
+      </div>
+    </div>
+  </ng-container>
+
+  <!-- ===============================================================
        VIEW 4: GROUPS
   =============================================================== -->
   <ng-container *ngIf="currentView() === 'groups'">
@@ -609,6 +848,29 @@
           Create Group
         </button>
       </div>
+    </div>
+
+    <div class="ck-tabs">
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'all'" (click)="selectTab('all')">
+        <span class="material-symbols-outlined">apps</span>
+        All Content
+      </button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'articles'" (click)="selectTab('articles')">
+        <span class="material-symbols-outlined">article</span>
+        Articles
+      </button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'videos'" (click)="selectTab('videos')">
+        <span class="material-symbols-outlined">play_circle</span>
+        Videos
+      </button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'trainings'" (click)="selectTab('trainings')">
+        <span class="material-symbols-outlined">school</span>
+        Trainings
+      </button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'groups'" (click)="selectTab('groups')">
+        <span class="material-symbols-outlined">groups</span>
+        Groups
+      </button>
     </div>
 
     <div class="ck-filter-bar">
@@ -1951,17 +2213,25 @@
   </ng-container>
 
   <!-- ===============================================================
-       VIEW 10: CREATE CONTENT (ARTICLE / ANNOUNCEMENT / VIDEO)
+       VIEW 10: CREATE CONTENT (ARTICLE / ANNOUNCEMENT / VIDEO / TRAINING)
   =============================================================== -->
   <ng-container *ngIf="currentView() === 'create_content'">
     <div class="ck-header">
       <div class="ck-header-left">
         <div class="ck-header-badge">
-          <span class="material-symbols-outlined">{{ createMode() === 'Video' ? 'play_circle' : 'edit' }}</span>
+          <span class="material-symbols-outlined">{{ createMode() === 'Video' ? 'play_circle' : createMode() === 'Training' ? 'school' : 'edit' }}</span>
         </div>
         <div>
           <h1 class="ck-title">
-            {{ createMode() === 'Article' ? 'Create Article' : createMode() === 'Video' ? 'Create Video' : 'Create Content' }}
+            {{
+              createMode() === 'Article'
+                ? 'Create Article'
+                : createMode() === 'Video'
+                  ? 'Create Video'
+                  : createMode() === 'Training'
+                    ? 'Create Training'
+                    : 'Create Content'
+            }}
           </h1>
           <p class="ck-subtitle">
             {{
@@ -1969,7 +2239,9 @@
                 ? 'Create and share farming knowledge, best practices, and organic methods with the community.'
                 : createMode() === 'Video'
                   ? 'Add and share video-based farming knowledge, practices, and guidance with the community.'
-                  : 'Create and share announcements with your selected audience.'
+                  : createMode() === 'Training'
+                    ? 'Create and share structured training programs and field workshops for farmers.'
+                    : 'Create and share announcements with your selected audience.'
             }}
           </p>
         </div>
@@ -1992,19 +2264,25 @@
             <h2 class="form-section-title">Basic information</h2>
           </div>
 
-          <ng-container *ngIf="createMode() === 'Article'">
+          <ng-container *ngIf="createMode() === 'Article' || createMode() === 'Training'">
             <div class="form-grid-2">
               <div class="form-field">
                 <label class="form-label">Content type *</label>
                 <select class="form-control" [ngModel]="createMode()" (ngModelChange)="switchCreateMode($event)">
                   <option value="Article">Article</option>
-                  <option value="Announcement">Announcement</option>
+                  <option value="Training">Training</option>
                   <option value="Video">Video</option>
+                  <option value="Announcement">Announcement</option>
                 </select>
               </div>
               <div class="form-field">
-                <label class="form-label">Article title *</label>
-                <input type="text" class="form-control" [(ngModel)]="createTitle" placeholder="Enter article title..." />
+                <label class="form-label">{{ createMode() === 'Training' ? 'Training title *' : 'Article title *' }}</label>
+                <input
+                  type="text"
+                  class="form-control"
+                  [(ngModel)]="createTitle"
+                  [placeholder]="createMode() === 'Training' ? 'Enter training title...' : 'Enter article title...'"
+                />
               </div>
             </div>
 
@@ -2040,6 +2318,7 @@
               <select class="form-control" [ngModel]="createMode()" (ngModelChange)="switchCreateMode($event)">
                 <option value="Announcement">Announcement</option>
                 <option value="Article">Article</option>
+                <option value="Training">Training</option>
                 <option value="Video">Video</option>
               </select>
             </div>
@@ -2076,6 +2355,7 @@
               <select class="form-control" [ngModel]="createMode()" (ngModelChange)="switchCreateMode($event)">
                 <option value="Video">Video</option>
                 <option value="Article">Article</option>
+                <option value="Training">Training</option>
                 <option value="Announcement">Announcement</option>
               </select>
             </div>
@@ -2122,15 +2402,15 @@
           </ng-container>
         </div>
 
-        <!-- Section 2: Farming Information (Article & Video) -->
-        <div class="form-section-card" *ngIf="createMode() === 'Article' || createMode() === 'Video'">
+        <!-- Section 2: Farming Information (Article, Video & Training) -->
+        <div class="form-section-card" *ngIf="createMode() === 'Article' || createMode() === 'Video' || createMode() === 'Training'">
           <div class="form-section-head">
             <span class="step-num-badge">2</span>
             <h2 class="form-section-title">Farming information</h2>
           </div>
 
           <div class="form-field">
-            <label class="form-label">Related crops {{ createMode() === 'Article' ? '*' : '' }}</label>
+            <label class="form-label">Related crops {{ createMode() === 'Article' || createMode() === 'Training' ? '*' : '' }}</label>
             <div class="chip-group">
               <button
                 *ngFor="let crop of cropOptions"
@@ -2159,7 +2439,7 @@
             </div>
           </div>
 
-          <ng-container *ngIf="createMode() === 'Article'">
+          <ng-container *ngIf="createMode() === 'Article' || createMode() === 'Training'">
             <div class="form-field">
               <label class="form-label">Suitable conditions</label>
               <input type="text" class="form-control" [(ngModel)]="createSuitableConditions" placeholder="e.g., High-altitude cool climate, loamy soil" />
@@ -2233,8 +2513,8 @@
           </div>
         </div>
 
-        <!-- Attachments (Article & Video) -->
-        <div class="form-section-card" *ngIf="createMode() === 'Article' || createMode() === 'Video'">
+        <!-- Attachments (Article, Video & Training) -->
+        <div class="form-section-card" *ngIf="createMode() === 'Article' || createMode() === 'Video' || createMode() === 'Training'">
           <div class="form-section-head">
             <span class="step-num-badge">3</span>
             <h2 class="form-section-title">Attachments</h2>

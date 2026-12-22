@@ -170,8 +170,8 @@ export type PricingTab =
       <!-- 1. Main Dashboard -->
       <tohfa-market-pricing-dashboard
         *ngIf="activeTab() === 'dashboard'"
-        (navigateTab)="activeTab.set($event)"
-        (openBulkUpdate)="activeTab.set('bulk-update')"
+        (navigateTab)="goToTab($event)"
+        (openBulkUpdate)="goToTab('bulk-update')"
       ></tohfa-market-pricing-dashboard>
 
       <!-- 2. Market & Pricing Overview (Screen 1 & Modal Screen 2) -->
@@ -273,12 +273,21 @@ export class PricingShellComponent implements OnInit {
       });
   }
 
+  goToTab(tab: PricingTab): void {
+    this.activeTab.set(tab);
+    if (tab === 'dashboard') {
+      void this.router.navigate(['/pricing']);
+      return;
+    }
+    void this.router.navigate(['/pricing'], { queryParams: { tab } });
+  }
+
   handleBackToDashboard(): void {
     if (this.fromDashboard()) {
       void this.router.navigate(['/dashboard']);
       return;
     }
-    this.activeTab.set('dashboard');
+    this.goToTab('dashboard');
   }
 
   readonly showLegacyNavbar = computed(() => false);

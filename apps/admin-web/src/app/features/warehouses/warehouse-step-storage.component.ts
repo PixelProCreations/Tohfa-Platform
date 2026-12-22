@@ -35,16 +35,29 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
       }
       .stats {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: var(--space-14);
         margin: 0;
         padding: 0;
         list-style: none;
       }
+      @media (max-width: 1100px) {
+        .stats {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
       .stat {
         display: flex;
         gap: var(--space-12);
         align-items: flex-start;
+      }
+      .stat.tinted {
+        border-color: var(--ok-bd);
+        background: var(--ok-bg);
+      }
+      .stat.tinted-info {
+        border-color: var(--info-bd, var(--tohfa-border));
+        background: var(--info-bg);
       }
       .stat-body {
         flex: 1;
@@ -73,11 +86,11 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
         color: var(--tohfa-amber);
       }
       .chip-used {
-        background: var(--ok-bg);
+        background: var(--tohfa-surface);
         color: var(--ok);
       }
       .chip-available {
-        background: var(--info-bg);
+        background: var(--tohfa-surface);
         color: var(--info);
       }
       .chip-locations {
@@ -87,7 +100,7 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
       .bar {
         height: var(--space-6);
         border-radius: var(--r-pill);
-        background: var(--tohfa-divider);
+        background: var(--tohfa-surface);
         overflow: hidden;
       }
       .bar span {
@@ -104,16 +117,6 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
         font-size: var(--fs-badge);
         color: var(--tohfa-slate);
       }
-      .toggle-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: var(--space-12);
-        margin: var(--space-6) 0 var(--space-14);
-      }
-      .toggle-head .section-title {
-        margin: 0;
-      }
     `,
   ],
   template: `
@@ -126,7 +129,7 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
             <span class="stat-value">{{ S.kgUpper(kg(stats().totalGrams)) }}</span>
           </span>
         </li>
-        <li class="tohfa-card stat">
+        <li class="tohfa-card stat tinted">
           <span class="tohfa-kpi-chip chip-used" aria-hidden="true"><span class="material-symbols-outlined icon">stacks</span></span>
           <span class="stat-body">
             <span class="stat-label">{{ S.STAT_USED }}</span>
@@ -135,7 +138,7 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
             <span class="stat-hint">{{ S.percent(pct(usedPct())) }}</span>
           </span>
         </li>
-        <li class="tohfa-card stat">
+        <li class="tohfa-card stat tinted-info">
           <span class="tohfa-kpi-chip chip-available" aria-hidden="true"><span class="material-symbols-outlined icon">package_2</span></span>
           <span class="stat-body">
             <span class="stat-label">{{ S.STAT_AVAILABLE }}</span>
@@ -154,74 +157,97 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
         </li>
       </ul>
 
-      <section class="tohfa-card stack" aria-labelledby="wh-storage-title">
-        <div>
-          <h2 class="section-title" id="wh-storage-title">{{ S.STORAGE_CONFIG }}</h2>
-          <div class="grid">
-            <div class="field">
-              <label class="tohfa-label tohfa-label-required" for="wh-storage-type">{{ S.STORAGE_TYPE }}</label>
-              <select id="wh-storage-type" name="storageType" class="tohfa-input" [class.invalid]="e()['storageType']"
-                [attr.aria-invalid]="!!e()['storageType']" [(ngModel)]="s.storageType" (ngModelChange)="svc.touch()">
-                <option value="" disabled>{{ S.STORAGE_TYPE_PLACEHOLDER }}</option>
-                <option *ngFor="let t of storageTypes" [value]="t">{{ S.STORAGE_TYPES[t] }}</option>
-              </select>
-              <p class="field-error" *ngIf="e()['storageType'] as k">{{ S.ERRORS[k] }}</p>
+      <div class="cols">
+        <div class="col">
+          <section class="ecard" aria-labelledby="wh-storage-title">
+            <div class="ecard-head">
+              <h2 class="ecard-title" id="wh-storage-title">
+                <span class="material-symbols-outlined icon" aria-hidden="true">settings</span>{{ S.STORAGE_CONFIG }}
+              </h2>
             </div>
-            <ng-container *ngTemplateOutlet="capacityField; context: { valueKey: 'capacity', unitKey: 'capacityUnit', id: 'wh-capacity', label: S.CAPACITY, srSuffix: null, placeholder: S.CAPACITY_PLACEHOLDER, narrow: false }"></ng-container>
-            <div class="field full">
-              <label class="tohfa-label" for="wh-locations">{{ S.LOCATIONS }}</label>
-              <input id="wh-locations" name="locationCount" class="tohfa-input" inputmode="numeric" [class.invalid]="e()['locationCount']"
-                [attr.aria-invalid]="!!e()['locationCount']" [placeholder]="S.LOCATIONS_PLACEHOLDER"
-                [(ngModel)]="s.locationCount" (ngModelChange)="svc.touch()" />
-              <p class="field-error" *ngIf="e()['locationCount'] as k">{{ S.ERRORS[k] }}</p>
+            <div class="ecard-body">
+              <div class="grid">
+                <div class="field">
+                  <label class="tohfa-label tohfa-label-required" for="wh-storage-type">{{ S.STORAGE_TYPE }}</label>
+                  <select id="wh-storage-type" name="storageType" class="tohfa-input" [class.invalid]="e()['storageType']"
+                    [attr.aria-invalid]="!!e()['storageType']" [(ngModel)]="s.storageType" (ngModelChange)="svc.touch()">
+                    <option value="" disabled>{{ S.STORAGE_TYPE_PLACEHOLDER }}</option>
+                    <option *ngFor="let t of storageTypes" [value]="t">{{ S.STORAGE_TYPES[t] }}</option>
+                  </select>
+                  <p class="field-error" *ngIf="e()['storageType'] as k">{{ S.ERRORS[k] }}</p>
+                </div>
+                <ng-container *ngTemplateOutlet="capacityField; context: { valueKey: 'capacity', unitKey: 'capacityUnit', id: 'wh-capacity', label: S.CAPACITY, srSuffix: null, placeholder: S.CAPACITY_PLACEHOLDER, full: false }"></ng-container>
+                <div class="field full">
+                  <label class="tohfa-label" for="wh-locations">{{ S.LOCATIONS }}</label>
+                  <input id="wh-locations" name="locationCount" class="tohfa-input" inputmode="numeric" [class.invalid]="e()['locationCount']"
+                    [attr.aria-invalid]="!!e()['locationCount']" [placeholder]="S.LOCATIONS_PLACEHOLDER"
+                    [(ngModel)]="s.locationCount" (ngModelChange)="svc.touch()" />
+                  <p class="field-error" *ngIf="e()['locationCount'] as k">{{ S.ERRORS[k] }}</p>
+                </div>
+              </div>
             </div>
-          </div>
+          </section>
+
+          <section class="ecard" aria-labelledby="wh-temp-title">
+            <div class="ecard-head">
+              <h3 class="ecard-title" id="wh-temp-title">
+                <span class="material-symbols-outlined icon" aria-hidden="true">ac_unit</span>{{ S.TEMPERATURE }}
+              </h3>
+              <button type="button" role="switch" class="switch" aria-labelledby="wh-temp-title"
+                [attr.aria-checked]="s.temperatureControlled" (click)="toggle('temperatureControlled')"></button>
+            </div>
+            <div class="ecard-body" *ngIf="s.temperatureControlled">
+              <div class="grid">
+                <ng-container *ngTemplateOutlet="rangeField; context: { key: 'minTemperature', id: 'wh-min-temp', label: S.MIN_TEMP, placeholder: S.MIN_TEMP_PLACEHOLDER, unit: S.CELSIUS }"></ng-container>
+                <ng-container *ngTemplateOutlet="rangeField; context: { key: 'maxTemperature', id: 'wh-max-temp', label: S.MAX_TEMP, placeholder: S.MAX_TEMP_PLACEHOLDER, unit: S.CELSIUS }"></ng-container>
+                <ng-container *ngTemplateOutlet="capacityField; context: { valueKey: 'temperatureCapacity', unitKey: 'temperatureUnit', id: 'wh-temp-capacity', label: S.CAPACITY, srSuffix: S.TEMP_CAPACITY_SR, placeholder: S.AREA_CAPACITY_PLACEHOLDER, full: true }"></ng-container>
+              </div>
+            </div>
+          </section>
         </div>
 
-        <div>
-          <div class="toggle-head">
-            <h3 class="section-title" id="wh-temp-title">
-              <span class="material-symbols-outlined icon" aria-hidden="true">ac_unit</span>{{ S.TEMPERATURE }}
-            </h3>
-            <button type="button" role="switch" class="switch" aria-labelledby="wh-temp-title"
-              [attr.aria-checked]="s.temperatureControlled" (click)="toggle('temperatureControlled')"></button>
-          </div>
-          <div class="grid" *ngIf="s.temperatureControlled">
-            <ng-container *ngTemplateOutlet="rangeField; context: { key: 'minTemperature', id: 'wh-min-temp', label: S.MIN_TEMP, placeholder: S.MIN_TEMP_PLACEHOLDER, unit: S.CELSIUS }"></ng-container>
-            <ng-container *ngTemplateOutlet="rangeField; context: { key: 'maxTemperature', id: 'wh-max-temp', label: S.MAX_TEMP, placeholder: S.MAX_TEMP_PLACEHOLDER, unit: S.CELSIUS }"></ng-container>
-            <ng-container *ngTemplateOutlet="capacityField; context: { valueKey: 'temperatureCapacity', unitKey: 'temperatureUnit', id: 'wh-temp-capacity', label: S.CAPACITY, srSuffix: S.TEMP_CAPACITY_SR, placeholder: S.AREA_CAPACITY_PLACEHOLDER, narrow: true }"></ng-container>
-          </div>
-        </div>
+        <div class="col">
+          <section class="ecard" aria-labelledby="wh-humidity-title">
+            <div class="ecard-head">
+              <h3 class="ecard-title" id="wh-humidity-title">
+                <span class="material-symbols-outlined icon" aria-hidden="true">water_drop</span>{{ S.HUMIDITY }}
+              </h3>
+              <button type="button" role="switch" class="switch" aria-labelledby="wh-humidity-title"
+                [attr.aria-checked]="s.humidityMonitored" (click)="toggle('humidityMonitored')"></button>
+            </div>
+            <div class="ecard-body" *ngIf="s.humidityMonitored">
+              <div class="grid">
+                <ng-container *ngTemplateOutlet="rangeField; context: { key: 'minHumidity', id: 'wh-min-humidity', label: S.MIN_HUMIDITY, placeholder: S.MIN_HUMIDITY_PLACEHOLDER, unit: S.PERCENT_SIGN }"></ng-container>
+                <ng-container *ngTemplateOutlet="rangeField; context: { key: 'maxHumidity', id: 'wh-max-humidity', label: S.MAX_HUMIDITY, placeholder: S.MAX_HUMIDITY_PLACEHOLDER, unit: S.PERCENT_SIGN }"></ng-container>
+                <ng-container *ngTemplateOutlet="capacityField; context: { valueKey: 'humidityCapacity', unitKey: 'humidityUnit', id: 'wh-humidity-capacity', label: S.CAPACITY, srSuffix: S.HUMIDITY_CAPACITY_SR, placeholder: S.AREA_CAPACITY_PLACEHOLDER, full: true }"></ng-container>
+              </div>
+            </div>
+          </section>
 
-        <div>
-          <div class="toggle-head">
-            <h3 class="section-title" id="wh-humidity-title">
-              <span class="material-symbols-outlined icon" aria-hidden="true">water_drop</span>{{ S.HUMIDITY }}
-            </h3>
-            <button type="button" role="switch" class="switch" aria-labelledby="wh-humidity-title"
-              [attr.aria-checked]="s.humidityMonitored" (click)="toggle('humidityMonitored')"></button>
-          </div>
-          <div class="grid" *ngIf="s.humidityMonitored">
-            <ng-container *ngTemplateOutlet="rangeField; context: { key: 'minHumidity', id: 'wh-min-humidity', label: S.MIN_HUMIDITY, placeholder: S.MIN_HUMIDITY_PLACEHOLDER, unit: S.PERCENT_SIGN }"></ng-container>
-            <ng-container *ngTemplateOutlet="rangeField; context: { key: 'maxHumidity', id: 'wh-max-humidity', label: S.MAX_HUMIDITY, placeholder: S.MAX_HUMIDITY_PLACEHOLDER, unit: S.PERCENT_SIGN }"></ng-container>
-            <ng-container *ngTemplateOutlet="capacityField; context: { valueKey: 'humidityCapacity', unitKey: 'humidityUnit', id: 'wh-humidity-capacity', label: S.CAPACITY, srSuffix: S.HUMIDITY_CAPACITY_SR, placeholder: S.AREA_CAPACITY_PLACEHOLDER, narrow: true }"></ng-container>
-          </div>
+          <section class="ecard" aria-labelledby="wh-special-title">
+            <div class="ecard-head">
+              <h3 class="ecard-title" id="wh-special-title">
+                <span class="material-symbols-outlined icon" aria-hidden="true">warning</span>{{ S.SPECIAL_HANDLING }}
+              </h3>
+            </div>
+            <div class="ecard-body">
+              <div class="field">
+                <label class="visually-hidden" for="wh-special">{{ S.SPECIAL_HANDLING }}</label>
+                <textarea id="wh-special" name="specialHandling" class="tohfa-input" [maxLength]="limits.notesMax"
+                  [placeholder]="S.SPECIAL_HANDLING_PLACEHOLDER" aria-describedby="wh-special-count"
+                  [(ngModel)]="s.specialHandling" (ngModelChange)="svc.touch()"></textarea>
+                <p class="counter" id="wh-special-count">{{ S.counter(s.specialHandling.length, limits.notesMax) }}</p>
+              </div>
+            </div>
+          </section>
         </div>
-
-        <div class="field">
-          <label class="tohfa-label" for="wh-special">{{ S.SPECIAL_HANDLING }}</label>
-          <textarea id="wh-special" name="specialHandling" class="tohfa-input" [maxLength]="limits.notesMax"
-            [placeholder]="S.SPECIAL_HANDLING_PLACEHOLDER" aria-describedby="wh-special-count"
-            [(ngModel)]="s.specialHandling" (ngModelChange)="svc.touch()"></textarea>
-          <p class="counter" id="wh-special-count">{{ S.counter(s.specialHandling.length, limits.notesMax) }}</p>
-        </div>
-      </section>
+      </div>
     </div>
 
-    <ng-template #capacityField let-valueKey="valueKey" let-unitKey="unitKey" let-id="id" let-label="label" let-srSuffix="srSuffix" let-placeholder="placeholder" let-narrow="narrow">
-      <div class="field" [class.full]="narrow">
+    <ng-template #capacityField let-valueKey="valueKey" let-unitKey="unitKey" let-id="id" let-label="label" let-srSuffix="srSuffix" let-placeholder="placeholder" let-full="full">
+      <div class="field" [class.full]="full">
         <label class="tohfa-label tohfa-label-required" [attr.for]="id">{{ label }}<span class="visually-hidden" *ngIf="srSuffix">{{ srSuffix }}</span></label>
-        <div class="group" [class.narrow]="narrow" [class.invalid]="e()[valueKey]">
+        <div class="group" [class.invalid]="e()[valueKey]">
           <input [id]="id" [name]="valueKey" class="tohfa-input" inputmode="decimal" [placeholder]="placeholder"
             [attr.aria-invalid]="!!e()[valueKey]" [ngModel]="text(valueKey)" (ngModelChange)="setText(valueKey, $event)" />
           <label class="visually-hidden" [attr.for]="id + '-unit'">{{ S.UNIT_LABEL }}</label>

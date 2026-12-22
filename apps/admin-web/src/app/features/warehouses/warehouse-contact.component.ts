@@ -85,19 +85,15 @@ import { WAREHOUSE_VIEW_STYLES } from './warehouse-view.styles';
     `,
   ],
   template: `
-    <a class="back" [routerLink]="['/warehouses', id]">
-      <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ S.BACK_TO_PROFILE }}
-    </a>
-
     <header class="page-head">
       <div class="head-title">
+        <a class="back-tile" [routerLink]="['/warehouses', id]" [attr.aria-label]="S.BACK_TO_PROFILE" [attr.title]="S.BACK_TO_PROFILE">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+        </a>
         <span class="head-chip" aria-hidden="true">
           <span class="material-symbols-outlined icon">call</span>
         </span>
-        <div>
-          <h1 class="page-title">{{ S.CONTACT_TITLE }}</h1>
-          <p class="page-subtitle">{{ S.CONTACT_SUBTITLE }}</p>
-        </div>
+        <h1 class="page-title">{{ S.CONTACT_TITLE }}</h1>
       </div>
       <a
         *ngIf="canEdit"
