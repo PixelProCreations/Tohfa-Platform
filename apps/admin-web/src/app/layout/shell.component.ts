@@ -20,6 +20,8 @@ interface ShellNotification {
   title: string;
   time: string;
   unread: boolean;
+  route: string;
+  permission: string;
 }
 
 @Component({
@@ -597,6 +599,28 @@ interface ShellNotification {
         margin-top: 3px;
       }
 
+      .notifications-footer {
+        padding: 10px 16px;
+        border-top: 1px solid var(--tohfa-border, #E4E0D3);
+        background: var(--tohfa-page, #F7F5EE);
+        text-align: center;
+      }
+
+      .notifications-footer-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--tohfa-brown, #8A4E15);
+        text-decoration: none;
+      }
+
+      .notifications-footer-link:hover {
+        color: var(--tohfa-amber-active, #C97420);
+        text-decoration: underline;
+      }
+
       .profile-box {
         width: 230px;
         padding: 8px 0;
@@ -756,6 +780,35 @@ interface ShellNotification {
 </div>
           </ng-container>
 
+          <!-- Audit Management with Submenu -->
+          <ng-container *ngIf="item.path === 'audits'">
+<div class="nav-group" [class.group-active]="onAuditsRoute()">
+            <button
+              type="button"
+              class="nav-link"
+              [attr.aria-expanded]="auditsExpanded()"
+              (click)="openAuditsDashboard()"
+            >
+              <span class="nav-link-icon">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect width="18" height="18" x="3" y="3" rx="2"></rect>
+                  <path d="m9 12 2 2 4-4"></path>
+                </svg>
+              </span>
+              <span class="nav-link-text">{{ item.label }}</span>
+              <svg class="nav-chevron" [class.open]="auditsExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+
+            <div class="nav-sub-list" *ngIf="auditsExpanded()">
+              <a [routerLink]="['/audits']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
+              <a [routerLink]="['/audits/schedule']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Audit Schedule</a>
+              <a [routerLink]="['/audits/history']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Audit History</a>
+              <a [routerLink]="['/audits/reports']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Audit Reports</a>
+              <a [routerLink]="['/audits/reports/history']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Report History</a>
+            </div>
+</div>
+          </ng-container>
+
           <!-- Inputs & Pest Management with Submenu (Images 2, 3, 4) -->
           <ng-container *ngIf="item.path === 'inputs-pest'">
 <div class="nav-group" routerLinkActive="group-active">
@@ -826,6 +879,40 @@ interface ShellNotification {
 </div>
           </ng-container>
 
+          <!-- Market & Pricing with Submenu -->
+          <ng-container *ngIf="item.path === 'pricing'">
+<div class="nav-group" [class.group-active]="onPricingRoute()">
+            <button
+              type="button"
+              class="nav-link"
+              [attr.aria-expanded]="pricingExpanded()"
+              (click)="openPricingDashboard()"
+            >
+              <span class="nav-link-icon">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M6 3h12"></path>
+                  <path d="M6 8h12"></path>
+                  <path d="m6 13 8.5 8"></path>
+                  <path d="M6 13h3"></path>
+                  <path d="M9 13c6.667 0 6.667-10 0-10"></path>
+                </svg>
+              </span>
+              <span class="nav-link-text">{{ item.label }}</span>
+              <svg class="nav-chevron" [class.open]="pricingExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+
+            <div class="nav-sub-list" *ngIf="pricingExpanded()">
+              <a [routerLink]="['/pricing']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
+              <a [routerLink]="['/pricing']" [queryParams]="{ tab: 'overview' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Market Price Overview</a>
+              <a [routerLink]="['/pricing']" [queryParams]="{ tab: 'fair-prices' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Fair Price Ceilings</a>
+              <a [routerLink]="['/pricing']" [queryParams]="{ tab: 'retail-prices' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Retail Pricing</a>
+              <a [routerLink]="['/pricing']" [queryParams]="{ tab: 'categories-grades' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Categories &amp; Grades</a>
+              <a [routerLink]="['/pricing']" [queryParams]="{ tab: 'history' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Price History &amp; Counter-Offers</a>
+              <a [routerLink]="['/pricing']" [queryParams]="{ tab: 'bulk-update' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Bulk Update Ceilings</a>
+            </div>
+</div>
+          </ng-container>
+
           <!-- Purchase & Sales Management with Submenu -->
           <ng-container *ngIf="item.path === 'purchases'">
 <div class="nav-group" routerLinkActive="group-active">
@@ -863,6 +950,41 @@ interface ShellNotification {
 </div>
           </ng-container>
 
+          <!-- Inventory & Warehouse with Submenu -->
+          <ng-container *ngIf="item.path === 'inventory'">
+            <div class="nav-group" [class.group-active]="onInventoryRoute()">
+              <button
+                type="button"
+                class="nav-link"
+                [attr.aria-expanded]="inventoryExpanded()"
+                (click)="openInventoryDashboard()"
+              >
+                <span class="nav-link-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 21V9l9-6 9 6v12H3z"></path>
+                    <path d="M9 21v-8a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v8"></path>
+                  </svg>
+                </span>
+                <span class="nav-link-text">{{ item.label }}</span>
+                <svg class="nav-chevron" [class.open]="inventoryExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+              </button>
+
+              <div class="nav-sub-list" *ngIf="inventoryExpanded()">
+                <a [routerLink]="['/inventory']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
+                <a *ngIf="can('inventory.batch.view')" [routerLink]="['/inventory/overview']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Stock Overview</a>
+                <a *ngIf="can('inventory.batch.view')" [routerLink]="['/inventory/stock']" [queryParams]="{ tab: 'stock' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Stock List &amp; Batches</a>
+                <a [routerLink]="['/inventory/stock']" [queryParams]="{ tab: 'ledger' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Stock Ledger</a>
+                <a *ngIf="can('inventory.stock_verification.perform')" [routerLink]="['/inventory/stock']" [queryParams]="{ tab: 'verify' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Stock Verification</a>
+                <a *ngIf="can('inventory.stock_verification.perform')" [routerLink]="['/inventory/stock/count']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Physical Count</a>
+                <a *ngIf="can('inventory.batch.view')" [routerLink]="['/inventory/storage-locations']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Storage Locations</a>
+                <a *ngIf="can('warehouse.all.view')" [routerLink]="['/inventory/capacity']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Warehouse Capacity</a>
+                <a *ngIf="can('warehouse.all.view')" [routerLink]="['/warehouses']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Warehouses</a>
+                <a *ngIf="can('transfer.inter_warehouse.view')" [routerLink]="['/transfers']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Inter-Warehouse Transfers</a>
+                <a *ngIf="can('inventory.goods_receipt.record')" [routerLink]="['/goods-receipts']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Receive Goods</a>
+              </div>
+            </div>
+          </ng-container>
+
           <!-- Customers Management with Submenu -->
           <ng-container *ngIf="item.path === 'customers'">
             <div class="nav-group" routerLinkActive="group-active">
@@ -889,7 +1011,44 @@ interface ShellNotification {
                 <a [routerLink]="['/customers']" [queryParams]="{ view: 'customer_list' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Customer List</a>
                 <a [routerLink]="['/customers']" [queryParams]="{ view: 'gst_business' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">GST &amp; Business</a>
                 <a [routerLink]="['/customers']" [queryParams]="{ view: 'gst_detail' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">GST &amp; Business Details</a>
+                <a [routerLink]="['/customers']" [queryParams]="{ view: 'disputes' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Disputes &amp; Mediation</a>
                 <a [routerLink]="['/customers']" [queryParams]="{ view: 'add_customer' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Add Customer</a>
+              </div>
+            </div>
+          </ng-container>
+
+          <!-- Accounts & Finance with Submenu -->
+          <ng-container *ngIf="item.path === 'payouts'">
+            <div class="nav-group" [class.group-active]="onFinanceRoute()">
+              <button
+                type="button"
+                class="nav-link"
+                [attr.aria-expanded]="financeExpanded()"
+                (click)="openFinanceDashboard()"
+              >
+                <span class="nav-link-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect width="20" height="14" x="2" y="5" rx="2"></rect>
+                    <line x1="2" x2="22" y1="10" y2="10"></line>
+                  </svg>
+                </span>
+                <span class="nav-link-text">{{ item.label }}</span>
+                <svg class="nav-chevron" [class.open]="financeExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+              </button>
+
+              <div class="nav-sub-list" *ngIf="financeExpanded()">
+                <a [routerLink]="['/payouts']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
+                <a *ngIf="can('payout.dues.view')" [routerLink]="['/payouts/dues']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dues &amp; Payouts</a>
+                <a *ngIf="can('finance.sales_income.view')" [routerLink]="['/finance/sales-income']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Sales Income &amp; Revenue</a>
+                <a *ngIf="can('finance.pnl.view')" [routerLink]="['/finance/pnl']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Profit &amp; Loss</a>
+                <a *ngIf="can('finance.sales_income.view')" [routerLink]="['/finance/revenue']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Revenue &amp; Expenses</a>
+                <a *ngIf="can('customer.wallet.view')" [routerLink]="['/wallet/customers']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Customer Wallet</a>
+                <a *ngIf="can('rma.request.process')" [routerLink]="['/finance/returns']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Review Returns</a>
+                <a *ngIf="can('payout.view')" [routerLink]="['/payouts/transactions']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Payout Transactions</a>
+                <a *ngIf="can('payout.view')" [routerLink]="['/payouts/batches']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Payout Batches</a>
+                <a *ngIf="can('finance.expense.log')" [routerLink]="['/finance/expenses/new']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Add Expense</a>
+                <a *ngIf="can('payment.method.configure')" [routerLink]="['/payments/methods']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Payment Methods</a>
+                <a *ngIf="can('invoice.view_own')" [routerLink]="['/finance/invoices']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Invoice &amp; Billing</a>
               </div>
             </div>
           </ng-container>
@@ -948,6 +1107,7 @@ interface ShellNotification {
                 <a [routerLink]="['/community']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
                 <a [routerLink]="['/community']" [queryParams]="{ view: 'knowledge_library' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Knowledge Library</a>
                 <a [routerLink]="['/community']" [queryParams]="{ view: 'communities' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Communities</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'trainings' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Trainings</a>
                 <a [routerLink]="['/community']" [queryParams]="{ view: 'groups' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Groups</a>
                 <a [routerLink]="['/community']" [queryParams]="{ view: 'community_details' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Community Details</a>
                 <a [routerLink]="['/community']" [queryParams]="{ view: 'article_details' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Article Details</a>
@@ -957,6 +1117,7 @@ interface ShellNotification {
                 <a [routerLink]="['/community']" [queryParams]="{ view: 'create_content', type: 'Article' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Article</a>
                 <a [routerLink]="['/community']" [queryParams]="{ view: 'create_content', type: 'Announcement' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Content</a>
                 <a [routerLink]="['/community']" [queryParams]="{ view: 'create_content', type: 'Video' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Video</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'create_content', type: 'Training' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Training</a>
                 <a [routerLink]="['/community']" [queryParams]="{ view: 'create_community' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Community</a>
                 <a [routerLink]="['/community']" [queryParams]="{ view: 'create_group' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Group</a>
               </div>
@@ -965,12 +1126,12 @@ interface ShellNotification {
 
           <!-- Notifications & Reports with Submenu -->
           <ng-container *ngIf="item.path === 'reports'">
-            <div class="nav-group" routerLinkActive="group-active">
+            <div class="nav-group" [class.group-active]="onReportsRoute()">
               <button
                 type="button"
                 class="nav-link"
                 [attr.aria-expanded]="reportsExpanded()"
-                (click)="reportsExpanded.set(!reportsExpanded())"
+                (click)="openReportsHub()"
               >
                 <span class="nav-link-icon">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -983,10 +1144,8 @@ interface ShellNotification {
               </button>
 
               <div class="nav-sub-list" *ngIf="reportsExpanded()">
-                <a [routerLink]="['/reports']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Notifications</a>
-                <a [routerLink]="['/reports']" [queryParams]="{ view: 'reports' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Reports</a>
-                <a [routerLink]="['/reports']" [queryParams]="{ view: 'view_report' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">View Report</a>
-                <a [routerLink]="['/reports']" [queryParams]="{ view: 'export_report' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Export Report</a>
+                <a *ngIf="can('notification.own.view')" [routerLink]="['/reports']" [class.active]="onReportsSubView('notifications')" class="nav-sub-item">Notifications</a>
+                <a *ngIf="can('report.export.file')" [routerLink]="['/reports']" [queryParams]="{ view: 'reports' }" [class.active]="onReportsSubView('reports')" class="nav-sub-item">Reports</a>
               </div>
             </div>
           </ng-container>
@@ -1063,7 +1222,7 @@ interface ShellNotification {
 
           <!-- Standard Nav Item -->
           <a
-            *ngIf="item.path !== 'farmers' && item.path !== 'inputs-pest' && item.path !== 'listings' && item.path !== 'purchases' && item.path !== 'customers' && item.path !== 'workforce' && item.path !== 'community' && item.path !== 'reports' && item.path !== 'settings' && item.path !== 'zones'"
+            *ngIf="item.path !== 'farmers' && item.path !== 'audits' && item.path !== 'inputs-pest' && item.path !== 'pricing' && item.path !== 'listings' && item.path !== 'purchases' && item.path !== 'inventory' && item.path !== 'customers' && item.path !== 'payouts' && item.path !== 'workforce' && item.path !== 'community' && item.path !== 'reports' && item.path !== 'settings' && item.path !== 'zones'"
             [routerLink]="['/' + item.path]"
             routerLinkActive="active"
             class="nav-link"
@@ -1232,7 +1391,7 @@ interface ShellNotification {
         </div>
 
         <!-- Notification Bell -->
-        <div class="user-profile-menu">
+        <div class="user-profile-menu" *ngIf="can('notification.own.view')">
           <button class="bell-btn" type="button" aria-label="Notifications" (click)="toggleNotifications()">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
@@ -1245,15 +1404,15 @@ interface ShellNotification {
           <div class="dropdown-box notifications-box" *ngIf="notificationsOpen()">
             <div class="notifications-header">
               <span>Notifications ({{ unreadCount() }})</span>
-              <button class="mark-read-btn" type="button" (click)="markAllRead()">Mark all read</button>
+              <button *ngIf="can('notification.own.mark_read')" class="mark-read-btn" type="button" (click)="markAllRead()">Mark all read</button>
             </div>
             <div class="notification-list">
               <div
                 class="notification-row"
-                *ngFor="let n of notifications()"
+                *ngFor="let n of visibleNotifications()"
                 [class.unread]="n.unread"
                 style="cursor: pointer;"
-                (click)="markNotificationRead(n.id)"
+                (click)="openShellNotification(n)"
               >
                 <span class="notif-dot" *ngIf="n.unread"></span>
                 <div>
@@ -1261,6 +1420,9 @@ interface ShellNotification {
                   <div class="notif-time">{{ n.time }}</div>
                 </div>
               </div>
+            </div>
+            <div class="notifications-footer">
+              <a [routerLink]="['/reports']" class="notifications-footer-link" (click)="closeMenus()">View All Notifications →</a>
             </div>
           </div>
         </div>
@@ -1346,6 +1508,10 @@ export class ShellComponent {
         this.pageTitle.set(this.activeTitle());
         this.currentUrl.set(event.urlAfterRedirects);
         if (this.onFarmersRoute()) this.farmersExpanded.set(true);
+        if (this.onAuditsRoute()) this.auditsExpanded.set(true);
+        if (this.onPricingRoute()) this.pricingExpanded.set(true);
+        if (this.onInventoryRoute()) this.inventoryExpanded.set(true);
+        if (this.onFinanceRoute()) this.financeExpanded.set(true);
         if (this.onSettingsRoute()) this.settingsExpanded.set(true);
         // A confirmation belongs to the screen it was asked on; browser Back dismisses it.
         this.logoutPrompt.close();
@@ -1368,10 +1534,14 @@ export class ShellComponent {
 
   // Collapsed by default; the group containing the current route stays highlighted and expands on entry.
   readonly farmersExpanded = signal(this.onInitialFarmersRoute());
+  readonly auditsExpanded = signal(this.isAuditsPath(this.router.url));
+  readonly pricingExpanded = signal(this.isPricingPath(this.router.url));
   readonly inputsPestExpanded = signal(false);
   readonly produceExpanded = signal(false);
   readonly purchasesExpanded = signal(false);
+  readonly inventoryExpanded = signal(this.isInventoryPath(this.router.url));
   readonly customersExpanded = signal(false);
+  readonly financeExpanded = signal(this.isFinancePath(this.router.url));
   readonly workforceExpanded = signal(false);
   readonly communityExpanded = signal(false);
   readonly reportsExpanded = signal(false);
@@ -1478,13 +1648,18 @@ export class ShellComponent {
   });
 
   readonly notifications = signal<ShellNotification[]>([
-    { id: 1, title: 'Farmer payout of ₹14,200 escalated to Super Admin', time: '10:20 AM', unread: true },
-    { id: 2, title: 'High-value inter-warehouse transfer pending approval', time: '09:20 AM', unread: true },
-    { id: 3, title: 'Stock adjustment submitted for Kotagiri Sub (-42 kg)', time: '08:30 AM', unread: true },
-    { id: 4, title: 'Dispute escalated to Super Admin', time: '08:05 AM', unread: false },
+    { id: 1, title: 'Farmer payout of ₹14,200 escalated to Super Admin', time: '10:20 AM', unread: true, route: '/payouts', permission: 'payout.dues.view' },
+    { id: 2, title: 'High-value inter-warehouse transfer pending approval', time: '09:20 AM', unread: true, route: '/transfers', permission: 'transfer.inter_warehouse.view' },
+    { id: 3, title: 'Stock adjustment submitted for Kotagiri Sub (-42 kg)', time: '08:30 AM', unread: true, route: '/inventory/stock', permission: 'inventory.stock_ledger.view_own' },
+    { id: 4, title: 'Dispute escalated to Super Admin', time: '08:05 AM', unread: false, route: '/customers', permission: 'dispute.farmer.mediate' },
   ]);
 
-  readonly unreadCount = computed(() => this.notifications().filter((n) => n.unread).length);
+  readonly visibleNotifications = computed(() => {
+    this.rbac.activeRoles();
+    return this.notifications().filter((n) => this.rbac.can(n.permission));
+  });
+
+  readonly unreadCount = computed(() => this.visibleNotifications().filter((n) => n.unread).length);
 
   readonly notificationsOpen = signal(false);
   readonly profileOpen = signal(false);
@@ -1510,6 +1685,104 @@ export class ShellComponent {
     this.notificationsOpen.set(false);
     this.profileOpen.set(false);
     this.roleMenuOpen.set(false);
+  }
+
+  can(permission: string): boolean {
+    this.rbac.activeRoles();
+    return this.rbac.can(permission);
+  }
+
+  canMutate(permission: string): boolean {
+    this.rbac.activeRoles();
+    return this.rbac.canMutate(permission);
+  }
+
+  onInventoryRoute(): boolean {
+    return this.isInventoryPath(this.currentUrl());
+  }
+
+  onReportsRoute(): boolean {
+    const path = this.currentUrl().split('?')[0] ?? '';
+    return path === '/reports' || path.startsWith('/reports/');
+  }
+
+  onReportsSubView(kind: 'notifications' | 'reports'): boolean {
+    if (!this.onReportsRoute()) return false;
+    const url = this.currentUrl();
+    const isReportsChild =
+      url.includes('view=reports') ||
+      url.includes('view=view_report') ||
+      url.includes('view=export_report');
+    return kind === 'reports' ? isReportsChild : !isReportsChild;
+  }
+
+  openReportsHub(): void {
+    const urlPath = this.router.url.split('?')[0] ?? '';
+    if (urlPath === '/reports') {
+      this.reportsExpanded.update((open) => !open);
+      return;
+    }
+    this.reportsExpanded.set(true);
+    void this.router.navigate(['/reports']);
+  }
+
+  private isInventoryPath(url: string): boolean {
+    const path = url.split('?')[0] ?? '';
+    return (
+      path.startsWith('/inventory') ||
+      path.startsWith('/warehouses') ||
+      path.startsWith('/transfers') ||
+      path.startsWith('/goods-receipts')
+    );
+  }
+
+  openInventoryDashboard(): void {
+    const urlPath = this.router.url.split('?')[0] ?? '';
+    if (urlPath === '/inventory') {
+      this.inventoryExpanded.update((open) => !open);
+      return;
+    }
+    this.inventoryExpanded.set(true);
+    void this.router.navigate(['/inventory']);
+  }
+
+  onPricingRoute(): boolean {
+    return this.isPricingPath(this.currentUrl());
+  }
+
+  private isPricingPath(url: string): boolean {
+    const path = url.split('?')[0] ?? '';
+    return path.startsWith('/pricing');
+  }
+
+  openPricingDashboard(): void {
+    const urlPath = this.router.url.split('?')[0] ?? '';
+    const onDashboard = urlPath === '/pricing' && !this.router.url.includes('tab=');
+    if (onDashboard) {
+      this.pricingExpanded.update((open) => !open);
+      return;
+    }
+    this.pricingExpanded.set(true);
+    void this.router.navigate(['/pricing']);
+  }
+
+  onAuditsRoute(): boolean {
+    return this.isAuditsPath(this.currentUrl());
+  }
+
+  private isAuditsPath(url: string): boolean {
+    const path = url.split('?')[0] ?? '';
+    return path.startsWith('/audits');
+  }
+
+  openAuditsDashboard(): void {
+    const urlPath = this.router.url.split('?')[0] ?? '';
+    if (urlPath === '/audits') {
+      this.auditsExpanded.update((open) => !open);
+      return;
+    }
+    this.auditsExpanded.set(true);
+    void this.router.navigate(['/audits']);
   }
 
   onFarmersRoute(): boolean {
@@ -1561,6 +1834,30 @@ export class ShellComponent {
     return this.currentUrl().split('?')[0] === '/settings';
   }
 
+  onFinanceRoute(): boolean {
+    return this.isFinancePath(this.currentUrl());
+  }
+
+  private isFinancePath(url: string): boolean {
+    const path = url.split('?')[0] ?? '';
+    return (
+      path.startsWith('/payouts') ||
+      path.startsWith('/finance') ||
+      path.startsWith('/wallet') ||
+      path.startsWith('/payments')
+    );
+  }
+
+  openFinanceDashboard(): void {
+    const urlPath = this.router.url.split('?')[0] ?? '';
+    if (urlPath === '/payouts') {
+      this.financeExpanded.update((open) => !open);
+      return;
+    }
+    this.financeExpanded.set(true);
+    void this.router.navigate(['/payouts']);
+  }
+
   settingsSectionIn(sections: readonly string[]): boolean {
     if (!this.onSettingsRoute()) return false;
     const query = this.currentUrl().split('?')[1] ?? '';
@@ -1580,10 +1877,22 @@ export class ShellComponent {
   }
 
   markNotificationRead(id: number): void {
+    if (!this.rbac.can('notification.own.mark_read')) return;
     this.notifications.update((list) => list.map((n) => (n.id === id ? { ...n, unread: false } : n)));
   }
 
+  openShellNotification(item: ShellNotification): void {
+    this.markNotificationRead(item.id);
+    this.closeMenus();
+    if (this.rbac.can(item.permission)) {
+      void this.router.navigate([item.route]);
+    } else {
+      void this.router.navigate(['/reports']);
+    }
+  }
+
   markAllRead(): void {
+    if (!this.rbac.can('notification.own.mark_read')) return;
     this.notifications.update((list) => list.map((n) => ({ ...n, unread: false })));
   }
 
@@ -1691,4 +2000,4 @@ export class ShellComponent {
     </div>
   `,
 })
-export class ForbiddenComponent {}
+export class ForbiddenComponent { }

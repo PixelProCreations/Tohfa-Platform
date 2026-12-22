@@ -130,6 +130,9 @@ const REPORT_STATUS_META: Readonly<Record<AuditReportStatus, AuditStatusMeta>> =
     <header class="audit-page-header">
       <div>
         <div class="audit-title-row">
+          <a class="audit-back-btn" [routerLink]="dashboardLink" aria-label="Back to Audit Management">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </a>
           <span class="audit-title-tile" aria-hidden="true">
             <span class="material-symbols-outlined">description</span>
           </span>
@@ -236,6 +239,7 @@ const REPORT_STATUS_META: Readonly<Record<AuditReportStatus, AuditStatusMeta>> =
 })
 export class AuditReportHistoryComponent {
   readonly L = L;
+  readonly dashboardLink = AUDIT_ROUTES.dashboard;
   /** Every report fits on one page (design 99 shows no pager). */
   readonly pageSize = Math.max(1, AUDIT_REPORT_ROWS.length);
 

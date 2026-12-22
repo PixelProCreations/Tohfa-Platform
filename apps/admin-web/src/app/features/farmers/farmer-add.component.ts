@@ -82,6 +82,8 @@ interface FormModel {
   dob: string;
   gender: Gender | '';
   idProofType: string;
+  docFullName: string;
+  docDob: string;
   /** Twelve digits, held in memory only. Never sent; only the last four are. */
   aadhaar: string;
   addressLine1: string;
@@ -91,6 +93,7 @@ interface FormModel {
   pincode: string;
   district: string;
   zoneId: string;
+  warehouseName: string;
   farmingType: string;
   farmName: string;
   totalArea: number | string | null;
@@ -157,7 +160,7 @@ const FIELD_FROM_API: Readonly<Record<string, FieldKey>> = {
 const SECTION_FIELDS: Readonly<Record<'personal' | 'identity' | 'address' | 'zone' | 'farm', readonly FieldKey[]>> = {
   personal: ['fullName', 'mobile', 'email', 'dob', 'gender'],
   identity: ['idProofType', 'aadhaar'],
-  address: ['addressLine1', 'addressLine2', 'village', 'taluk', 'pincode', 'district'],
+  address: ['addressLine1', 'addressLine2', 'village', 'pincode', 'district'],
   zone: ['zoneId', 'farmingType'],
   farm: ['farmName', 'totalArea', 'plotsRecorded'],
 };
@@ -254,9 +257,14 @@ const SAVED_FIELDS: readonly FieldKey[] = [
       }
       .layout {
         display: grid;
-        grid-template-columns: var(--layout-register-row);
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.05fr) minmax(260px, 0.72fr);
         gap: var(--space-18);
         align-items: start;
+      }
+      @media (max-width: 1180px) {
+        .layout {
+          grid-template-columns: 1fr;
+        }
       }
       .col {
         display: flex;
@@ -404,24 +412,32 @@ const SAVED_FIELDS: readonly FieldKey[] = [
       .picker {
         display: flex;
         flex-wrap: wrap;
-        align-items: flex-start;
-        gap: var(--space-10) var(--space-14);
+        align-items: center;
+        gap: var(--space-10);
       }
-      .picker .control {
-        flex: 0 1 calc(var(--space-32) * 5);
-        min-width: calc(var(--space-32) * 4.5);
-      }
+      .picker .control,
       .picker.wide .control {
-        flex: 1 1 100%;
+        flex: 1 1 180px;
+        min-width: 0;
       }
       .add-btn {
         min-height: var(--tohfa-min-touch-target);
+        border: 1px solid var(--tohfa-amber);
         border-radius: var(--tohfa-radius-button);
-        padding: 0 var(--space-18);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-brown);
+        padding: 0 var(--space-16);
+        font-weight: var(--fw-bold);
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-4);
+        flex: 0 0 auto;
+        white-space: nowrap;
         cursor: pointer;
       }
       .add-btn:hover {
         background: var(--tohfa-amber-tint);
+        color: var(--tohfa-brown-deep);
       }
       .add-btn:focus-visible {
         outline: none;
@@ -431,11 +447,11 @@ const SAVED_FIELDS: readonly FieldKey[] = [
         font-size: var(--icon-row-action);
       }
       .chips {
+        flex: 1 0 100%;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         gap: var(--space-8);
-        min-height: var(--tohfa-min-touch-target);
       }
       .chip {
         display: inline-flex;
@@ -886,31 +902,34 @@ const SAVED_FIELDS: readonly FieldKey[] = [
             <div class="grid">
               <div class="field full">
                 <label class="tohfa-label tohfa-label-required" for="fa-zone">{{ S.ZONE }}</label>
-                <div class="picker">
-                  <div class="control">
-                    <select
-                      id="fa-zone"
-                      name="zoneId"
-                      class="tohfa-input with-trail"
-                      [class.invalid]="errors()['zoneId']"
-                      [(ngModel)]="form.zoneId"
-                      (ngModelChange)="touched()"
-                    >
-                      <option value="" disabled>{{ S.ZONE_PLACEHOLDER }}</option>
-                      <option *ngFor="let z of zones()" [value]="z.id">{{ z.name }}</option>
-                    </select>
-                    <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
-                  </div>
-                  <ng-container *ngTemplateOutlet="addBtn; context: { field: 'zoneId', label: S.ZONE }"></ng-container>
-                  <ng-container *ngTemplateOutlet="chip; context: { label: selectedZone()?.name ?? '', field: 'zoneId' }"></ng-container>
+                <div class="control">
+                  <select
+                    id="fa-zone"
+                    name="zoneId"
+                    class="tohfa-input with-trail"
+                    [class.invalid]="errors()['zoneId']"
+                    [(ngModel)]="form.zoneId"
+                    (ngModelChange)="onZoneChange($event)"
+                  >
+                    <option value="" disabled>{{ S.ZONE_PLACEHOLDER }}</option>
+                    <option *ngFor="let z of zones()" [value]="z.id">{{ z.name }}</option>
+                  </select>
+                  <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
                 </div>
                 <p class="field-error" *ngIf="errors()['zoneId'] as e">{{ e }}</p>
               </div>
               <div class="field full">
                 <label class="tohfa-label" for="fa-warehouse">{{ S.WAREHOUSE }}</label>
-                <div class="control" [title]="S.WAREHOUSE_FROM_ZONE">
-                  <select id="fa-warehouse" class="tohfa-input with-trail" disabled>
-                    <option>{{ selectedZone()?.warehouseName ?? S.WAREHOUSE_PLACEHOLDER }}</option>
+                <div class="control">
+                  <select
+                    id="fa-warehouse"
+                    name="warehouseName"
+                    class="tohfa-input with-trail"
+                    [(ngModel)]="form.warehouseName"
+                    (ngModelChange)="touched()"
+                  >
+                    <option value="">{{ S.WAREHOUSE_PLACEHOLDER }}</option>
+                    <option *ngFor="let w of warehouseOptions()" [value]="w">{{ w }}</option>
                   </select>
                   <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
                 </div>
@@ -950,8 +969,12 @@ const SAVED_FIELDS: readonly FieldKey[] = [
                 <span class="mini-chip">{{ hasGeometry() ? S.MAP_CHIP : S.MAP_CHIP_EMPTY }}</span>
               </div>
               <div class="plot-list">
-                <div class="plot-row" *ngIf="plots().length === 0">
-                  <span class="plot-name">{{ S.NO_PLOTS }}</span>
+                <div class="plot-row" *ngIf="plots().length === 0" style="justify-content: flex-end;">
+                  <span class="row-links">
+                    <button type="button" class="row-link" (click)="openPlot(null)">{{ S.VIEW }}</button>
+                    <button type="button" class="row-link" (click)="openPlot(null)">{{ S.EDIT }}</button>
+                    <button type="button" class="row-link danger" [disabled]="true" style="opacity: 0.55; cursor: not-allowed;">{{ S.DELETE }}</button>
+                  </span>
                 </div>
                 <div class="plot-row" *ngFor="let p of plots()">
                   <span class="plot-name">{{ S.plotRow(p.id, p.label, acres(p.areaAcres)) }}</span>
@@ -1001,8 +1024,16 @@ const SAVED_FIELDS: readonly FieldKey[] = [
                 <p class="field-error" *ngIf="errors()['idProofType'] as e">{{ e }}</p>
               </div>
               <div class="field full">
-                <label class="tohfa-label" for="fa-docName">{{ S.DOC_NAME }}</label>
-                <input id="fa-docName" class="tohfa-input" [placeholder]="S.DOC_NAME_PLACEHOLDER" disabled [title]="S.NO_SPEC_FIELD" />
+                <label class="tohfa-label tohfa-label-required" for="fa-docName">{{ S.DOC_NAME }}</label>
+                <input
+                  id="fa-docName"
+                  name="docFullName"
+                  class="tohfa-input"
+                  [maxLength]="limits.fullNameMax"
+                  [placeholder]="S.DOC_NAME_PLACEHOLDER"
+                  [(ngModel)]="form.docFullName"
+                  (ngModelChange)="touched()"
+                />
               </div>
               <div class="field">
                 <label class="tohfa-label tohfa-label-required" for="fa-aadhaar">{{ S.AADHAAR }}</label>
@@ -1039,8 +1070,16 @@ const SAVED_FIELDS: readonly FieldKey[] = [
               </div>
               <div class="field">
                 <label class="tohfa-label" for="fa-docDob">{{ S.DOC_DOB }}</label>
-                <div class="control" [title]="S.NO_SPEC_FIELD">
-                  <input id="fa-docDob" type="date" class="tohfa-input with-trail" disabled />
+                <div class="control">
+                  <input
+                    id="fa-docDob"
+                    name="docDob"
+                    type="date"
+                    class="tohfa-input with-trail"
+                    [max]="today"
+                    [(ngModel)]="form.docDob"
+                    (ngModelChange)="touched()"
+                  />
                   <span class="material-symbols-outlined trail" aria-hidden="true">calendar_today</span>
                 </div>
               </div>
@@ -1093,20 +1132,6 @@ const SAVED_FIELDS: readonly FieldKey[] = [
                   (ngModelChange)="touched()"
                 />
                 <p class="field-error" *ngIf="errors()['village'] as e">{{ e }}</p>
-              </div>
-              <div class="field">
-                <label class="tohfa-label tohfa-label-required" for="fa-taluk">{{ S.TALUK }}</label>
-                <input
-                  id="fa-taluk"
-                  name="taluk"
-                  class="tohfa-input"
-                  [class.invalid]="errors()['taluk']"
-                  [maxLength]="limits.placeMax"
-                  [placeholder]="S.TALUK_PLACEHOLDER"
-                  [(ngModel)]="form.taluk"
-                  (ngModelChange)="touched()"
-                />
-                <p class="field-error" *ngIf="errors()['taluk'] as e">{{ e }}</p>
               </div>
               <div class="field">
                 <label class="tohfa-label tohfa-label-required" for="fa-pincode">{{ S.PINCODE }}</label>
@@ -1285,8 +1310,8 @@ const SAVED_FIELDS: readonly FieldKey[] = [
       </button>
     </ng-template>
     <ng-template #chip let-label="label" let-field="field">
-      <span class="chips">
-        <span class="chip" *ngIf="label">
+      <span class="chips" *ngIf="label">
+        <span class="chip">
           {{ label }}
           <button type="button" [attr.aria-label]="S.REMOVE_CHIP(label)" [title]="S.REMOVE_CHIP(label)" (click)="clear(field)">
             <span class="material-symbols-outlined icon" aria-hidden="true">close</span>
@@ -1458,6 +1483,19 @@ export class FarmerAddComponent implements OnInit {
     this.revision();
     return this.zones().find((z) => z.id === this.form.zoneId) ?? null;
   });
+  readonly warehouseOptions = computed<readonly string[]>(() => {
+    const names = this.zones()
+      .map((z) => z.warehouseName)
+      .filter((w): w is string => Boolean(w));
+    const defaults = [
+      'Ooty Main Warehouse',
+      'Coonoor Sub Warehouse',
+      'Kotagiri Sub Warehouse',
+      'Gudalur Sub Warehouse',
+      'Kundah Sub Warehouse',
+    ];
+    return Array.from(new Set([...names, ...defaults]));
+  });
 
   readonly quickAddMatches = computed<readonly PickerMatch[]>(() => {
     const field = this.quickAddField();
@@ -1520,6 +1558,14 @@ export class FarmerAddComponent implements OnInit {
   touched(): void {
     this.revision.update((n) => n + 1);
     this.formError.set(null);
+  }
+
+  onZoneChange(zoneId: string): void {
+    const zone = this.zones().find((z) => z.id === zoneId) ?? null;
+    if (zone?.warehouseName) {
+      this.form.warehouseName = zone.warehouseName;
+    }
+    this.touched();
   }
 
   /** Keeps a digits-only field to its length (mobile 10, Aadhaar 12, PIN 6). */
@@ -1813,11 +1859,11 @@ export class FarmerAddComponent implements OnInit {
 
     if (!AADHAAR.test(f.aadhaar)) e.aadhaar = S.ERR_AADHAAR;
 
-    required(['gender', 'idProofType', 'village', 'taluk', 'district', 'zoneId', 'farmingType', 'addressLine1', 'farmName']);
+    required(['gender', 'idProofType', 'village', 'district', 'zoneId', 'farmingType', 'addressLine1', 'farmName']);
     for (const key of ['addressLine1', 'addressLine2'] as const) {
       if (!e[key] && f[key].trim().length > LIMITS.addressMax) e[key] = S.errMax(LIMITS.addressMax);
     }
-    for (const key of ['village', 'taluk', 'district', 'farmName'] as const) {
+    for (const key of ['village', 'district', 'farmName'] as const) {
       if (!e[key] && f[key].trim().length > LIMITS.placeMax) e[key] = S.errMax(LIMITS.placeMax);
     }
     if (f.pincode === '') e.pincode = S.ERR_REQUIRED;
@@ -1869,6 +1915,8 @@ function emptyForm(): FormModel {
     dob: '',
     gender: '',
     idProofType: '',
+    docFullName: '',
+    docDob: '',
     aadhaar: '',
     addressLine1: '',
     addressLine2: '',
@@ -1877,6 +1925,7 @@ function emptyForm(): FormModel {
     pincode: '',
     district: '',
     zoneId: '',
+    warehouseName: '',
     farmingType: '',
     farmName: '',
     totalArea: null,

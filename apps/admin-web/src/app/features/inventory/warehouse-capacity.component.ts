@@ -96,6 +96,24 @@ interface Kpi {
         align-items: center;
         gap: var(--space-12);
       }
+      .back-tile {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        flex: none;
+        border: var(--border-card);
+        border-radius: 10px;
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        text-decoration: none;
+      }
+      .back-tile:hover {
+        background: var(--tohfa-amber-tint);
+        border-color: var(--tohfa-amber);
+        color: var(--tohfa-brown);
+      }
       .head-chip {
         flex: none;
         width: var(--tohfa-min-touch-target);
@@ -108,7 +126,7 @@ interface Kpi {
         font-size: var(--icon-nav);
       }
       .page-title {
-        margin: 0 0 var(--space-4);
+        margin: 0;
         font-size: var(--fs-title);
         font-weight: var(--fw-xbold);
         line-height: 1.2;
@@ -314,18 +332,14 @@ interface Kpi {
     `,
   ],
   template: `
-    <a routerLink="/inventory" class="back" [attr.aria-label]="S.BACK_LABEL">
-      <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ S.BACK }}
-    </a>
-
     <header class="page-head">
+      <a routerLink="/inventory" class="back-tile" [attr.aria-label]="S.BACK_LABEL" [title]="S.BACK">
+        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+      </a>
       <span class="tohfa-kpi-chip head-chip" aria-hidden="true">
         <span class="material-symbols-outlined icon">home</span>
       </span>
-      <div>
-        <h1 class="page-title">{{ S.TITLE }}</h1>
-        <p class="page-subtitle">{{ S.SUBTITLE }}</p>
-      </div>
+      <h1 class="page-title">{{ S.TITLE }}</h1>
     </header>
 
     <p class="tohfa-banner tohfa-banner-warning" *ngIf="loadError()" role="alert">{{ S.LOAD_ERROR }}</p>

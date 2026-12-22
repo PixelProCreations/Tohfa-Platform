@@ -47,12 +47,12 @@ const DISPLAY_TONE: Readonly<Record<VerificationDisplay, string>> = {
       .top { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: var(--space-16); }
       .field-label { display: block; margin: 0 0 var(--space-10); font-size: var(--fs-cell); font-weight: var(--fw-bold); }
       .product-select { min-height: var(--tohfa-min-touch-target); font-weight: var(--fw-bold); }
-      .sysq { background: var(--tohfa-amber-tint); border-color: var(--tohfa-amber-border); }
+      .sysq { background: var(--tohfa-surface); border: var(--border-card); }
       .sysq .field-label { color: var(--tohfa-brown); }
       .sysq-box {
         display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-6);
         padding: var(--space-18); border-radius: var(--r-md);
-        background: var(--tohfa-amber-border);
+        background: #faf0e4; border: 1px solid #f4dec4;
       }
       .sysq-val { font-size: var(--fs-title); font-weight: var(--fw-xbold); }
       .sysq-cap { font-size: var(--fs-badge); font-weight: var(--fw-bold); color: var(--tohfa-brown); letter-spacing: 0.3px; }

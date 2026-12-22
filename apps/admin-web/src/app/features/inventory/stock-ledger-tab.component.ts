@@ -63,8 +63,8 @@ const MOVEMENT_ICON: Readonly<Record<MovementType, string>> = {
   styles: [
     STOCK_TABS_STYLES,
     `
-      .card-title { color: var(--err); }
-      .card-title .material-symbols-outlined { color: var(--err); }
+      .card-title { color: var(--tohfa-ink); }
+      .card-title .material-symbols-outlined { color: var(--tohfa-amber); }
       .filters {
         grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr) auto;
         margin-bottom: var(--space-12);
@@ -81,7 +81,7 @@ const MOVEMENT_ICON: Readonly<Record<MovementType, string>> = {
       .filters .type-select select {
         flex: 1; min-width: 0; min-height: auto; padding-left: 0;
         border: none; box-shadow: none; background: transparent;
-        color: var(--ok); font-weight: var(--fw-bold);
+        color: var(--tohfa-ink); font-weight: var(--fw-bold);
       }
       .range { position: relative; }
       .range-btn {

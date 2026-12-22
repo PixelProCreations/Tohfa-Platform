@@ -131,12 +131,12 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
       .page-head {
         display: flex;
         flex-wrap: wrap;
-        align-items: flex-start;
+        align-items: center;
         justify-content: space-between;
         gap: var(--space-12);
       }
       .page-title {
-        margin: 0 0 var(--space-4);
+        margin: 0;
         font-size: var(--fs-title);
         font-weight: var(--fw-xbold);
         line-height: 1.2;
@@ -475,13 +475,12 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
     <header class="page-head">
       <div>
         <h1 class="page-title">{{ S.TITLE }}</h1>
-        <p class="page-subtitle">{{ S.SUBTITLE }}</p>
       </div>
       <div class="head-actions">
         <a *ngIf="canReceive" routerLink="/goods-receipts" class="tohfa-btn tohfa-btn-primary">
           <span class="material-symbols-outlined icon" aria-hidden="true">local_shipping</span>{{ S.INCOMING_SHIPMENTS }}
         </a>
-        <a *ngIf="canAddWarehouse" routerLink="/warehouses/new" class="tohfa-btn tohfa-btn-outline-amber">
+        <a *ngIf="canAddWarehouse" routerLink="/warehouses/new" [queryParams]="{ from: 'inventory' }" class="tohfa-btn tohfa-btn-outline-amber">
           <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.ADD_WAREHOUSE }}
         </a>
       </div>
@@ -523,7 +522,12 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
               <ng-template #notSet><span class="muted-text">{{ S.NOT_SET }}</span></ng-template>
             </ng-template>
             <ng-template tohfaCell="warehouseId" let-row>
-              <a *ngIf="canViewAllWarehouses" routerLink="/warehouses" class="row-icon more" [attr.aria-label]="S.warehouseActions(asText(row.name))">
+              <a
+                *ngIf="canViewCapacity || canViewAllWarehouses"
+                [routerLink]="['/warehouses', asText(row.warehouseId)]"
+                class="row-icon more"
+                [attr.aria-label]="S.warehouseActions(asText(row.name))"
+              >
                 <span class="material-symbols-outlined icon" aria-hidden="true">more_vert</span>
               </a>
             </ng-template>
@@ -534,7 +538,7 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
       <section class="tohfa-card panel" aria-labelledby="inv-alerts-title">
         <div class="panel-head">
           <h3 class="panel-title" id="inv-alerts-title">{{ S.STOCK_ALERTS }}</h3>
-          <a *ngIf="canViewBatches" routerLink="/inventory/stock" class="panel-link">{{ S.VIEW_ALL }}</a>
+          <a *ngIf="canViewBatches" routerLink="/inventory/stock" [queryParams]="{ tab: 'stock' }" class="panel-link">{{ S.VIEW_ALL }}</a>
         </div>
         <div class="panel-body">
           <ul class="alerts" *ngIf="alerts().length > 0; else noAlerts">
@@ -648,16 +652,30 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
     </section>
     <ul class="quick">
       <li *ngFor="let q of quickLinks">
-        <a *ngIf="q.route !== null; else unavailable" [routerLink]="q.route" class="ql">
+        <a *ngIf="q.route !== null; else quickModalBtn" [routerLink]="q.route" class="ql">
           <span class="material-symbols-outlined icon" aria-hidden="true">{{ q.icon }}</span>{{ q.label }}
         </a>
-        <ng-template #unavailable>
-          <button type="button" class="ql" aria-disabled="true" [title]="S.NOT_AVAILABLE_YET">
+        <ng-template #quickModalBtn>
+          <button type="button" class="ql" (click)="openQuickModal(q.label)">
             <span class="material-symbols-outlined icon" aria-hidden="true">{{ q.icon }}</span>{{ q.label }}
           </button>
         </ng-template>
       </li>
     </ul>
+
+    <div class="tohfa-dialog-scrim" *ngIf="activeQuickModal() as modal" (click)="activeQuickModal.set(null)">
+      <div class="tohfa-dialog" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px;">
+          <h3 style="margin: 0; font-size: 16px; font-weight: 800;">{{ modal.title }}</h3>
+          <button type="button" class="tohfa-btn tohfa-btn-secondary" style="min-height: 32px; padding: 0 10px;" (click)="activeQuickModal.set(null)">Close</button>
+        </div>
+        <p style="margin: 0 0 14px; font-size: 13px; color: var(--tohfa-slate);">{{ modal.summary }}</p>
+        <div style="display: flex; justify-content: flex-end; gap: 10px;">
+          <a *ngIf="modal.link" [routerLink]="modal.link" [queryParams]="modal.query ?? null" class="tohfa-btn tohfa-btn-primary" (click)="activeQuickModal.set(null)">{{ modal.actionLabel }}</a>
+          <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="activeQuickModal.set(null)">Done</button>
+        </div>
+      </div>
+    </div>
   `,
 })
 export class InventoryDashboardComponent implements OnInit {
@@ -803,6 +821,35 @@ export class InventoryDashboardComponent implements OnInit {
   ];
 
   readonly quickLinks: readonly QuickLink[] = INVENTORY_QUICK_LINKS.filter((q) => this.rbac.can(q.permission));
+  readonly activeQuickModal = signal<{ title: string; summary: string; link: string | null; query?: Record<string, string>; actionLabel?: string } | null>(null);
+
+  openQuickModal(label: string): void {
+    if (label === S.QL_ISSUES) {
+      this.activeQuickModal.set({
+        title: 'Operations Issues',
+        summary: 'Review unresolved stock discrepancies, verification variances, and low-stock alerts in the Stock Verification workspace.',
+        link: '/inventory/stock',
+        query: { tab: 'verify' },
+        actionLabel: 'Open Verification',
+      });
+      return;
+    }
+    if (label === S.QL_DAILY_SUMMARY) {
+      this.activeQuickModal.set({
+        title: 'Daily Cash & Inventory Summary',
+        summary: `Total Available Stock: ${this.kpis()[0]?.value ?? '—'} · Pending Transfer Receipts: ${this.kpis()[4]?.value ?? '0'} · Discrepancies: ${this.kpis()[5]?.value ?? '0'}.`,
+        link: '/finance/sales-income',
+        actionLabel: 'Open Finance Summary',
+      });
+      return;
+    }
+    this.activeQuickModal.set({
+      title: 'Wallet Cash Top-Up History',
+      summary: 'View recent customer wallet cash top-up entries or record a new cash top-up receipt.',
+      link: '/wallet/cash-topup',
+      actionLabel: 'Open Cash Top-Up',
+    });
+  }
 
   ngOnInit(): void {
     if (this.canViewBatches) {

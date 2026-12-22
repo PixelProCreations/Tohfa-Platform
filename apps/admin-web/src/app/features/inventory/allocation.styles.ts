@@ -31,7 +31,7 @@ export const ALLOCATION_STYLES = `
 
   /* ---------- Page ---------- */
   .page {
-    padding: var(--space-24) var(--space-28) var(--space-32);
+    padding: 0 0 var(--space-24);
     display: flex;
     flex-direction: column;
     gap: var(--space-16);
@@ -44,6 +44,17 @@ export const ALLOCATION_STYLES = `
   }
   .back:hover { color: var(--tohfa-brown-deep); }
   .page-head { display: flex; align-items: center; gap: var(--space-12); }
+  .back-tile {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px; flex: none;
+    border: var(--border-card); border-radius: 10px;
+    background: var(--tohfa-surface); color: var(--tohfa-ink);
+    text-decoration: none;
+  }
+  .back-tile:hover {
+    background: var(--tohfa-amber-tint); border-color: var(--tohfa-amber); color: var(--tohfa-brown);
+  }
+  .back-tile .material-symbols-outlined { font-size: var(--icon-btn); }
   .page-head-text { flex: 1; min-width: 0; }
   .head-chip {
     width: var(--tohfa-min-touch-target); height: var(--tohfa-min-touch-target);

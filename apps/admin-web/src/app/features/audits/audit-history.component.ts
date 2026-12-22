@@ -361,6 +361,9 @@ function hasFindings(r: AuditHistoryRow): boolean {
     <header class="audit-page-header">
       <div>
         <div class="audit-title-row">
+          <a class="audit-back-btn" [routerLink]="auditRoutes.dashboard" aria-label="Back to Audit Management">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </a>
           <span class="audit-title-tile" aria-hidden="true">
             <span class="material-symbols-outlined">history</span>
           </span>
@@ -616,6 +619,7 @@ function hasFindings(r: AuditHistoryRow): boolean {
 })
 export class AuditHistoryComponent {
   readonly L = L;
+  readonly auditRoutes = AUDIT_ROUTES;
   readonly types = AUDIT_TYPES;
   readonly typeLabels = AUDIT_TYPE_LABEL;
   readonly zones = AUDIT_ZONES;

@@ -67,14 +67,32 @@ interface DetailRow {
       .page-head {
         display: flex;
         flex-wrap: wrap;
-        align-items: flex-start;
+        align-items: center;
         justify-content: space-between;
         gap: var(--space-12);
       }
       .head-left {
         display: flex;
-        align-items: flex-start;
+        align-items: center;
         gap: var(--space-12);
+      }
+      .back-tile {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        flex: none;
+        border: var(--border-card);
+        border-radius: 10px;
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        text-decoration: none;
+      }
+      .back-tile:hover {
+        background: var(--tohfa-amber-tint);
+        border-color: var(--tohfa-amber);
+        color: var(--tohfa-brown);
       }
       .head-chip {
         flex: none;
@@ -82,7 +100,7 @@ interface DetailRow {
         color: var(--tohfa-amber-active);
       }
       .page-title {
-        margin: 0 0 var(--space-4);
+        margin: 0;
         font-size: var(--fs-title);
         font-weight: var(--fw-xbold);
         line-height: 1.2;
@@ -221,20 +239,16 @@ interface DetailRow {
     `,
   ],
   template: `
-    <a routerLink="/transfers" class="back">
-      <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ S.BACK }}
-    </a>
-
     <ng-container *ngIf="detail() as d">
       <header class="page-head">
         <div class="head-left">
+          <a routerLink="/transfers" class="back-tile" [attr.aria-label]="S.BACK" [title]="S.BACK">
+            <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+          </a>
           <span class="tohfa-kpi-chip head-chip" aria-hidden="true">
             <span class="material-symbols-outlined icon">local_shipping</span>
           </span>
-          <div>
-            <h1 class="page-title">{{ S.transferTitle(d.transferNumber) }}</h1>
-            <p class="page-subtitle">{{ S.DETAIL_SUBTITLE }}</p>
-          </div>
+          <h1 class="page-title">{{ S.transferTitle(d.transferNumber) }}</h1>
         </div>
         <span class="tohfa-badge status-pill" [ngClass]="badge(d)" role="status">
           <span class="material-symbols-outlined icon" aria-hidden="true">{{ icon(d) }}</span>{{ S.statusPill(d.transferNumber, S.STATUS[d.status]) }}

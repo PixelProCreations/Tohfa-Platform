@@ -117,7 +117,7 @@ export const FARMER_ADD_STRINGS = {
   // ---------- Farm FMB & Zones on Map (step 3 locations) ----------
   FMB_CARD: 'Farm FMB & Zones on Map',
   MAP_CHIP: 'FMB map',
-  MAP_CHIP_EMPTY: 'No boundary yet',
+  MAP_CHIP_EMPTY: 'FMB map (demo)',
   NO_PLOTS: '–',
   VIEW: 'View',
   EDIT: 'Edit',

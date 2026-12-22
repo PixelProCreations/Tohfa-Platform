@@ -27,13 +27,12 @@ export const NAV: readonly NavRoute[] = [
   { path: 'pricing', label: 'Market & Pricing', permission: 'pricing.fair_price.view', icon: 'currency_rupee' },
   { path: 'purchases', label: 'Purchase & Sales Management', permission: 'inventory.goods_receipt.record', icon: 'shopping_cart' },
   { path: 'inventory', label: 'Inventory & Warehouse', permission: 'inventory.stock_ledger.view_own', icon: 'warehouse' },
-  { path: 'allocations', label: 'Reserve & Allocation', permission: 'allocation.dashboard.view', icon: 'sync_alt' },
   { path: 'customers', label: 'Customers Management', permission: 'auth.principal.view_own', icon: 'groups' },
   { path: 'payouts', label: 'Accounts & Finance', permission: 'payout.dues.view', icon: 'account_balance_wallet' },
   { path: 'workforce', label: 'Workforce & Staff', permission: 'wallet.cash_topup.process', icon: 'badge' },
   { path: 'community', label: 'Community & Knowledge Management', permission: 'auth.principal.view_own', icon: 'menu_book' },
   { path: 'zones', label: 'Zone Management', permission: 'auth.principal.view_own', icon: 'location_on' },
-  { path: 'reports', label: 'Notifications & Reports', permission: 'auth.principal.view_own', icon: 'notifications' },
+  { path: 'reports', label: 'Notifications & Reports', permission: 'notification.own.view', icon: 'notifications' },
   { path: 'settings', label: 'Settings', permission: 'auth.principal.view_own', icon: 'settings' },
 ];
 
@@ -845,7 +844,7 @@ export const routes: Routes = [
 
   {
     path: 'reports',
-    canActivate: [permissionGuard('auth.principal.view_own')],
+    canActivate: [permissionGuard('notification.own.view')],
     data: { title: 'Notifications & Reports' },
     loadComponent: async () =>
       (await import('./features/reports/notifications-reports.component')).NotificationsReportsComponent,

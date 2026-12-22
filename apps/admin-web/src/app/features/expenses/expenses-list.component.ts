@@ -100,10 +100,10 @@ const PAGE_SIZE = 10;
         </div>
       </div>
       <span class="head-actions">
-        <a *ngIf="fromDashboard()" class="tohfa-btn tohfa-btn-outline-amber" routerLink="/dashboard">
-          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Dashboard
+        <a class="tohfa-btn tohfa-btn-secondary" style="text-decoration: none;" [routerLink]="fromDashboard() ? '/dashboard' : '/payouts'">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ fromDashboard() ? 'Back to Dashboard' : 'Back to Accounts & Finance' }}
         </a>
-        <a class="tohfa-btn tohfa-btn-outline-amber" routerLink="/finance/revenue">
+        <a class="tohfa-btn tohfa-btn-outline-amber" style="text-decoration: none;" routerLink="/finance/revenue">
           <span class="material-symbols-outlined icon" aria-hidden="true">trending_up</span>{{ S.VIEW_REVENUE }}
         </a>
         <button *ngIf="canLog" type="button" class="tohfa-btn tohfa-btn-primary" (click)="openAdd()">

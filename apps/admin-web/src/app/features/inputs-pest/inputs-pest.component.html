@@ -1186,93 +1186,141 @@
   <!-- SCREEN 7: PEST INCIDENTS & TREATMENT (Image 5)                             -->
   <!-- ========================================================================= -->
   <ng-container *ngIf="currentView() === 'pest_incidents'">
-    <div class="page-header">
-      <div style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
-        <div class="header-left">
-          <button type="button" class="btn-back-link" (click)="navigateTo('dashboard')">
-            ← Back to Dashboard
-          </button>
-          <div style="display: flex; align-items: center; gap: 10px; margin-top: 4px;">
-            <div class="header-icon-box" style="background: #FEF3C7; color: #B45309;">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect width="8" height="14" x="8" y="6" rx="4"></rect>
-                <path d="m19 7-3 2"></path>
-                <path d="m5 7 3 2"></path>
-                <path d="m19 19-3-2"></path>
-                <path d="m5 19 3-2"></path>
-                <path d="M20 13h-4"></path>
-                <path d="M4 13h4"></path>
-                <path d="m10 4 1 2"></path>
-                <path d="m14 4-1 2"></path>
-              </svg>
-            </div>
-            <div>
-              <h1 class="page-title">Pest Incidents & Treatment</h1>
-              <p class="page-subtitle">14 incidents · 4 ongoing</p>
-            </div>
-          </div>
+    <div class="incident-top-bar" style="justify-content: space-between;">
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <button type="button" class="incident-back-square" (click)="navigateTo('dashboard')" aria-label="Back to Dashboard">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+        </button>
+
+        <div class="incident-title-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect width="8" height="14" x="8" y="6" rx="4"></rect>
+            <path d="m19 7-3 2"></path>
+            <path d="m5 7 3 2"></path>
+            <path d="m19 19-3-2"></path>
+            <path d="m5 19 3-2"></path>
+            <path d="M20 13h-4"></path>
+            <path d="M4 13h4"></path>
+            <path d="m10 4 1 2"></path>
+            <path d="m14 4-1 2"></path>
+          </svg>
         </div>
 
-        <button type="button" class="btn-primary-add" (click)="openReportIncident()">
-          <span>+ Report Incident</span>
-        </button>
+        <div>
+          <h1 class="page-title" style="margin: 0; font-size: 20px; font-weight: 800;">Pest Incidents &amp; Treatment</h1>
+          <p class="page-subtitle" style="margin: 2px 0 0; font-size: 12px; color: var(--tohfa-slate, #5C6B63);">
+            {{ incidentCountByStatus('All') }} incidents · {{ incidentCountByStatus('Ongoing') }} ongoing
+          </p>
+        </div>
       </div>
+
+      <button type="button" class="btn-primary-add" (click)="openReportIncident()">
+        <span>+ Report Incident</span>
+      </button>
     </div>
 
-    <!-- 5 KPI Stat Cards in a row (Image 5) -->
+    <!-- 5 KPI Stat Cards in a row -->
     <div class="incident-kpi-row">
-      <div class="incident-kpi-card">
-        <div class="kpi-icon-wrap icon-gray">
-          <span>🐛</span>
-        </div>
+      <button
+        type="button"
+        class="incident-kpi-card"
+        [class.is-active]="incidentStatusFilter === 'All'"
+        (click)="incidentStatusFilter = 'All'"
+      >
         <div class="kpi-body">
           <span class="kpi-label">Total Incidents</span>
-          <span class="kpi-val">14</span>
+          <span class="kpi-val">{{ incidentCountByStatus('All') }}</span>
         </div>
-      </div>
-
-      <div class="incident-kpi-card">
         <div class="kpi-icon-wrap icon-amber">
-          <span>🔄</span>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect width="8" height="14" x="8" y="6" rx="4"></rect>
+            <path d="m19 7-3 2"></path>
+            <path d="m5 7 3 2"></path>
+            <path d="M20 13h-4"></path>
+            <path d="M4 13h4"></path>
+          </svg>
         </div>
+      </button>
+
+      <button
+        type="button"
+        class="incident-kpi-card"
+        [class.is-active]="incidentStatusFilter === 'Ongoing'"
+        (click)="toggleIncidentStatusFilter('Ongoing')"
+      >
         <div class="kpi-body">
           <span class="kpi-label">Ongoing</span>
-          <span class="kpi-val">4</span>
+          <span class="kpi-val">{{ incidentCountByStatus('Ongoing') }}</span>
         </div>
-      </div>
+        <div class="kpi-icon-wrap icon-amber">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"></path>
+            <path d="M21 3v5h-5"></path>
+          </svg>
+        </div>
+      </button>
 
-      <div class="incident-kpi-card">
-        <div class="kpi-icon-wrap icon-green">
-          <span>✓</span>
-        </div>
+      <button
+        type="button"
+        class="incident-kpi-card"
+        [class.is-active]="incidentStatusFilter === 'Resolved'"
+        (click)="toggleIncidentStatusFilter('Resolved')"
+      >
         <div class="kpi-body">
           <span class="kpi-label">Resolved</span>
-          <span class="kpi-val">6</span>
+          <span class="kpi-val">{{ incidentCountByStatus('Resolved') }}</span>
         </div>
-      </div>
+        <div class="kpi-icon-wrap icon-green">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </svg>
+        </div>
+      </button>
 
-      <div class="incident-kpi-card">
-        <div class="kpi-icon-wrap icon-blue">
-          <span>📋</span>
-        </div>
+      <button
+        type="button"
+        class="incident-kpi-card"
+        [class.is-active]="incidentStatusFilter === 'Under Review'"
+        (click)="toggleIncidentStatusFilter('Under Review')"
+      >
         <div class="kpi-body">
           <span class="kpi-label">Under Review</span>
-          <span class="kpi-val">2</span>
+          <span class="kpi-val">{{ incidentCountByStatus('Under Review') }}</span>
         </div>
-      </div>
+        <div class="kpi-icon-wrap icon-blue">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="16" y1="13" x2="8" y2="13"></line>
+            <line x1="16" y1="17" x2="8" y2="17"></line>
+          </svg>
+        </div>
+      </button>
 
-      <div class="incident-kpi-card">
-        <div class="kpi-icon-wrap icon-yellow">
-          <span>⏳</span>
-        </div>
+      <button
+        type="button"
+        class="incident-kpi-card"
+        [class.is-active]="incidentStatusFilter === 'Pending'"
+        (click)="toggleIncidentStatusFilter('Pending')"
+      >
         <div class="kpi-body">
           <span class="kpi-label">Pending</span>
-          <span class="kpi-val">2</span>
+          <span class="kpi-val">{{ incidentCountByStatus('Pending') }}</span>
         </div>
-      </div>
+        <div class="kpi-icon-wrap icon-yellow">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"></circle>
+            <polyline points="12 7 12 12 15 15"></polyline>
+          </svg>
+        </div>
+      </button>
     </div>
 
-    <!-- Search & Filter Row (Image 5) -->
+    <!-- Search & Filter Row -->
     <div class="incidents-search-row">
       <div class="search-input-wrap">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1280,10 +1328,15 @@
           <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
         </svg>
         <input type="text" [(ngModel)]="incidentsSearchQuery"
-          placeholder="Search common or scientific name, farmer, crop or incident ID" />
+          placeholder="Search pest or disease, farmer, crop or incident ID" />
       </div>
 
-      <button type="button" class="btn-filter-toggle">
+      <button
+        type="button"
+        class="btn-filter-toggle"
+        [class.is-open]="incidentsFilterOpen()"
+        (click)="incidentsFilterOpen.set(!incidentsFilterOpen())"
+      >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <line x1="4" y1="21" x2="4" y2="14"></line>
           <line x1="4" y1="10" x2="4" y2="3"></line>
@@ -1299,9 +1352,41 @@
       </button>
     </div>
 
-    <!-- Incidents Table (Image 5) -->
+    <div class="incidents-filter-bar" *ngIf="incidentsFilterOpen()">
+      <label class="filter-chip-select">
+        <span>Status:</span>
+        <select [(ngModel)]="incidentStatusFilter">
+          <option value="All">All</option>
+          <option value="Ongoing">Ongoing</option>
+          <option value="Resolved">Resolved</option>
+          <option value="Under Review">Under Review</option>
+          <option value="Pending">Pending</option>
+        </select>
+      </label>
+
+      <label class="filter-chip-select">
+        <span>Severity:</span>
+        <select [(ngModel)]="incidentSeverityFilter">
+          <option value="All">All</option>
+          <option value="High">High</option>
+          <option value="Medium">Medium</option>
+          <option value="Low">Low</option>
+        </select>
+      </label>
+
+      <button
+        type="button"
+        class="btn-clear-filters"
+        *ngIf="incidentsSearchQuery || incidentStatusFilter !== 'All' || incidentSeverityFilter !== 'All'"
+        (click)="clearIncidentFilters()"
+      >
+        Clear filters
+      </button>
+    </div>
+
+    <!-- Incidents Table -->
     <div class="table-section">
-      <div class="table-counter">11 records</div>
+      <div class="table-counter">{{ filteredPestIncidents().length }} records</div>
 
       <div class="content-card table-card-full">
         <table class="tohfa-table incidents-modern-table">
@@ -1319,9 +1404,8 @@
           </thead>
           <tbody>
             <tr *ngFor="let inc of filteredPestIncidents()">
-              <td class="incident-id-cell">{{ inc.incidentCode }}</td>
-              <td class="incident-farmer-cell" (click)="openIncidentDetail(inc)" style="cursor: pointer;">{{ inc.farmer
-                }}</td>
+              <td class="incident-id-cell" (click)="openIncidentDetail(inc)" style="cursor: pointer;">{{ inc.incidentCode }}</td>
+              <td class="incident-farmer-cell" (click)="openIncidentDetail(inc)" style="cursor: pointer;">{{ inc.farmer }}</td>
               <td class="incident-crop-loc">{{ inc.cropLocation }}</td>
               <td class="incident-pest-name">{{ inc.pestOrDisease }}</td>
               <td>
@@ -1346,23 +1430,44 @@
                 </span>
               </td>
               <td>
-                <div class="actions-group" *ngIf="inc.status === 'Ongoing'">
-                  <button type="button" class="btn-review-action" (click)="reviewIncidentTreatment(inc)">
-                    🔍 Review Treatment
+                <div class="actions-group">
+                  <button
+                    *ngIf="inc.status === 'Ongoing'"
+                    type="button"
+                    class="btn-review-pill"
+                    (click)="reviewIncidentTreatment(inc)"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="11" cy="11" r="8"></circle>
+                      <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    </svg>
+                    <span>Review Treatment</span>
                   </button>
                   <button type="button" class="btn-outline-action" (click)="openIncidentDetail(inc)">
-                    👁 View Incident
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                      <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                    <span>View Incident</span>
+                  </button>
+                  <button
+                    *ngIf="inc.status !== 'Ongoing'"
+                    type="button"
+                    class="btn-outline-action"
+                    (click)="openIncidentHistory(inc)"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="12" r="9"></circle>
+                      <polyline points="12 7 12 12 15 15"></polyline>
+                    </svg>
+                    <span>History</span>
                   </button>
                 </div>
-                <div class="actions-group" *ngIf="inc.status !== 'Ongoing'">
-                  <button type="button" class="btn-outline-action" (click)="openIncidentDetail(inc)">
-                    👁 View Incident
-                  </button>
-                  <button type="button" class="btn-outline-action"
-                    (click)="showToast('Audit history opened for ' + inc.incidentCode)">
-                    🕒 History
-                  </button>
-                </div>
+              </td>
+            </tr>
+            <tr *ngIf="filteredPestIncidents().length === 0">
+              <td colspan="8" style="text-align: center; padding: 28px; color: var(--tohfa-slate, #5C6B63); font-size: 12.5px;">
+                No matching pest incidents found.
               </td>
             </tr>
           </tbody>
@@ -1701,6 +1806,484 @@
       </button>
     </div>
   </ng-container>
+
+  <!-- ========================================================================= -->
+  <!-- SCREEN 10: INCIDENT DETAIL (Images 1, 2, 3, 4)                            -->
+  <!-- ========================================================================= -->
+  <ng-container *ngIf="currentView() === 'incident_detail'">
+    <div class="incident-top-bar">
+      <button type="button" class="incident-back-square" (click)="navigateTo('pest_incidents')" aria-label="Back to Pest Incidents">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="19" y1="12" x2="5" y2="12"></line>
+          <polyline points="12 19 5 12 12 5"></polyline>
+        </svg>
+      </button>
+
+      <div class="incident-title-icon" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect width="8" height="14" x="8" y="6" rx="4"></rect>
+          <path d="m19 7-3 2"></path>
+          <path d="m5 7 3 2"></path>
+          <path d="m19 19-3-2"></path>
+          <path d="m5 19 3-2"></path>
+          <path d="M20 13h-4"></path>
+          <path d="M4 13h4"></path>
+          <path d="m10 4 1 2"></path>
+          <path d="m14 4-1 2"></path>
+        </svg>
+      </div>
+
+      <h1 class="page-title" style="margin: 0; font-size: 20px; font-weight: 800;">
+        Incident {{ activeIncident().incidentCode }}
+      </h1>
+
+      <span
+        class="status-badge"
+        [class.badge-ongoing]="activeIncident().status === 'Ongoing'"
+        [class.badge-resolved]="activeIncident().status === 'Resolved'"
+        [class.badge-under-review]="activeIncident().status === 'Under Review'"
+        [class.badge-pending]="activeIncident().status === 'Pending'"
+      >
+        {{ activeIncident().status }}
+      </span>
+    </div>
+
+    <div class="incident-detail-grid">
+      <!-- Left Column: Cards 1, 2, 3 -->
+      <div>
+        <!-- 1 · Report Information -->
+        <div class="incident-card">
+          <h2 class="incident-card-head">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+            </svg>
+            <span>1 · Report Information</span>
+          </h2>
+          <div class="incident-card-body">
+            <div class="kv-row">
+              <span class="kv-key">Incident</span>
+              <span class="kv-val">{{ activeIncident().incidentCode }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Reported</span>
+              <span class="kv-val">{{ activeIncident().reportedDate }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Farmer and farm</span>
+              <span class="kv-val">{{ activeIncident().farmer }} · {{ activeIncident().farmPlot }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Crop and field</span>
+              <span class="kv-val">{{ activeIncident().crop }} · {{ activeIncident().field }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Growth stage</span>
+              <span class="kv-val">{{ activeIncident().growthStage }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Farmer's description</span>
+              <span class="kv-val">{{ activeIncident().farmerDescription }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Photos</span>
+              <span class="kv-val">{{ activeIncident().photos }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2 · Identification -->
+        <div class="incident-card">
+          <h2 class="incident-card-head">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="9"></circle>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+            <span>2 · Identification</span>
+          </h2>
+          <div class="incident-card-body">
+            <div class="kv-row">
+              <span class="kv-key">Pest or disease</span>
+              <span class="kv-val">{{ activeIncident().pestOrDisease }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Severity (as reported)</span>
+              <span class="kv-val">{{ activeIncident().severity }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Identification notes</span>
+              <span class="kv-val">{{ activeIncident().identificationNotes }}</span>
+            </div>
+
+            <button type="button" class="btn-incident-outline" (click)="openLinkPestModal()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+              </svg>
+              <span>Link Pest / Disease</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 3 · Treatment -->
+        <div class="incident-card">
+          <h2 class="incident-card-head">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M9 3h6"></path>
+              <path d="M10 3v6l-4 9a2 2 0 0 0 1.8 3h8.4a2 2 0 0 0 1.8-3l-4-9V3"></path>
+            </svg>
+            <span>3 · Treatment</span>
+          </h2>
+          <div class="incident-card-body">
+            <div class="kv-row" style="border-bottom: none; padding-bottom: 2px;">
+              <span class="kv-key">Linked treatment guide</span>
+              <span class="kv-val">{{ activeIncident().linkedTreatmentGuide }}</span>
+            </div>
+            <p
+              *ngIf="activeIncident().pestOrDisease === 'Not linked'"
+              class="incident-muted-note"
+              style="margin-top: 2px;"
+            >
+              Link a pest or disease to see the guides for it.
+            </p>
+
+            <button type="button" class="btn-incident-outline" (click)="openLinkGuideModal()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+              </svg>
+              <span>Link Treatment Guide</span>
+            </button>
+
+            <div class="incident-followup-box">
+              <p class="followup-title">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                </svg>
+                <span>Follow-up from the farmer</span>
+              </p>
+              <p class="followup-empty">
+                {{ activeIncident().followUpSubmitted ? 'Follow-up submitted by farmer after treatment application.' : 'No follow-up has been submitted.' }}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Card 4 & History -->
+      <div>
+        <!-- 4 · Resolution -->
+        <div class="incident-card">
+          <h2 class="incident-card-head">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path>
+              <line x1="4" y1="22" x2="4" y2="15"></line>
+            </svg>
+            <span>4 · Resolution</span>
+          </h2>
+          <div class="incident-card-body">
+            <div class="kv-row">
+              <span class="kv-key">Status</span>
+              <span class="kv-val">{{ activeIncident().status }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Resolution notes</span>
+              <span class="kv-val">{{ activeIncident().resolutionNotes }}</span>
+            </div>
+
+            <button type="button" class="btn-incident-outline" (click)="openRecordNoteModal()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+              </svg>
+              <span>Record Admin Review Note</span>
+            </button>
+
+            <p class="incident-muted-note">
+              Whether the TOHFA Admin may mark an incident resolved is not defined, so only the farmer's follow-up changes the status.
+            </p>
+          </div>
+        </div>
+
+        <!-- History -->
+        <div class="incident-card">
+          <h2 class="incident-card-head">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="9"></circle>
+              <polyline points="12 7 12 12 15 15"></polyline>
+            </svg>
+            <span>History</span>
+          </h2>
+          <div class="incident-card-body">
+            <div class="milestone-item" *ngFor="let h of activeIncident().history">
+              <span class="milestone-dot">●</span>
+              <div>
+                <div class="milestone-time">{{ h.date }} · {{ h.author }}</div>
+                <div class="milestone-text">{{ h.text }}</div>
+              </div>
+            </div>
+
+            <div class="append-only-box">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+              <span>The history is append-only.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </ng-container>
+
+  <!-- ========================================================================= -->
+  <!-- SCREEN 11: REPORT INCIDENT FORM                                           -->
+  <!-- ========================================================================= -->
+  <ng-container *ngIf="currentView() === 'report_incident'">
+    <div class="incident-top-bar">
+      <button type="button" class="incident-back-square" (click)="navigateTo('pest_incidents')" aria-label="Back to Pest Incidents">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="19" y1="12" x2="5" y2="12"></line>
+          <polyline points="12 19 5 12 12 5"></polyline>
+        </svg>
+      </button>
+      <h1 class="page-title" style="margin: 0; font-size: 20px; font-weight: 800;">Report Pest Incident</h1>
+    </div>
+
+    <div class="incident-card">
+      <h2 class="incident-card-head">Incident Details</h2>
+      <div class="incident-card-body">
+        <div class="form-grid-2col">
+          <div class="form-group">
+            <label class="form-label">Farmer *</label>
+            <input type="text" class="form-input" [(ngModel)]="newIncident.farmer" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Crop *</label>
+            <input type="text" class="form-input" [(ngModel)]="newIncident.crop" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Farm Plot</label>
+            <input type="text" class="form-input" [(ngModel)]="newIncident.farmPlot" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Pest or Disease *</label>
+            <input type="text" class="form-input" [(ngModel)]="newIncident.pestOrDisease" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Severity</label>
+            <select class="form-input" [(ngModel)]="newIncident.severity">
+              <option value="Low">Low</option>
+              <option value="Medium">Medium</option>
+              <option value="High">High</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Affected Parts</label>
+            <input type="text" class="form-input" [(ngModel)]="newIncident.affectedParts" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Description</label>
+          <textarea class="form-textarea" [(ngModel)]="newIncident.description" placeholder="Enter field observations..."></textarea>
+        </div>
+      </div>
+    </div>
+
+    <div style="display: flex; justify-content: flex-end; gap: 10px;">
+      <button type="button" class="btn-cancel" (click)="navigateTo('pest_incidents')">Cancel</button>
+      <button type="button" class="btn-save-submit" (click)="submitNewIncident()">Submit Incident</button>
+    </div>
+  </ng-container>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL: LINK PEST OR DISEASE (Image 2)                                     -->
+  <!-- ========================================================================= -->
+  <div class="modal-backdrop" *ngIf="linkPestModalOpen()" (click)="linkPestModalOpen.set(false)">
+    <div class="modal-card" style="max-width: 500px;" (click)="$event.stopPropagation()">
+      <div class="modal-header" style="border-bottom: none; padding-bottom: 8px;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div class="header-icon-box" style="width: 30px; height: 30px; background: #FBEEDE; color: #C97622; border-radius: 7px;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+            </svg>
+          </div>
+          <h3 style="font-size: 15px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0;">
+            Link pest or disease
+          </h3>
+        </div>
+        <button type="button" class="btn-close-modal" (click)="linkPestModalOpen.set(false)">✕</button>
+      </div>
+
+      <div class="modal-body" style="padding-top: 10px;">
+        <div class="modal-cream-box">
+          <div class="modal-cream-row" style="border-bottom: 1px solid #EDE9DF; padding-bottom: 7px; margin-bottom: 4px;">
+            <span class="cream-key">Incident</span>
+            <span class="cream-val">{{ activeIncident().incidentCode }}</span>
+          </div>
+          <div class="modal-cream-row">
+            <span class="cream-key">Crop</span>
+            <span class="cream-val">{{ activeIncident().crop }}</span>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 8px;">
+          <label class="form-label">Pest or disease (published, recorded for this crop) *</label>
+          <select class="form-input" [(ngModel)]="selectedPestToLink">
+            <option value="">Select..</option>
+            <option *ngFor="let p of publishedPestsForIncidentCrop()" [value]="p.commonName">
+              {{ p.commonName }} ({{ p.scientificName }})
+            </option>
+          </select>
+        </div>
+        <p class="incident-muted-note" style="margin-bottom: 16px;">
+          Only entries recorded for {{ activeIncident().crop }} are offered. Nothing is matched by name.
+        </p>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+          <button type="button" class="btn-modal-link" [disabled]="!selectedPestToLink" (click)="confirmLinkPest()">Link</button>
+          <button type="button" class="btn-modal-white" (click)="linkPestModalOpen.set(false)">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL: LINK TREATMENT GUIDE (Image 3)                                     -->
+  <!-- ========================================================================= -->
+  <div class="modal-backdrop" *ngIf="linkGuideModalOpen()" (click)="linkGuideModalOpen.set(false)">
+    <div class="modal-card" style="max-width: 500px;" (click)="$event.stopPropagation()">
+      <div class="modal-header" style="border-bottom: none; padding-bottom: 8px;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div class="header-icon-box" style="width: 30px; height: 30px; background: #FBEEDE; color: #C97622; border-radius: 7px;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+            </svg>
+          </div>
+          <h3 style="font-size: 15px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0;">
+            Link treatment guide
+          </h3>
+        </div>
+        <button type="button" class="btn-close-modal" (click)="linkGuideModalOpen.set(false)">✕</button>
+      </div>
+
+      <div class="modal-body" style="padding-top: 10px;">
+        <div class="modal-cream-box">
+          <div class="modal-cream-row" style="border-bottom: 1px solid #EDE9DF; padding-bottom: 6px; margin-bottom: 4px;">
+            <span class="cream-key">Incident</span>
+            <span class="cream-val">{{ activeIncident().incidentCode }}</span>
+          </div>
+          <div class="modal-cream-row" style="border-bottom: 1px solid #EDE9DF; padding-bottom: 6px; margin-bottom: 4px;">
+            <span class="cream-key">Crop</span>
+            <span class="cream-val">{{ activeIncident().crop }}</span>
+          </div>
+          <div class="modal-cream-row">
+            <span class="cream-key">Pest or disease</span>
+            <span class="cream-val">{{ activeIncident().pestOrDisease }}</span>
+          </div>
+        </div>
+
+        <div class="warning-peach-box" *ngIf="activeIncident().pestOrDisease === 'Not linked'">
+          <span>⚠</span>
+          <span>Link a pest or disease first.</span>
+        </div>
+
+        <div class="form-group" *ngIf="activeIncident().pestOrDisease !== 'Not linked'" style="margin-bottom: 10px;">
+          <label class="form-label">Treatment guide *</label>
+          <select class="form-input" [(ngModel)]="selectedGuideToLink">
+            <option *ngFor="let g of availableGuidesForIncident()" [value]="g.title">{{ g.title }}</option>
+          </select>
+        </div>
+
+        <p class="incident-muted-note" style="margin-bottom: 16px;">
+          The guide carries its own verified dosage and timing. None is worked out from the severity.
+        </p>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+          <button
+            type="button"
+            class="btn-modal-link"
+            [disabled]="activeIncident().pestOrDisease === 'Not linked'"
+            (click)="confirmLinkGuide()"
+          >
+            Link
+          </button>
+          <button type="button" class="btn-modal-white" (click)="linkGuideModalOpen.set(false)">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL: RECORD REVIEW NOTE (Image 4)                                       -->
+  <!-- ========================================================================= -->
+  <div class="modal-backdrop" *ngIf="recordNoteModalOpen()" (click)="recordNoteModalOpen.set(false)">
+    <div class="modal-card" style="max-width: 480px;" (click)="$event.stopPropagation()">
+      <div class="modal-header" style="border-bottom: none; padding-bottom: 8px;">
+        <h3 style="font-size: 15px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0;">
+          Record review note
+        </h3>
+        <button type="button" class="btn-close-modal" (click)="recordNoteModalOpen.set(false)">✕</button>
+      </div>
+
+      <div class="modal-body" style="padding-top: 8px;">
+        <div class="form-group" style="margin-bottom: 8px;">
+          <label class="form-label">Review note *</label>
+          <textarea class="form-textarea" [(ngModel)]="reviewNoteText" placeholder=""></textarea>
+        </div>
+        <p class="incident-muted-note" style="margin-bottom: 16px;">
+          Your name and the time are recorded. The farmer's report is not changed.
+        </p>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+          <button type="button" class="btn-modal-white" (click)="confirmSaveReviewNote()">Save Note</button>
+          <button type="button" class="btn-modal-white" (click)="recordNoteModalOpen.set(false)">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL: INCIDENT HISTORY                                                   -->
+  <!-- ========================================================================= -->
+  <div class="modal-backdrop" *ngIf="historyModalIncident() as histInc" (click)="historyModalIncident.set(null)">
+    <div class="modal-card" style="max-width: 520px;" (click)="$event.stopPropagation()">
+      <div class="modal-header">
+        <h3 style="font-size: 14px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0;">
+          Incident History · {{ histInc.incidentCode }}
+        </h3>
+        <button type="button" class="btn-close-modal" (click)="historyModalIncident.set(null)">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="history-timeline">
+          <div class="history-step" *ngIf="histInc.status === 'Resolved'">
+            <span class="step-dot green"></span>
+            <div class="step-header">
+              <strong style="color: var(--tohfa-ink, #1D2420);">Incident Resolved</strong>
+              <span class="muted-text">{{ histInc.resolvedDate || '8 Oct 2026' }}</span>
+            </div>
+            <p>Treatment verified for {{ histInc.pestOrDisease }}.</p>
+          </div>
+          <div class="history-step">
+            <span class="step-dot amber"></span>
+            <div class="step-header">
+              <strong style="color: var(--tohfa-ink, #1D2420);">Incident Reported</strong>
+              <span class="muted-text">{{ histInc.reportedDate }}</span>
+            </div>
+            <p>{{ histInc.farmer }} · {{ histInc.cropLocation }}</p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-cancel" (click)="historyModalIncident.set(null)">Close</button>
+        <button type="button" class="btn-save-submit" (click)="historyModalIncident.set(null); openIncidentDetail(histInc)">
+          View Incident
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- ========================================================================= -->
   <!-- MODAL: VIEW INCIDENT DETAIL                                               -->

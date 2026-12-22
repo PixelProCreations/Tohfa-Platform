@@ -536,6 +536,15 @@ export const INITIAL_CATEGORIES: CategoryItem[] = [
         <!-- Header -->
         <div class="page-header">
           <div class="header-title-group">
+            <button
+              type="button"
+              class="back-btn"
+              style="width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 9px;"
+              (click)="back.emit()"
+              aria-label="Back to Market & Pricing Dashboard"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+            </button>
             <div class="category-icon-badge">
               <span class="material-symbols-outlined" aria-hidden="true">layers</span>
             </div>
@@ -544,11 +553,6 @@ export const INITIAL_CATEGORIES: CategoryItem[] = [
               <p class="page-subtitle">Manage product categories and their grade classifications for market pricing.</p>
             </div>
           </div>
-
-          <button class="back-btn" (click)="back.emit()">
-            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
-            <span>Back to Dashboard</span>
-          </button>
         </div>
 
         <!-- Search Bar -->

@@ -479,9 +479,6 @@ function toRow(item: AdminFarmerListItem): FarmerRow {
         <a class="qa-tile" routerLink="/farmers/verification-compliance">
           <span class="material-symbols-outlined icon" aria-hidden="true">verified_user</span>Verification &amp; Compliance
         </a>
-        <a class="qa-tile" routerLink="/approvals">
-          <span class="material-symbols-outlined icon">shield</span>{{ S.QA_APPROVALS_INBOX }}
-        </a>
         <a class="qa-tile" routerLink="/farmer-applications">
           <span class="material-symbols-outlined icon">person</span>{{ S.QA_FARMERS_APPLICATIONS }}
         </a>

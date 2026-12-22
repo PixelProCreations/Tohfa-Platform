@@ -52,7 +52,8 @@ type ListRow = TxnRow & { no: number };
       .section-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: calc(var(--space-6) * -1); }
       .section-head h2 { margin: 0; font-size: var(--fs-card); font-weight: var(--fw-xbold); }
       .section-head .total { font-size: var(--fs-dense); font-weight: var(--fw-bold); color: var(--tohfa-brown); }
-      .create-txn { margin-left: auto; text-decoration: none; }
+      .create-txn { text-decoration: none; }
+      .head-actions { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-10); flex-wrap: wrap; }
       .no { font-weight: var(--fw-bold); }
       .txn { display: inline-flex; flex-direction: column; font-weight: var(--fw-xbold); }
       .method { display: inline-flex; align-items: center; gap: var(--space-4); color: var(--tohfa-ink); }
@@ -69,9 +70,14 @@ type ListRow = TxnRow & { no: number };
         <h1 class="page-title">{{ S.TXN_TITLE }}</h1>
         <p class="page-subtitle">{{ S.TXN_SUBTITLE }}</p>
       </div>
-      <a *ngIf="canCreate" class="tohfa-btn tohfa-btn-primary create-txn" routerLink="/payouts/batches/new">
-        <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.CREATE_TRANSACTION }}
-      </a>
+      <div class="head-actions">
+        <a class="tohfa-btn tohfa-btn-secondary" style="text-decoration: none;" routerLink="/payouts">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Accounts &amp; Finance
+        </a>
+        <a *ngIf="canCreate" class="tohfa-btn tohfa-btn-primary create-txn" routerLink="/payouts/batches/new">
+          <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.CREATE_TRANSACTION }}
+        </a>
+      </div>
     </header>
 
     <ul class="kpis" [attr.aria-label]="S.TXN_TITLE">

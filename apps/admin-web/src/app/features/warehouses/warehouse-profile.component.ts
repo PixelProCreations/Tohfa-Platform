@@ -252,19 +252,15 @@ interface SectionTile {
     `,
   ],
   template: `
-    <a class="back" routerLink="/warehouses">
-      <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ S.BACK_TO_LIST }}
-    </a>
-
     <header class="page-head">
       <div class="head-title">
+        <a class="back-tile" routerLink="/warehouses" [attr.aria-label]="S.BACK_TO_LIST" [attr.title]="S.BACK_TO_LIST">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+        </a>
         <span class="head-chip" aria-hidden="true">
           <span class="material-symbols-outlined icon">home</span>
         </span>
-        <div>
-          <h1 class="page-title">{{ S.PROFILE_TITLE }}</h1>
-          <p class="page-subtitle">{{ S.PROFILE_SUBTITLE }}</p>
-        </div>
+        <h1 class="page-title">{{ S.PROFILE_TITLE }}</h1>
       </div>
       <a
         *ngIf="canEdit && warehouse() as w"

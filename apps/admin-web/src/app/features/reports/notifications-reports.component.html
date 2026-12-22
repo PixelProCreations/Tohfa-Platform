@@ -14,8 +14,12 @@
         </div>
       </div>
       <div class="nr-header-actions">
-        <button type="button" class="btn-link" (click)="markAllRead()">Mark all as read</button>
-        <button type="button" class="btn-secondary" (click)="notifSettingsOpen.set(true)">
+        <button *ngIf="canMarkRead()" type="button" class="btn-link" (click)="markAllRead()">Mark all as read</button>
+        <button *ngIf="canViewReports()" type="button" class="btn-secondary" (click)="navigateTo('reports')">
+          <span class="material-symbols-outlined">bar_chart</span>
+          Reports
+        </button>
+        <button *ngIf="canManageNotifPrefs()" type="button" class="btn-secondary" (click)="notifSettingsOpen.set(true)">
           <span class="material-symbols-outlined">settings</span>
           Notification settings
         </button>
@@ -25,7 +29,7 @@
     <!-- Category Pills -->
     <div class="nr-pill-row">
       <button
-        *ngFor="let cat of notifTabs"
+        *ngFor="let cat of visibleNotifTabs()"
         type="button"
         class="nr-pill-btn"
         [class.active]="notifTab() === cat"
@@ -37,7 +41,7 @@
 
     <!-- 4 KPI Cards -->
     <div class="nr-kpi-grid">
-      <tohfa-kpi-card layout="horizontal" icon="mail" tone="amber" label="Total Notifications" [value]="notifications().length" />
+      <tohfa-kpi-card layout="horizontal" icon="mail" tone="amber" label="Total Notifications" [value]="accessibleNotifications().length" />
       <tohfa-kpi-card layout="horizontal" icon="notifications_active" tone="amber" label="Unread" [value]="unreadCount()" />
       <tohfa-kpi-card layout="horizontal" icon="warning" tone="amber" label="High Priority" [value]="highPriorityCount()" />
       <tohfa-kpi-card layout="horizontal" icon="calendar_today" tone="amber" label="Today" [value]="todayNotifCount()" />
@@ -58,13 +62,8 @@
 
       <select class="nr-select" [ngModel]="notifCatFilter()" (ngModelChange)="notifCatFilter.set($event); notifPage.set(1)">
         <option value="All">Category: All</option>
-        <option value="Orders">Category: Orders</option>
-        <option value="Inventory">Category: Inventory</option>
-        <option value="Receiving">Category: Receiving</option>
-        <option value="Finance">Category: Finance</option>
-        <option value="Returns">Category: Returns</option>
-        <option value="Audit">Category: Audit</option>
-        <option value="System">Category: System</option>
+        <option *ngFor="let c of visibleNotifTabs()" [value]="c" [hidden]="c === 'All'">Category: {{ c }}</option>
+        <option *ngIf="canAccessNotifCategory('Audit')" value="Audit">Category: Audit</option>
       </select>
 
       <select class="nr-select" [ngModel]="notifStatusFilter()" (ngModelChange)="notifStatusFilter.set($event); notifPage.set(1)">
@@ -105,7 +104,11 @@
             </tr>
           </thead>
           <tbody>
-            <tr *ngFor="let item of pagedNotifications()">
+            <tr
+              *ngFor="let item of pagedNotifications()"
+              class="is-clickable"
+              (click)="navigateToModuleForNotif(item)"
+            >
               <td>
                 <div class="notif-cell">
                   <span class="unread-dot" [class.read]="item.read"></span>
@@ -124,7 +127,7 @@
                   {{ item.category }}
                 </span>
               </td>
-              <td style="white-space: nowrap; color: var(--tohfa-ink-2, #6f7668);">{{ item.timeLabel }}</td>
+              <td class="nr-time-col">{{ item.timeLabel }}</td>
               <td>
                 <span class="pill" [class.pill-unread]="!item.read" [class.pill-read]="item.read">
                   {{ item.read ? 'Read' : 'Unread' }}
@@ -136,11 +139,11 @@
                 </button>
 
                 <div class="row-dropdown" *ngIf="openMenuId() === item.id">
-                  <button type="button" class="row-dropdown-item" (click)="toggleNotifRead(item.id)">
+                  <button *ngIf="canMarkRead()" type="button" class="row-dropdown-item" (click)="toggleNotifRead(item.id)">
                     <span class="material-symbols-outlined">{{ item.read ? 'mark_email_unread' : 'done_all' }}</span>
                     {{ item.read ? 'Mark as Unread' : 'Mark as Read' }}
                   </button>
-                  <button type="button" class="row-dropdown-item" (click)="navigateToModuleForNotif(item)">
+                  <button *ngIf="canOpenNotifTarget(item)" type="button" class="row-dropdown-item" (click)="navigateToModuleForNotif(item)">
                     <span class="material-symbols-outlined">open_in_new</span>
                     Open Related Page
                   </button>
@@ -185,7 +188,11 @@
         </div>
       </div>
       <div class="nr-header-actions">
-        <button type="button" class="btn-primary" (click)="openExportWizard()">
+        <button *ngIf="canViewNotifications()" type="button" class="btn-secondary" (click)="navigateTo('notifications')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          Notifications
+        </button>
+        <button *ngIf="canExportReports()" type="button" class="btn-primary" (click)="openExportWizard()">
           <span class="material-symbols-outlined">download</span>
           Export Report
         </button>
@@ -195,7 +202,7 @@
     <!-- Category Pills -->
     <div class="nr-pill-row">
       <button
-        *ngFor="let tab of reportTabs"
+        *ngFor="let tab of visibleReportTabs()"
         type="button"
         class="nr-pill-btn"
         [class.active]="reportTab() === tab"
@@ -459,7 +466,7 @@
                     <span class="material-symbols-outlined">download</span>
                     Download {{ rep.format }}
                   </button>
-                  <button type="button" class="row-dropdown-item" (click)="openExportWithReport(rep.name)">
+                  <button *ngIf="canExportReports()" type="button" class="row-dropdown-item" (click)="openExportWithReport(rep.name)">
                     <span class="material-symbols-outlined">tune</span>
                     Re-export with Filters
                   </button>
@@ -661,7 +668,7 @@
           </div>
         </tohfa-section-card>
 
-        <tohfa-section-card title="Step 5 – Review & Export" icon="fact_check" headerTone="peach" actionLabel="Full Review ›" (actionClick)="exportFullReviewMode.set(true)">
+        <tohfa-section-card title="Step 5 – Review & Export" icon="fact_check" headerTone="peach" actionLabel="Full Review ›" (actionClick)="openExportStep5Review()">
           <div class="kv-list" style="margin-bottom: 14px;">
             <div class="kv-row">
               <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">description</span>Report</span>
@@ -723,34 +730,36 @@
 
           <h3 style="margin: 0 0 8px; font-size: 13.5px; font-weight: 700; color: var(--tohfa-brown, #8a4e15);">Report Configuration</h3>
 
-          <div class="kv-list">
-            <div class="kv-row">
-              <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">description</span>Report</span>
-              <span class="kv-val">{{ selectedExportReport() }}</span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">warehouse</span>Warehouse</span>
-              <span class="kv-val">{{ exportWarehouse() }}</span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">calendar_today</span>Period</span>
-              <span class="kv-val">{{ exportFromDate }} – {{ exportToDate }} ({{ exportPeriodPreset() }})</span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">filter_alt</span>Channel</span>
-              <span class="kv-val">{{ exportChannel() === 'All' ? 'All (Online, Market)' : exportChannel() }}</span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">check_circle</span>Status</span>
-              <span class="kv-val">{{ exportStatusFilter() === 'All' ? 'All (Completed, Cancelled)' : exportStatusFilter() }}</span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">category</span>Category</span>
-              <span class="kv-val">{{ exportCategory() }}</span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">table_chart</span>File Format</span>
-              <span class="kv-val">{{ formatExtensionLabel() }}</span>
+          <div class="kv-box">
+            <div class="kv-list">
+              <div class="kv-row kv-row-aligned">
+                <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">description</span>Report</span>
+                <span class="kv-val-left">{{ selectedExportReport() }}</span>
+              </div>
+              <div class="kv-row kv-row-aligned">
+                <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">warehouse</span>Warehouse</span>
+                <span class="kv-val-left">{{ exportWarehouse() }}</span>
+              </div>
+              <div class="kv-row kv-row-aligned">
+                <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">calendar_today</span>Period</span>
+                <span class="kv-val-left">{{ exportFromDate }} – {{ exportToDate }} ({{ exportPeriodPreset() }})</span>
+              </div>
+              <div class="kv-row kv-row-aligned">
+                <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">filter_alt</span>Channel</span>
+                <span class="kv-val-left">{{ exportChannel() === 'All' ? 'All (Online, Market)' : exportChannel() }}</span>
+              </div>
+              <div class="kv-row kv-row-aligned">
+                <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">check_circle</span>Status</span>
+                <span class="kv-val-left">{{ exportStatusFilter() === 'All' ? 'All (Completed, Cancelled)' : exportStatusFilter() }}</span>
+              </div>
+              <div class="kv-row kv-row-aligned">
+                <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">category</span>Category</span>
+                <span class="kv-val-left">{{ exportCategory() }}</span>
+              </div>
+              <div class="kv-row kv-row-aligned">
+                <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 15px;">table_chart</span>File Format</span>
+                <span class="kv-val-left">{{ formatExtensionLabel() }}</span>
+              </div>
             </div>
           </div>
         </tohfa-section-card>
@@ -764,9 +773,10 @@
                 [class.active]="exportDeliveryMode() === 'now'"
                 (click)="exportDeliveryMode.set('now')"
               >
-                <span class="material-symbols-outlined" style="color: var(--tohfa-brown, #8a4e15);">cloud_download</span>
+                <span class="exp-radio" aria-hidden="true"></span>
+                <span class="material-symbols-outlined exp-opt-icon">cloud_download</span>
                 <strong>Download Now</strong>
-                <span style="font-size: 11px; color: var(--tohfa-ink-2, #6f7668);">Generate and download the report immediately.</span>
+                <span class="exp-opt-sub">Generate and download the report immediately.</span>
               </button>
 
               <button
@@ -775,26 +785,30 @@
                 [class.active]="exportDeliveryMode() === 'schedule'"
                 (click)="exportDeliveryMode.set('schedule')"
               >
-                <span class="material-symbols-outlined" style="color: var(--tohfa-brown, #8a4e15);">event_repeat</span>
+                <span class="exp-radio" aria-hidden="true"></span>
+                <span class="material-symbols-outlined exp-opt-icon">event_repeat</span>
                 <strong>Schedule Export</strong>
-                <span style="font-size: 11px; color: var(--tohfa-ink-2, #6f7668);">Set a schedule to receive this report automatically.</span>
+                <span class="exp-opt-sub">Set a schedule to receive this report automatically.</span>
               </button>
             </div>
           </tohfa-section-card>
 
           <tohfa-section-card title="Schedule Settings" icon="schedule">
-            <div class="schedule-grid-3">
+            <div class="schedule-grid-3" [class.is-disabled]="exportDeliveryMode() !== 'schedule'">
               <div>
                 <span class="mini-field-label">Frequency</span>
-                <select class="nr-select" style="width: 100%;" [(ngModel)]="scheduleFrequency">
-                  <option value="Daily">Daily</option>
-                  <option value="Weekly">Weekly</option>
-                  <option value="Monthly">Monthly</option>
-                </select>
+                <div class="schedule-field-wrap">
+                  <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+                  <select class="nr-select nr-select-icon" style="width: 100%;" [disabled]="exportDeliveryMode() !== 'schedule'" [(ngModel)]="scheduleFrequency">
+                    <option value="Daily">Daily</option>
+                    <option value="Weekly">Weekly</option>
+                    <option value="Monthly">Monthly</option>
+                  </select>
+                </div>
               </div>
               <div>
                 <span class="mini-field-label">Day</span>
-                <select class="nr-select" style="width: 100%;" [(ngModel)]="scheduleDay">
+                <select class="nr-select" style="width: 100%;" [disabled]="exportDeliveryMode() !== 'schedule'" [(ngModel)]="scheduleDay">
                   <option value="Monday">Monday</option>
                   <option value="Wednesday">Wednesday</option>
                   <option value="Friday">Friday</option>
@@ -802,18 +816,16 @@
               </div>
               <div>
                 <span class="mini-field-label">Time</span>
-                <input type="text" class="mini-date-input" [(ngModel)]="scheduleTime" />
+                <div class="schedule-field-wrap">
+                  <span class="material-symbols-outlined" aria-hidden="true">schedule</span>
+                  <input type="text" class="mini-date-input mini-date-icon" [disabled]="exportDeliveryMode() !== 'schedule'" [(ngModel)]="scheduleTime" />
+                </div>
               </div>
             </div>
           </tohfa-section-card>
 
-          <div class="info-box-blue">
-            <span class="material-symbols-outlined">info</span>
-            <span>The report will be generated with the selected filters and downloaded in {{ exportFormat() }} format.</span>
-          </div>
-
           <div class="export-actions-row">
-            <button type="button" class="btn-secondary" style="border-color: #d97a72; color: #b42318;" (click)="exportFullReviewMode.set(false)">
+            <button type="button" class="btn-secondary btn-danger-outline" (click)="backToExportBuilder()">
               ← Back to File Format
             </button>
             <button type="button" class="btn-primary" style="flex: 1;" (click)="startExportGeneration()">
@@ -974,13 +986,16 @@
 
     <!-- View Report 3 Sub-Tabs -->
     <div class="nr-pill-row">
-      <button type="button" class="nr-pill-btn" [class.active]="viewReportTab() === 'data'" (click)="viewReportTab.set('data')">
+      <button type="button" class="nr-pill-btn" [class.active]="viewReportTab() === 'data'" (click)="switchViewReportTab('data')">
+        <span class="material-symbols-outlined">table_chart</span>
         Report Data
       </button>
-      <button type="button" class="nr-pill-btn" [class.active]="viewReportTab() === 'charts'" (click)="viewReportTab.set('charts')">
+      <button type="button" class="nr-pill-btn" [class.active]="viewReportTab() === 'charts'" (click)="switchViewReportTab('charts')">
+        <span class="material-symbols-outlined">bar_chart</span>
         Charts &amp; Insights
       </button>
-      <button type="button" class="nr-pill-btn" [class.active]="viewReportTab() === 'details'" (click)="viewReportTab.set('details')">
+      <button type="button" class="nr-pill-btn" [class.active]="viewReportTab() === 'details'" (click)="switchViewReportTab('details')">
+        <span class="material-symbols-outlined">info</span>
         Details
       </button>
     </div>
@@ -1188,6 +1203,13 @@
               <div class="wh-bar-track"><div class="wh-bar-fill" style="width: 51%;"></div></div>
               <span class="wh-bar-val">4,610 kg</span>
             </div>
+            <div class="wh-axis-ticks">
+              <span>0 kg</span>
+              <span>2,000 kg</span>
+              <span>4,000 kg</span>
+              <span>6,000 kg</span>
+              <span>8,000 kg</span>
+            </div>
           </div>
         </div>
 
@@ -1259,37 +1281,37 @@
         <!-- Left: Report Information -->
         <tohfa-section-card title="Report Information" icon="description">
           <div class="kv-list">
-            <div class="kv-row">
+            <div class="kv-row kv-row-aligned">
               <span class="kv-key">Report Name</span>
-              <span class="kv-val">: {{ viewReportTitle() }}</span>
+              <span class="kv-val-left">: {{ viewReportTitle() }}</span>
             </div>
-            <div class="kv-row" style="align-items: flex-start;">
+            <div class="kv-row kv-row-aligned" style="align-items: flex-start;">
               <span class="kv-key">Description</span>
-              <span class="kv-val" style="max-width: 195px; font-size: 12px;">: Stock levels, movements, and inventory details across warehouses.</span>
+              <span class="kv-val-left" style="font-size: 12px;">: Stock levels, movements, and inventory details across warehouses.</span>
             </div>
-            <div class="kv-row">
+            <div class="kv-row kv-row-aligned">
               <span class="kv-key">Report Type</span>
-              <span class="kv-val">: Inventory</span>
+              <span class="kv-val-left">: Inventory</span>
             </div>
-            <div class="kv-row">
+            <div class="kv-row kv-row-aligned">
               <span class="kv-key">Report Period</span>
-              <span class="kv-val">: {{ exportFromDate }} – {{ exportToDate }}</span>
+              <span class="kv-val-left">: {{ exportFromDate }} – {{ exportToDate }}</span>
             </div>
-            <div class="kv-row">
+            <div class="kv-row kv-row-aligned">
               <span class="kv-key">Generated On</span>
-              <span class="kv-val">: 25 Sep 2026, 09:42 AM</span>
+              <span class="kv-val-left">: 25 Sep 2026, 09:42 AM</span>
             </div>
-            <div class="kv-row">
+            <div class="kv-row kv-row-aligned">
               <span class="kv-key">Generated By</span>
-              <span class="kv-val">: Super Admin (SA-0001)</span>
+              <span class="kv-val-left">: Super Admin (SA-0001)</span>
             </div>
-            <div class="kv-row">
+            <div class="kv-row kv-row-aligned">
               <span class="kv-key">Data Source</span>
-              <span class="kv-val">: Live Inventory Database (v1.2.0)</span>
+              <span class="kv-val-left">: Live Inventory Database (v1.2.0)</span>
             </div>
-            <div class="kv-row">
+            <div class="kv-row kv-row-aligned">
               <span class="kv-key">Report Format</span>
-              <span class="kv-val">: XLSX, PDF</span>
+              <span class="kv-val-left">: XLSX, PDF</span>
             </div>
           </div>
         </tohfa-section-card>
@@ -1298,42 +1320,42 @@
         <div class="export-col-stack">
           <tohfa-section-card title="Filters Applied" icon="filter_alt">
             <div class="kv-list">
-              <div class="kv-row">
+              <div class="kv-row kv-row-aligned">
                 <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 14px;">warehouse</span>Warehouse</span>
-                <span class="kv-val">: {{ exportWarehouse() }}</span>
+                <span class="kv-val-left">: {{ exportWarehouse() }}</span>
               </div>
-              <div class="kv-row">
+              <div class="kv-row kv-row-aligned">
                 <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 14px;">category</span>Category</span>
-                <span class="kv-val">: {{ exportCategory() }}</span>
+                <span class="kv-val-left">: {{ exportCategory() }}</span>
               </div>
-              <div class="kv-row">
+              <div class="kv-row kv-row-aligned">
                 <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 14px;">eco</span>Product / Crop</span>
-                <span class="kv-val">: All Products</span>
+                <span class="kv-val-left">: All Products</span>
               </div>
-              <div class="kv-row">
+              <div class="kv-row kv-row-aligned">
                 <span class="kv-key"><span class="material-symbols-outlined" style="font-size: 14px;">schedule</span>Status</span>
-                <span class="kv-val">: All Status</span>
+                <span class="kv-val-left">: All Status</span>
               </div>
             </div>
           </tohfa-section-card>
 
           <tohfa-section-card title="Report Metrics" icon="bar_chart">
             <div class="kv-list">
-              <div class="kv-row">
+              <div class="kv-row kv-row-aligned">
                 <span class="kv-key">Total Products</span>
-                <span class="kv-val">: 10</span>
+                <span class="kv-val-left">: 10</span>
               </div>
-              <div class="kv-row">
+              <div class="kv-row kv-row-aligned">
                 <span class="kv-key">Total Batches</span>
-                <span class="kv-val">: 28</span>
+                <span class="kv-val-left">: 28</span>
               </div>
-              <div class="kv-row">
+              <div class="kv-row kv-row-aligned">
                 <span class="kv-key">Total Movement Records</span>
-                <span class="kv-val">: 156</span>
+                <span class="kv-val-left">: 156</span>
               </div>
-              <div class="kv-row">
+              <div class="kv-row kv-row-aligned">
                 <span class="kv-key">Data Records</span>
-                <span class="kv-val">: 28 items</span>
+                <span class="kv-val-left">: 28 items</span>
               </div>
             </div>
           </tohfa-section-card>
@@ -1343,7 +1365,7 @@
         <div class="export-col-stack">
           <tohfa-section-card title="Report Actions" icon="settings">
             <div class="vr-actions-2x2">
-              <button type="button" class="btn-secondary" (click)="viewReportTab.set('data')">
+              <button type="button" class="btn-secondary" (click)="switchViewReportTab('data')">
                 <span class="material-symbols-outlined">table_chart</span>
                 View Report Data
               </button>
@@ -1363,23 +1385,23 @@
           </tohfa-section-card>
 
           <tohfa-section-card title="Activity Log" icon="history">
-            <div style="font-size: 10.5px; font-weight: 700; color: var(--tohfa-brown, #8a4e15); display: grid; grid-template-columns: 92px 1fr 90px; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid #efece2;">
+            <div style="font-size: 10.5px; font-weight: 700; color: var(--tohfa-brown); display: grid; grid-template-columns: 112px 1fr 90px; gap: 8px; padding-bottom: 6px; border-bottom: var(--border-divider);">
               <span>DATE &amp; TIME</span>
               <span>ACTION</span>
               <span>USER</span>
             </div>
             <div class="vr-act-row">
-              <span style="color: var(--tohfa-ink-2, #6f7668);">25 Sep 2026, 09:42 AM</span>
+              <span class="vr-act-time"><span class="vr-act-dot" aria-hidden="true"></span>25 Sep 2026, 09:42 AM</span>
               <strong>Report Generated</strong>
               <span>Super Admin (SA-0001)</span>
             </div>
             <div class="vr-act-row">
-              <span style="color: var(--tohfa-ink-2, #6f7668);">25 Sep 2026, 09:40 AM</span>
+              <span class="vr-act-time"><span class="vr-act-dot" aria-hidden="true"></span>25 Sep 2026, 09:40 AM</span>
               <strong>Filters Applied</strong>
               <span>Super Admin (SA-0001)</span>
             </div>
             <div class="vr-act-row">
-              <span style="color: var(--tohfa-ink-2, #6f7668);">25 Sep 2026, 09:39 AM</span>
+              <span class="vr-act-time"><span class="vr-act-dot" aria-hidden="true"></span>25 Sep 2026, 09:39 AM</span>
               <strong>Report Parameters Set</strong>
               <span>Super Admin (SA-0001)</span>
             </div>
@@ -1399,7 +1421,10 @@
       </button>
 
       <div class="progress-hero-circle">
-        <span class="material-symbols-outlined">sync</span>
+        <span class="material-symbols-outlined">description</span>
+        <span class="progress-hero-subbadge" aria-hidden="true">
+          <span class="material-symbols-outlined">sync</span>
+        </span>
       </div>
 
       <h2 style="margin: 0 0 6px; font-size: 18px; font-weight: 700;">Generating Report...</h2>
@@ -1472,6 +1497,7 @@
       </div>
 
       <div class="settings-modal-foot">
+        <button type="button" class="btn-link" style="margin-right: auto;" (click)="openFullNotifSettings()">Open Full Settings →</button>
         <button type="button" class="btn-secondary" (click)="notifSettingsOpen.set(false)">Cancel</button>
         <button type="button" class="btn-primary" (click)="saveNotifSettings()">Save Preferences</button>
       </div>

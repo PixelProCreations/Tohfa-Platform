@@ -16,6 +16,8 @@ export type ProduceViewMode =
   | 'breakdown'
   | 'crop_detail'
   | 'crop_type_detail'
+  | 'add_crop'
+  | 'edit_crop'
   | 'forecast_insights'
   | 'crop_data'
   | 'crop_compare'
@@ -30,17 +32,42 @@ export type ProduceViewMode =
 export type CropDetailTab = 'Overview' | 'Schedule' | 'Growth history' | 'Nutrients' | 'Nutrition' | 'Harvest' | 'Crop history' | 'Related';
 export type CropDataTab = 'crop_types' | 'diary_activity' | 'platform_events';
 
+export interface CropStageDays {
+  seedling: number | null;
+  germination: number | null;
+  vegetative: number | null;
+  flowering: number | null;
+  fruitSetting: number | null;
+  ripening: number | null;
+  harvest: number | null;
+}
+
 export interface CropTypeItem {
   id: number;
   cropId: string;
   name: string;
   localName: string;
-  category: 'Vegetable' | 'Fruit' | 'Spice' | 'Other';
+  category: string;
   status: 'Active' | 'Inactive';
   createdBy: string;
   lastUpdated: string;
   defaultDurationDays?: number;
   expectedYieldPerAcre?: string;
+  cropCode?: string;
+  description?: string;
+  scientificName?: string;
+  cropFamily?: string;
+  classification?: string;
+  variety?: string;
+  suitableSeason?: string;
+  suitableZone?: string;
+  suitableSoil?: string;
+  harvestDays?: string;
+  gradesSupported?: string[];
+  stages?: CropStageDays;
+  notes?: string;
+  cropImageName?: string;
+  cropDocumentName?: string;
 }
 
 export interface DiarySubActivityItem {
@@ -763,18 +790,45 @@ export interface FarmerCropItem {
       /* HARVEST FORECAST & INSIGHTS VIEW */
       .forecast-header-bar {
         display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-        flex-wrap: wrap;
-        margin-bottom: 18px;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 12px;
+        margin-bottom: 14px;
       }
 
-      .forecast-header-sub {
-        font-size: 11.5px;
-        color: var(--tohfa-slate, #5C6B63);
-        margin: 2px 0 0 0;
-        font-weight: 500;
+      .forecast-title-line {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .forecast-back-square {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: #ffffff;
+        color: var(--tohfa-ink, #1D2420);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        padding: 0;
+        flex-shrink: 0;
+        transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+      }
+
+      .forecast-back-square:hover {
+        border-color: var(--tohfa-amber, #E48932);
+        background: var(--tohfa-amber-tint, #FBEEDE);
+        color: var(--tohfa-brown, #8A4E15);
+      }
+
+      .forecast-title-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--tohfa-ink, #1D2420);
       }
 
       .segmented-forecast-tabs {
@@ -784,155 +838,83 @@ export interface FarmerCropItem {
         border-radius: 10px;
         padding: 4px;
         gap: 4px;
-        box-shadow: 0 1px 3px rgba(29, 36, 32, 0.04);
       }
 
       .seg-forecast-btn {
         border: none;
         background: transparent;
-        padding: 7px 18px;
+        padding: 7px 26px;
         border-radius: 7px;
         font-size: 11.5px;
         font-weight: 700;
-        color: var(--tohfa-slate, #5C6B63);
+        color: var(--tohfa-ink, #1D2420);
         cursor: pointer;
         transition: all 0.15s ease;
       }
 
       .seg-forecast-btn:hover:not(.active) {
         background: #F7F4ED;
-        color: var(--tohfa-ink, #1D2420);
       }
 
       .seg-forecast-btn.active {
         background: var(--tohfa-amber, #E48932);
         color: #ffffff;
-        box-shadow: 0 2px 5px rgba(228, 137, 50, 0.28);
-      }
-
-      .forecast-kpi-grid {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 14px;
-        margin-bottom: 16px;
-      }
-
-      .forecast-kpi-card {
-        background: #ffffff;
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: 12px;
-        padding: 14px 16px;
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        box-shadow: 0 2px 8px rgba(29, 36, 32, 0.03);
-      }
-
-      .forecast-kpi-card.highlight {
-        background: #F1F8F4;
-        border-color: #CDE6D5;
-      }
-
-      .forecast-kpi-icon {
-        width: 38px;
-        height: 38px;
-        border-radius: 10px;
-        background: var(--tohfa-amber-tint, #FBEEDE);
-        color: var(--tohfa-amber, #E48932);
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-      }
-
-      .forecast-kpi-card.highlight .forecast-kpi-icon {
-        background: #ffffff;
-        color: var(--ok, #1E8E5A);
-      }
-
-      .forecast-kpi-val {
-        font-size: 18px;
-        font-weight: 800;
-        color: var(--tohfa-ink, #1D2420);
-        line-height: 1.15;
-        font-variant-numeric: tabular-nums;
-      }
-
-      .forecast-kpi-card.highlight .forecast-kpi-val {
-        color: var(--ok, #16794F);
-      }
-
-      .forecast-kpi-lbl {
-        font-size: 11px;
-        font-weight: 600;
-        color: var(--tohfa-slate, #5C6B63);
-        margin-top: 2px;
-      }
-
-      .forecast-toolbar-card {
-        background: #ffffff;
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: 12px;
-        padding: 12px 16px;
-        margin-bottom: 14px;
-        box-shadow: 0 2px 8px rgba(29, 36, 32, 0.03);
       }
 
       .forecast-filter-bar {
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        gap: 12px;
+        gap: 10px;
         flex-wrap: wrap;
+        margin-bottom: 10px;
       }
 
       .time-filter-pills {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 8px;
         flex-wrap: wrap;
       }
 
       .time-pill-btn {
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        background: #FCFBF8;
-        padding: 6px 13px;
-        border-radius: 20px;
-        font-size: 11px;
-        font-weight: 600;
-        color: var(--tohfa-slate, #5C6B63);
+        background: #ffffff;
+        padding: 8px 16px;
+        border-radius: 9px;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1D2420);
         cursor: pointer;
         transition: all 0.15s ease;
       }
 
       .time-pill-btn:hover:not(.active) {
-        background: #F4EFE6;
-        color: var(--tohfa-ink, #1D2420);
+        background: #FAF6EE;
+        border-color: #D8C7AE;
       }
 
       .time-pill-btn.active {
         background: var(--tohfa-amber, #E48932);
         border-color: var(--tohfa-amber, #E48932);
         color: #ffffff;
-        box-shadow: 0 1px 4px rgba(228, 137, 50, 0.25);
       }
 
       .forecast-search-box {
         display: flex;
         align-items: center;
         gap: 8px;
-        width: 280px;
-        padding: 7px 12px;
+        width: 245px;
+        height: 36px;
+        padding: 0 12px;
         border: 1px solid var(--tohfa-border, #E4E0D3);
         border-radius: 9px;
-        background: #FCFBF8;
-        color: var(--tohfa-slate, #5C6B63);
-        transition: border-color 0.15s ease, background 0.15s ease;
+        background: #ffffff;
+        color: var(--tohfa-muted, #9AA294);
+        transition: border-color 0.15s ease;
       }
 
       .forecast-search-box:focus-within {
         border-color: var(--tohfa-amber, #E48932);
-        background: #ffffff;
       }
 
       .forecast-search-box input {
@@ -946,21 +928,22 @@ export interface FarmerCropItem {
       }
 
       .forecast-search-box input::placeholder {
-        color: #9CA3AF;
+        color: #9AA294;
       }
 
       .forecast-filter-toggle {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        padding: 0;
         border: 1px solid var(--tohfa-border, #E4E0D3);
         background: #ffffff;
-        color: var(--tohfa-ink, #1D2420);
-        padding: 7px 12px;
+        color: var(--tohfa-amber, #E48932);
         border-radius: 9px;
-        font-size: 11.5px;
-        font-weight: 600;
         cursor: pointer;
+        flex-shrink: 0;
         transition: all 0.15s ease;
       }
 
@@ -968,13 +951,15 @@ export interface FarmerCropItem {
       .forecast-filter-toggle:hover {
         border-color: var(--tohfa-amber, #E48932);
         background: var(--tohfa-amber-tint, #FBEEDE);
-        color: #9A5513;
+        color: #8A4E15;
       }
 
       .forecast-extra-filters {
-        margin-top: 12px;
-        padding-top: 12px;
-        border-top: 1px dashed var(--tohfa-border, #E4E0D3);
+        margin-bottom: 10px;
+        padding: 10px 14px;
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 9px;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -996,32 +981,30 @@ export interface FarmerCropItem {
       }
 
       .forecast-meta-strip {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
         margin-bottom: 10px;
-        font-size: 11.5px;
+        font-size: 11px;
         color: var(--tohfa-slate, #5C6B63);
-        font-weight: 600;
+        font-weight: 500;
       }
 
       .forecast-table th {
-        font-size: 10px;
-        text-transform: uppercase;
-        letter-spacing: 0.45px;
-        color: var(--tohfa-slate, #5C6B63);
+        background: #FBEEDE;
+        font-size: 10.5px;
+        text-transform: none;
+        letter-spacing: 0;
+        color: #8A4E15;
         font-weight: 700;
         padding: 12px 14px;
-        border-bottom: 1px solid var(--tohfa-border, #E4E0D3);
+        border-bottom: 1px solid #F2DFC6;
         white-space: nowrap;
       }
 
       .forecast-table td {
-        padding: 13px 14px;
+        padding: 12px 14px;
         font-size: 11.5px;
         vertical-align: middle;
         border-bottom: 1px solid #F1EDE4;
+        color: var(--tohfa-ink, #1D2420);
       }
 
       .forecast-table tbody tr {
@@ -1035,84 +1018,24 @@ export interface FarmerCropItem {
       .forecast-crop-main {
         font-weight: 700;
         color: var(--tohfa-ink, #1D2420);
-        line-height: 1.3;
+        white-space: nowrap;
       }
 
-      .forecast-farmer-sub {
-        font-size: 10.5px;
-        color: var(--tohfa-slate, #5C6B63);
-        font-weight: 500;
-        margin-top: 2px;
-      }
-
-      .forecast-zone-pill {
-        display: inline-flex;
-        align-items: center;
-        padding: 2px 8px;
-        border-radius: 999px;
-        background: #F4EFE6;
-        color: #5A4736;
-        font-size: 10px;
-        font-weight: 700;
-        margin-bottom: 3px;
-      }
-
-      .forecast-plot-code {
+      .forecast-sub-muted {
         display: block;
-        font-size: 10.5px;
-        color: var(--tohfa-slate, #5C6B63);
-        font-variant-numeric: tabular-nums;
+        font-size: 10px;
+        color: var(--tohfa-muted, #9AA294);
+        font-weight: 500;
+        margin-top: 1px;
       }
 
-      .forecast-stage-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        padding: 4px 9px;
-        border-radius: 999px;
-        background: #F7F4ED;
-        border: 1px solid #E6E0D3;
-        font-size: 10.5px;
+      .forecast-unavail-text {
+        color: #D93025;
         font-weight: 600;
-        color: var(--tohfa-ink, #1D2420);
         white-space: nowrap;
-      }
-
-      .forecast-unavail-pill {
-        display: inline-flex;
-        align-items: center;
-        padding: 3px 9px;
-        border-radius: 999px;
-        background: #FEF2F2;
-        border: 1px solid #FECACA;
-        color: #DC2626;
-        font-size: 10.5px;
-        font-weight: 700;
-      }
-
-      .forecast-row-view {
-        font-size: 11px;
-        font-weight: 700;
-        color: var(--tohfa-amber, #E48932);
-        opacity: 0.85;
-        white-space: nowrap;
-      }
-
-      .forecast-table tbody tr:hover .forecast-row-view {
-        opacity: 1;
-        text-decoration: underline;
-      }
-
-      @media (max-width: 1100px) {
-        .forecast-kpi-grid {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
       }
 
       @media (max-width: 640px) {
-        .forecast-kpi-grid {
-          grid-template-columns: minmax(0, 1fr);
-        }
         .forecast-search-box {
           width: 100%;
         }
@@ -1616,6 +1539,331 @@ export interface FarmerCropItem {
 
       .tohfa-section-card-body {
         padding: 16px 20px;
+      }
+
+      /* Add / Edit Crop Full-Page Screen */
+      .crop-form-page {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        padding-bottom: 24px;
+      }
+
+      .crop-form-header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 2px;
+      }
+
+      .crop-form-title {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 800;
+        color: var(--tohfa-ink, #1D2420);
+        letter-spacing: -0.2px;
+      }
+
+      .crop-form-grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px 20px;
+      }
+
+      .crop-form-field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .crop-form-label {
+        font-size: 11.5px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1D2420);
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+      }
+
+      .crop-form-req {
+        color: #DC2626;
+        font-weight: 800;
+      }
+
+      .crop-form-input {
+        width: 100%;
+        height: 36px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 7px;
+        padding: 0 12px;
+        font-size: 12px;
+        color: var(--tohfa-ink, #1D2420);
+        background: #ffffff;
+        outline: none;
+        box-sizing: border-box;
+        font-family: inherit;
+        transition: border-color 0.15s ease;
+      }
+
+      .crop-form-input:focus {
+        border-color: var(--tohfa-amber, #E48932);
+      }
+
+      .crop-form-input[readonly].is-locked {
+        background: #FAF9F5;
+        color: var(--tohfa-slate, #5C6B63);
+        cursor: not-allowed;
+      }
+
+      .crop-form-input-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .crop-form-input-row .crop-form-input {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .crop-form-add-btn {
+        height: 36px;
+        padding: 0 14px;
+        border-radius: 7px;
+        border: 1px solid #E5D4BD;
+        background: #FFFDF9;
+        color: #A45E1A;
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.15s ease;
+      }
+
+      .crop-form-add-btn:hover {
+        border-color: var(--tohfa-amber, #E48932);
+        background: #FCF4EA;
+        color: #8A4E15;
+      }
+
+      .crop-form-generate-btn {
+        height: 36px;
+        padding: 0 14px;
+        border-radius: 7px;
+        border: 1px solid var(--tohfa-amber, #E48932);
+        background: #FFFDF9;
+        color: #C97622;
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.15s ease;
+      }
+
+      .crop-form-generate-btn:hover:not(:disabled) {
+        background: #FCF4EA;
+      }
+
+      .crop-form-generate-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .crop-form-hint {
+        font-size: 10.5px;
+        color: #8A948D;
+        line-height: 1.4;
+        margin: 0;
+      }
+
+      .crop-form-textarea {
+        width: 100%;
+        min-height: 82px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 7px;
+        padding: 9px 12px;
+        font-size: 12px;
+        color: var(--tohfa-ink, #1D2420);
+        background: #ffffff;
+        outline: none;
+        resize: vertical;
+        box-sizing: border-box;
+        font-family: inherit;
+      }
+
+      .crop-form-textarea:focus {
+        border-color: var(--tohfa-amber, #E48932);
+      }
+
+      .crop-form-upload-inline {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .crop-form-upload-tile {
+        width: 146px;
+        min-width: 146px;
+        height: 76px;
+        border: 1.5px dashed #E5B988;
+        border-radius: 9px;
+        background: #FFF8EE;
+        color: #B86B1B;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+        text-align: center;
+        padding: 6px 8px;
+        box-sizing: border-box;
+        transition: all 0.15s ease;
+      }
+
+      .crop-form-upload-tile:hover {
+        background: #FCF0DC;
+        border-color: var(--tohfa-amber, #E48932);
+      }
+
+      .crop-form-stages-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 14px 16px;
+      }
+
+      .crop-form-total-pill {
+        height: 36px;
+        align-self: end;
+        background: #FAF0E2;
+        border: 1px solid #F0DFC8;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 800;
+        color: #5C3A14;
+      }
+
+      .crop-form-notes-grid {
+        display: grid;
+        grid-template-columns: 1.45fr 1fr;
+        gap: 18px;
+        align-items: center;
+      }
+
+      .crop-form-upload-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .crop-form-dashed-btn {
+        width: 100%;
+        height: 40px;
+        border: 1.5px dashed #E5B988;
+        border-radius: 8px;
+        background: #FFFDF9;
+        color: #B86B1B;
+        font-size: 12px;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        cursor: pointer;
+        padding: 0 12px;
+        box-sizing: border-box;
+        transition: all 0.15s ease;
+      }
+
+      .crop-form-dashed-btn:hover {
+        background: #FFF8EE;
+        border-color: var(--tohfa-amber, #E48932);
+      }
+
+      .crop-form-footer {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px;
+        margin-top: 4px;
+      }
+
+      .crop-form-cancel-btn {
+        padding: 9px 18px;
+        border-radius: 8px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: #ffffff;
+        color: var(--tohfa-ink, #1D2420);
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .crop-form-cancel-btn:hover {
+        background: #FAF9F5;
+      }
+
+      .crop-form-save-btn {
+        padding: 9px 20px;
+        border-radius: 8px;
+        border: 1px solid var(--tohfa-amber, #E48932);
+        background: var(--tohfa-amber, #E48932);
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .crop-form-save-btn:hover {
+        background: #D07822;
+      }
+
+      .crop-picker-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: #FAF9F5;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--tohfa-ink, #1D2420);
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+
+      .crop-picker-chip:hover {
+        border-color: var(--tohfa-amber, #E48932);
+        background: #FFF8EE;
+      }
+
+      .crop-picker-chip.selected {
+        border-color: var(--tohfa-amber, #E48932);
+        background: #FCF4EA;
+        color: #8A4E15;
+        font-weight: 700;
+      }
+
+      @media (max-width: 900px) {
+        .crop-form-grid-2,
+        .crop-form-notes-grid {
+          grid-template-columns: 1fr;
+        }
+        .crop-form-stages-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
       }
 
       .basic-info-split {
@@ -4709,31 +4957,23 @@ export interface FarmerCropItem {
     <!-- SCREEN 4: HARVEST FORECAST & INSIGHTS                                     -->
     <!-- ========================================================================= -->
     <ng-container *ngIf="currentView() === 'forecast_insights'">
-      <!-- Header + Segmented Main Tabs -->
+      <!-- Header + Segmented Tabs -->
       <div class="forecast-header-bar">
-        <div class="page-title-row">
-          <button type="button" class="btn-back-link" (click)="setProduceView('calendar')">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <div class="forecast-title-line">
+          <button type="button" class="forecast-back-square" aria-label="Back to Produce & Crops" (click)="setProduceView('calendar')">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="19" y1="12" x2="5" y2="12"></line>
               <polyline points="12 19 5 12 12 5"></polyline>
             </svg>
-            <span>Back to Produce & Crops</span>
           </button>
-          <div style="display: flex; align-items: center; gap: 11px;">
-            <span class="title-badge-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
-                <line x1="18" y1="20" x2="18" y2="10"></line>
-                <line x1="12" y1="20" x2="12" y2="4"></line>
-                <line x1="6" y1="20" x2="6" y2="14"></line>
-              </svg>
-            </span>
-            <div>
-              <h1 class="page-title">Harvest Forecast & Insights</h1>
-              <p class="forecast-header-sub">
-                Upcoming harvest windows, expected yield volumes, and seasonal crop trends across Nilgiris zones
-              </p>
-            </div>
-          </div>
+          <span class="forecast-title-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="20" x2="18" y2="10"></line>
+              <line x1="12" y1="20" x2="12" y2="4"></line>
+              <line x1="6" y1="20" x2="6" y2="14"></line>
+            </svg>
+          </span>
+          <h1 class="page-title" style="margin: 0;">Harvest Forecast & Insights</h1>
         </div>
 
         <div class="segmented-forecast-tabs" role="tablist" aria-label="Harvest forecast views">
@@ -4758,173 +4998,114 @@ export interface FarmerCropItem {
 
       <!-- SUB-TAB 1: FORECAST TABLE -->
       <div *ngIf="forecastSubTab() === 'forecast'">
-        <!-- Summary KPI Strip -->
-        <section class="forecast-kpi-grid">
-          <div class="forecast-kpi-card">
-            <span class="forecast-kpi-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-              </svg>
-            </span>
-            <div>
-              <div class="forecast-kpi-val">{{ forecastSummary().totalRecords }}</div>
-              <div class="forecast-kpi-lbl">Crop Harvest Records</div>
-            </div>
+        <!-- Inline Filter Row -->
+        <div class="forecast-filter-bar">
+          <div class="forecast-search-box">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input
+              type="text"
+              placeholder="Search common or scientific name"
+              [ngModel]="forecastSearchQuery()"
+              (ngModelChange)="forecastSearchQuery.set($event)"
+            />
+            <button
+              *ngIf="forecastSearchQuery().trim().length > 0"
+              type="button"
+              (click)="forecastSearchQuery.set('')"
+              aria-label="Clear search"
+              style="border: none; background: transparent; color: #9CA3AF; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px;"
+            >
+              ×
+            </button>
           </div>
 
-          <div class="forecast-kpi-card">
-            <span class="forecast-kpi-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
-                <rect x="3" y="4" width="18" height="18" rx="2"></rect>
-                <line x1="16" y1="2" x2="16" y2="6"></line>
-                <line x1="8" y1="2" x2="8" y2="6"></line>
-                <line x1="3" y1="10" x2="21" y2="10"></line>
-              </svg>
-            </span>
-            <div>
-              <div class="forecast-kpi-val">{{ forecastSummary().calculatedCount }}</div>
-              <div class="forecast-kpi-lbl">Calculated Harvest Dates</div>
-            </div>
-          </div>
+          <button
+            type="button"
+            class="forecast-filter-toggle"
+            aria-label="Toggle filters"
+            [class.active]="forecastFiltersExpanded() || forecastZoneFilter() !== 'All' || forecastOnlyWithQuantity()"
+            (click)="forecastFiltersExpanded.set(!forecastFiltersExpanded())"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="4" y1="21" x2="4" y2="14"></line>
+              <line x1="4" y1="10" x2="4" y2="3"></line>
+              <line x1="12" y1="21" x2="12" y2="12"></line>
+              <line x1="12" y1="8" x2="12" y2="3"></line>
+              <line x1="20" y1="21" x2="20" y2="16"></line>
+              <line x1="20" y1="12" x2="20" y2="3"></line>
+              <line x1="1" y1="14" x2="7" y2="14"></line>
+              <line x1="9" y1="8" x2="15" y2="8"></line>
+              <line x1="17" y1="16" x2="23" y2="16"></line>
+            </svg>
+          </button>
 
-          <div class="forecast-kpi-card">
-            <span class="forecast-kpi-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
-                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
-              </svg>
-            </span>
-            <div>
-              <div class="forecast-kpi-val">{{ forecastSummary().enteredYieldLabel }}</div>
-              <div class="forecast-kpi-lbl">Farmer-Entered Expected Qty</div>
-            </div>
-          </div>
-
-          <div class="forecast-kpi-card highlight">
-            <span class="forecast-kpi-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                <polyline points="20 6 9 17 4 12"></polyline>
-              </svg>
-            </span>
-            <div>
-              <div class="forecast-kpi-val">{{ forecastSummary().recordedCount }} Recorded</div>
-              <div class="forecast-kpi-lbl">Harvest Stage Verified</div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Unified Toolbar Card -->
-        <div class="forecast-toolbar-card">
-          <div class="forecast-filter-bar">
-            <div class="time-filter-pills">
-              <button
-                type="button"
-                *ngFor="let tf of ['Next 30 days', 'Next 60 days', 'Next 90 days', 'All']"
-                class="time-pill-btn"
-                [class.active]="forecastTimeFilter() === tf"
-                (click)="forecastTimeFilter.set(tf)"
-              >
-                {{ tf }}
-              </button>
-            </div>
-
-            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <div class="forecast-search-box">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="11" cy="11" r="8"></circle>
-                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                </svg>
-                <input
-                  type="text"
-                  placeholder="Search crop, farmer, plot or zone..."
-                  [ngModel]="forecastSearchQuery()"
-                  (ngModelChange)="forecastSearchQuery.set($event)"
-                />
-                <button
-                  *ngIf="forecastSearchQuery().trim().length > 0"
-                  type="button"
-                  (click)="forecastSearchQuery.set('')"
-                  aria-label="Clear search"
-                  style="border: none; background: transparent; color: #9CA3AF; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px;"
-                >
-                  ×
-                </button>
-              </div>
-
-              <button
-                type="button"
-                class="forecast-filter-toggle"
-                [class.active]="forecastFiltersExpanded() || forecastZoneFilter() !== 'All' || forecastOnlyWithQuantity()"
-                (click)="forecastFiltersExpanded.set(!forecastFiltersExpanded())"
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <line x1="4" y1="21" x2="4" y2="14"></line>
-                  <line x1="4" y1="10" x2="4" y2="3"></line>
-                  <line x1="12" y1="21" x2="12" y2="12"></line>
-                  <line x1="12" y1="8" x2="12" y2="3"></line>
-                  <line x1="20" y1="21" x2="20" y2="16"></line>
-                  <line x1="20" y1="12" x2="20" y2="3"></line>
-                </svg>
-                <span>Filters</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="forecast-extra-filters" *ngIf="forecastFiltersExpanded()">
-            <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
-              <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: var(--tohfa-slate, #5C6B63);">
-                <span>Zone:</span>
-                <select
-                  class="forecast-select"
-                  [ngModel]="forecastZoneFilter()"
-                  (ngModelChange)="forecastZoneFilter.set($event)"
-                >
-                  <option value="All">All Zones</option>
-                  <option value="Coonoor">Coonoor</option>
-                  <option value="Ooty">Ooty</option>
-                  <option value="Kotagiri">Kotagiri</option>
-                  <option value="Gudalur">Gudalur</option>
-                </select>
-              </label>
-
-              <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--tohfa-ink, #1D2420); cursor: pointer;">
-                <input
-                  type="checkbox"
-                  [ngModel]="forecastOnlyWithQuantity()"
-                  (ngModelChange)="forecastOnlyWithQuantity.set($event)"
-                  style="accent-color: var(--tohfa-amber, #E48932);"
-                />
-                <span>Only with entered quantity</span>
-              </label>
-            </div>
-
+          <div class="time-filter-pills">
             <button
               type="button"
-              (click)="resetForecastFilters()"
-              style="border: none; background: transparent; color: var(--tohfa-amber, #E48932); font-size: 11px; font-weight: 700; cursor: pointer; padding: 2px 6px;"
+              *ngFor="let tf of ['Next 30 days', 'Next 60 days', 'Next 90 days', 'All']"
+              class="time-pill-btn"
+              [class.active]="forecastTimeFilter() === tf"
+              (click)="forecastTimeFilter.set(tf)"
             >
-              Reset all filters
+              {{ tf }}
             </button>
           </div>
         </div>
 
+        <div class="forecast-extra-filters" *ngIf="forecastFiltersExpanded()">
+          <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+            <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: var(--tohfa-slate, #5C6B63);">
+              <span>Zone:</span>
+              <select
+                class="forecast-select"
+                [ngModel]="forecastZoneFilter()"
+                (ngModelChange)="forecastZoneFilter.set($event)"
+              >
+                <option value="All">All Zones</option>
+                <option value="Coonoor">Coonoor</option>
+                <option value="Ooty">Ooty</option>
+                <option value="Kotagiri">Kotagiri</option>
+                <option value="Gudalur">Gudalur</option>
+              </select>
+            </label>
+
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--tohfa-ink, #1D2420); cursor: pointer;">
+              <input
+                type="checkbox"
+                [ngModel]="forecastOnlyWithQuantity()"
+                (ngModelChange)="forecastOnlyWithQuantity.set($event)"
+                style="accent-color: var(--tohfa-amber, #E48932);"
+              />
+              <span>Only with entered quantity</span>
+            </label>
+          </div>
+
+          <button
+            type="button"
+            (click)="resetForecastFilters()"
+            style="border: none; background: transparent; color: var(--tohfa-amber, #E48932); font-size: 11px; font-weight: 700; cursor: pointer; padding: 2px 6px;"
+          >
+            Reset all filters
+          </button>
+        </div>
+
         <div class="forecast-meta-strip">
           <span>
-            Showing {{ filteredForecastRecords().length }}
-            <ng-container *ngIf="forecastTimeFilter() === 'All' && forecastZoneFilter() === 'All' && !forecastOnlyWithQuantity() && !forecastSearchQuery().trim(); else filteredNote">
-              of 43 crop records
+            <ng-container *ngIf="forecastTimeFilter() === 'All' && forecastZoneFilter() === 'All' && !forecastOnlyWithQuantity() && !forecastSearchQuery().trim(); else filteredCountLbl">
+              43 crop records
             </ng-container>
-            <ng-template #filteredNote>matching crop records</ng-template>
-          </span>
-          <span style="font-size: 10.5px; color: var(--tohfa-muted, #9AA294); font-weight: 500;">
-            Click any row to open crop & harvest details
+            <ng-template #filteredCountLbl>{{ filteredForecastRecords().length }} crop records</ng-template>
           </span>
         </div>
 
         <!-- Forecast Table Card -->
-        <div class="table-card" style="box-shadow: 0 2px 10px rgba(29, 36, 32, 0.04);">
+        <div class="table-card">
           <table class="custom-table forecast-table" *ngIf="filteredForecastRecords().length > 0; else emptyForecastState">
             <thead>
-              <tr style="background: #F8F4EC;">
+              <tr>
                 <th style="width: 44px;">#</th>
                 <th>Crop & Farmer</th>
                 <th>Zone / Plot</th>
@@ -4934,7 +5115,7 @@ export interface FarmerCropItem {
                 <th>Actual Harvest</th>
                 <th>Expected Quantity</th>
                 <th>Last Updated</th>
-                <th>Status & Action</th>
+                <th>Status / Action</th>
               </tr>
             </thead>
             <tbody>
@@ -4943,59 +5124,43 @@ export interface FarmerCropItem {
                 (click)="openCropDetail(row.cropFarmer.split(' - ')[0] + ' · CR-2025-0001', row.cropFarmer.split(' - ')[1] + ' Farm · ' + row.zonePlot)"
                 style="cursor: pointer;"
               >
-                <td style="color: var(--tohfa-muted, #9AA294); font-weight: 600; font-variant-numeric: tabular-nums;">
-                  {{ row.id < 10 ? '0' + row.id : row.id }}
+                <td style="color: var(--tohfa-muted, #9AA294); font-weight: 500; font-variant-numeric: tabular-nums;">
+                  {{ row.id }}
                 </td>
                 <td>
-                  <div class="forecast-crop-main">{{ splitCropFarmer(row.cropFarmer).crop }}</div>
-                  <div class="forecast-farmer-sub">{{ splitCropFarmer(row.cropFarmer).farmer }}</div>
+                  <div class="forecast-crop-main">{{ splitCropFarmer(row.cropFarmer).crop }} · {{ splitCropFarmer(row.cropFarmer).farmer }}</div>
                 </td>
-                <td>
-                  <span class="forecast-zone-pill">{{ splitZonePlot(row.zonePlot).zone }}</span>
-                  <span class="forecast-plot-code">{{ splitZonePlot(row.zonePlot).plot }}</span>
-                </td>
+                <td style="white-space: nowrap;">{{ row.zonePlot }}</td>
                 <td style="white-space: nowrap; font-variant-numeric: tabular-nums;">{{ row.plantingDate }}</td>
-                <td>
-                  <span class="forecast-stage-pill">{{ row.currentStage }}</span>
-                </td>
+                <td style="white-space: nowrap;">{{ row.currentStage }}</td>
                 <td>
                   <ng-container *ngIf="row.expectedHarvest === 'Unavailable'; else hasExpectedDate">
-                    <span class="forecast-unavail-pill">Unavailable</span>
+                    <span class="forecast-unavail-text">Unavailable.</span>
                   </ng-container>
                   <ng-template #hasExpectedDate>
-                    <span style="font-weight: 600; color: var(--tohfa-ink, #1D2420); white-space: nowrap;">
+                    <span style="color: var(--tohfa-ink, #1D2420); white-space: nowrap;">
                       {{ row.expectedHarvest }}
                     </span>
-                    <span *ngIf="row.expectedHarvestSub" style="display: block; font-size: 9.5px; color: var(--tohfa-muted, #9AA294);">
+                    <span *ngIf="row.expectedHarvestSub" class="forecast-sub-muted">
                       {{ row.expectedHarvestSub }}
                     </span>
                   </ng-template>
                 </td>
                 <td>
-                  <span style="font-weight: 600; color: var(--tohfa-ink, #1D2420); white-space: nowrap;">{{ row.actualHarvest }}</span>
-                  <span *ngIf="row.actualHarvestSub" style="display: block; font-size: 9.5px; color: var(--tohfa-muted, #9AA294);">
+                  <span style="color: var(--tohfa-ink, #1D2420); white-space: nowrap;">{{ row.actualHarvest }}</span>
+                  <span *ngIf="row.actualHarvestSub" class="forecast-sub-muted">
                     {{ row.actualHarvestSub }}
                   </span>
                 </td>
                 <td>
-                  <span
-                    [style.color]="row.expectedQuantity === 'Not entered' ? 'var(--tohfa-muted, #9AA294)' : 'var(--tohfa-ink, #1D2420)'"
-                    [style.font-style]="row.expectedQuantity === 'Not entered' ? 'italic' : 'normal'"
-                    [style.font-weight]="row.expectedQuantity === 'Not entered' ? '500' : '700'"
-                    style="font-variant-numeric: tabular-nums;"
-                  >
-                    {{ row.expectedQuantity }}
-                  </span>
-                  <span *ngIf="row.expectedQuantitySub" style="display: block; font-size: 9.5px; color: var(--tohfa-muted, #9AA294);">
+                  <span style="font-variant-numeric: tabular-nums; white-space: nowrap;">{{ row.expectedQuantity }}</span>
+                  <span *ngIf="row.expectedQuantitySub" class="forecast-sub-muted">
                     {{ row.expectedQuantitySub }}
                   </span>
                 </td>
-                <td style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); white-space: nowrap;">{{ row.lastUpdated }}</td>
+                <td style="white-space: nowrap;">{{ row.lastUpdated }}</td>
                 <td>
-                  <div style="display: inline-flex; align-items: center; gap: 10px;">
-                    <span class="badge-optimal" style="font-size: 10px; padding: 3px 9px; border-radius: 999px;">{{ row.status }}</span>
-                    <span class="forecast-row-view">View →</span>
-                  </div>
+                  <span class="badge-optimal" style="font-size: 10.5px; padding: 4px 12px; border-radius: 999px;">{{ row.status }}</span>
                 </td>
               </tr>
             </tbody>
@@ -5193,7 +5358,7 @@ export interface FarmerCropItem {
           (click)="openAddCropModal()"
           style="display: inline-flex; align-items: center; gap: 6px; padding: 9px 18px; font-size: 12px; font-weight: 700; border-radius: 9px;"
         >
-          <span>+ Add Crop Type</span>
+          <span>+ Add Crop</span>
         </button>
         <button
           *ngIf="cropDataTab() === 'diary_activity'"
@@ -5707,7 +5872,7 @@ export interface FarmerCropItem {
             >
               {{ cropInfo.status }}
             </span>
-            <button type="button" class="crop-type-edit-btn" (click)="openEditCropModal(cropInfo)">
+            <button type="button" class="crop-type-edit-btn" (click)="openEditCropModal(cropInfo, 'crop_type_detail')">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                 <path d="M12 20h9"></path>
                 <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
@@ -5740,11 +5905,11 @@ export interface FarmerCropItem {
                     </div>
                     <div class="kv-row">
                       <span class="kv-lbl">Crop Code</span>
-                      <span class="kv-val">{{ cropInfo.name === 'Tomato' ? 'TOM001' : cropInfo.cropId }}</span>
+                      <span class="kv-val">{{ getResolvedCropMeta(cropInfo).cropCode }}</span>
                     </div>
                     <div class="kv-row">
                       <span class="kv-lbl">Crop Category</span>
-                      <span class="kv-val">{{ cropInfo.category }}s</span>
+                      <span class="kv-val">{{ cropInfo.category }}</span>
                     </div>
                     <div class="kv-row">
                       <span class="kv-lbl">Local / Alternative Name</span>
@@ -5753,7 +5918,7 @@ export interface FarmerCropItem {
                     <div class="kv-row" style="align-items: flex-start;">
                       <span class="kv-lbl">Crop Description</span>
                       <span class="kv-val" style="max-width: 240px; font-weight: 600; line-height: 1.45;">
-                        Fresh market {{ cropInfo.name.toLowerCase() }} with high yield, rich color and excellent shelf life.
+                        {{ getResolvedCropMeta(cropInfo).description }}
                       </span>
                     </div>
                     <div class="kv-row">
@@ -5794,19 +5959,19 @@ export interface FarmerCropItem {
                 <div class="kv-list">
                   <div class="kv-row">
                     <span class="kv-lbl">Scientific Name</span>
-                    <span class="kv-val" style="font-style: italic;">{{ cropInfo.name === 'Tomato' ? 'Solanum lycopersicum' : 'Botanical specimen' }}</span>
+                    <span class="kv-val" style="font-style: italic;">{{ getResolvedCropMeta(cropInfo).scientificName }}</span>
                   </div>
                   <div class="kv-row">
                     <span class="kv-lbl">Crop Family</span>
-                    <span class="kv-val">{{ cropInfo.name === 'Tomato' ? 'Solanaceae' : 'Horticultural Family' }}</span>
+                    <span class="kv-val">{{ getResolvedCropMeta(cropInfo).cropFamily }}</span>
                   </div>
                   <div class="kv-row">
                     <span class="kv-lbl">Crop Type / Classification</span>
-                    <span class="kv-val">{{ cropInfo.category }}</span>
+                    <span class="kv-val">{{ getResolvedCropMeta(cropInfo).classification }}</span>
                   </div>
                   <div class="kv-row">
                     <span class="kv-lbl">Species / Variety</span>
-                    <span class="kv-val">Hybrid and Cherry varieties</span>
+                    <span class="kv-val">{{ getResolvedCropMeta(cropInfo).variety }}</span>
                   </div>
                 </div>
               </div>
@@ -5830,26 +5995,24 @@ export interface FarmerCropItem {
                 <div class="kv-list">
                   <div class="kv-row">
                     <span class="kv-lbl">Suitable Season</span>
-                    <span class="kv-val">Kharif & Rabi</span>
+                    <span class="kv-val">{{ getResolvedCropMeta(cropInfo).suitableSeason }}</span>
                   </div>
                   <div class="kv-row">
                     <span class="kv-lbl">Suitable Zone</span>
-                    <span class="kv-val">Nilgiris (Ooty, Coonoor, Kotagiri)</span>
+                    <span class="kv-val">{{ getResolvedCropMeta(cropInfo).suitableZone }}</span>
                   </div>
                   <div class="kv-row">
                     <span class="kv-lbl">Suitable Soil</span>
-                    <span class="kv-val">Well-drained loamy soil</span>
+                    <span class="kv-val">{{ getResolvedCropMeta(cropInfo).suitableSoil }}</span>
                   </div>
                   <div class="kv-row">
                     <span class="kv-lbl">Examination Harvest Days</span>
-                    <span class="kv-val">{{ cropInfo.defaultDurationDays || 90 }} – 110 days</span>
+                    <span class="kv-val">{{ getResolvedCropMeta(cropInfo).harvestDays }}</span>
                   </div>
                   <div class="kv-row">
                     <span class="kv-lbl">Grades Supported</span>
                     <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                      <span class="grade-chip-pill">Grade 1</span>
-                      <span class="grade-chip-pill">Grade 2</span>
-                      <span class="grade-chip-pill">Grade 3</span>
+                      <span class="grade-chip-pill" *ngFor="let g of getResolvedCropMeta(cropInfo).gradesSupported">{{ g }}</span>
                     </div>
                   </div>
                 </div>
@@ -5865,12 +6028,12 @@ export interface FarmerCropItem {
                   </svg>
                   <span>Growth Stages</span>
                 </h3>
-                <span class="stage-duration-pill">Total Duration: 127 days</span>
+                <span class="stage-duration-pill">Total Duration: {{ getResolvedCropMeta(cropInfo).totalStageDays }} days</span>
               </div>
               <div class="tohfa-section-card-body">
                 <p style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); margin: 0;">Typical days spent in each of the 7 stages.</p>
                 <div class="stage-mini-grid">
-                  <div class="stage-mini-item" *ngFor="let st of cropTypeStages">
+                  <div class="stage-mini-item" *ngFor="let st of getResolvedCropMeta(cropInfo).stageList">
                     <div class="stage-mini-circle">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <circle cx="12" cy="12" r="9"></circle>
@@ -5948,7 +6111,7 @@ export interface FarmerCropItem {
                     <span class="badge-optimal">✓ Uploaded</span>
                   </div>
                   <div style="display: flex; align-items: center; gap: 10px;">
-                    <span style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">{{ cropInfo.name.toLowerCase() }}_crop.jpg</span>
+                    <span style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">{{ getResolvedCropMeta(cropInfo).cropImageName }}</span>
                     <button type="button" class="btn-mini-upload" (click)="triggerDocUpload('Crop Image')">Upload</button>
                   </div>
                 </div>
@@ -5959,7 +6122,7 @@ export interface FarmerCropItem {
                     <span class="badge-optimal">✓ Uploaded</span>
                   </div>
                   <div style="display: flex; align-items: center; gap: 10px;">
-                    <span style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">{{ cropInfo.name.toLowerCase() }}_cultivation_guide.pdf</span>
+                    <span style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">{{ getResolvedCropMeta(cropInfo).cropDocumentName }}</span>
                     <button type="button" class="btn-mini-upload" (click)="triggerDocUpload('Crop Document')">Upload</button>
                   </div>
                 </div>
@@ -5967,7 +6130,7 @@ export interface FarmerCropItem {
                 <div style="margin-top: 10px;">
                   <div style="font-size: 11px; font-weight: 700; color: var(--tohfa-slate, #5C6B63); margin-bottom: 4px;">Notes</div>
                   <p style="font-size: 11.5px; color: var(--tohfa-ink, #1D2420); margin: 0; line-height: 1.55;">
-                    Suitable for protected and open-field cultivation; maintain regular irrigation and monitor fruit borer.
+                    {{ getResolvedCropMeta(cropInfo).notes }}
                   </p>
                 </div>
               </div>
@@ -5979,6 +6142,368 @@ export interface FarmerCropItem {
           <span>Last updated: <strong style="color: #1D2420;">{{ cropInfo.lastUpdated }}, 10:32 AM</strong></span>
         </div>
       }
+    </ng-container>
+
+    <!-- ========================================================================= -->
+    <!-- SCREEN 5B: ADD / EDIT CROP (FULL PAGE FORM)                               -->
+    <!-- ========================================================================= -->
+    <ng-container *ngIf="currentView() === 'add_crop' || currentView() === 'edit_crop'">
+      <div class="crop-form-page">
+        <div class="crop-form-header">
+          <button type="button" class="forecast-back-square" (click)="cancelCropForm()" aria-label="Back">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h1 class="crop-form-title">{{ cropFormMode() === 'add' ? 'Add Crop' : 'Edit Crop' }}</h1>
+        </div>
+
+        <div
+          *ngIf="cropFormValidationError()"
+          style="background: #FEF2F2; border: 1px solid #FECACA; color: #B91C1C; border-radius: 9px; padding: 10px 14px; font-size: 12px; font-weight: 600;"
+        >
+          {{ cropFormValidationError() }}
+        </div>
+
+        <!-- Section 1 – Basic crop information -->
+        <div class="tohfa-section-card">
+          <div class="tohfa-section-card-head">
+            <h3 class="tohfa-section-card-title">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22v-9"></path>
+                <path d="M12 13C12 9 15 6 19 6c0 4-3 7-7 7Z"></path>
+                <path d="M12 15c0-4-3-7-7-7 0 4 3 7 7 7Z"></path>
+              </svg>
+              <span>Section 1 – Basic crop information</span>
+            </h3>
+          </div>
+          <div class="tohfa-section-card-body">
+            <div class="crop-form-grid-2">
+              <div class="crop-form-field">
+                <label class="crop-form-label">Crop Name <span class="crop-form-req">*</span></label>
+                <input
+                  type="text"
+                  class="crop-form-input"
+                  [(ngModel)]="cropForm.name"
+                  placeholder="Enter crop name"
+                />
+              </div>
+
+              <div class="crop-form-field">
+                <label class="crop-form-label">Crop Code <span class="crop-form-req">*</span></label>
+                <div class="crop-form-input-row">
+                  <input
+                    type="text"
+                    class="crop-form-input"
+                    [class.is-locked]="cropFormMode() === 'edit'"
+                    [readonly]="cropFormMode() === 'edit'"
+                    [(ngModel)]="cropForm.cropCode"
+                    placeholder="Enter crop code"
+                  />
+                  <button
+                    type="button"
+                    class="crop-form-generate-btn"
+                    [disabled]="cropFormMode() === 'edit'"
+                    (click)="generateCropCode()"
+                  >
+                    Generate
+                  </button>
+                </div>
+                <p class="crop-form-hint">The code is a permanent identifier and cannot be changed.</p>
+              </div>
+
+              <div class="crop-form-field">
+                <label class="crop-form-label">Crop Category <span class="crop-form-req">*</span></label>
+                <div class="crop-form-input-row">
+                  <input
+                    type="text"
+                    class="crop-form-input"
+                    [(ngModel)]="cropForm.category"
+                    placeholder="Select or add category"
+                  />
+                  <button type="button" class="crop-form-add-btn" (click)="openCropPickerModal('category')">+ Add</button>
+                </div>
+              </div>
+
+              <div class="crop-form-field">
+                <label class="crop-form-label">Local / Alternative Name</label>
+                <input
+                  type="text"
+                  class="crop-form-input"
+                  [(ngModel)]="cropForm.localName"
+                  placeholder="Enter local or alternative name"
+                />
+              </div>
+
+              <div class="crop-form-field">
+                <label class="crop-form-label">Crop Description</label>
+                <textarea
+                  class="crop-form-textarea"
+                  [(ngModel)]="cropForm.description"
+                  placeholder="Enter crop description"
+                ></textarea>
+              </div>
+
+              <div class="crop-form-field">
+                <label class="crop-form-label">Upload Crop Image</label>
+                <div class="crop-form-upload-inline">
+                  <label class="crop-form-upload-tile">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                      <polyline points="17 8 12 3 7 8"></polyline>
+                      <line x1="12" y1="3" x2="12" y2="15"></line>
+                    </svg>
+                    <span>{{ cropForm.cropImageName ? cropForm.cropImageName : 'Upload' }}</span>
+                    <input type="file" accept=".jpg,.jpeg,.png,.pdf,image/*,.pdf" style="display: none;" (change)="onCropImageSelected($event)" />
+                  </label>
+                  <p class="crop-form-hint">
+                    JPG, PNG or PDF, up to 5 MB. Replacing a verified document creates a new version; the previous version stays in history.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 2 – Botanical & classification -->
+        <div class="tohfa-section-card">
+          <div class="tohfa-section-card-head">
+            <h3 class="tohfa-section-card-title">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"></path>
+                <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"></path>
+              </svg>
+              <span>Section 2 – Botanical & classification</span>
+            </h3>
+          </div>
+          <div class="tohfa-section-card-body">
+            <div class="crop-form-grid-2">
+              <div class="crop-form-field">
+                <label class="crop-form-label">Scientific Name <span class="crop-form-req">*</span></label>
+                <div class="crop-form-input-row">
+                  <input
+                    type="text"
+                    class="crop-form-input"
+                    [(ngModel)]="cropForm.scientificName"
+                    placeholder="Select or add scientific name"
+                  />
+                  <button type="button" class="crop-form-add-btn" (click)="openCropPickerModal('scientificName')">+ Add</button>
+                </div>
+              </div>
+
+              <div class="crop-form-field">
+                <label class="crop-form-label">Crop Family <span class="crop-form-req">*</span></label>
+                <div class="crop-form-input-row">
+                  <input
+                    type="text"
+                    class="crop-form-input"
+                    [(ngModel)]="cropForm.cropFamily"
+                    placeholder="Select or add crop family"
+                  />
+                  <button type="button" class="crop-form-add-btn" (click)="openCropPickerModal('cropFamily')">+ Add</button>
+                </div>
+              </div>
+
+              <div class="crop-form-field">
+                <label class="crop-form-label">Crop Type / Classification <span class="crop-form-req">*</span></label>
+                <div class="crop-form-input-row">
+                  <input
+                    type="text"
+                    class="crop-form-input"
+                    [(ngModel)]="cropForm.classification"
+                    placeholder="Select or add classification"
+                  />
+                  <button type="button" class="crop-form-add-btn" (click)="openCropPickerModal('classification')">+ Add</button>
+                </div>
+              </div>
+
+              <div class="crop-form-field">
+                <label class="crop-form-label">Species / Variety <span class="crop-form-req">*</span></label>
+                <div class="crop-form-input-row">
+                  <input
+                    type="text"
+                    class="crop-form-input"
+                    [(ngModel)]="cropForm.variety"
+                    placeholder="Select or add species / variety"
+                  />
+                  <button type="button" class="crop-form-add-btn" (click)="openCropPickerModal('variety')">+ Add</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 3 – Growing information -->
+        <div class="tohfa-section-card">
+          <div class="tohfa-section-card-head">
+            <h3 class="tohfa-section-card-title">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22v-4"></path>
+                <path d="M7 18h10l-3.5-5h2.5L12 6 8 13h2.5L7 18Z"></path>
+              </svg>
+              <span>Section 3 – Growing information</span>
+            </h3>
+          </div>
+          <div class="tohfa-section-card-body">
+            <div class="crop-form-grid-2">
+              <div class="crop-form-field">
+                <label class="crop-form-label">Suitable Season <span class="crop-form-req">*</span></label>
+                <div class="crop-form-input-row">
+                  <input
+                    type="text"
+                    class="crop-form-input"
+                    [(ngModel)]="cropForm.suitableSeason"
+                    placeholder="Select or add suitable season"
+                  />
+                  <button type="button" class="crop-form-add-btn" (click)="openCropPickerModal('suitableSeason')">+ Add</button>
+                </div>
+              </div>
+
+              <div class="crop-form-field">
+                <label class="crop-form-label">Suitable Zone</label>
+                <div class="crop-form-input-row">
+                  <input
+                    type="text"
+                    class="crop-form-input"
+                    [(ngModel)]="cropForm.suitableZone"
+                    placeholder="Select or add suitable zone"
+                  />
+                  <button type="button" class="crop-form-add-btn" (click)="openCropPickerModal('suitableZone')">+ Add</button>
+                </div>
+              </div>
+
+              <div class="crop-form-field">
+                <label class="crop-form-label">Suitable Soil</label>
+                <div class="crop-form-input-row">
+                  <input
+                    type="text"
+                    class="crop-form-input"
+                    [(ngModel)]="cropForm.suitableSoil"
+                    placeholder="Select or add suitable soil"
+                  />
+                  <button type="button" class="crop-form-add-btn" (click)="openCropPickerModal('suitableSoil')">+ Add</button>
+                </div>
+              </div>
+
+              <div class="crop-form-field">
+                <label class="crop-form-label">Examination Harvest Days</label>
+                <input
+                  type="text"
+                  class="crop-form-input"
+                  [(ngModel)]="cropForm.harvestDays"
+                  placeholder="e.g. 90 – 110 days"
+                />
+              </div>
+
+              <div class="crop-form-field">
+                <label class="crop-form-label">Grades Supported</label>
+                <div class="crop-form-input-row">
+                  <input
+                    type="text"
+                    class="crop-form-input"
+                    [(ngModel)]="cropForm.gradesSupportedText"
+                    placeholder="Select or add grades supported"
+                  />
+                  <button type="button" class="crop-form-add-btn" (click)="openCropPickerModal('gradesSupported')">+ Add</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 4 – Growth stages -->
+        <div class="tohfa-section-card">
+          <div class="tohfa-section-card-head">
+            <h3 class="tohfa-section-card-title">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M12 2a4 4 0 0 1 3.5 6A4 4 0 0 1 20 12a4 4 0 0 1-4.5 4A4 4 0 0 1 12 22a4 4 0 0 1-3.5-6A4 4 0 0 1 4 12a4 4 0 0 1 4.5-4A4 4 0 0 1 12 2Z"></path>
+              </svg>
+              <span>Section 4 – Growth stages</span>
+            </h3>
+          </div>
+          <div class="tohfa-section-card-body">
+            <div class="crop-form-stages-grid">
+              <div class="crop-form-field">
+                <label class="crop-form-label">1. Seedling (days)</label>
+                <input type="number" min="0" class="crop-form-input" [(ngModel)]="cropForm.stages.seedling" placeholder="Enter days" />
+              </div>
+              <div class="crop-form-field">
+                <label class="crop-form-label">2. Germination (days)</label>
+                <input type="number" min="0" class="crop-form-input" [(ngModel)]="cropForm.stages.germination" placeholder="Enter days" />
+              </div>
+              <div class="crop-form-field">
+                <label class="crop-form-label">3. Vegetative (days)</label>
+                <input type="number" min="0" class="crop-form-input" [(ngModel)]="cropForm.stages.vegetative" placeholder="Enter days" />
+              </div>
+              <div class="crop-form-field">
+                <label class="crop-form-label">4. Flowering (days)</label>
+                <input type="number" min="0" class="crop-form-input" [(ngModel)]="cropForm.stages.flowering" placeholder="Enter days" />
+              </div>
+              <div class="crop-form-field">
+                <label class="crop-form-label">5. Fruit-setting (days)</label>
+                <input type="number" min="0" class="crop-form-input" [(ngModel)]="cropForm.stages.fruitSetting" placeholder="Enter days" />
+              </div>
+              <div class="crop-form-field">
+                <label class="crop-form-label">6. Ripening (days)</label>
+                <input type="number" min="0" class="crop-form-input" [(ngModel)]="cropForm.stages.ripening" placeholder="Enter days" />
+              </div>
+              <div class="crop-form-field">
+                <label class="crop-form-label">7. Harvest (days)</label>
+                <input type="number" min="0" class="crop-form-input" [(ngModel)]="cropForm.stages.harvest" placeholder="Enter days" />
+              </div>
+              <div class="crop-form-total-pill">Total: {{ cropFormTotalDays }} days</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Card: Notes & Uploads -->
+        <div class="tohfa-section-card">
+          <div class="tohfa-section-card-body">
+            <div class="crop-form-notes-grid">
+              <div class="crop-form-field">
+                <label class="crop-form-label">Notes</label>
+                <textarea
+                  class="crop-form-textarea"
+                  maxlength="300"
+                  [(ngModel)]="cropForm.notes"
+                  placeholder="Enter notes (up to 300 characters)"
+                ></textarea>
+                <p class="crop-form-hint">Up to 300 characters.</p>
+              </div>
+
+              <div class="crop-form-upload-stack">
+                <label class="crop-form-dashed-btn">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="17 8 12 3 7 8"></polyline>
+                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                  </svg>
+                  <span>{{ cropForm.cropImageName ? 'Crop Image: ' + cropForm.cropImageName : 'Upload Crop Image' }}</span>
+                  <input type="file" accept=".jpg,.jpeg,.png,image/*" style="display: none;" (change)="onCropImageSelected($event)" />
+                </label>
+
+                <label class="crop-form-dashed-btn">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="17 8 12 3 7 8"></polyline>
+                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                  </svg>
+                  <span>{{ cropForm.cropDocumentName ? 'Crop Document: ' + cropForm.cropDocumentName : 'Upload Crop Document' }}</span>
+                  <input type="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" style="display: none;" (change)="onCropDocumentSelected($event)" />
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Footer Buttons -->
+        <div class="crop-form-footer">
+          <button type="button" class="crop-form-cancel-btn" (click)="cancelCropForm()">Cancel</button>
+          <button type="button" class="crop-form-save-btn" (click)="saveCropForm()">Save Crop</button>
+        </div>
+      </div>
     </ng-container>
 
     <!-- ========================================================================= -->
@@ -7925,47 +8450,62 @@ export interface FarmerCropItem {
     </ng-container>
 
     <!-- ========================================================================= -->
-    <!-- MODALS: ADD CROP TYPE, VIEW CROP TYPE, EDIT CROP TYPE, DEACTIVATE/ACTIVATE -->
+    <!-- MODALS: CROP QUICK-PICKER, VIEW CROP, DEACTIVATE/ACTIVATE                -->
     <!-- ========================================================================= -->
-    <!-- Modal 1: Add Crop Type -->
-    <div *ngIf="showAddCropModal()" class="tohfa-modal-backdrop" (click)="showAddCropModal.set(false)">
-      <div class="tohfa-modal-card" (click)="$event.stopPropagation()">
+    <!-- Modal 1: Quick-Add / Select Option for Crop Form Fields -->
+    <div *ngIf="cropPickerField()" class="tohfa-modal-backdrop" (click)="cropPickerField.set(null)">
+      <div class="tohfa-modal-card" style="max-width: 480px;" (click)="$event.stopPropagation()">
         <div class="tohfa-modal-header">
-          <h3 style="margin: 0; font-size: 14px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">+ Add New Crop Type</h3>
-          <button type="button" (click)="showAddCropModal.set(false)" style="background: none; border: none; font-size: 16px; cursor: pointer;">✕</button>
+          <h3 style="margin: 0; font-size: 14px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">
+            Select or Add {{ activeCropPickerTitle }}
+          </h3>
+          <button type="button" (click)="cropPickerField.set(null)" style="background: none; border: none; font-size: 16px; cursor: pointer;">✕</button>
         </div>
         <div class="tohfa-modal-body">
           <div class="form-group">
-            <label class="form-label">Crop Name *</label>
-            <input type="text" [(ngModel)]="newCrop.name" class="form-input" placeholder="e.g. Tomato" />
+            <label class="form-label">Search {{ activeCropPickerTitle }}</label>
+            <input
+              type="text"
+              class="form-input"
+              [ngModel]="cropPickerSearch()"
+              (ngModelChange)="cropPickerSearch.set($event)"
+              placeholder="Search existing options..."
+            />
           </div>
-          <div class="form-group">
-            <label class="form-label">Vernacular / Local Name</label>
-            <input type="text" [(ngModel)]="newCrop.localName" class="form-input" placeholder="e.g. Thakkali" />
+
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; max-height: 190px; overflow-y: auto;">
+            <button
+              type="button"
+              *ngFor="let opt of filteredCropPickerOptions"
+              class="crop-picker-chip"
+              [class.selected]="isCropPickerOptionSelected(opt)"
+              (click)="selectCropPickerOption(opt)"
+            >
+              <span>{{ opt }}</span>
+              <span *ngIf="isCropPickerOptionSelected(opt)" style="font-size: 11px;">✓</span>
+            </button>
+            <span *ngIf="filteredCropPickerOptions.length === 0" style="font-size: 11.5px; color: var(--tohfa-slate, #5C6B63);">
+              No matching presets. Add a custom value below.
+            </span>
           </div>
-          <div class="form-group">
-            <label class="form-label">Category *</label>
-            <select [(ngModel)]="newCrop.category" class="form-input">
-              <option value="Vegetable">Vegetable</option>
-              <option value="Fruit">Fruit</option>
-              <option value="Spice">Spice</option>
-              <option value="Other">Other</option>
-            </select>
-          </div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-            <div class="form-group">
-              <label class="form-label">Duration (Days)</label>
-              <input type="number" [(ngModel)]="newCrop.defaultDurationDays" class="form-input" placeholder="90" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">Expected Yield / Acre</label>
-              <input type="text" [(ngModel)]="newCrop.expectedYieldPerAcre" class="form-input" placeholder="e.g. 4,500 KG" />
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label">Add Custom {{ activeCropPickerTitle }}</label>
+            <div style="display: flex; gap: 8px;">
+              <input
+                type="text"
+                class="form-input"
+                [ngModel]="cropPickerCustomValue()"
+                (ngModelChange)="cropPickerCustomValue.set($event)"
+                (keydown.enter)="addCustomCropPickerOption()"
+                placeholder="Type new value..."
+              />
+              <button type="button" class="btn-primary" style="white-space: nowrap;" (click)="addCustomCropPickerOption()">+ Add</button>
             </div>
           </div>
         </div>
         <div class="tohfa-modal-footer">
-          <button type="button" class="btn-back-link" (click)="showAddCropModal.set(false)">Cancel</button>
-          <button type="button" class="btn-primary" (click)="saveNewCropType()">Save Crop Type</button>
+          <button type="button" class="btn-primary" (click)="cropPickerField.set(null)">Done</button>
         </div>
       </div>
     </div>
@@ -8027,50 +8567,8 @@ export interface FarmerCropItem {
           </div>
         </div>
         <div class="tohfa-modal-footer">
-          <button type="button" class="btn-primary" (click)="switchToEditFromView()">Edit Crop Type</button>
+          <button type="button" class="btn-primary" (click)="switchToEditFromView()">Edit Crop</button>
           <button type="button" class="btn-back-link" (click)="showViewCropModal.set(false)">Close</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Modal 3: Edit Crop Type -->
-    <div *ngIf="showEditCropModal() && editingCrop()" class="tohfa-modal-backdrop" (click)="showEditCropModal.set(false)">
-      <div class="tohfa-modal-card" (click)="$event.stopPropagation()">
-        <div class="tohfa-modal-header">
-          <h3 style="margin: 0; font-size: 14px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">
-            Edit Crop Type · {{ editingCrop()?.cropId }}
-          </h3>
-          <button type="button" (click)="showEditCropModal.set(false)" style="background: none; border: none; font-size: 16px; cursor: pointer;">✕</button>
-        </div>
-        <div class="tohfa-modal-body">
-          <div class="form-group">
-            <label class="form-label">Crop Name *</label>
-            <input type="text" [(ngModel)]="editingCrop()!.name" class="form-input" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Vernacular / Local Name</label>
-            <input type="text" [(ngModel)]="editingCrop()!.localName" class="form-input" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Category *</label>
-            <select [(ngModel)]="editingCrop()!.category" class="form-input">
-              <option value="Vegetable">Vegetable</option>
-              <option value="Fruit">Fruit</option>
-              <option value="Spice">Spice</option>
-              <option value="Other">Other</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Status</label>
-            <select [(ngModel)]="editingCrop()!.status" class="form-input">
-              <option value="Active">Active</option>
-              <option value="Inactive">Inactive</option>
-            </select>
-          </div>
-        </div>
-        <div class="tohfa-modal-footer">
-          <button type="button" class="btn-back-link" (click)="showEditCropModal.set(false)">Cancel</button>
-          <button type="button" class="btn-primary" (click)="saveEditedCropType()">Update Crop Type</button>
         </div>
       </div>
     </div>
@@ -8751,13 +9249,28 @@ export class ListingsQueueComponent implements OnInit {
     URL.revokeObjectURL(url);
   }
 
-  readonly showAddCropModal = signal<boolean>(false);
   readonly showViewCropModal = signal<boolean>(false);
-  readonly showEditCropModal = signal<boolean>(false);
   readonly showDeactivateModal = signal<boolean>(false);
   readonly viewingCrop = signal<CropTypeItem | null>(null);
   readonly editingCrop = signal<CropTypeItem | null>(null);
   readonly deactivatingCrop = signal<CropTypeItem | null>(null);
+  readonly cropFormMode = signal<'add' | 'edit'>('add');
+  readonly cropFormReturnView = signal<ProduceViewMode>('crop_data');
+  readonly cropFormValidationError = signal<string>('');
+  readonly cropPickerField = signal<
+    | 'category'
+    | 'scientificName'
+    | 'cropFamily'
+    | 'classification'
+    | 'variety'
+    | 'suitableSeason'
+    | 'suitableZone'
+    | 'suitableSoil'
+    | 'gradesSupported'
+    | null
+  >(null);
+  readonly cropPickerSearch = signal<string>('');
+  readonly cropPickerCustomValue = signal<string>('');
   readonly showCompareModal = signal<boolean>(false);
   readonly openFarmerCropMenuId = signal<string | null>(null);
   readonly editingFarmerCrop = signal<FarmerCropItem | null>(null);
@@ -8798,12 +9311,123 @@ export class ListingsQueueComponent implements OnInit {
     { label: 'Harvest (7 of 7)', status: 'Harvest' },
   ];
 
-  newCrop = {
+  cropForm: {
+    cropId: string;
+    name: string;
+    cropCode: string;
+    category: string;
+    localName: string;
+    description: string;
+    cropImageName: string;
+    cropDocumentName: string;
+    scientificName: string;
+    cropFamily: string;
+    classification: string;
+    variety: string;
+    suitableSeason: string;
+    suitableZone: string;
+    suitableSoil: string;
+    harvestDays: string;
+    gradesSupportedText: string;
+    stages: CropStageDays;
+    notes: string;
+    status: 'Active' | 'Inactive';
+  } = {
+    cropId: '',
     name: '',
+    cropCode: '',
+    category: '',
     localName: '',
-    category: 'Vegetable' as 'Vegetable' | 'Fruit' | 'Spice' | 'Other',
-    defaultDurationDays: 90,
-    expectedYieldPerAcre: '4,500 KG',
+    description: '',
+    cropImageName: '',
+    cropDocumentName: '',
+    scientificName: '',
+    cropFamily: '',
+    classification: '',
+    variety: '',
+    suitableSeason: '',
+    suitableZone: '',
+    suitableSoil: '',
+    harvestDays: '',
+    gradesSupportedText: '',
+    stages: {
+      seedling: null,
+      germination: null,
+      vegetative: null,
+      flowering: null,
+      fruitSetting: null,
+      ripening: null,
+      harvest: null,
+    },
+    notes: '',
+    status: 'Active',
+  };
+
+  readonly cropPickerMeta: Record<
+    | 'category'
+    | 'scientificName'
+    | 'cropFamily'
+    | 'classification'
+    | 'variety'
+    | 'suitableSeason'
+    | 'suitableZone'
+    | 'suitableSoil'
+    | 'gradesSupported',
+    { title: string; options: string[]; multi?: boolean }
+  > = {
+    category: {
+      title: 'Crop Category',
+      options: ['Vegetable', 'Fruit', 'Spice', 'Herb', 'Leafy Green', 'Root Crop', 'Other'],
+    },
+    scientificName: {
+      title: 'Scientific Name',
+      options: [
+        'Solanum lycopersicum',
+        'Daucus carota',
+        'Allium sativum',
+        'Brassica oleracea',
+        'Phaseolus vulgaris',
+        'Solanum tuberosum',
+        'Capsicum annuum',
+      ],
+    },
+    cropFamily: {
+      title: 'Crop Family',
+      options: ['Solanaceae', 'Apiaceae', 'Amaryllidaceae', 'Brassicaceae', 'Fabaceae', 'Cucurbitaceae'],
+    },
+    classification: {
+      title: 'Crop Type / Classification',
+      options: ['Vegetable', 'Fruit', 'Spice', 'Fruiting Vegetable', 'Root Vegetable', 'Pod Vegetable', 'Bulb Spice'],
+    },
+    variety: {
+      title: 'Species / Variety',
+      options: [
+        'Hybrid and Cherry varieties',
+        'Arka Rakshak',
+        'Indam 3',
+        'Nantes Orange',
+        'Ooty-1 Local',
+        'Green French Beans',
+        'Kufri Jyoti',
+      ],
+    },
+    suitableSeason: {
+      title: 'Suitable Season',
+      options: ['Kharif & Rabi', 'Kharif (Jun – Sep)', 'Rabi (Oct – Feb)', 'Zaid / Summer (Mar – May)', 'All Seasons'],
+    },
+    suitableZone: {
+      title: 'Suitable Zone',
+      options: ['Nilgiris (Ooty, Coonoor, Kotagiri)', 'Ooty Zone', 'Coonoor Zone', 'Kotagiri Zone', 'Gudalur Zone', 'Kundah Zone'],
+    },
+    suitableSoil: {
+      title: 'Suitable Soil',
+      options: ['Well-drained loamy soil', 'Red sandy loam', 'Rich organic hill soil', 'Slightly acidic laterite soil', 'Clay loam'],
+    },
+    gradesSupported: {
+      title: 'Grades Supported',
+      options: ['Grade 1', 'Grade 2', 'Grade 3', 'A – Premium', 'B – Standard', 'Export Grade'],
+      multi: true,
+    },
   };
 
   newActivity = {
@@ -9877,6 +10501,20 @@ export class ListingsQueueComponent implements OnInit {
         if (!this.viewingCrop() && this.cropTypesList.length > 0) {
           this.viewingCrop.set(this.cropTypesList[0] ?? null);
         }
+      } else if (params['view'] === 'add_crop') {
+        this.openAddCropModal();
+      } else if (params['view'] === 'edit_crop') {
+        const target =
+          (params['cropId']
+            ? this.cropTypesList.find((c) => c.cropId === params['cropId'])
+            : undefined) ??
+          this.viewingCrop() ??
+          this.cropTypesList[0];
+        if (target) {
+          this.openEditCropModal(target);
+        } else {
+          this.openAddCropModal();
+        }
       } else if (params['view'] === 'crop_compare') {
         this.currentView.set('crop_compare');
       } else if (params['view'] === 'add_activity_category') {
@@ -10833,35 +11471,348 @@ export class ListingsQueueComponent implements OnInit {
     item.selected = !item.selected;
   }
 
-  openAddCropModal(): void {
-    this.newCrop = {
-      name: '',
-      localName: '',
-      category: 'Vegetable',
-      defaultDurationDays: 90,
-      expectedYieldPerAcre: '4,500 KG',
-    };
-    this.showAddCropModal.set(true);
+  get cropFormTotalDays(): number {
+    const s = this.cropForm.stages;
+    return (
+      (Number(s.seedling) || 0) +
+      (Number(s.germination) || 0) +
+      (Number(s.vegetative) || 0) +
+      (Number(s.flowering) || 0) +
+      (Number(s.fruitSetting) || 0) +
+      (Number(s.ripening) || 0) +
+      (Number(s.harvest) || 0)
+    );
   }
 
-  saveNewCropType(): void {
-    if (!this.newCrop.name) return;
-    const nextIdNum = this.cropTypesList.length + 1;
-    const padId = nextIdNum < 10 ? `00${nextIdNum}` : `0${nextIdNum}`;
-    const newItem: CropTypeItem = {
-      id: nextIdNum,
-      cropId: `CRP-${padId}`,
-      name: this.newCrop.name,
-      localName: this.newCrop.localName || this.newCrop.name,
-      category: this.newCrop.category,
-      status: 'Active',
-      createdBy: 'Demo TOHFA Admin',
-      lastUpdated: 'Just now',
-      defaultDurationDays: this.newCrop.defaultDurationDays || 90,
-      expectedYieldPerAcre: this.newCrop.expectedYieldPerAcre || '4,000 KG',
+  get activeCropPickerTitle(): string {
+    const f = this.cropPickerField();
+    return f ? this.cropPickerMeta[f].title : '';
+  }
+
+  get filteredCropPickerOptions(): string[] {
+    const f = this.cropPickerField();
+    if (!f) return [];
+    const q = this.cropPickerSearch().trim().toLowerCase();
+    const opts = this.cropPickerMeta[f].options;
+    return q ? opts.filter((o) => o.toLowerCase().includes(q)) : opts;
+  }
+
+  getResolvedCropMeta(crop: CropTypeItem): {
+    cropCode: string;
+    description: string;
+    scientificName: string;
+    cropFamily: string;
+    classification: string;
+    variety: string;
+    suitableSeason: string;
+    suitableZone: string;
+    suitableSoil: string;
+    harvestDays: string;
+    gradesSupported: string[];
+    stages: CropStageDays;
+    stageList: { name: string; days: string }[];
+    totalStageDays: number;
+    notes: string;
+    cropImageName: string;
+    cropDocumentName: string;
+  } {
+    const defaultStages: CropStageDays = {
+      seedling: 20,
+      germination: 7,
+      vegetative: 25,
+      flowering: 15,
+      fruitSetting: 20,
+      ripening: 25,
+      harvest: 15,
     };
-    this.cropTypesList.unshift(newItem);
-    this.showAddCropModal.set(false);
+    const stages = crop.stages ? { ...defaultStages, ...crop.stages } : defaultStages;
+    const stagePairs: { name: string; val: number | null }[] = [
+      { name: 'Seedling', val: stages.seedling },
+      { name: 'Germination', val: stages.germination },
+      { name: 'Vegetative', val: stages.vegetative },
+      { name: 'Flowering', val: stages.flowering },
+      { name: 'Fruit-setting', val: stages.fruitSetting },
+      { name: 'Ripening', val: stages.ripening },
+      { name: 'Harvest', val: stages.harvest },
+    ];
+    const totalStageDays = stagePairs.reduce((acc, s) => acc + (Number(s.val) || 0), 0);
+    const defaultCode = crop.name === 'Tomato' ? 'TOM001' : crop.cropId;
+    return {
+      cropCode: crop.cropCode || defaultCode,
+      description:
+        crop.description ||
+        `Fresh market ${crop.name.toLowerCase()} with high yield, rich color and excellent shelf life.`,
+      scientificName:
+        crop.scientificName || (crop.name === 'Tomato' ? 'Solanum lycopersicum' : 'Botanical specimen'),
+      cropFamily: crop.cropFamily || (crop.name === 'Tomato' ? 'Solanaceae' : 'Horticultural Family'),
+      classification: crop.classification || crop.category,
+      variety: crop.variety || 'Hybrid and Cherry varieties',
+      suitableSeason: crop.suitableSeason || 'Kharif & Rabi',
+      suitableZone: crop.suitableZone || 'Nilgiris (Ooty, Coonoor, Kotagiri)',
+      suitableSoil: crop.suitableSoil || 'Well-drained loamy soil',
+      harvestDays: crop.harvestDays || `${crop.defaultDurationDays || 90} – 110 days`,
+      gradesSupported:
+        crop.gradesSupported && crop.gradesSupported.length > 0
+          ? crop.gradesSupported
+          : ['Grade 1', 'Grade 2', 'Grade 3'],
+      stages,
+      stageList: stagePairs.map((s) => ({ name: s.name, days: `${Number(s.val) || 0} days` })),
+      totalStageDays,
+      notes:
+        crop.notes ||
+        'Suitable for protected and open-field cultivation; maintain regular irrigation and monitor fruit borer.',
+      cropImageName: crop.cropImageName || `${crop.name.toLowerCase()}_crop.jpg`,
+      cropDocumentName: crop.cropDocumentName || `${crop.name.toLowerCase()}_cultivation_guide.pdf`,
+    };
+  }
+
+  openAddCropModal(): void {
+    this.cropFormMode.set('add');
+    this.cropFormReturnView.set('crop_data');
+    this.cropFormValidationError.set('');
+    this.editingCrop.set(null);
+    this.cropForm = {
+      cropId: '',
+      name: '',
+      cropCode: '',
+      category: '',
+      localName: '',
+      description: '',
+      cropImageName: '',
+      cropDocumentName: '',
+      scientificName: '',
+      cropFamily: '',
+      classification: '',
+      variety: '',
+      suitableSeason: '',
+      suitableZone: '',
+      suitableSoil: '',
+      harvestDays: '',
+      gradesSupportedText: '',
+      stages: {
+        seedling: null,
+        germination: null,
+        vegetative: null,
+        flowering: null,
+        fruitSetting: null,
+        ripening: null,
+        harvest: null,
+      },
+      notes: '',
+      status: 'Active',
+    };
+    this.setProduceView('add_crop');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  generateCropCode(): void {
+    if (this.cropFormMode() === 'edit') return;
+    const prefix =
+      this.cropForm.name
+        .trim()
+        .replace(/[^a-zA-Z]/g, '')
+        .slice(0, 3)
+        .toUpperCase() || 'CRP';
+    const nextNum = this.cropTypesList.length + 1;
+    const suffix = String(nextNum).padStart(3, '0');
+    this.cropForm.cropCode = `${prefix}${suffix}`;
+  }
+
+  openCropPickerModal(
+    field:
+      | 'category'
+      | 'scientificName'
+      | 'cropFamily'
+      | 'classification'
+      | 'variety'
+      | 'suitableSeason'
+      | 'suitableZone'
+      | 'suitableSoil'
+      | 'gradesSupported',
+  ): void {
+    this.cropPickerSearch.set('');
+    this.cropPickerCustomValue.set('');
+    this.cropPickerField.set(field);
+  }
+
+  isCropPickerOptionSelected(option: string): boolean {
+    const field = this.cropPickerField();
+    if (!field) return false;
+    if (field === 'gradesSupported') {
+      const selected = this.cropForm.gradesSupportedText
+        .split(',')
+        .map((g) => g.trim().toLowerCase())
+        .filter(Boolean);
+      return selected.includes(option.toLowerCase());
+    }
+    return this.cropForm[field].trim().toLowerCase() === option.toLowerCase();
+  }
+
+  selectCropPickerOption(option: string): void {
+    const field = this.cropPickerField();
+    if (!field) return;
+    if (field === 'gradesSupported') {
+      const current = this.cropForm.gradesSupportedText
+        .split(',')
+        .map((g) => g.trim())
+        .filter(Boolean);
+      const existsIdx = current.findIndex((g) => g.toLowerCase() === option.toLowerCase());
+      if (existsIdx >= 0) {
+        current.splice(existsIdx, 1);
+      } else {
+        current.push(option);
+      }
+      this.cropForm.gradesSupportedText = current.join(', ');
+      return;
+    }
+    this.cropForm[field] = option;
+    this.cropPickerField.set(null);
+  }
+
+  addCustomCropPickerOption(): void {
+    const field = this.cropPickerField();
+    const val = this.cropPickerCustomValue().trim();
+    if (!field || !val) return;
+    const meta = this.cropPickerMeta[field];
+    if (!meta.options.some((o) => o.toLowerCase() === val.toLowerCase())) {
+      meta.options.unshift(val);
+    }
+    this.cropPickerCustomValue.set('');
+    this.selectCropPickerOption(val);
+  }
+
+  onCropImageSelected(event: Event): void {
+    const input = event.target as HTMLInputElement | null;
+    const file = input?.files?.[0];
+    if (file) {
+      this.cropForm.cropImageName = file.name;
+    }
+  }
+
+  onCropDocumentSelected(event: Event): void {
+    const input = event.target as HTMLInputElement | null;
+    const file = input?.files?.[0];
+    if (file) {
+      this.cropForm.cropDocumentName = file.name;
+    }
+  }
+
+  cancelCropForm(): void {
+    this.cropFormValidationError.set('');
+    this.setProduceView(this.cropFormReturnView());
+  }
+
+  saveCropForm(): void {
+    const name = this.cropForm.name.trim();
+    const code = this.cropForm.cropCode.trim();
+    const category = this.cropForm.category.trim();
+    const scientificName = this.cropForm.scientificName.trim();
+    const cropFamily = this.cropForm.cropFamily.trim();
+    const classification = this.cropForm.classification.trim();
+    const variety = this.cropForm.variety.trim();
+    const suitableSeason = this.cropForm.suitableSeason.trim();
+
+    if (
+      !name ||
+      !code ||
+      !category ||
+      !scientificName ||
+      !cropFamily ||
+      !classification ||
+      !variety ||
+      !suitableSeason
+    ) {
+      this.cropFormValidationError.set('Please fill in all required fields marked with *.');
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return;
+    }
+
+    const parsedGrades = this.cropForm.gradesSupportedText
+      .split(',')
+      .map((g) => g.trim())
+      .filter(Boolean);
+    const totalDays = this.cropFormTotalDays;
+    const stagesSnapshot: CropStageDays = {
+      seedling: Number(this.cropForm.stages.seedling) || 0,
+      germination: Number(this.cropForm.stages.germination) || 0,
+      vegetative: Number(this.cropForm.stages.vegetative) || 0,
+      flowering: Number(this.cropForm.stages.flowering) || 0,
+      fruitSetting: Number(this.cropForm.stages.fruitSetting) || 0,
+      ripening: Number(this.cropForm.stages.ripening) || 0,
+      harvest: Number(this.cropForm.stages.harvest) || 0,
+    };
+
+    const description = this.cropForm.description.trim();
+    const suitableZone = this.cropForm.suitableZone.trim();
+    const suitableSoil = this.cropForm.suitableSoil.trim();
+    const harvestDays = this.cropForm.harvestDays.trim();
+    const notes = this.cropForm.notes.trim();
+    const sharedDetails: Partial<CropTypeItem> = {
+      scientificName,
+      cropFamily,
+      classification,
+      variety,
+      suitableSeason,
+      gradesSupported: parsedGrades.length > 0 ? parsedGrades : ['Grade 1', 'Grade 2', 'Grade 3'],
+      stages: stagesSnapshot,
+      ...(description ? { description } : {}),
+      ...(suitableZone ? { suitableZone } : {}),
+      ...(suitableSoil ? { suitableSoil } : {}),
+      ...(harvestDays ? { harvestDays } : {}),
+      ...(notes ? { notes } : {}),
+      ...(this.cropForm.cropImageName ? { cropImageName: this.cropForm.cropImageName } : {}),
+      ...(this.cropForm.cropDocumentName ? { cropDocumentName: this.cropForm.cropDocumentName } : {}),
+    };
+
+    if (this.cropFormMode() === 'add') {
+      const nextIdNum = this.cropTypesList.length + 1;
+      const padId = nextIdNum < 10 ? `00${nextIdNum}` : `0${nextIdNum}`;
+      const newItem: CropTypeItem = {
+        id: nextIdNum,
+        cropId: `CRP-${padId}`,
+        cropCode: code,
+        name,
+        localName: this.cropForm.localName.trim() || name,
+        category,
+        status: 'Active',
+        createdBy: 'Demo TOHFA Admin',
+        lastUpdated: 'Just now',
+        defaultDurationDays: totalDays > 0 ? totalDays : 90,
+        expectedYieldPerAcre: '4,500 KG',
+        ...sharedDetails,
+      };
+      this.cropTypesList.unshift(newItem);
+      this.cropFormValidationError.set('');
+      this.setProduceView('crop_data');
+      this.cropDataTab.set('crop_types');
+      return;
+    }
+
+    const existing = this.editingCrop();
+    if (!existing) return;
+    const updated: CropTypeItem = {
+      ...existing,
+      ...sharedDetails,
+      name,
+      cropCode: existing.cropCode || code,
+      localName: this.cropForm.localName.trim() || name,
+      category,
+      defaultDurationDays: totalDays > 0 ? totalDays : existing.defaultDurationDays || 90,
+      lastUpdated: 'Just now',
+    };
+    const idx = this.cropTypesList.findIndex((c) => c.cropId === existing.cropId);
+    if (idx !== -1) {
+      this.cropTypesList[idx] = updated;
+    }
+    if (this.viewingCrop()?.cropId === existing.cropId) {
+      this.viewingCrop.set(updated);
+    }
+    this.cropFormValidationError.set('');
+    this.setProduceView(this.cropFormReturnView());
   }
 
   openViewCropModal(crop: CropTypeItem): void {
@@ -10869,31 +11820,46 @@ export class ListingsQueueComponent implements OnInit {
     this.showViewCropModal.set(true);
   }
 
-  openEditCropModal(crop: CropTypeItem): void {
+  openEditCropModal(crop: CropTypeItem, returnView: ProduceViewMode = 'crop_data'): void {
+    const resolved = this.getResolvedCropMeta(crop);
     this.editingCrop.set({ ...crop });
-    this.showEditCropModal.set(true);
+    this.cropFormMode.set('edit');
+    this.cropFormReturnView.set(returnView);
+    this.cropFormValidationError.set('');
+    this.cropForm = {
+      cropId: crop.cropId,
+      name: crop.name,
+      cropCode: resolved.cropCode,
+      category: crop.category,
+      localName: crop.localName,
+      description: resolved.description,
+      cropImageName: resolved.cropImageName,
+      cropDocumentName: resolved.cropDocumentName,
+      scientificName: resolved.scientificName,
+      cropFamily: resolved.cropFamily,
+      classification: resolved.classification,
+      variety: resolved.variety,
+      suitableSeason: resolved.suitableSeason,
+      suitableZone: resolved.suitableZone,
+      suitableSoil: resolved.suitableSoil,
+      harvestDays: resolved.harvestDays,
+      gradesSupportedText: resolved.gradesSupported.join(', '),
+      stages: { ...resolved.stages },
+      notes: resolved.notes,
+      status: crop.status,
+    };
+    this.setProduceView('edit_crop');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }
 
   switchToEditFromView(): void {
     const crop = this.viewingCrop();
     if (crop) {
       this.showViewCropModal.set(false);
-      this.openEditCropModal(crop);
+      this.openEditCropModal(crop, 'crop_data');
     }
-  }
-
-  saveEditedCropType(): void {
-    const edited = this.editingCrop();
-    if (!edited) return;
-    const updated = { ...edited, lastUpdated: 'Just now' };
-    const idx = this.cropTypesList.findIndex((c) => c.cropId === edited.cropId);
-    if (idx !== -1 && this.cropTypesList[idx]) {
-      this.cropTypesList[idx] = updated;
-    }
-    if (this.viewingCrop()?.cropId === edited.cropId) {
-      this.viewingCrop.set(updated);
-    }
-    this.showEditCropModal.set(false);
   }
 
   openToggleCropModal(crop: CropTypeItem): void {

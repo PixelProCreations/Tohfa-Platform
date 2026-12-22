@@ -11,6 +11,7 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal, type OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
 import { RbacService } from '../../core/rbac.service';
 import {
   METHOD_ICON,
@@ -32,7 +33,7 @@ import { PAYMENT_METHODS_STRINGS as S } from './payment-methods.strings';
 @Component({
   selector: 'tohfa-payment-methods',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -366,6 +367,9 @@ import { PAYMENT_METHODS_STRINGS as S } from './payment-methods.strings';
         <h1 class="page-title">{{ S.TITLE }}</h1>
         <p class="page-subtitle">{{ S.SUBTITLE }}</p>
       </div>
+      <a class="tohfa-btn tohfa-btn-secondary" style="margin-left: auto; text-decoration: none;" routerLink="/payouts">
+        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Accounts &amp; Finance
+      </a>
     </header>
 
     <p class="tohfa-banner tohfa-banner-success banner-row" *ngIf="notice() as n" role="status">

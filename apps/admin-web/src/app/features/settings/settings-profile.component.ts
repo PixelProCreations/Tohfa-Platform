@@ -613,6 +613,7 @@ export class SettingsProfileComponent implements OnInit, OnDestroy {
   };
 
   // SA-M15-S05 Security & Password state
+  readonly twoFactorEnabled = signal(false);
   passwordLastChanged = '12 Aug 2026, 10:30 AM';
 
   passwordForm = {
@@ -974,6 +975,8 @@ export class SettingsProfileComponent implements OnInit, OnDestroy {
 
   // Roles & Access / Assign & Access / Permission Access (SA-M15-S27..S30)
   roleSearch = '';
+  roleAccessFilter: 'All' | 'Full Access' | 'Permission-based' | 'Restricted' = 'All';
+  roleFilterOpen = false;
 
   readonly roleSummaries: RoleSummaryRow[] = [
     {
@@ -1612,6 +1615,12 @@ export class SettingsProfileComponent implements OnInit, OnDestroy {
     this.showToast('Password reset link sent to your registered email.');
   }
 
+  toggleTwoFactor(): void {
+    const next = !this.twoFactorEnabled();
+    this.twoFactorEnabled.set(next);
+    this.showToast(next ? 'Two-Factor Authentication enabled.' : 'Two-Factor Authentication disabled.');
+  }
+
   pwHasMinLength(): boolean {
     return this.passwordForm.next.length >= 8;
   }
@@ -2155,13 +2164,21 @@ export class SettingsProfileComponent implements OnInit, OnDestroy {
   // Roles & Access / Assign & Access / Permission Access methods
   filteredRoles(): RoleSummaryRow[] {
     const q = this.roleSearch.trim().toLowerCase();
-    if (!q) return this.roleSummaries;
-    return this.roleSummaries.filter(
-      (r) =>
+    const filter = this.roleAccessFilter;
+    return this.roleSummaries.filter((r) => {
+      if (filter !== 'All' && r.accessType !== filter) return false;
+      if (!q) return true;
+      return (
         r.name.toLowerCase().includes(q) ||
         r.description.toLowerCase().includes(q) ||
-        r.accessType.toLowerCase().includes(q),
-    );
+        r.accessType.toLowerCase().includes(q)
+      );
+    });
+  }
+
+  setRoleAccessFilter(filter: 'All' | 'Full Access' | 'Permission-based' | 'Restricted'): void {
+    this.roleAccessFilter = filter;
+    this.roleFilterOpen = false;
   }
 
   openAssignAccess(role?: RoleSummaryRow): void {

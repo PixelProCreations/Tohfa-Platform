@@ -138,6 +138,9 @@ const LINES: readonly StatementLine[] = [
         </div>
       </div>
       <div class="head-actions">
+        <a class="tohfa-btn tohfa-btn-secondary" style="text-decoration: none;" routerLink="/payouts">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Accounts &amp; Finance
+        </a>
         <label class="select-wrap">
           <span class="visually-hidden">{{ S.PERIOD_LABEL }}</span>
           <span class="material-symbols-outlined icon" aria-hidden="true">calendar_today</span>

@@ -86,7 +86,7 @@ const STEP_ICONS: Record<WizardStep, string> = {
       /* ---------- Header ---------- */
       .head {
         display: flex;
-        align-items: flex-start;
+        align-items: center;
         justify-content: space-between;
         gap: var(--space-14);
       }
@@ -173,34 +173,22 @@ const STEP_ICONS: Record<WizardStep, string> = {
         color: var(--tohfa-neutral-white);
       }
 
-      /* ---------- Body: each step's width per its design, footer aligned to it ---------- */
+      /* ---------- Body: full-width aligned with step tabs ---------- */
       .body {
         display: flex;
         flex-direction: column;
         gap: var(--space-14);
-      }
-      .body[data-view='contact'] {
-        max-width: calc(var(--content-width) * 0.72);
-      }
-      .body[data-view='storage'],
-      .body[data-view='operations'] {
-        max-width: calc(var(--content-width) * 0.82);
+        width: 100%;
       }
 
-      /* ---------- Sticky footer ---------- */
+      /* ---------- Footer ---------- */
       .footer {
-        position: sticky;
-        bottom: 0;
-        z-index: 1;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: flex-end;
         gap: var(--space-12);
-        padding: var(--space-16) var(--space-18);
-        border: 1px solid var(--tohfa-amber-border);
-        border-radius: var(--r-card);
-        background: var(--tohfa-amber-tint);
+        padding: var(--space-6) 0 0;
       }
       .footer .tohfa-btn {
         min-width: calc(var(--tohfa-min-touch-target) * 2);
@@ -302,13 +290,10 @@ const STEP_ICONS: Record<WizardStep, string> = {
     <header class="head">
       <div class="head-lead">
         <span class="head-chip" aria-hidden="true"><span class="material-symbols-outlined icon">home</span></span>
-        <div>
-          <h1 class="page-title" tabindex="-1" #title>{{ head().title }}</h1>
-          <p class="page-subtitle">{{ head().subtitle }}</p>
-        </div>
+        <h1 class="page-title" tabindex="-1" #title>{{ head().title }}</h1>
       </div>
       <button type="button" class="tohfa-btn tohfa-btn-outline-amber back" (click)="back()">
-        <span class="material-symbols-outlined icon" aria-hidden="true">chevron_left</span>{{ fromDashboard ? 'Back to Dashboard' : S.BACK_TO_WAREHOUSES }}
+        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ backLabel }}
       </button>
     </header>
 
@@ -366,8 +351,8 @@ const STEP_ICONS: Record<WizardStep, string> = {
             <button type="button" class="tohfa-btn tohfa-btn-primary" (click)="next()">{{ S.BTN_NEXT }}</button>
           </ng-container>
           <ng-container *ngSwitchCase="'operations'">
-            <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="previous()">{{ S.BTN_PREVIOUS }}</button>
-            <button type="button" class="tohfa-btn tohfa-btn-primary" (click)="saveAndReview()">{{ S.BTN_SAVE_REVIEW }}</button>
+            <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="cancel()">{{ S.BTN_CANCEL }}</button>
+            <button type="button" class="tohfa-btn tohfa-btn-primary" (click)="saveAndReview()">{{ S.BTN_NEXT }}</button>
           </ng-container>
           <ng-container *ngSwitchCase="'review'">
             <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="previous()">{{ S.BTN_PREVIOUS }}</button>
@@ -376,7 +361,7 @@ const STEP_ICONS: Record<WizardStep, string> = {
             </button>
           </ng-container>
           <ng-container *ngSwitchDefault>
-            <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="previous()">{{ S.BTN_PREVIOUS }}</button>
+            <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="cancel()">{{ S.BTN_CANCEL }}</button>
             <button type="button" class="tohfa-btn tohfa-btn-primary" (click)="next()">{{ S.BTN_NEXT }}</button>
           </ng-container>
         </ng-container>
@@ -425,13 +410,23 @@ export class WarehouseAddComponent {
     return this.buildReview();
   });
 
-  readonly fromDashboard = this.route.snapshot.queryParamMap.get('from') === 'dashboard';
+  readonly fromParam = this.route.snapshot.queryParamMap.get('from');
+  readonly fromDashboard = this.fromParam === 'dashboard';
+  readonly backLabel =
+    this.fromParam === 'dashboard'
+      ? 'Back to Dashboard'
+      : this.fromParam === 'inventory'
+        ? 'Back to Inventory'
+        : S.BACK_TO_WAREHOUSES;
   /** A Main Warehouse Admin may lack the consolidated list, so Back falls back to Inventory. */
-  private readonly backTarget = this.fromDashboard
-    ? '/dashboard'
-    : this.rbac.can('warehouse.all.view')
-      ? '/warehouses'
-      : '/inventory';
+  private readonly backTarget =
+    this.fromParam === 'dashboard'
+      ? '/dashboard'
+      : this.fromParam === 'inventory'
+        ? '/inventory'
+        : this.rbac.can('warehouse.all.view')
+          ? '/warehouses'
+          : '/inventory';
 
   goTo(view: View): void {
     this.pressed.set(false);

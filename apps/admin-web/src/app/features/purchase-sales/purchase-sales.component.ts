@@ -48,7 +48,8 @@ export interface DetailedOrder {
   | 'Ready'
   | 'Out for Delivery'
   | 'Delivered'
-  | 'Pending';
+  | 'Pending'
+  | 'Cancelled';
 }
 
 export interface CatalogProduct {
@@ -811,6 +812,25 @@ export interface AttentionItem {
       <!-- VIEW 4: PAYMENT SCREEN (EXACT UI MATCH - SA-M8-S04b) -->
       <!-- =================================================================== -->
       <div *ngIf="currentView() === 'payment'" class="view-content fade-in">
+        <!-- TOP PAGE HEADER -->
+        <header class="page-top-header">
+          <div class="header-left">
+            <button
+              class="btn-back-circle"
+              type="button"
+              (click)="goBackFromPayment()"
+              title="Back"
+              aria-label="Back to previous screen"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+            </button>
+            <div class="page-icon-badge" style="width: 38px; height: 38px;">
+              <span class="material-symbols-outlined" aria-hidden="true">payments</span>
+            </div>
+            <h1 class="page-title">Payment</h1>
+          </div>
+        </header>
+
         <!-- 2-COLUMN PAYMENT GRID -->
         <div class="payment-two-col-grid">
           <!-- LEFT COLUMN: UNIFIED ORDER DETAILS CARD -->
@@ -999,24 +1019,24 @@ export interface AttentionItem {
             </div>
           </div>
         </div>
-
-        <div class="screen-id-footer">SA-M8-S04b · Payment</div>
       </div>
 
-            <!-- =================================================================== -->
+      <!-- =================================================================== -->
       <!-- MODAL: UPI PAYMENT MODAL (IMAGE 4: SA-M8-S04b1) -->
       <!-- =================================================================== -->
       <div *ngIf="showUpiModal()" class="modal-backdrop fade-in" (click)="showUpiModal.set(false)">
         <div class="modal-card upi-modal-card" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div class="modal-title-with-pill">
-              <div class="modal-icon-badge">📱</div>
+              <div class="modal-icon-chip">
+                <span class="material-symbols-outlined" aria-hidden="true">qr_code_2</span>
+              </div>
               <div>
                 <h3 class="modal-title">UPI Payment</h3>
                 <p class="modal-subtitle">Scan the QR code using any UPI app to complete payment.</p>
               </div>
             </div>
-            <button class="modal-close-btn" (click)="showUpiModal.set(false)">✕</button>
+            <button class="modal-close-btn" type="button" (click)="showUpiModal.set(false)" aria-label="Close modal">✕</button>
           </div>
 
           <div class="modal-body">
@@ -1025,15 +1045,21 @@ export interface AttentionItem {
               <div class="qr-code-column">
                 <div class="qr-code-graphic">
                   <div class="qr-pattern-box">
+                    <span class="qr-finder-tr"></span>
+                    <span class="qr-finder-bl"></span>
                     <div class="qr-center-brand">TOHFA</div>
                   </div>
                 </div>
 
                 <div class="upi-status-badges">
-                  <span class="pill-awaiting-payment">● Awaiting Payment</span>
-                  <span class="pill-timer">⏱ Expires in 04:58</span>
+                  <span class="pill-awaiting-payment"><span class="await-dot">●</span> Awaiting Payment</span>
+                  <span class="pill-timer">
+                    <span class="material-symbols-outlined" aria-hidden="true">schedule</span>
+                    Expires in 04:58
+                  </span>
                 </div>
 
+                <div class="upi-apps-label">Pay using any UPI app</div>
                 <div class="upi-apps-row">
                   <span class="upi-app-pill">Google Pay</span>
                   <span class="upi-app-pill">PhonePe</span>
@@ -1056,7 +1082,7 @@ export interface AttentionItem {
                   </div>
                   <div class="u-meta-item">
                     <span class="u-k">Customer</span>
-                    <span class="u-v">{{ selectedCustomerName() !== 'Select Customer / Walk-in' ? selectedCustomerName() : 'Rajesh Kumar' }}</span>
+                    <span class="u-v font-bold">{{ selectedCustomerName() !== 'Select Customer / Walk-in' ? selectedCustomerName() : 'Rajesh Kumar' }}</span>
                   </div>
                   <div class="u-meta-item">
                     <span class="u-k">Customer ID</span>
@@ -1071,9 +1097,10 @@ export interface AttentionItem {
             </div>
           </div>
 
-          <div class="modal-footer">
-            <button class="btn-confirm-orange" type="button" (click)="completeUpiPayment()">
-              ✓ I've Completed Payment
+          <div class="modal-footer modal-footer-split">
+            <button class="btn-confirm-orange modal-cta-expand" type="button" (click)="completeUpiPayment()">
+              <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">check_circle</span>
+              <span>I've Completed Payment</span>
             </button>
             <button class="btn-cancel" type="button" (click)="showUpiModal.set(false)">
               Cancel
@@ -1089,19 +1116,21 @@ export interface AttentionItem {
         <div class="modal-card card-modal-card" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div class="modal-title-with-pill">
-              <div class="modal-icon-badge">💳</div>
+              <div class="modal-icon-chip">
+                <span class="material-symbols-outlined" aria-hidden="true">credit_card</span>
+              </div>
               <div>
                 <h3 class="modal-title">Card Payment</h3>
                 <p class="modal-subtitle">Process payment using the POS card machine.</p>
               </div>
             </div>
-            <button class="modal-close-btn" (click)="showCardModal.set(false)">✕</button>
+            <button class="modal-close-btn" type="button" (click)="showCardModal.set(false)" aria-label="Close modal">✕</button>
           </div>
 
           <div class="modal-body text-center">
             <!-- POS terminal icon illustration -->
             <div class="pos-icon-circle">
-              <span class="pos-machine-glyph">📟</span>
+              <span class="material-symbols-outlined pos-machine-glyph" aria-hidden="true">point_of_sale</span>
             </div>
 
             <h3 class="pos-ready-title">Ready for Card Payment</h3>
@@ -1136,9 +1165,10 @@ export interface AttentionItem {
             </div>
           </div>
 
-          <div class="modal-footer">
-            <button class="btn-confirm-orange" type="button" (click)="completeCardPayment()">
-              ✓ Confirm Payment
+          <div class="modal-footer modal-footer-split">
+            <button class="btn-confirm-orange modal-cta-expand" type="button" (click)="completeCardPayment()">
+              <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">check_circle</span>
+              <span>Confirm Payment</span>
             </button>
             <button class="btn-cancel" type="button" (click)="showCardModal.set(false)">
               Cancel
@@ -2597,7 +2627,7 @@ export interface AttentionItem {
         <!-- TOP PAGE HEADER -->
         <header class="page-top-header" style="justify-content: space-between;">
           <div class="header-left" style="display: flex; align-items: center; gap: 14px;">
-            <button class="btn-back-circle" type="button" (click)="navigateTo('orders')" title="Back to orders">
+            <button class="btn-back-circle" type="button" (click)="goBackFromInvoice()" title="Back" aria-label="Back">
               <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
             </button>
             <div class="page-icon-badge" style="width: 38px; height: 38px;">
@@ -2614,13 +2644,16 @@ export interface AttentionItem {
           </div>
           <div class="header-right-actions">
             <button class="btn-outline-action" type="button" (click)="showToast('Downloading invoice PDF...')">
-              <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">download</span> Download
+              <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">download</span>
+              <span>Download</span>
             </button>
             <button class="btn-confirm-orange" type="button" (click)="showToast('Printing invoice...')">
-              <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">print</span> Print Invoice
+              <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">print</span>
+              <span>Print Invoice</span>
             </button>
             <button class="btn-outline-action" type="button" (click)="showToast('Share link copied to clipboard')">
-              <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">share</span> Share
+              <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">share</span>
+              <span>Share</span>
             </button>
           </div>
         </header>
@@ -2774,15 +2807,15 @@ export interface AttentionItem {
             <div class="tohfa-card" style="margin-top: 18px;">
               <h3 class="card-section-heading">Invoice Timeline</h3>
               <div class="vertical-timeline">
-                <div class="vt-item">
-                  <div class="vt-bullet-green">✔</div>
+                <div class="vt-item vt-item-center">
+                  <div class="vt-dot-green"></div>
                   <div class="vt-content">
                     <span class="vt-title font-bold">Invoice Generated</span>
                     <span class="vt-date">25 Sep 2026, 10:42 AM</span>
                   </div>
                 </div>
-                <div class="vt-item">
-                  <div class="vt-bullet-green">✔</div>
+                <div class="vt-item vt-item-center">
+                  <div class="vt-dot-green"></div>
                   <div class="vt-content">
                     <span class="vt-title font-bold">Invoice Linked to Order</span>
                     <span class="vt-date">25 Sep 2026, 10:42 AM</span>
@@ -2804,10 +2837,6 @@ export interface AttentionItem {
               </div>
             </div>
           </div>
-        </div>
-
-        <div class="screen-footer-tag">
-          SA-M8-S05 • Invoices — Invoice Detail
         </div>
       </div>
 
@@ -3414,18 +3443,21 @@ export interface AttentionItem {
       <!-- =================================================================== -->
       <div *ngIf="currentView() === 'order_detail'" class="view-content fade-in">
         <!-- TOP PAGE HEADER -->
-        <header class="page-top-header" style="justify-content: space-between; margin-bottom: 18px;">
+        <header class="page-top-header" style="margin-bottom: 18px;">
           <div class="header-left" style="display: flex; align-items: center; gap: 12px;">
+            <button
+              class="btn-back-circle"
+              type="button"
+              (click)="goBackFromOrderDetail()"
+              title="Back to Orders"
+              aria-label="Back to Orders"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+            </button>
             <div class="page-icon-badge" style="width: 38px; height: 38px;">
               <span class="material-symbols-outlined" aria-hidden="true">receipt_long</span>
             </div>
-            <h1 class="page-title" style="margin: 0; font-size: 22px; font-weight: 800;">ORD-1024</h1>
-          </div>
-          <div class="header-right-actions">
-            <button class="btn-outline-action" type="button" (click)="navigateTo('orders')">
-              <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">arrow_back</span>
-              <span>Back to Orders</span>
-            </button>
+            <h1 class="page-title" style="margin: 0; font-size: 22px; font-weight: 800;">{{ activeOrderDetail().id }}</h1>
           </div>
         </header>
 
@@ -3439,19 +3471,23 @@ export interface AttentionItem {
               <div class="ord-summary-peach-bar">
                 <div class="ci-item">
                   <span class="ci-lbl">Order ID</span>
-                  <span class="ci-val font-bold" style="font-size: 14px;">ORD-1024</span>
+                  <span class="ci-val font-bold" style="font-size: 14px;">{{ activeOrderDetail().id }}</span>
                 </div>
                 <div class="ci-item">
                   <span class="ci-lbl">Order Date</span>
-                  <span class="ci-val font-bold">24 Sep, 10:32 AM</span>
+                  <span class="ci-val font-bold">{{ activeOrderDetail().orderDate }}</span>
                 </div>
                 <div class="ci-item">
                   <span class="ci-lbl">Status</span>
-                  <div><span class="badge-confirmed-green">Confirmed</span></div>
+                  <div>
+                    <span [class]="orderCancelled() ? 'badge-cancelled-red' : 'badge-confirmed-green'">
+                      {{ orderCancelled() ? 'Cancelled' : activeOrderDetail().status }}
+                    </span>
+                  </div>
                 </div>
                 <div class="ci-item">
                   <span class="ci-lbl">Warehouse</span>
-                  <span class="ci-val font-bold">Coonoor</span>
+                  <span class="ci-val font-bold">{{ orderWarehouseLabel() }}</span>
                 </div>
               </div>
             </div>
@@ -3465,7 +3501,7 @@ export interface AttentionItem {
                     <div class="ord-icon-square">
                       <span class="material-symbols-outlined" aria-hidden="true">person</span>
                     </div>
-                    <span class="font-bold" style="font-size: 14px; color: #1D2420;">Arun Kumar</span>
+                    <span class="font-bold" style="font-size: 14px; color: #1D2420;">{{ activeOrderDetail().customer }}</span>
                   </div>
                   <div class="ord-split-right">
                     <span class="ci-lbl">Phone</span>
@@ -3481,11 +3517,11 @@ export interface AttentionItem {
                     <div class="ord-icon-square">
                       <span class="material-symbols-outlined" aria-hidden="true">local_shipping</span>
                     </div>
-                    <span class="font-bold" style="font-size: 13.5px; color: #1D2420;">Warehouse Pickup</span>
+                    <span class="font-bold" style="font-size: 13.5px; color: #1D2420;">{{ activeOrderDetail().fulfilment }}</span>
                   </div>
                   <div class="ord-split-right">
                     <span class="ci-lbl">Pickup Warehouse</span>
-                    <span class="ci-val font-bold">Coonoor Warehouse</span>
+                    <span class="ci-val font-bold">{{ orderWarehouseLabel() }} Warehouse</span>
                   </div>
                 </div>
               </div>
@@ -3506,119 +3542,181 @@ export interface AttentionItem {
                     </tr>
                   </thead>
                   <tbody>
-                    <tr>
+                    <tr *ngFor="let item of activeOrderDetail().items">
                       <td>
                         <div class="prod-thumb-name">
                           <span class="prod-thumb-dashed"><span class="material-symbols-outlined" aria-hidden="true">eco</span></span>
-                          <span class="font-bold">Tomato</span>
+                          <span class="font-bold">{{ item.product }}</span>
                         </div>
                       </td>
-                      <td>Grade 1</td>
-                      <td class="font-bold">2 KG</td>
-                      <td class="font-bold">₹100</td>
-                      <td class="font-bold text-right">₹200</td>
-                    </tr>
-                    <tr>
-                      <td>
-                        <div class="prod-thumb-name">
-                          <span class="prod-thumb-dashed"><span class="material-symbols-outlined" aria-hidden="true">eco</span></span>
-                          <span class="font-bold">Carrot</span>
-                        </div>
-                      </td>
-                      <td>Grade 1</td>
-                      <td class="font-bold">3 KG</td>
-                      <td class="font-bold">₹120</td>
-                      <td class="font-bold text-right">₹360</td>
+                      <td>{{ item.grade }}</td>
+                      <td class="font-bold">{{ item.qty }}</td>
+                      <td class="font-bold">₹{{ item.unitPrice }}</td>
+                      <td class="font-bold text-right">₹{{ item.amount }}</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
             </div>
 
-            <!-- 3-Card Row: Amount, Payment, Pickup Information -->
-            <div class="sale-three-cards-grid" style="gap: 16px;">
-              <!-- Amount -->
-              <div class="tohfa-card" style="padding: 16px 18px;">
-                <h3 class="ord-card-heading" style="margin-bottom: 14px;">Amount</h3>
-                <div class="summary-breakdown-list">
-                  <div class="sb-item">
-                    <span class="sb-k">Subtotal</span>
-                    <span class="sb-v font-bold">₹560</span>
+            <!-- INITIAL STATE (SA-M8-S09): Amount + Pickup Info (2-col) -> Payment -> Assign Button -->
+            <ng-container *ngIf="!showOrderAssignment(); else assignedGridLayout">
+              <div class="confirm-two-cards-grid" style="margin-top: 0;">
+                <!-- Amount -->
+                <div class="tohfa-card" style="padding: 16px 18px;">
+                  <h3 class="ord-card-heading" style="margin-bottom: 14px;">Amount</h3>
+                  <div class="summary-breakdown-list">
+                    <div class="sb-item">
+                      <span class="sb-k">Subtotal</span>
+                      <span class="sb-v font-bold">₹{{ activeOrderDetail().subtotal }}</span>
+                    </div>
+                    <div class="sb-item">
+                      <span class="sb-k">Discount</span>
+                      <span class="sb-v font-bold">₹0</span>
+                    </div>
+                    <div class="sb-item">
+                      <span class="sb-k">GST</span>
+                      <span class="sb-v font-bold">₹{{ activeOrderDetail().gst }}</span>
+                    </div>
+                    <div class="sb-item">
+                      <span class="sb-k">Delivery Fee</span>
+                      <span class="sb-v font-bold">₹0</span>
+                    </div>
+                    <div class="sb-item ord-amount-total-row">
+                      <span class="font-bold" style="color: #1D2420;">Total</span>
+                      <span class="font-bold" style="color: #E48932; font-size: 16px;">₹{{ activeOrderDetail().total }}</span>
+                    </div>
                   </div>
-                  <div class="sb-item">
-                    <span class="sb-k">Discount</span>
-                    <span class="sb-v font-bold">₹0</span>
-                  </div>
-                  <div class="sb-item">
-                    <span class="sb-k">GST</span>
-                    <span class="sb-v font-bold">₹28</span>
-                  </div>
-                  <div class="sb-item">
-                    <span class="sb-k">Delivery Fee</span>
-                    <span class="sb-v font-bold">₹0</span>
-                  </div>
-                  <div class="sb-item ord-amount-total-row">
-                    <span class="font-bold" style="color: #1D2420;">Total</span>
-                    <span class="font-bold" style="color: #E48932; font-size: 16px;">₹588</span>
+                </div>
+
+                <!-- Pickup Information -->
+                <div class="tohfa-card" style="padding: 16px 18px;">
+                  <h3 class="ord-card-heading" style="margin-bottom: 14px;">Pickup Information</h3>
+                  <div class="ord-kv-rows">
+                    <div class="ord-kv-row">
+                      <span class="ci-lbl">Pickup Status</span>
+                      <span class="badge-pending-amber">Pending</span>
+                    </div>
+                    <div class="ord-kv-row">
+                      <span class="ci-lbl">Pickup OTP</span>
+                      <span class="ci-val font-bold">Verification required</span>
+                    </div>
+                    <div class="ord-kv-row">
+                      <span class="ci-lbl">Order Pickup Type</span>
+                      <span class="ci-val font-bold">Direct Pickup</span>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Payment -->
-              <div class="tohfa-card" style="padding: 16px 18px;">
-                <h3 class="ord-card-heading" style="margin-bottom: 14px;">Payment</h3>
-                <div class="summary-breakdown-list">
-                  <div class="ci-item">
+              <!-- Full-Width Payment Card -->
+              <div class="tohfa-card" style="padding: 16px 20px;">
+                <h3 class="ord-card-heading" style="margin-bottom: 12px;">Payment</h3>
+                <div class="payment-info-flex">
+                  <div>
                     <span class="ci-lbl">Payment Status</span>
-                    <div style="margin-top: 4px;"><span class="badge-paid-pill">Paid</span></div>
+                    <div style="margin-top: 6px;"><span class="badge-paid-pill">Paid</span></div>
                   </div>
-                  <div class="ci-item" style="margin-top: 10px;">
+                  <div style="text-align: right;">
                     <span class="ci-lbl">Payment Method</span>
-                    <span class="ci-val font-bold" style="margin-top: 2px; font-size: 13.5px;">Wallet</span>
+                    <div class="ci-val font-bold" style="margin-top: 6px; font-size: 14px;">Wallet</div>
                   </div>
                 </div>
               </div>
 
-              <!-- Pickup Information (Horizontal Rows matching Screenshot) -->
-              <div class="tohfa-card" style="padding: 16px 18px;">
-                <h3 class="ord-card-heading" style="margin-bottom: 14px;">Pickup Information</h3>
-                <div class="ord-kv-rows">
-                  <div class="ord-kv-row">
-                    <span class="ci-lbl">Pickup Status</span>
-                    <span class="badge-pending-amber">Pending</span>
-                  </div>
-                  <div class="ord-kv-row">
-                    <span class="ci-lbl">Pickup OTP</span>
-                    <span class="ci-val font-bold">Required</span>
-                  </div>
-                  <div class="ord-kv-row">
-                    <span class="ci-lbl">Pickup Type</span>
-                    <span class="ci-val font-bold">Direct</span>
-                  </div>
-                </div>
-              </div>
-            </div>
+              <!-- Assign to warehouse Trigger Button -->
+              <button class="btn-assign-warehouse-outline" type="button" (click)="showOrderAssignment.set(true)">
+                <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">storefront</span>
+                <span>Assign to warehouse</span>
+              </button>
+            </ng-container>
 
-            <!-- Order Assignment Card -->
-            <div class="tohfa-card" style="padding: 18px 20px;">
-              <h3 class="ord-card-heading" style="margin-bottom: 6px;">Order Assignment</h3>
-              <label class="ci-lbl" style="display: block; margin-bottom: 8px;">Assign to Warehouse</label>
-              <div class="order-assignment-flex-row">
-                <div class="ord-assign-select-wrap">
-                  <select class="custom-assignment-select" [(ngModel)]="assignedWarehouse">
-                    <option value="Ooty">Ooty</option>
-                    <option value="Coonoor">Coonoor</option>
-                    <option value="Kotagiri">Kotagiri</option>
-                    <option value="Gudalur Market">Gudalur Market</option>
-                  </select>
-                  <span class="material-symbols-outlined ord-assign-chevron" aria-hidden="true">expand_more</span>
+            <!-- ASSIGNMENT STATE (SA-M8-S09a): 3-col (Amount | Payment | Pickup Info) -> Order Assignment -->
+            <ng-template #assignedGridLayout>
+              <div class="sale-three-cards-grid" style="gap: 16px;">
+                <!-- Amount -->
+                <div class="tohfa-card" style="padding: 16px 18px;">
+                  <h3 class="ord-card-heading" style="margin-bottom: 14px;">Amount</h3>
+                  <div class="summary-breakdown-list">
+                    <div class="sb-item">
+                      <span class="sb-k">Subtotal</span>
+                      <span class="sb-v font-bold">₹{{ activeOrderDetail().subtotal }}</span>
+                    </div>
+                    <div class="sb-item">
+                      <span class="sb-k">Discount</span>
+                      <span class="sb-v font-bold">₹0</span>
+                    </div>
+                    <div class="sb-item">
+                      <span class="sb-k">GST</span>
+                      <span class="sb-v font-bold">₹{{ activeOrderDetail().gst }}</span>
+                    </div>
+                    <div class="sb-item">
+                      <span class="sb-k">Delivery Fee</span>
+                      <span class="sb-v font-bold">₹0</span>
+                    </div>
+                    <div class="sb-item ord-amount-total-row">
+                      <span class="font-bold" style="color: #1D2420;">Total</span>
+                      <span class="font-bold" style="color: #E48932; font-size: 16px;">₹{{ activeOrderDetail().total }}</span>
+                    </div>
+                  </div>
                 </div>
-                <button class="btn-confirm-orange" type="button" style="padding: 10px 22px; font-size: 13px;" (click)="assignOrderWarehouse()">
-                  <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">storefront</span>
-                  <span>Assign order</span>
-                </button>
+
+                <!-- Payment -->
+                <div class="tohfa-card" style="padding: 16px 18px;">
+                  <h3 class="ord-card-heading" style="margin-bottom: 14px;">Payment</h3>
+                  <div class="summary-breakdown-list">
+                    <div class="ci-item">
+                      <span class="ci-lbl">Payment Status</span>
+                      <div style="margin-top: 4px;"><span class="badge-paid-pill">Paid</span></div>
+                    </div>
+                    <div class="ci-item" style="margin-top: 10px;">
+                      <span class="ci-lbl">Payment Method</span>
+                      <span class="ci-val font-bold" style="margin-top: 2px; font-size: 13.5px;">Wallet</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Pickup Information -->
+                <div class="tohfa-card" style="padding: 16px 18px;">
+                  <h3 class="ord-card-heading" style="margin-bottom: 14px;">Pickup Information</h3>
+                  <div class="ord-kv-rows">
+                    <div class="ord-kv-row">
+                      <span class="ci-lbl">Pickup Status</span>
+                      <span class="badge-pending-amber">Pending</span>
+                    </div>
+                    <div class="ord-kv-row">
+                      <span class="ci-lbl">Pickup OTP</span>
+                      <span class="ci-val font-bold">Required</span>
+                    </div>
+                    <div class="ord-kv-row">
+                      <span class="ci-lbl">Pickup Type</span>
+                      <span class="ci-val font-bold">Direct</span>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
+
+              <!-- Order Assignment Card -->
+              <div class="tohfa-card" style="padding: 18px 20px;">
+                <h3 class="ord-card-heading" style="margin-bottom: 6px;">Order Assignment</h3>
+                <label class="ci-lbl" style="display: block; margin-bottom: 8px;">Assign to Warehouse</label>
+                <div class="order-assignment-flex-row">
+                  <div class="ord-assign-select-wrap">
+                    <select class="custom-assignment-select" [(ngModel)]="assignedWarehouse">
+                      <option value="Ooty">Ooty</option>
+                      <option value="Coonoor">Coonoor</option>
+                      <option value="Kotagiri">Kotagiri</option>
+                      <option value="Gudalur Market">Gudalur Market</option>
+                    </select>
+                    <span class="material-symbols-outlined ord-assign-chevron" aria-hidden="true">expand_more</span>
+                  </div>
+                  <button class="btn-confirm-orange" type="button" style="padding: 10px 22px; font-size: 13px;" (click)="assignOrderWarehouse()">
+                    <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">storefront</span>
+                    <span>Assign order</span>
+                  </button>
+                </div>
+              </div>
+            </ng-template>
 
             <!-- Notes Card -->
             <div class="tohfa-card" style="padding: 18px 20px;">
@@ -3637,26 +3735,26 @@ export interface AttentionItem {
                 </button>
               </div>
               <div class="vertical-timeline">
-                <div class="vt-item" style="align-items: center;">
-                  <div class="vt-bullet-green"><span class="material-symbols-outlined" style="font-size: 13px;" aria-hidden="true">check</span></div>
+                <div class="vt-item vt-item-center">
+                  <div class="vt-dot-green"></div>
                   <div class="vt-content">
                     <span class="vt-title font-bold">Order Placed</span>
                   </div>
                   <span class="vt-time-right">10:32 AM</span>
                 </div>
-                <div class="vt-item" style="align-items: center;">
-                  <div class="vt-bullet-green"><span class="material-symbols-outlined" style="font-size: 13px;" aria-hidden="true">check</span></div>
+                <div class="vt-item vt-item-center">
+                  <div class="vt-dot-green"></div>
                   <div class="vt-content">
                     <span class="vt-title font-bold">Order Confirmed</span>
                   </div>
                   <span class="vt-time-right">10:34 AM</span>
                 </div>
-                <div class="vt-item" style="align-items: center;">
-                  <div class="vt-bullet-gray"></div>
+                <div class="vt-item vt-item-center">
+                  <div [class]="orderStockChecked() ? 'vt-dot-green' : 'vt-dot-gray'"></div>
                   <div class="vt-content">
-                    <span class="vt-title" style="color: #9AA294;">Stock Checked</span>
+                    <span class="vt-title" [class.font-bold]="orderStockChecked()" [style.color]="orderStockChecked() ? '#1D2420' : '#9AA294'">Stock Checked</span>
                   </div>
-                  <span class="vt-time-right" style="color: #9AA294;">—</span>
+                  <span class="vt-time-right" [style.color]="orderStockChecked() ? '#1D2420' : '#9AA294'">{{ orderStockChecked() ? 'Just now' : '—' }}</span>
                 </div>
               </div>
             </div>
@@ -3688,7 +3786,7 @@ export interface AttentionItem {
               <h3 class="ord-card-heading" style="margin-bottom: 6px;">Order Summary</h3>
               <div class="ci-lbl" style="margin-bottom: 4px;">Total Amount</div>
               <div class="hero-total-amount" style="font-size: 26px; font-weight: 800; color: #E48932;">
-                ₹588
+                ₹{{ activeOrderDetail().total }}
               </div>
             </div>
 
@@ -3696,20 +3794,231 @@ export interface AttentionItem {
             <div class="tohfa-card" style="padding: 18px 20px;">
               <h3 class="ord-card-heading" style="margin-bottom: 14px;">Quick Actions</h3>
               <div style="display: flex; flex-direction: column; gap: 10px;">
-                <button class="btn-confirm-orange" type="button" style="width: 100%; padding: 11px 14px; font-size: 13px; font-weight: 700;" (click)="showToast('Checking stock across warehouses...')">
+                <button class="btn-confirm-orange" type="button" style="width: 100%; padding: 11px 14px; font-size: 13px; font-weight: 700;" (click)="openCheckStockModal()">
                   <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">inventory_2</span>
                   <span>Check Stock</span>
                 </button>
-                <button class="btn-ord-report" type="button" (click)="showToast('Report issue modal opened.')">
+                <button class="btn-ord-report" type="button" (click)="openReportIssueModal()">
                   <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">warning</span>
                   <span>Report Issue</span>
                 </button>
-                <button class="btn-ord-cancel" type="button" (click)="showToast('Order cancellation initiated.')">
+                <button class="btn-ord-cancel" type="button" [disabled]="orderCancelled()" (click)="openCancelOrderModal()">
                   <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">cancel</span>
-                  <span>Cancel Order</span>
+                  <span>{{ orderCancelled() ? 'Order Cancelled' : 'Cancel Order' }}</span>
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- =================================================================== -->
+      <!-- MODAL: ORDER QUICK ACTION - CHECK STOCK -->
+      <!-- =================================================================== -->
+      <div *ngIf="showCheckStockModal()" class="modal-backdrop fade-in" (click)="showCheckStockModal.set(false)">
+        <div class="modal-card ord-qa-modal-card" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div class="modal-title-with-pill">
+              <div class="modal-icon-chip">
+                <span class="material-symbols-outlined" aria-hidden="true">inventory_2</span>
+              </div>
+              <div>
+                <h3 class="modal-title">Warehouse Stock Check</h3>
+                <p class="modal-subtitle">{{ activeOrderDetail().id }} • {{ orderWarehouseLabel() }} Warehouse</p>
+              </div>
+            </div>
+            <button class="modal-close-btn" type="button" (click)="showCheckStockModal.set(false)" aria-label="Close modal">✕</button>
+          </div>
+
+          <div class="modal-body">
+            <div class="ord-qa-summary-strip">
+              <div>
+                <span class="ci-lbl">Warehouse</span>
+                <div class="ci-val font-bold">{{ orderWarehouseLabel() }} Warehouse</div>
+              </div>
+              <div>
+                <span class="ci-lbl">Items Required</span>
+                <div class="ci-val font-bold">{{ orderStockCheckRows().length }} items</div>
+              </div>
+              <div>
+                <span class="ci-lbl">Availability</span>
+                <div><span class="badge-confirmed-green">All In Stock</span></div>
+              </div>
+            </div>
+
+            <div class="confirm-table-wrap" style="margin-top: 14px;">
+              <table class="confirm-table ord-items-table">
+                <thead>
+                  <tr>
+                    <th>PRODUCT</th>
+                    <th>REQUIRED</th>
+                    <th>AVAILABLE</th>
+                    <th style="text-align: right;">STATUS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr *ngFor="let row of orderStockCheckRows()">
+                    <td class="font-bold">{{ row.product }} ({{ row.grade }})</td>
+                    <td class="font-bold">{{ row.required }}</td>
+                    <td class="font-bold" style="color: #1e8e5a;">{{ row.available }}</td>
+                    <td style="text-align: right;">
+                      <span class="badge-confirmed-green">Available</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="modal-footer modal-footer-split">
+            <button class="btn-confirm-orange modal-cta-expand" type="button" (click)="confirmStockChecked()">
+              <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">check_circle</span>
+              <span>{{ orderStockChecked() ? 'Stock Already Checked' : 'Mark Stock Checked' }}</span>
+            </button>
+            <button class="btn-cancel" type="button" (click)="showCheckStockModal.set(false)">
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- =================================================================== -->
+      <!-- MODAL: ORDER QUICK ACTION - REPORT ISSUE -->
+      <!-- =================================================================== -->
+      <div *ngIf="showReportIssueModal()" class="modal-backdrop fade-in" (click)="showReportIssueModal.set(false)">
+        <div class="modal-card ord-qa-modal-card" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div class="modal-title-with-pill">
+              <div class="modal-icon-chip">
+                <span class="material-symbols-outlined" aria-hidden="true">warning</span>
+              </div>
+              <div>
+                <h3 class="modal-title">Report Order Issue</h3>
+                <p class="modal-subtitle">{{ activeOrderDetail().id }} • {{ activeOrderDetail().customer }}</p>
+              </div>
+            </div>
+            <button class="modal-close-btn" type="button" (click)="showReportIssueModal.set(false)" aria-label="Close modal">✕</button>
+          </div>
+
+          <div class="modal-body">
+            <div class="ord-qa-form-grid">
+              <div class="field-block">
+                <label class="pay-field-lbl" for="ord-issue-category">Issue Category <span class="req-star">*</span></label>
+                <div class="ord-assign-select-wrap">
+                  <select id="ord-issue-category" class="custom-assignment-select" [(ngModel)]="reportIssueCategory">
+                    <option value="Stock Shortage">Stock Shortage</option>
+                    <option value="Quality / Damage">Quality / Damage</option>
+                    <option value="Pickup / Delivery Delay">Pickup / Delivery Delay</option>
+                    <option value="Customer Unreachable">Customer Unreachable</option>
+                    <option value="Billing Discrepancy">Billing Discrepancy</option>
+                  </select>
+                  <span class="material-symbols-outlined ord-assign-chevron" aria-hidden="true">expand_more</span>
+                </div>
+              </div>
+
+              <div class="field-block">
+                <label class="pay-field-lbl">Severity <span class="req-star">*</span></label>
+                <div class="ord-severity-pills">
+                  <button
+                    *ngFor="let sev of ['Low', 'Medium', 'High']"
+                    type="button"
+                    class="ord-sev-btn"
+                    [class.active]="reportIssueSeverity() === sev"
+                    (click)="reportIssueSeverity.set(sev)"
+                  >
+                    {{ sev }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="field-block">
+                <label class="pay-field-lbl" for="ord-issue-notes">Issue Description <span class="req-star">*</span></label>
+                <textarea
+                  id="ord-issue-notes"
+                  class="ord-qa-textarea"
+                  rows="3"
+                  placeholder="Describe the issue observed with this order..."
+                  [(ngModel)]="reportIssueNotes"
+                ></textarea>
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-footer modal-footer-split">
+            <button class="btn-confirm-orange modal-cta-expand" type="button" (click)="submitOrderIssue()">
+              <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">send</span>
+              <span>Submit Issue</span>
+            </button>
+            <button class="btn-cancel" type="button" (click)="showReportIssueModal.set(false)">
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- =================================================================== -->
+      <!-- MODAL: ORDER QUICK ACTION - CANCEL ORDER -->
+      <!-- =================================================================== -->
+      <div *ngIf="showCancelOrderModal()" class="modal-backdrop fade-in" (click)="showCancelOrderModal.set(false)">
+        <div class="modal-card ord-qa-modal-card" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div class="modal-title-with-pill">
+              <div class="modal-icon-chip modal-icon-chip-danger">
+                <span class="material-symbols-outlined" aria-hidden="true">cancel</span>
+              </div>
+              <div>
+                <h3 class="modal-title">Cancel Order</h3>
+                <p class="modal-subtitle">{{ activeOrderDetail().id }} • {{ activeOrderDetail().customer }}</p>
+              </div>
+            </div>
+            <button class="modal-close-btn" type="button" (click)="showCancelOrderModal.set(false)" aria-label="Close modal">✕</button>
+          </div>
+
+          <div class="modal-body">
+            <div class="ord-cancel-warning-box">
+              <span class="material-symbols-outlined" aria-hidden="true">error</span>
+              <div>
+                <strong>Confirm order cancellation</strong>
+                <p>Cancelling {{ activeOrderDetail().id }} (₹{{ activeOrderDetail().total }}) will release reserved stock at {{ orderWarehouseLabel() }} Warehouse.</p>
+              </div>
+            </div>
+
+            <div class="ord-qa-form-grid" style="margin-top: 14px;">
+              <div class="field-block">
+                <label class="pay-field-lbl" for="ord-cancel-reason">Cancellation Reason <span class="req-star">*</span></label>
+                <div class="ord-assign-select-wrap">
+                  <select id="ord-cancel-reason" class="custom-assignment-select" [(ngModel)]="cancelOrderReason">
+                    <option value="Customer requested cancellation">Customer requested cancellation</option>
+                    <option value="Insufficient warehouse stock">Insufficient warehouse stock</option>
+                    <option value="Produce quality hold">Produce quality hold</option>
+                    <option value="Duplicate order">Duplicate order</option>
+                    <option value="Payment verification failed">Payment verification failed</option>
+                  </select>
+                  <span class="material-symbols-outlined ord-assign-chevron" aria-hidden="true">expand_more</span>
+                </div>
+              </div>
+
+              <div class="field-block">
+                <label class="pay-field-lbl" for="ord-cancel-notes">Additional Notes</label>
+                <textarea
+                  id="ord-cancel-notes"
+                  class="ord-qa-textarea"
+                  rows="2"
+                  placeholder="Optional internal remarks for audit log..."
+                  [(ngModel)]="cancelOrderNotes"
+                ></textarea>
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-footer modal-footer-split">
+            <button class="btn-danger-solid modal-cta-expand" type="button" (click)="confirmCancelOrder()">
+              <span class="material-symbols-outlined btn-mat-ico" aria-hidden="true">cancel</span>
+              <span>Confirm Cancellation</span>
+            </button>
+            <button class="btn-cancel" type="button" (click)="showCancelOrderModal.set(false)">
+              Keep Order
+            </button>
           </div>
         </div>
       </div>
@@ -3726,9 +4035,9 @@ export interface AttentionItem {
       }
 
       .purchase-sales-container {
-        padding: 24px 32px 72px 32px;
-        max-width: 1560px;
-        margin: 0 auto;
+        width: 100%;
+        padding: 0 0 40px 0;
+        margin: 0;
       }
 
       .fade-in {
@@ -3771,7 +4080,7 @@ export interface AttentionItem {
         align-items: center;
         justify-content: space-between;
         gap: 16px;
-        margin-bottom: 22px;
+        margin-bottom: 20px;
       }
 
       .header-left {
@@ -3781,8 +4090,8 @@ export interface AttentionItem {
       }
 
       .page-icon-badge {
-        width: 46px;
-        height: 46px;
+        width: 44px;
+        height: 44px;
         border-radius: 12px;
         background: var(--tohfa-amber-tint, #fbeede);
         border: 1px solid var(--tohfa-amber-border, #f6d9b3);
@@ -3794,22 +4103,22 @@ export interface AttentionItem {
       }
 
       .page-icon-badge .material-symbols-outlined {
-        font-size: 22px;
+        font-size: 21px;
       }
 
       .page-title {
-        font-size: 22px;
+        font-size: 21px;
         font-weight: 800;
         color: var(--tohfa-ink, #1d2420);
         margin: 0;
         line-height: 1.2;
-        letter-spacing: -0.01em;
+        letter-spacing: -0.015em;
       }
 
       .page-subtitle {
         font-size: 12.5px;
         color: var(--tohfa-slate, #5c6b63);
-        margin: 4px 0 0 0;
+        margin: 3px 0 0 0;
         font-weight: 500;
       }
 
@@ -3851,8 +4160,10 @@ export interface AttentionItem {
         background: #ffffff;
         border: 1px solid var(--tohfa-border, #e4e0d3);
         border-radius: 10px;
-        padding: 7px 32px 7px 12px;
+        padding: 8px 34px 8px 12px;
         font-size: 13px;
+        box-shadow: 0 1px 2px rgba(29, 36, 32, 0.04);
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
       }
 
       .warehouse-select-box:hover {
@@ -3891,34 +4202,34 @@ export interface AttentionItem {
         font-size: 13.5px;
         font-weight: 700;
         color: var(--tohfa-ink, #1d2420);
-        margin: 0 0 12px 0;
+        margin: 0 0 10px 0;
       }
 
       /* DASHBOARD KPI & QUICK ACTIONS GRIDS */
       .kpi-section {
-        margin-bottom: 22px;
+        margin-bottom: 20px;
       }
 
       .kpi-cards-grid {
         display: grid;
-        grid-template-columns: repeat(6, 1fr);
+        grid-template-columns: repeat(6, minmax(0, 1fr));
         gap: 14px;
       }
 
       .quick-actions-section {
-        margin-bottom: 22px;
+        margin-bottom: 20px;
       }
 
       .quick-actions-grid {
         display: grid;
-        grid-template-columns: repeat(6, 1fr);
+        grid-template-columns: repeat(6, minmax(0, 1fr));
         gap: 14px;
       }
 
       /* DASHBOARD 3-COLUMN BOTTOM GRID */
       .dashboard-three-col-grid {
         display: grid;
-        grid-template-columns: 270px 1fr 295px;
+        grid-template-columns: 252px minmax(0, 1fr) 276px;
         gap: 16px;
         align-items: stretch;
       }
@@ -4040,11 +4351,13 @@ export interface AttentionItem {
       }
 
       .dash-orders-table thead th {
-        padding: 11px 12px;
+        padding: 10px 12px;
+        background: #fcfaf5;
+        border-bottom: 1px solid #ebe5d8;
       }
 
       .dash-orders-table tbody td {
-        padding: 12px 12px;
+        padding: 11px 12px;
       }
 
       .clickable-row {
@@ -4372,6 +4685,12 @@ export interface AttentionItem {
         background: #eef2ff;
         color: #4f46e5;
         border: 1px solid #c7d2fe;
+      }
+
+      .status-cancelled {
+        background: #fdecec;
+        color: #b3261e;
+        border: 1px solid #f3c1c1;
       }
 
       .grade-pill {
@@ -6097,22 +6416,24 @@ export interface AttentionItem {
       /* MODAL: UPI PAYMENT (IMAGE 4: SA-M8-S04b1) */
       /* =================================================================== */
       .upi-modal-card {
-        max-width: 600px;
+        max-width: 640px;
       }
 
       .upi-body-grid {
         display: grid;
-        grid-template-columns: 220px 1fr;
-        gap: 20px;
+        grid-template-columns: 224px 1fr;
+        gap: 24px;
         align-items: start;
       }
 
       .qr-code-graphic {
-        width: 200px;
-        height: 200px;
+        width: 210px;
+        height: 210px;
         border: 1px solid #e4e0d3;
-        border-radius: 10px;
-        background: #000000;
+        border-radius: 12px;
+        background: #ffffff;
+        padding: 16px;
+        box-sizing: border-box;
         position: relative;
         display: flex;
         align-items: center;
@@ -6122,73 +6443,116 @@ export interface AttentionItem {
       .qr-pattern-box {
         width: 100%;
         height: 100%;
-        background: repeating-linear-gradient(45deg, #111, #111 6px, #fff 6px, #fff 12px);
+        position: relative;
         display: flex;
         align-items: center;
         justify-content: center;
       }
 
+      .qr-finder-tr,
+      .qr-finder-bl {
+        position: absolute;
+        width: 78px;
+        height: 78px;
+        background: #1d2420;
+        border-radius: 8px;
+      }
+
+      .qr-finder-tr {
+        top: 6px;
+        right: 6px;
+      }
+
+      .qr-finder-bl {
+        bottom: 6px;
+        left: 6px;
+      }
+
       .qr-center-brand {
+        position: relative;
+        z-index: 2;
         background: #ffffff;
-        border: 2px solid #e48932;
+        border: 1px solid #e4e0d3;
         border-radius: 6px;
-        padding: 4px 10px;
-        font-size: 12px;
+        padding: 5px 10px;
+        font-size: 11px;
         font-weight: 800;
         color: #1e8e5a;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
       }
 
       .upi-status-badges {
         display: flex;
-        flex-direction: column;
-        gap: 6px;
-        margin-top: 10px;
+        flex-direction: row;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 12px;
       }
 
       .pill-awaiting-payment {
         background: #fdf3dc;
         color: #c98a02;
         border: 1px solid #f6d9b3;
-        border-radius: 12px;
-        padding: 3px 10px;
+        border-radius: 8px;
+        padding: 5px 10px;
         font-size: 11px;
         font-weight: 700;
-        text-align: center;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .await-dot {
+        font-size: 9px;
       }
 
       .pill-timer {
         background: #fdecec;
         color: #b3261e;
         border: 1px solid #f3c1c1;
-        border-radius: 12px;
-        padding: 3px 10px;
+        border-radius: 8px;
+        padding: 5px 10px;
         font-size: 11px;
         font-weight: 600;
-        text-align: center;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .pill-timer .material-symbols-outlined {
+        font-size: 13px;
+      }
+
+      .upi-apps-label {
+        font-size: 11px;
+        font-weight: 600;
+        color: #5c6b63;
+        margin-top: 14px;
+        margin-bottom: 6px;
       }
 
       .upi-apps-row {
         display: flex;
         gap: 6px;
         flex-wrap: wrap;
-        margin-top: 12px;
       }
 
       .upi-app-pill {
         background: #ffffff;
         border: 1px solid #e4e0d3;
         border-radius: 6px;
-        padding: 3px 8px;
-        font-size: 10.5px;
-        font-weight: 600;
+        padding: 5px 10px;
+        font-size: 11px;
+        font-weight: 700;
         color: #1d2420;
       }
 
       .upi-amount-box {
-        background: #fbeede;
-        border: 1px solid #f6d9b3;
-        border-radius: 8px;
-        padding: 12px 16px;
+        background: #faf0e4;
+        border: 1px solid #f4dec4;
+        border-radius: 10px;
+        padding: 14px 16px;
         margin-bottom: 14px;
       }
 
@@ -6216,7 +6580,7 @@ export interface AttentionItem {
         align-items: center;
         justify-content: space-between;
         font-size: 12.5px;
-        padding-bottom: 6px;
+        padding-bottom: 8px;
         border-bottom: 1px solid #f0eee4;
       }
 
@@ -6228,14 +6592,14 @@ export interface AttentionItem {
       /* MODAL: CARD PAYMENT (IMAGE 5) */
       /* =================================================================== */
       .card-modal-card {
-        max-width: 520px;
+        max-width: 540px;
       }
 
       .pos-icon-circle {
-        width: 72px;
-        height: 72px;
+        width: 88px;
+        height: 88px;
         border-radius: 50%;
-        background: #fbeede;
+        background: #faf0e4;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -6243,7 +6607,8 @@ export interface AttentionItem {
       }
 
       .pos-machine-glyph {
-        font-size: 32px;
+        font-size: 40px;
+        color: #6b3a10;
       }
 
       .pos-ready-title {
@@ -7237,6 +7602,22 @@ export interface AttentionItem {
         background: #faf9f5;
       }
 
+      .modal-footer-split {
+        background: #ffffff;
+        justify-content: space-between;
+      }
+
+      .modal-cta-expand {
+        flex: 1;
+        padding: 11px 18px;
+        font-size: 13.5px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+      }
+
       .btn-cancel {
         background: #ffffff;
         border: 1px solid #e4e0d3;
@@ -7529,8 +7910,8 @@ export interface AttentionItem {
 
       /* TOHFA INVOICE BRAND BANNER */
       .invoice-brand-banner {
-        background: #fffcf8;
-        border: 1px solid #eddcc6;
+        background: #faf0e4;
+        border: 1px solid #f4dec4;
         border-radius: 14px;
         padding: 22px 24px;
         text-align: center;
@@ -7696,19 +8077,26 @@ export interface AttentionItem {
       .btn-back-circle {
         width: 36px;
         height: 36px;
-        border-radius: 50%;
+        border-radius: 10px;
         background: #ffffff;
         border: 1px solid #e4e0d3;
-        display: flex;
+        display: inline-flex;
         align-items: center;
         justify-content: center;
         cursor: pointer;
-        font-size: 16px;
         color: #1d2420;
+        flex-shrink: 0;
+        transition: background-color 0.15s ease, border-color 0.15s ease;
+      }
+
+      .btn-back-circle .material-symbols-outlined {
+        font-size: 18px;
       }
 
       .btn-back-circle:hover {
-        background: #f4ede4;
+        background: #fbeede;
+        border-color: #e48932;
+        color: #8a4e15;
       }
 
       .header-right-actions {
@@ -7726,6 +8114,9 @@ export interface AttentionItem {
         font-weight: 600;
         color: #1d2420;
         cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
       }
 
       .btn-outline-action:hover {
@@ -8002,6 +8393,185 @@ export interface AttentionItem {
         background: #fdecec;
         border-color: #b3261e;
         color: #8c1d18;
+      }
+
+      .vt-item-center {
+        align-items: center;
+      }
+
+      .vt-dot-green {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #1e8e5a;
+        flex-shrink: 0;
+      }
+
+      .vt-dot-gray {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #e4e0d3;
+        flex-shrink: 0;
+      }
+
+      .btn-assign-warehouse-outline {
+        width: 100%;
+        background: #ffffff;
+        border: 1px solid #d5cebd;
+        color: #1d2420;
+        border-radius: 10px;
+        padding: 12px 16px;
+        font-size: 13.5px;
+        font-weight: 700;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+      }
+
+      .btn-assign-warehouse-outline:hover {
+        background: #fdf6ec;
+        border-color: #e48932;
+        color: #8a4e15;
+      }
+
+      .badge-cancelled-red {
+        background: #fdecec;
+        color: #b3261e;
+        padding: 3px 12px;
+        border-radius: 12px;
+        font-size: 12px;
+        font-weight: 700;
+        display: inline-block;
+      }
+
+      .ord-qa-modal-card {
+        max-width: 540px;
+      }
+
+      .modal-icon-chip-danger {
+        background: #fdecec;
+        border-color: #f3c1c1;
+        color: #b3261e;
+      }
+
+      .ord-qa-summary-strip {
+        background: #faf0e4;
+        border: 1px solid #f4dec4;
+        border-radius: 10px;
+        padding: 12px 16px;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        align-items: center;
+      }
+
+      .ord-qa-form-grid {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .ord-severity-pills {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+      }
+
+      .ord-sev-btn {
+        background: #ffffff;
+        border: 1px solid #e4e0d3;
+        border-radius: 8px;
+        padding: 8px 10px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #5c6b63;
+        cursor: pointer;
+        transition: all 0.14s ease;
+      }
+
+      .ord-sev-btn:hover {
+        border-color: #e48932;
+        color: #1d2420;
+      }
+
+      .ord-sev-btn.active {
+        background: #fbeede;
+        border-color: #e48932;
+        color: #8a4e15;
+        font-weight: 700;
+      }
+
+      .ord-qa-textarea {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 10px 12px;
+        border: 1px solid #e4e0d3;
+        border-radius: 8px;
+        background: #ffffff;
+        font-family: inherit;
+        font-size: 13px;
+        color: #1d2420;
+        resize: vertical;
+        outline: none;
+      }
+
+      .ord-qa-textarea:focus {
+        border-color: #e48932;
+      }
+
+      .ord-cancel-warning-box {
+        background: #fdecec;
+        border: 1px solid #f3c1c1;
+        border-radius: 10px;
+        padding: 12px 14px;
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        color: #b3261e;
+      }
+
+      .ord-cancel-warning-box .material-symbols-outlined {
+        font-size: 20px;
+        flex-shrink: 0;
+        margin-top: 1px;
+      }
+
+      .ord-cancel-warning-box strong {
+        display: block;
+        font-size: 13px;
+        margin-bottom: 2px;
+      }
+
+      .ord-cancel-warning-box p {
+        margin: 0;
+        font-size: 12px;
+        color: #8c1d18;
+        line-height: 1.4;
+      }
+
+      .btn-danger-solid {
+        background: #b3261e;
+        color: #ffffff;
+        border: none;
+        border-radius: 9px;
+        padding: 10px 18px;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: background-color 0.15s ease;
+      }
+
+      .btn-danger-solid:hover {
+        background: #8c1d18;
+      }
+
+      .btn-ord-cancel:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
       }
 
             .po-spec-row {
@@ -8301,7 +8871,7 @@ export interface AttentionItem {
 
       @media (max-width: 768px) {
         .purchase-sales-container {
-          padding: 16px 16px 80px 16px;
+          padding: 0 0 64px 0;
         }
         .upi-body-grid,
         .review-two-cards-grid,
@@ -8781,11 +9351,26 @@ export class PurchaseSalesComponent implements OnInit {
   ]);
 
   readonly fromDashboard = signal(false);
+  readonly previousView = signal<PurchaseSalesView | null>(null);
+  readonly activeOrderId = signal<string>('ORD-1024');
+  readonly showOrderAssignment = signal<boolean>(false);
+  readonly orderAssignedWarehouse = signal<string | null>(null);
+  readonly orderStockChecked = signal<boolean>(false);
+  readonly orderCancelled = signal<boolean>(false);
+  readonly showCheckStockModal = signal<boolean>(false);
+  readonly showReportIssueModal = signal<boolean>(false);
+  readonly showCancelOrderModal = signal<boolean>(false);
+  reportIssueCategory = 'Stock Shortage';
+  readonly reportIssueSeverity = signal<string>('Medium');
+  reportIssueNotes = '';
+  cancelOrderReason = 'Customer requested cancellation';
+  cancelOrderNotes = '';
 
   ngOnInit(): void {
     this.route.queryParams.subscribe((params) => {
       this.fromDashboard.set(params['from'] === 'dashboard');
       const view = params['view'];
+      const paramId = typeof params['id'] === 'string' && params['id'].trim() ? params['id'].trim() : null;
       if (view === 'new_sale') this.currentView.set('new_sale');
       else if (view === 'select_products') this.currentView.set('select_products');
       else if (view === 'payment') this.currentView.set('payment');
@@ -8802,7 +9387,17 @@ export class PurchaseSalesComponent implements OnInit {
       else if (view === 'sale_detail') this.currentView.set('sale_detail');
       else if (view === 'po_detail') this.currentView.set('po_detail');
       else if (view === 'gr_detail') this.currentView.set('gr_detail');
-      else if (view === 'order_detail') this.currentView.set('order_detail');
+      else if (view === 'order_detail') {
+        this.currentView.set('order_detail');
+        const targetId = paramId ?? 'ORD-1024';
+        if (this.activeOrderId() !== targetId) {
+          this.activeOrderId.set(targetId);
+          this.orderAssignedWarehouse.set(null);
+          this.orderStockChecked.set(false);
+          this.orderCancelled.set(false);
+        }
+        this.showOrderAssignment.set(params['assign'] === '1');
+      }
       else this.currentView.set('dashboard');
     });
   }
@@ -8813,6 +9408,35 @@ export class PurchaseSalesComponent implements OnInit {
       return;
     }
     this.navigateTo('dashboard');
+  }
+
+  goBackFromPayment(): void {
+    if (this.previousView() === 'new_sale') {
+      this.navigateTo('new_sale');
+      return;
+    }
+    this.navigateTo('select_products');
+  }
+
+  goBackFromInvoice(): void {
+    const prev = this.previousView();
+    if (prev === 'sale_detail') {
+      this.navigateTo('sale_detail');
+      return;
+    }
+    if (prev === 'orders') {
+      this.navigateTo('orders');
+      return;
+    }
+    this.navigateTo('dashboard');
+  }
+
+  goBackFromOrderDetail(): void {
+    if (this.previousView() === 'dashboard') {
+      this.navigateTo('dashboard');
+      return;
+    }
+    this.navigateTo('orders');
   }
 
   readonly activeAttentionModal = signal<AttentionItem | null>(null);
@@ -8828,6 +9452,17 @@ export class PurchaseSalesComponent implements OnInit {
   );
 
   navigateTo(view: PurchaseSalesView, params?: Record<string, unknown>): void {
+    if (this.currentView() !== view) {
+      this.previousView.set(this.currentView());
+    }
+    if (view === 'order_detail') {
+      const targetId = typeof params?.['id'] === 'string' ? params['id'] : 'ORD-1024';
+      this.activeOrderId.set(targetId);
+      this.showOrderAssignment.set(params?.['assign'] === '1');
+      this.orderAssignedWarehouse.set(null);
+      this.orderStockChecked.set(false);
+      this.orderCancelled.set(false);
+    }
     this.currentView.set(view);
     this.router.navigate([], {
       relativeTo: this.route,
@@ -8927,6 +9562,8 @@ export class PurchaseSalesComponent implements OnInit {
       this.showUpiModal.set(true);
     } else if (method === 'Card') {
       this.showCardModal.set(true);
+    } else if (method === 'Wallet') {
+      this.completeWalletPayment();
     } else {
       this.completeCashPayment();
     }
@@ -8937,9 +9574,14 @@ export class PurchaseSalesComponent implements OnInit {
     this.showSaleConfirmationModal.set(true);
   }
 
+  completeWalletPayment(): void {
+    this.showToast(`Wallet payment of ₹${this.paymentDueAmount()} collected successfully.`);
+    this.showSaleConfirmationModal.set(true);
+  }
+
   completeUpiPayment(): void {
     this.showUpiModal.set(false);
-    this.showToast(`UPI payment of ₹${this.paymentDueAmount()} received successfully via tohfa.pay&#64;upi.`);
+    this.showToast(`UPI payment of ₹${this.paymentDueAmount()} received successfully via tohfa.pay@upi.`);
     this.showSaleConfirmationModal.set(true);
   }
 
@@ -9131,6 +9773,7 @@ export class PurchaseSalesComponent implements OnInit {
     if (status === 'Pending Packing') return 'status-pending-packing';
     if (status === 'Ready') return 'status-ready';
     if (status === 'Out for Delivery') return 'status-out-delivery';
+    if (status === 'Cancelled') return 'status-cancelled';
     return 'status-received';
   }
 
@@ -9151,8 +9794,125 @@ export class PurchaseSalesComponent implements OnInit {
 
   assignedWarehouse = 'Ooty';
 
+  readonly activeOrderDetail = computed(() => {
+    const id = this.activeOrderId();
+    const matched = this.allOrders().find((o) => o.id === id);
+    if (!matched || id === 'ORD-1024') {
+      return {
+        id: 'ORD-1024',
+        orderDate: '24 Sep, 10:32 AM',
+        status: 'Confirmed',
+        customer: 'Arun Kumar',
+        fulfilment: 'Warehouse Pickup',
+        items: [
+          { product: 'Tomato', grade: 'Grade 1', qty: '2 KG', unitPrice: 100, amount: 200 },
+          { product: 'Carrot', grade: 'Grade 1', qty: '3 KG', unitPrice: 120, amount: 360 },
+        ],
+        subtotal: 560,
+        gst: 28,
+        total: 588,
+      };
+    }
+    const subtotal = Math.round(matched.total / 1.05);
+    const gst = Math.max(0, matched.total - subtotal);
+    return {
+      id: matched.id,
+      orderDate: matched.orderDate,
+      status: matched.status,
+      customer: matched.party,
+      fulfilment: matched.fulfilment,
+      items: [
+        {
+          product: matched.product,
+          grade: matched.grade,
+          qty: matched.quantity.toUpperCase(),
+          unitPrice: matched.unitPrice,
+          amount: subtotal,
+        },
+      ],
+      subtotal,
+      gst,
+      total: matched.total,
+    };
+  });
+
+  readonly orderStockCheckRows = computed(() =>
+    this.activeOrderDetail().items.map((item, idx) => {
+      const qtyNum = parseInt(item.qty, 10) || 2;
+      const availableKg = qtyNum * 18 + idx * 14;
+      return {
+        product: item.product,
+        grade: item.grade,
+        required: item.qty,
+        available: `${availableKg} KG`,
+      };
+    })
+  );
+
+  orderWarehouseLabel(): string {
+    return this.orderAssignedWarehouse() ?? 'Coonoor';
+  }
+
   assignOrderWarehouse(): void {
-    this.showToast(`Order assigned to ${this.assignedWarehouse} warehouse successfully.`);
+    this.orderAssignedWarehouse.set(this.assignedWarehouse);
+    this.showToast(`Order ${this.activeOrderDetail().id} assigned to ${this.assignedWarehouse} Warehouse successfully.`);
+  }
+
+  openCheckStockModal(): void {
+    this.showCheckStockModal.set(true);
+  }
+
+  confirmStockChecked(): void {
+    this.orderStockChecked.set(true);
+    this.showCheckStockModal.set(false);
+    this.showToast(`Stock verified for ${this.activeOrderDetail().id} at ${this.orderWarehouseLabel()} Warehouse.`);
+  }
+
+  openReportIssueModal(): void {
+    this.reportIssueCategory = 'Stock Shortage';
+    this.reportIssueSeverity.set('Medium');
+    this.reportIssueNotes = '';
+    this.showReportIssueModal.set(true);
+  }
+
+  submitOrderIssue(): void {
+    const desc = this.reportIssueNotes.trim();
+    if (!desc) {
+      this.showToast('Please enter an issue description before submitting.');
+      return;
+    }
+    const orderId = this.activeOrderDetail().id;
+    this.attentionList.update((list) => [
+      {
+        id: `att-${Date.now()}`,
+        title: `${this.reportIssueCategory} (${this.reportIssueSeverity()})`,
+        subtitle: `${orderId} • ${this.activeOrderDetail().customer}`,
+        icon: 'alert-triangle',
+        count: 1,
+        type: 'stock_issue',
+        details: [`${orderId}: ${desc}`],
+      },
+      ...list,
+    ]);
+    this.showReportIssueModal.set(false);
+    this.showToast(`Issue reported for ${orderId} (${this.reportIssueCategory}).`);
+  }
+
+  openCancelOrderModal(): void {
+    if (this.orderCancelled()) return;
+    this.cancelOrderReason = 'Customer requested cancellation';
+    this.cancelOrderNotes = '';
+    this.showCancelOrderModal.set(true);
+  }
+
+  confirmCancelOrder(): void {
+    const orderId = this.activeOrderDetail().id;
+    this.orderCancelled.set(true);
+    this.showCancelOrderModal.set(false);
+    this.allOrders.update((orders) =>
+      orders.map((o) => (o.id === orderId ? { ...o, status: 'Cancelled' } : o))
+    );
+    this.showToast(`Order ${orderId} cancelled (${this.cancelOrderReason}).`);
   }
 
   openOrderDetail(order: DetailedOrder): void {

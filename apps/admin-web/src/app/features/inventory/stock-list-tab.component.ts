@@ -107,7 +107,9 @@ const HEALTH_TONE: Readonly<Record<StockHealth, string>> = { HEALTHY: 'ok', LOW:
           <span class="thumb" role="img" [attr.aria-label]="S.PRODUCT_IMAGE">
             <span class="material-symbols-outlined icon" aria-hidden="true">image</span>
           </span>
-          <span class="product-name">{{ row.cropName }}</span>
+          <a class="product-name" [routerLink]="['/inventory/crops', row.cropId]" [queryParams]="{ grade: row.grade, warehouseId: row.warehouseId }" style="color: inherit; text-decoration: none;">
+            {{ row.cropName }}
+          </a>
         </span>
       </ng-template>
       <ng-template tohfaCell="grade" let-row><span class="muted">{{ S.grade(row.grade) }}</span></ng-template>
@@ -127,7 +129,7 @@ const HEALTH_TONE: Readonly<Record<StockHealth, string>> = { HEALTHY: 'ok', LOW:
             [attr.aria-label]="S.VIEW" [attr.title]="S.VIEW">
             <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>
           </a>
-          <a *ngIf="canCount" class="row-icon edit" routerLink="/inventory/stock/count" [attr.aria-label]="S.ADJUST" [attr.title]="S.ADJUST">
+          <a *ngIf="canCount" class="row-icon edit" routerLink="/inventory/stock/count" [queryParams]="{ warehouseId: row.warehouseId, productId: row.id }" [attr.aria-label]="S.ADJUST" [attr.title]="S.ADJUST">
             <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>
           </a>
           <button type="button" class="row-icon" [attr.aria-label]="S.MORE" [attr.aria-expanded]="openMenu() === row.id" (click)="toggleMenu(row.id)">

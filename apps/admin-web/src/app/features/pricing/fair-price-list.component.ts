@@ -622,6 +622,15 @@ export const INITIAL_CROP_CEILINGS: CropCeilingRow[] = [
       <!-- Page Header -->
       <div class="page-header">
         <div class="header-title-group">
+          <button
+            type="button"
+            class="back-btn"
+            style="width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 9px;"
+            (click)="back.emit()"
+            aria-label="Back to Market & Pricing Dashboard"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </button>
           <div class="scales-badge">
             <span class="material-symbols-outlined" aria-hidden="true">balance</span>
           </div>
@@ -632,11 +641,6 @@ export const INITIAL_CROP_CEILINGS: CropCeilingRow[] = [
         </div>
 
         <div class="header-actions">
-          <button class="back-btn" (click)="back.emit()">
-            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
-            <span>Back to Dashboard</span>
-          </button>
-
           <button class="btn-set-ceiling" (click)="openSetCeiling.emit()">
             <span>+ Set Fair Price Ceiling</span>
           </button>

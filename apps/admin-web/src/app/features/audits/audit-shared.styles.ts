@@ -157,6 +157,34 @@ export const AUDIT_SHARED_STYLES = `
     align-items: center;
     gap: var(--space-10);
   }
+  .audit-back-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: var(--border-card);
+    border-radius: var(--r-sm);
+    background: var(--tohfa-surface);
+    color: var(--tohfa-ink);
+    text-decoration: none;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+  }
+  .audit-back-btn:hover {
+    border-color: var(--tohfa-amber);
+    background: var(--tohfa-amber-tint);
+    color: var(--tohfa-amber);
+  }
+  .audit-back-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--tohfa-focus-ring);
+  }
+  .audit-back-btn .material-symbols-outlined {
+    font-size: 18px;
+  }
   .audit-title {
     margin: 0;
     font-size: var(--fs-title);

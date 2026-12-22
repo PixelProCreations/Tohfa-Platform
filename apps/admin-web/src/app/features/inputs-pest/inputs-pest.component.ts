@@ -137,6 +137,9 @@ export class InputsPestComponent implements OnInit {
 
   // Filters for Incidents (Image 5)
   incidentsSearchQuery = '';
+  incidentStatusFilter: 'All' | 'Ongoing' | 'Resolved' | 'Under Review' | 'Pending' = 'All';
+  incidentSeverityFilter: 'All' | 'High' | 'Medium' | 'Low' = 'All';
+  readonly incidentsFilterOpen = signal<boolean>(false);
   readonly selectedIncidentModal = signal<PestIncidentItem | null>(null);
 
   // Incident Detail Model & Modals (Images 1, 2, 3, 4 of latest turn)
@@ -172,7 +175,9 @@ export class InputsPestComponent implements OnInit {
   readonly historyModalIncident = signal<PestIncidentItem | null>(null);
 
   selectedPestToLink = '';
+  selectedGuideToLink = '';
   reviewNoteText = '';
+  private readonly incidentDetailsStore = new Map<string, IncidentDetailData>();
 
   newIncident = {
     farmer: 'Ramesh Kumar',
@@ -890,7 +895,7 @@ export class InputsPestComponent implements OnInit {
       id: 'PI-0104',
       incidentCode: 'PI-0104',
       farmer: 'Vijay',
-      cropLocation: 'Cabbage - Koonur - plot 1',
+      cropLocation: 'Cabbage - Coonoor - plot 1',
       pestOrDisease: 'Caterpillar',
       severity: 'High',
       reportedDate: '9 Oct 2026',
@@ -971,20 +976,16 @@ export class InputsPestComponent implements OnInit {
         this.currentView.set('report_incident');
       } else if (params['view'] === 'incident_detail') {
         this.currentView.set('incident_detail');
-        if (params['incidentId']) {
-          const inc = this.pestIncidents.find((i) => i.incidentCode === params['incidentId']);
+        const codeParam = params['incidentId'];
+        if (codeParam) {
+          const cached = this.incidentDetailsStore.get(codeParam);
+          if (cached) {
+            this.activeIncident.set(cached);
+            return;
+          }
+          const inc = this.pestIncidents.find((i) => i.incidentCode === codeParam);
           if (inc) {
-            this.activeIncident.update((curr) => ({
-              ...curr,
-              incidentCode: inc.incidentCode,
-              farmer: inc.farmer,
-              crop: inc.cropLocation.split(' - ')[0] || 'Tomato',
-              farmPlot: inc.cropLocation.split(' - ')[2] || 'PLT-00124-1',
-              field: inc.cropLocation.split(' - ')[2] || 'Field 1',
-              pestOrDisease: inc.pestOrDisease || 'Not linked',
-              severity: inc.severity,
-              status: inc.status,
-            }));
+            this.syncActiveIncidentFromRow(inc);
           }
         }
       } else {
@@ -1301,35 +1302,101 @@ export class InputsPestComponent implements OnInit {
   filteredPestIncidents(): PestIncidentItem[] {
     const q = this.incidentsSearchQuery.trim().toLowerCase();
     return this.pestIncidents.filter((inc) => {
-      return (
+      const matchQuery =
         !q ||
         inc.incidentCode.toLowerCase().includes(q) ||
         inc.farmer.toLowerCase().includes(q) ||
         inc.cropLocation.toLowerCase().includes(q) ||
         inc.pestOrDisease.toLowerCase().includes(q) ||
-        inc.status.toLowerCase().includes(q)
-      );
+        inc.status.toLowerCase().includes(q);
+      const matchStatus =
+        this.incidentStatusFilter === 'All' || inc.status === this.incidentStatusFilter;
+      const matchSeverity =
+        this.incidentSeverityFilter === 'All' || inc.severity === this.incidentSeverityFilter;
+      return matchQuery && matchStatus && matchSeverity;
     });
   }
 
-  openIncidentDetail(inc: PestIncidentItem): void {
-    this.activeIncident.update((curr) => ({
-      ...curr,
+  incidentCountByStatus(status: 'All' | 'Ongoing' | 'Resolved' | 'Under Review' | 'Pending'): number {
+    if (status === 'All') return this.pestIncidents.length;
+    return this.pestIncidents.filter((inc) => inc.status === status).length;
+  }
+
+  toggleIncidentStatusFilter(status: 'All' | 'Ongoing' | 'Resolved' | 'Under Review' | 'Pending'): void {
+    this.incidentStatusFilter = this.incidentStatusFilter === status ? 'All' : status;
+  }
+
+  clearIncidentFilters(): void {
+    this.incidentsSearchQuery = '';
+    this.incidentStatusFilter = 'All';
+    this.incidentSeverityFilter = 'All';
+  }
+
+  private syncActiveIncidentFromRow(inc: PestIncidentItem): IncidentDetailData {
+    const cached = this.incidentDetailsStore.get(inc.incidentCode);
+    if (cached) {
+      this.activeIncident.set(cached);
+      return cached;
+    }
+    const parts = inc.cropLocation.split(' - ');
+    const crop = (parts[0] || 'Tomato').trim();
+    const plot = (parts[2] || parts[1] || 'PLT-00124-1').trim();
+    const linkedPest =
+      !inc.pestOrDisease || inc.pestOrDisease === 'Unverified Pest' ? 'Not linked' : inc.pestOrDisease;
+    const detail: IncidentDetailData = {
       incidentCode: inc.incidentCode,
-      reportedDate: inc.reportedDate ? `${inc.reportedDate}, 08:30` : '13 Oct 2026, 08:30',
+      reportedDate: inc.reportedDate === 'Today' ? '13 Oct 2026, 08:30' : `${inc.reportedDate}, 08:30`,
       farmer: inc.farmer,
-      crop: inc.cropLocation.split(' - ')[0] || 'Tomato',
-      farmPlot: inc.cropLocation.split(' - ')[2] || 'PLT-00124-1',
-      field: inc.cropLocation.split(' - ')[2] || 'Field 1',
-      pestOrDisease: inc.pestOrDisease || 'Not linked',
+      farmPlot: plot,
+      crop,
+      field: plot.toLowerCase().includes('plot') ? plot : 'Field 1',
+      growthStage: 'Not provided',
+      farmerDescription: 'Demo farmer report (placeholder).',
+      photos: 'None uploaded',
+      pestOrDisease: linkedPest,
       severity: inc.severity,
+      identificationNotes: '—',
+      linkedTreatmentGuide: inc.status === 'Resolved' ? 'Neem Oil – Foliar Spray Guide' : 'None linked',
+      followUpSubmitted: inc.status === 'Resolved',
       status: inc.status,
-    }));
+      resolutionNotes: inc.status === 'Resolved' ? 'Treatment applied and verified.' : '—',
+      history: [
+        {
+          date: inc.reportedDate === 'Today' ? '13 Oct 2026, 08:30' : `${inc.reportedDate}, 08:30`,
+          author: inc.farmer,
+          text: 'Reported: Incident reported by the farmer',
+        },
+      ],
+    };
+    this.incidentDetailsStore.set(inc.incidentCode, detail);
+    this.activeIncident.set(detail);
+    return detail;
+  }
+
+  openIncidentDetail(inc: PestIncidentItem): void {
+    this.syncActiveIncidentFromRow(inc);
     this.navigateTo('incident_detail', undefined, inc.incidentCode);
   }
 
   reviewIncidentTreatment(inc: PestIncidentItem): void {
     this.openIncidentDetail(inc);
+  }
+
+  publishedPestsForIncidentCrop(): PestRecordItem[] {
+    const crop = this.activeIncident().crop.trim().toLowerCase();
+    const published = this.pestLibrary.filter((p) => p.status === 'Published');
+    const cropMatches = published.filter((p) => p.affectedCrops.toLowerCase().includes(crop));
+    return cropMatches.length > 0 ? cropMatches : published;
+  }
+
+  availableGuidesForIncident(): TreatmentGuideItem[] {
+    const pest = this.activeIncident().pestOrDisease.trim().toLowerCase();
+    const crop = this.activeIncident().crop.trim().toLowerCase();
+    const published = this.treatmentGuides.filter((g) => g.status === 'Published');
+    const matched = published.filter(
+      (g) => g.linkedInputPest.toLowerCase().includes(pest) || g.applicableCrops.toLowerCase().includes(crop),
+    );
+    return matched.length > 0 ? matched : published;
   }
 
   openLinkPestModal(): void {
@@ -1340,27 +1407,39 @@ export class InputsPestComponent implements OnInit {
 
   confirmLinkPest(): void {
     if (!this.selectedPestToLink) {
-      alert('Please select a pest or disease.');
       return;
     }
     const pest = this.selectedPestToLink;
-    this.activeIncident.update((curr) => ({
-      ...curr,
-      pestOrDisease: pest,
-      history: [
-        ...curr.history,
-        {
-          date: '13 Oct 2026, 09:15',
-          author: 'Super Admin',
-          text: `Linked pest or disease: ${pest}`,
-        },
-      ],
-    }));
+    const code = this.activeIncident().incidentCode;
+    this.activeIncident.update((curr) => {
+      const updated: IncidentDetailData = {
+        ...curr,
+        pestOrDisease: pest,
+        history: [
+          ...curr.history,
+          {
+            date: '13 Oct 2026, 09:15',
+            author: 'Super Admin',
+            text: `Linked pest or disease: ${pest}`,
+          },
+        ],
+      };
+      this.incidentDetailsStore.set(code, updated);
+      return updated;
+    });
+    const row = this.pestIncidents.find((i) => i.incidentCode === code);
+    if (row) {
+      row.pestOrDisease = pest;
+    }
     this.showToast(`Pest or disease linked: ${pest}`);
     this.linkPestModalOpen.set(false);
   }
 
   openLinkGuideModal(): void {
+    const guides = this.availableGuidesForIncident();
+    const currGuide = this.activeIncident().linkedTreatmentGuide;
+    this.selectedGuideToLink =
+      currGuide !== 'None linked' ? currGuide : (guides[0]?.title ?? 'Neem Oil – Foliar Spray Guide');
     this.linkGuideModalOpen.set(true);
   }
 
@@ -1368,19 +1447,24 @@ export class InputsPestComponent implements OnInit {
     if (this.activeIncident().pestOrDisease === 'Not linked') {
       return;
     }
-    const guideName = 'Neem Oil – Foliar Spray Guide';
-    this.activeIncident.update((curr) => ({
-      ...curr,
-      linkedTreatmentGuide: guideName,
-      history: [
-        ...curr.history,
-        {
-          date: '13 Oct 2026, 09:30',
-          author: 'Super Admin',
-          text: `Linked treatment guide: ${guideName}`,
-        },
-      ],
-    }));
+    const guideName = this.selectedGuideToLink || 'Neem Oil – Foliar Spray Guide';
+    const code = this.activeIncident().incidentCode;
+    this.activeIncident.update((curr) => {
+      const updated: IncidentDetailData = {
+        ...curr,
+        linkedTreatmentGuide: guideName,
+        history: [
+          ...curr.history,
+          {
+            date: '13 Oct 2026, 09:30',
+            author: 'Super Admin',
+            text: `Linked treatment guide: ${guideName}`,
+          },
+        ],
+      };
+      this.incidentDetailsStore.set(code, updated);
+      return updated;
+    });
     this.showToast(`Treatment guide "${guideName}" linked successfully.`);
     this.linkGuideModalOpen.set(false);
   }
@@ -1391,23 +1475,27 @@ export class InputsPestComponent implements OnInit {
   }
 
   confirmSaveReviewNote(): void {
-    if (!this.reviewNoteText) {
-      alert('Please enter a review note.');
+    const note = this.reviewNoteText.trim();
+    if (!note) {
       return;
     }
-    const note = this.reviewNoteText;
-    this.activeIncident.update((curr) => ({
-      ...curr,
-      resolutionNotes: note,
-      history: [
-        ...curr.history,
-        {
-          date: '13 Oct 2026, 10:00',
-          author: 'Super Admin',
-          text: `Review note recorded: ${note}`,
-        },
-      ],
-    }));
+    const code = this.activeIncident().incidentCode;
+    this.activeIncident.update((curr) => {
+      const updated: IncidentDetailData = {
+        ...curr,
+        resolutionNotes: note,
+        history: [
+          ...curr.history,
+          {
+            date: '13 Oct 2026, 10:00',
+            author: 'Super Admin',
+            text: `Review note recorded: ${note}`,
+          },
+        ],
+      };
+      this.incidentDetailsStore.set(code, updated);
+      return updated;
+    });
     this.showToast('Admin review note recorded successfully.');
     this.recordNoteModalOpen.set(false);
   }

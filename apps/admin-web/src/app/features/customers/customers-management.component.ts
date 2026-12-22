@@ -5,6 +5,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { TohfaActionCardComponent } from '../../shared/tohfa-action-card.component';
 import { TohfaKpiCardComponent } from '../../shared/tohfa-kpi-card.component';
 import { TohfaSectionCardComponent } from '../../shared/tohfa-section-card.component';
+import { DisputesMediationComponent } from './disputes-mediation.component';
 
 export type CustomersView =
   | 'dashboard'
@@ -13,7 +14,8 @@ export type CustomersView =
   | 'purchase_history'
   | 'gst_business'
   | 'gst_detail'
-  | 'add_customer';
+  | 'add_customer'
+  | 'disputes';
 
 export interface CustomerRecord {
   id: string;
@@ -59,6 +61,7 @@ export interface GstBusinessRecord {
     TohfaKpiCardComponent,
     TohfaActionCardComponent,
     TohfaSectionCardComponent,
+    DisputesMediationComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -80,7 +83,6 @@ export interface GstBusinessRecord {
             </div>
             <div>
               <h1 class="page-title">Customers Management</h1>
-              <p class="page-subtitle">Manage customer details, registrations, and activities.</p>
             </div>
           </div>
           <div class="header-right">
@@ -182,10 +184,9 @@ export interface GstBusinessRecord {
                 <span class="reg-week-val">1</span>
               </div>
             </div>
-
-            <div class="reg-info-alert">
-              <span class="material-symbols-outlined reg-info-ico" aria-hidden="true">info</span>
-              <span>New registrations are recorded week-wise for the selected period to identify customer trends and type, e.g., to see current week, last period, etc.</span>
+            <div class="reg-period-foot">
+              <span>Selected period total</span>
+              <strong>2 registrations</strong>
             </div>
           </div>
         </div>
@@ -197,22 +198,22 @@ export interface GstBusinessRecord {
             <tohfa-action-card
               label="Customer List"
               icon="groups"
-              layout="stacked"
+              layout="inline"
               (actionClick)="navigateTo('customer_list')"
             ></tohfa-action-card>
 
             <tohfa-action-card
               label="GST & Business"
               icon="apartment"
-              layout="stacked"
+              layout="inline"
               (actionClick)="navigateTo('gst_business')"
             ></tohfa-action-card>
 
             <tohfa-action-card
               label="Disputes & Mediation"
               icon="gavel"
-              layout="stacked"
-              (actionClick)="openFilteredStatusList('Blocked')"
+              layout="inline"
+              (actionClick)="navigateTo('disputes')"
             ></tohfa-action-card>
           </div>
         </div>
@@ -228,7 +229,7 @@ export interface GstBusinessRecord {
           </div>
 
           <div class="table-responsive">
-            <table class="cust-table">
+            <table class="cust-table cust-table-peach-head">
               <thead>
                 <tr>
                   <th style="width: 44px;">#</th>
@@ -1114,6 +1115,16 @@ export interface GstBusinessRecord {
 
         <div class="screen-id-footer">SA-M10-S05 · Add Customer</div>
       </div>
+
+      <!-- =================================================================== -->
+      <!-- VIEW 6: DISPUTES & MEDIATION                                        -->
+      <!-- =================================================================== -->
+      <tohfa-disputes-mediation
+        *ngIf="currentView() === 'disputes'"
+        [fromDashboard]="fromDashboard()"
+        (backClick)="fromDashboard() ? backToDashboard() : navigateTo('dashboard')"
+        (notify)="showToast($event)"
+      ></tohfa-disputes-mediation>
     </div>
   `,
   styles: [
@@ -1127,9 +1138,19 @@ export interface GstBusinessRecord {
       }
 
       .customers-container {
-        padding: 24px 28px 56px 28px;
-        max-width: 1560px;
-        margin: 0 auto;
+        width: 100%;
+        padding: 0 0 32px 0;
+        margin: 0;
+        box-sizing: border-box;
+      }
+
+      .view-content {
+        width: 100%;
+      }
+
+      .customers-container .tohfa-card {
+        width: 100%;
+        box-sizing: border-box;
       }
 
       .fade-in {
@@ -1164,8 +1185,8 @@ export interface GstBusinessRecord {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 16px;
-        margin-bottom: 20px;
+        gap: 14px;
+        margin-bottom: 14px;
       }
 
       .header-left {
@@ -1265,8 +1286,8 @@ export interface GstBusinessRecord {
       .dash-top-row {
         display: grid;
         grid-template-columns: 1.85fr 1fr;
-        gap: 16px;
-        margin-bottom: 18px;
+        gap: 14px;
+        margin-bottom: 14px;
         align-items: stretch;
       }
 
@@ -1280,21 +1301,21 @@ export interface GstBusinessRecord {
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        padding: 18px 20px;
+        padding: 16px 18px;
+        height: 100%;
       }
 
       .reg-card-title {
         font-size: 13.5px;
         font-weight: 700;
         color: var(--tohfa-ink, #1d2420);
-        margin: 0 0 14px 0;
+        margin: 0 0 12px 0;
       }
 
       .reg-bars-list {
         display: flex;
         flex-direction: column;
         gap: 12px;
-        margin-bottom: 14px;
       }
 
       .reg-bar-row {
@@ -1330,47 +1351,44 @@ export interface GstBusinessRecord {
         text-align: right;
       }
 
-      .reg-info-alert {
-        background: #e4edf5;
-        border: 1px solid #d7e8f5;
-        border-radius: 10px;
-        padding: 10px 12px;
+      .reg-period-foot {
         display: flex;
-        align-items: flex-start;
-        gap: 8px;
-        font-size: 11px;
-        color: #2c6fb0;
-        line-height: 1.45;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 10px;
+        margin-top: 12px;
+        border-top: 1px solid #f0eee4;
+        font-size: 12px;
+        color: var(--tohfa-slate, #5c6b63);
       }
 
-      .reg-info-ico {
-        font-size: 16px;
-        flex-shrink: 0;
-        margin-top: 1px;
+      .reg-period-foot strong {
+        color: var(--tohfa-brown, #8a4e15);
+        font-weight: 700;
       }
 
       /* QUICK ACTIONS */
       .dash-qa-container {
-        margin-bottom: 18px;
-        padding: 18px 20px;
+        margin-bottom: 14px;
+        padding: 14px 18px;
       }
 
       .section-heading-sm {
         font-size: 14px;
         font-weight: 700;
         color: var(--tohfa-ink, #1d2420);
-        margin: 0 0 12px 0;
+        margin: 0 0 10px 0;
       }
 
       .dash-qa-grid-3 {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
-        gap: 14px;
+        gap: 12px;
       }
 
       /* TABLES */
       .table-card-container {
-        padding: 18px 20px;
+        padding: 14px 18px;
       }
 
       .table-card-full {
@@ -2232,7 +2250,7 @@ export class CustomersManagementComponent implements OnInit {
       const view = params['view'] as CustomersView | undefined;
       if (
         view &&
-        ['dashboard', 'customer_list', 'customer_details', 'purchase_history', 'gst_business', 'gst_detail', 'add_customer'].includes(view)
+        ['dashboard', 'customer_list', 'customer_details', 'purchase_history', 'gst_business', 'gst_detail', 'add_customer', 'disputes'].includes(view)
       ) {
         this.currentView.set(view);
       } else {

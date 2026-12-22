@@ -20,7 +20,7 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal, type OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { forkJoin, of, type Subscription } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 import {
@@ -49,7 +49,7 @@ const ALL = '';
 @Component({
   selector: 'tohfa-allocation-override',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     ALLOCATION_STYLES,
@@ -98,10 +98,12 @@ const ALL = '';
   template: `
     <div class="page">
       <header class="page-head">
+        <a class="back-tile" routerLink="/allocations/split/produce" aria-label="Back to Adjust by Produce" title="Back to Adjust by Produce">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+        </a>
         <span class="head-chip solid"><span class="material-symbols-outlined" aria-hidden="true">layers</span></span>
         <div class="page-head-text">
           <h1 class="title">{{ S.OVERRIDE_TITLE }}</h1>
-          <p class="subtitle">{{ S.OVERRIDE_SUBTITLE }}</p>
         </div>
       </header>
 

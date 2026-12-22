@@ -224,4 +224,57 @@ export const WAREHOUSE_FORM_STYLES = `
     min-height: var(--tohfa-min-touch-target);
     border-radius: var(--tohfa-radius-button);
   }
+
+  /* ---------- Two-column cards with tinted header ---------- */
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-14);
+    align-items: start;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-14);
+    min-width: 0;
+  }
+  .ecard {
+    border: var(--border-card);
+    border-radius: var(--r-card);
+    background: var(--tohfa-surface);
+    overflow: hidden;
+  }
+  .ecard-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-12);
+    min-height: var(--tohfa-min-touch-target);
+    padding: var(--space-6) var(--space-16);
+    background: var(--tohfa-amber-tint);
+  }
+  .ecard-title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-8);
+    margin: 0;
+    font-size: var(--fs-body);
+    font-weight: var(--fw-bold);
+    color: var(--tohfa-brown);
+  }
+  .ecard-title .icon {
+    font-size: var(--icon-filter);
+    color: var(--tohfa-brown);
+  }
+  .ecard-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-14);
+    padding: var(--space-16);
+  }
+  @media (max-width: 1000px) {
+    .cols {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
 `;

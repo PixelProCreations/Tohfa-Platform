@@ -30,8 +30,8 @@ export const AUDIT_DETAIL_STRINGS = {
   DURATION: 'Duration',
   SUPPORTING_PARTICIPANTS: 'Supporting participants',
   LAST_UPDATED: 'Last updated',
-  /** "24 Nov 2026, 11:30 · Demo TOHFA Admin" */
-  lastUpdated: (when: string, by: string | null): string => (by === null ? when : `${when} · ${by}`),
+  /** "24 Nov 2026, 11:30 - Demo TOHFA Admin" */
+  lastUpdated: (when: string, by: string | null): string => (by === null ? when : `${when} - ${by}`),
 
   // ---------- Farmer Profile ----------
   CARD_FARMER_PROFILE: 'Farmer Profile',

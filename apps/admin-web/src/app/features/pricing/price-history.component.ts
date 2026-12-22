@@ -1018,6 +1018,15 @@ export const INITIAL_HISTORY_RECORDS: HistoryRecordItem[] = [
       <!-- Header -->
       <div class="page-header">
         <div class="header-title-group">
+          <button
+            type="button"
+            class="back-btn"
+            style="width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 9px;"
+            (click)="back.emit()"
+            aria-label="Back to Market & Pricing Dashboard"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </button>
           <div class="history-icon-badge">
             <span class="material-symbols-outlined" aria-hidden="true">receipt_long</span>
           </div>
@@ -1026,11 +1035,6 @@ export const INITIAL_HISTORY_RECORDS: HistoryRecordItem[] = [
             <p class="page-subtitle">Review fair prices, retail prices and farmer counter-offers in one place.</p>
           </div>
         </div>
-
-        <button class="back-btn" (click)="back.emit()">
-          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
-          <span>Back to Dashboard</span>
-        </button>
       </div>
 
       <!-- 3 Stat Cards -->

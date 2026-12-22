@@ -76,6 +76,24 @@ const SUCCESS_REDIRECT_MS = 1200;
         align-items: center;
         gap: var(--space-12);
       }
+      .back-tile {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        flex: none;
+        border: var(--border-card);
+        border-radius: 10px;
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        cursor: pointer;
+      }
+      .back-tile:hover {
+        background: var(--tohfa-amber-tint);
+        border-color: var(--tohfa-amber);
+        color: var(--tohfa-brown);
+      }
       .head-chip {
         display: inline-flex;
         align-items: center;
@@ -85,7 +103,7 @@ const SUCCESS_REDIRECT_MS = 1200;
         height: var(--tohfa-min-touch-target);
         border-radius: var(--r-sm);
         background: var(--tohfa-amber-tint);
-        color: var(--err);
+        color: var(--tohfa-brown);
       }
       .head-chip .icon {
         font-size: var(--icon-nav);
@@ -210,18 +228,14 @@ const SUCCESS_REDIRECT_MS = 1200;
         color: var(--tohfa-slate);
       }
 
-      /* ---------- Sticky footer ---------- */
+      /* ---------- Footer ---------- */
       .footer {
-        position: sticky;
-        bottom: 0;
-        z-index: 1;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: flex-end;
         gap: var(--space-12);
-        padding: var(--space-12) 0;
-        background: var(--tohfa-page);
+        padding: var(--space-6) 0 0;
       }
       .btn {
         min-width: calc(var(--tohfa-min-touch-target) * 2.5);
@@ -261,11 +275,11 @@ const SUCCESS_REDIRECT_MS = 1200;
   ],
   template: `
     <header class="head">
+      <button type="button" class="back-tile" [attr.aria-label]="S.BACK" [title]="S.BACK" (click)="cancel()">
+        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+      </button>
       <span class="head-chip" aria-hidden="true"><span class="material-symbols-outlined icon">{{ headIcons[tab()] }}</span></span>
-      <div>
-        <h1 class="page-title" tabindex="-1" #title>{{ S.HEAD[tab()].title }}</h1>
-        <p class="page-subtitle">{{ S.HEAD[tab()].subtitle }}</p>
-      </div>
+      <h1 class="page-title" tabindex="-1" #title>{{ S.HEAD[tab()].title }}</h1>
     </header>
 
     <nav [attr.aria-label]="S.TABS_LABEL">
@@ -293,7 +307,7 @@ const SUCCESS_REDIRECT_MS = 1200;
     <section class="summary" *ngIf="store.state() === 'ready' && showSummary()" [attr.aria-label]="summary().name">
       <span class="photo">
         <img *ngIf="store.imagePreview() as src; else noPhoto" [src]="src" [alt]="S.IMAGE_CURRENT" />
-        <ng-template #noPhoto>{{ S.PHOTO_PLACEHOLDER }}</ng-template>
+        <ng-template #noPhoto><span class="material-symbols-outlined icon" aria-hidden="true">warehouse</span></ng-template>
       </span>
       <div class="summary-body">
         <h2 class="summary-name">{{ summary().name }}</h2>

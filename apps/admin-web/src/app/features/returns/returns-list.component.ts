@@ -69,6 +69,9 @@ interface Kpi {
         <h1 class="page-title">{{ S.TITLE }}</h1>
         <p class="page-subtitle">{{ S.SUBTITLE }}</p>
       </div>
+      <a class="tohfa-btn tohfa-btn-secondary" style="margin-left: auto; text-decoration: none;" routerLink="/payouts">
+        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Accounts &amp; Finance
+      </a>
     </header>
 
     <ul class="kpis" [attr.aria-label]="S.KPI_REGION">

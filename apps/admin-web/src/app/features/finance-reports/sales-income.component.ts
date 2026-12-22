@@ -85,6 +85,11 @@ interface Tile {
           <p class="page-subtitle">{{ S.SALES_SUBTITLE }}</p>
         </div>
       </div>
+      <div class="head-actions">
+        <a class="tohfa-btn tohfa-btn-secondary" style="text-decoration: none;" routerLink="/payouts">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Accounts &amp; Finance
+        </a>
+      </div>
     </header>
 
     <p class="tohfa-banner tohfa-banner-success banner-row" *ngIf="notice() as n" role="status">

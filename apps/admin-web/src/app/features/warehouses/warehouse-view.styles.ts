@@ -48,7 +48,7 @@ export const WAREHOUSE_VIEW_STYLES = `
   .page-head {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: var(--space-12);
   }
@@ -56,6 +56,27 @@ export const WAREHOUSE_VIEW_STYLES = `
     display: flex;
     align-items: center;
     gap: var(--space-12);
+  }
+  .back-tile {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    flex: none;
+    border: var(--border-card);
+    border-radius: 10px;
+    background: var(--tohfa-surface);
+    color: var(--tohfa-ink);
+    text-decoration: none;
+  }
+  .back-tile:hover {
+    background: var(--tohfa-amber-tint);
+    border-color: var(--tohfa-amber);
+    color: var(--tohfa-brown);
+  }
+  .back-tile .icon {
+    font-size: var(--icon-btn);
   }
   .head-chip {
     flex: none;
@@ -72,7 +93,7 @@ export const WAREHOUSE_VIEW_STYLES = `
     font-size: var(--icon-nav);
   }
   .page-title {
-    margin: 0 0 var(--space-4);
+    margin: 0;
     font-size: var(--fs-title);
     font-weight: var(--fw-xbold);
     line-height: 1.2;

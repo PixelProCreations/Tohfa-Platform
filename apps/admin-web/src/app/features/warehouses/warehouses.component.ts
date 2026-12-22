@@ -101,7 +101,7 @@ interface Kpi {
       .page-head {
         display: flex;
         flex-wrap: wrap;
-        align-items: flex-start;
+        align-items: center;
         justify-content: space-between;
         gap: var(--space-12);
       }
@@ -109,6 +109,24 @@ interface Kpi {
         display: flex;
         align-items: center;
         gap: var(--space-12);
+      }
+      .back-tile {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        flex: none;
+        border: var(--border-card);
+        border-radius: 10px;
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        text-decoration: none;
+      }
+      .back-tile:hover {
+        background: var(--tohfa-amber-tint);
+        border-color: var(--tohfa-amber);
+        color: var(--tohfa-brown);
       }
       .head-chip {
         flex: none;
@@ -122,7 +140,7 @@ interface Kpi {
         font-size: var(--icon-nav);
       }
       .page-title {
-        margin: 0 0 var(--space-4);
+        margin: 0;
         font-size: var(--fs-title);
         font-weight: var(--fw-xbold);
         line-height: 1.2;
@@ -405,18 +423,20 @@ interface Kpi {
   template: `
     <header class="page-head">
       <div class="head-title">
+        <a
+          [routerLink]="fromDashboard() ? '/dashboard' : '/inventory'"
+          class="back-tile"
+          [attr.aria-label]="fromDashboard() ? 'Back to Dashboard' : 'Back to Inventory'"
+          [attr.title]="fromDashboard() ? 'Back to Dashboard' : 'Back to Inventory'"
+        >
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+        </a>
         <span class="tohfa-kpi-chip head-chip" aria-hidden="true">
           <span class="material-symbols-outlined icon">warehouse</span>
         </span>
-        <div>
-          <h1 class="page-title">{{ S.TITLE }}</h1>
-          <p class="page-subtitle">{{ S.SUBTITLE }}</p>
-        </div>
+        <h1 class="page-title">{{ S.TITLE }}</h1>
       </div>
       <div class="head-actions">
-        <a *ngIf="fromDashboard()" routerLink="/dashboard" class="tohfa-btn tohfa-btn-secondary">
-          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Dashboard
-        </a>
         <a *ngIf="canAddWarehouse" routerLink="/warehouses/new" class="tohfa-btn tohfa-btn-primary">
           <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.ADD_WAREHOUSE }}
         </a>

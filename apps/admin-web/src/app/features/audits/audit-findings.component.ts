@@ -262,6 +262,9 @@ interface FindingView {
   template: `
     <header class="audit-page-header">
       <div class="audit-title-row">
+        <a class="audit-back-btn" [routerLink]="routes.detail(audit().id)" aria-label="Back to Audit Details">
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        </a>
         <span class="audit-title-tile" aria-hidden="true">
           <span class="material-symbols-outlined">fact_check</span>
         </span>

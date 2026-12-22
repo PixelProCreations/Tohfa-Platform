@@ -253,6 +253,15 @@ import { PricingOverviewRecord } from './market-pricing-overview.component';
       <!-- Header -->
       <div class="page-header">
         <div class="header-title-group">
+          <button
+            type="button"
+            class="back-btn"
+            style="width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 9px;"
+            (click)="back.emit()"
+            aria-label="Back to Market & Pricing Overview"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </button>
           <div class="tag-badge">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
@@ -261,11 +270,6 @@ import { PricingOverviewRecord } from './market-pricing-overview.component';
           </div>
           <h1 class="page-title">Breakdown: {{ record.cropName }} · {{ record.grade }}</h1>
         </div>
-
-        <button class="back-btn" (click)="back.emit()">
-          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
-          <span>Back to Overview</span>
-        </button>
       </div>
 
       <!-- 2-Column Grid -->
