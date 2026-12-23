@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Linking,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,756 +8,431 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { authPalette as P, typography } from '../../theme';
-import { maxLength, useFieldValidation, type FieldRules } from '../../utils/validation';
+import { SafeAreaView, ScreenStatusBar, appAlert } from '@tohfa/mobile-ui';
+import { authPalette as P, MIN_TOUCH_TARGET, radius, spacing, typography, weights } from '../../theme';
+import { getLocale, t } from '../../../../i18n/farmer';
+import { fetchSupportHelpline, SUPPORT_HELPLINE_FALLBACK } from '../../api/supportTickets';
+import {
+  ChevronDownSvg,
+  ChevronRightSvg,
+  ChevronUpSvg,
+  ClipboardTicketIcon,
+  HeadsetIcon,
+  PhoneCallIcon,
+  SearchSvg,
+  SupportAgentIllustration,
+  SupportScreenHeader,
+} from './support/supportComponents';
 
-/** SPEC GAP: no feedback endpoint exists in docs/openapi.yaml; a generic cap keeps the free text bounded. */
-const FEEDBACK_MAX_LENGTH = 1000;
-const FEEDBACK_RULES: FieldRules<'feedback'> = { feedback: [maxLength(FEEDBACK_MAX_LENGTH)] };
-
-// ── SVG Icons ────────────────────────────────────────────────────────────────
-
-function ArrowBackIcon({ size = 20, color = P.greenDeep1 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M15 18L9 12L15 6"
-        stroke={color}
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
+export interface AboutSupportScreenProps {
+  onBack: () => void;
+  onNavigateToCreateTicket?: (() => void) | undefined;
+  onNavigateToTickets?: (() => void) | undefined;
 }
 
-function TractorIcon({ size = 26, color = P.weatherCloudWhite }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Circle cx="7" cy="17" r="3" stroke={color} strokeWidth="2" />
-      <Circle cx="18" cy="17" r="2" stroke={color} strokeWidth="2" />
-      <Path
-        d="M4 17h-1v-4a2 2 0 0 1 2-2h3l3-4h4v7h3a2 2 0 0 1 2 2v1"
-        stroke={color}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <Path d="M7 11V7" stroke={color} strokeWidth="2" strokeLinecap="round" />
-    </Svg>
-  );
-}
-
-function DocTextIcon({ size = 20, color = P.greyMid1 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
-        stroke={color}
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <Path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
-    </Svg>
-  );
-}
-
-function ShieldIcon({ size = 20, color = P.greyMid1 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"
-        stroke={color}
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function ExternalLinkIcon({ size = 18, color = P.twGray400 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"
-        stroke={color}
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <Path d="M15 3h6v6M10 14L21 3" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function ChevronDownIcon({ size = 18, color = P.twGray400 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M6 9l6 6 6-6" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function ChevronUpIcon({ size = 18, color = P.greenDeep2 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M18 15l-6-6-6 6" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function PhoneIcon({ size = 20, color = P.greenDeep1 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"
-        stroke={color}
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function MailIcon({ size = 20, color = P.twBlue600 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Rect x="2" y="4" width="20" height="16" rx="2" stroke={color} strokeWidth="1.8" />
-      <Path d="M22 7l-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function MapPinIcon({ size = 18, color = P.greyMid1 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"
-        stroke={color}
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <Circle cx="12" cy="10" r="3" stroke={color} strokeWidth="1.8" />
-    </Svg>
-  );
-}
-
-function ChevronRightIcon({ size = 18, color = P.twGray400 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M9 18l6-6-6-6" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function StarIcon({ size = 28, filled = false }: { size?: number; filled?: boolean }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill={filled ? P.twAmber500 : P.twGray200}>
-      <Path
-        d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"
-        stroke={filled ? P.twAmber500 : P.twGray300}
-        strokeWidth="1.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-// ── FAQs Data ────────────────────────────────────────────────────────────────
-
-interface FAQItem {
+interface FaqItem {
   id: string;
   question: string;
   answer: string;
-  linkText?: string | undefined;
 }
 
-const FAQS_DATA: FAQItem[] = [
-  {
-    id: 'harvest',
-    question: 'How do I mark a crop harvest-ready?',
-    answer:
-      "Open the crop's detail view in the Produce Calendar and toggle its stage to Harvest-ready — the status is recalculated from your logged dates.",
-    linkText: 'Produce Calendar >',
-  },
-  {
-    id: 'counter',
-    question: 'Why was my listing counter-offered?',
-    answer:
-      'Counter-offers are proposed by aggregators or quality inspectors based on batch grading, current market index, or transport logistics.',
-  },
-  {
-    id: 'worker',
-    question: 'How do I add a new worker?',
-    answer:
-      'Navigate to Workforce & Payroll from the Farm screen and tap "+ Add Worker" to enter their profile and daily wage configuration.',
-  },
-  {
-    id: 'market_day',
-    question: 'What happens if I miss a market day?',
-    answer:
-      'Your harvested batch remains secured in verified storage for up to 24 hours. You can reschedule transport or sell to nearby direct buyers.',
-  },
-  {
-    id: 'certification',
-    question: 'How do I update certification documents?',
-    answer:
-      'Go to Certifications from your Farm Dashboard, select the expired/renewing cert, and tap "Upload Renewal" with your latest document proof.',
-  },
-  {
-    id: 'offline',
-    question: 'Can I use the app offline?',
-    answer:
-      'Yes! Farm diary logs, soil test entries, and field notes work completely offline and automatically sync once mobile data or WiFi reconnects.',
-  },
-];
-
-// ── Types & Props ────────────────────────────────────────────────────────────
-
-interface AboutSupportScreenProps {
-  onBack: () => void;
-  onNavigateToProduceCalendar?: (() => void) | undefined;
+function getFaqItems(): FaqItem[] {
+  return [
+    { id: 'list_products', question: t('farmer.support.faq.q1'), answer: t('farmer.support.faq.a1') },
+    { id: 'payment_orders', question: t('farmer.support.faq.q2'), answer: t('farmer.support.faq.a2') },
+    { id: 'market_price', question: t('farmer.support.faq.q3'), answer: t('farmer.support.faq.a3') },
+    { id: 'update_farm', question: t('farmer.support.faq.q4'), answer: t('farmer.support.faq.a4') },
+    { id: 'kyc_docs', question: t('farmer.support.faq.q5'), answer: t('farmer.support.faq.a5') },
+    { id: 'raise_ticket', question: t('farmer.support.faq.q6'), answer: t('farmer.support.faq.a6') },
+  ];
 }
 
 export function AboutSupportScreen({
   onBack,
-  onNavigateToProduceCalendar,
+  onNavigateToCreateTicket,
+  onNavigateToTickets,
 }: AboutSupportScreenProps): React.JSX.Element {
-  const [expandedFaq, setExpandedFaq] = useState<string | null>('harvest');
-  const [rating, setRating] = useState<number>(4);
-  const [feedbackText, setFeedbackText] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [expandedId, setExpandedId] = useState<string | null>('list_products');
+  const [helplinePhone, setHelplinePhone] = useState(SUPPORT_HELPLINE_FALLBACK);
 
-  const feedbackValidation = useFieldValidation<'feedback'>({
-    values: { feedback: feedbackText },
-    rules: FEEDBACK_RULES,
-  });
-
-  const toggleFaq = (id: string) => {
-    setExpandedFaq((prev) => (prev === id ? null : id));
-  };
-
-  const handleOpenTerms = () => {
-    appAlert('Terms of Service', 'Opening TOHFA Terms of Service document...');
-  };
-
-  const handleOpenPrivacy = () => {
-    appAlert('Privacy Policy', 'Opening TOHFA Privacy & Data Policy document...');
-  };
-
-  const handleCallHelpline = () => {
-    Linking.openURL('tel:18004251661').catch(() => {
-      appAlert('Helpline', 'Call 1800 425 1661 (Toll-Free, Mon–Sat 9:00 am – 6:00 pm)');
+  useEffect(() => {
+    const controller = new AbortController();
+    const locale = getLocale() === 'ta' ? 'ta' : 'en';
+    void fetchSupportHelpline(locale, controller.signal).then((phone) => {
+      if (!controller.signal.aborted) setHelplinePhone(phone);
     });
-  };
+    return () => controller.abort();
+  }, []);
 
-  const handleEmailSupport = () => {
-    Linking.openURL('mailto:support@tohfa.org').catch(() => {
-      appAlert('Email Support', 'Write to support@tohfa.org');
-    });
-  };
-
-  const handleSubmitFeedback = () => {
-    if (!feedbackValidation.validateAll().valid) return;
-    appAlert(
-      'Thank you!',
-      `Your feedback (${rating} stars) has been submitted to the TOHFA team.`,
-      [{ text: 'OK', onPress: () => setFeedbackText('') }]
+  const faqs = getFaqItems();
+  const filteredFaqs = useMemo(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    if (!needle) return faqs;
+    return faqs.filter(
+      (item) =>
+        item.question.toLowerCase().includes(needle) ||
+        item.answer.toLowerCase().includes(needle),
     );
+  }, [faqs, searchQuery]);
+
+  const handleCallSupport = () => {
+    const tel = `tel:${helplinePhone.replace(/\s+/g, '')}`;
+    Linking.openURL(tel).catch(() => {
+      appAlert(t('farmer.support.call.title'), t('farmer.support.call.fallbackBody', { phone: helplinePhone }));
+    });
   };
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScreenStatusBar barStyle="dark-content" backgroundColor={P.weatherCloudWhite} />
 
-      {/* ── Header ── */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backCircleBtn}
-          onPress={onBack}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-        >
-          <ArrowBackIcon size={20} color={P.greenDeep1} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>About & support</Text>
-      </View>
+      <SupportScreenHeader
+        title={t('farmer.support.home.title')}
+        subtitle={t('farmer.support.home.subtitle')}
+        onBack={onBack}
+        backLabel={t('farmer.common.back')}
+      />
 
-      <ScrollView
-        style={styles.scrollArea}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* ── App Info Card ── */}
-        <View style={styles.appCard}>
-          <View style={styles.appIconBox}>
-            <TractorIcon size={26} color={P.weatherCloudWhite} />
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        {/* Hero Card */}
+        <View style={styles.heroCard}>
+          <View style={styles.heroTextCol}>
+            <Text style={styles.heroTitle}>{t('farmer.support.home.heroTitle')}</Text>
+            <Text style={styles.heroSubtitle}>{t('farmer.support.home.heroSubtitle')}</Text>
           </View>
-          <View style={styles.appInfoCol}>
-            <Text style={styles.appName}>TOHFA Farmer</Text>
-            <Text style={styles.appVersion}>Version 1.0.0 · Build 75</Text>
-            <Text style={styles.appOrg}>Nilgiris Horticulture Organic Farmers Assn.</Text>
+          <View style={styles.heroIllustrationWrap}>
+            <SupportAgentIllustration />
           </View>
         </View>
 
-        {/* ── SECTION: LEGAL ── */}
-        <Text style={styles.sectionHeaderTitle}>LEGAL</Text>
-        <View style={styles.cardContainer}>
-          <TouchableOpacity
-            style={styles.legalRow}
-            onPress={handleOpenTerms}
-            activeOpacity={0.75}
-          >
-            <DocTextIcon size={20} color={P.greyMid1} />
-            <Text style={styles.legalRowText}>Terms of Service</Text>
-            <ExternalLinkIcon size={18} color={P.twGray400} />
-          </TouchableOpacity>
-
-          <View style={styles.rowDivider} />
-
-          <TouchableOpacity
-            style={styles.legalRow}
-            onPress={handleOpenPrivacy}
-            activeOpacity={0.75}
-          >
-            <ShieldIcon size={20} color={P.greyMid1} />
-            <Text style={styles.legalRowText}>Privacy Policy</Text>
-            <ExternalLinkIcon size={18} color={P.twGray400} />
-          </TouchableOpacity>
+        {/* Search Input */}
+        <View style={styles.searchBar}>
+          <SearchSvg size={18} color={P.greenDeep1} />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder={t('farmer.support.home.searchPlaceholder')}
+            placeholderTextColor={P.stoneMuted}
+            style={styles.searchInput}
+            accessibilityLabel={t('farmer.support.home.searchPlaceholder')}
+            testID="farmer-support-faq-search"
+            returnKeyType="search"
+          />
+          {searchQuery.length > 0 ? (
+            <TouchableOpacity
+              onPress={() => setSearchQuery('')}
+              style={styles.clearBtn}
+              accessibilityRole="button"
+              accessibilityLabel={t('farmer.support.home.clearSearch')}
+            >
+              <Text style={styles.clearBtnText}>✕</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
-        {/* ── SECTION: HELP CENTER ── */}
-        <Text style={styles.sectionHeaderTitle}>HELP CENTER</Text>
-        <View style={styles.cardContainer}>
-          {FAQS_DATA.map((faq, idx) => {
-            const isExpanded = expandedFaq === faq.id;
-            return (
-              <View key={faq.id}>
-                {idx > 0 && <View style={styles.rowDivider} />}
+        {/* FAQs */}
+        <Text style={styles.sectionHeading}>{t('farmer.support.home.faqsTitle')}</Text>
+        <View style={styles.faqList}>
+          {filteredFaqs.length === 0 ? (
+            <View style={styles.emptySearchBox}>
+              <Text style={styles.emptySearchText}>{t('farmer.support.home.faqsEmpty')}</Text>
+            </View>
+          ) : (
+            filteredFaqs.map((item) => {
+              const isOpen = expandedId === item.id;
+              return (
                 <TouchableOpacity
-                  style={styles.faqHeaderRow}
-                  onPress={() => toggleFaq(faq.id)}
+                  key={item.id}
+                  style={[styles.faqCard, isOpen && styles.faqCardExpanded]}
+                  onPress={() => setExpandedId((prev) => (prev === item.id ? null : item.id))}
                   activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: isOpen }}
+                  testID={`farmer-support-faq-${item.id}`}
                 >
-                  <Text style={styles.faqQuestionText}>{faq.question}</Text>
-                  {isExpanded ? (
-                    <ChevronUpIcon size={18} color={P.greenDeep2} />
-                  ) : (
-                    <ChevronDownIcon size={18} color={P.twGray400} />
-                  )}
-                </TouchableOpacity>
-
-                {isExpanded && (
-                  <View style={styles.faqBodyBox}>
-                    <Text style={styles.faqAnswerText}>{faq.answer}</Text>
-                    {faq.linkText && (
-                      <TouchableOpacity
-                        onPress={() => onNavigateToProduceCalendar?.()}
-                        activeOpacity={0.7}
-                        style={styles.faqLinkBtn}
-                      >
-                        <Text style={styles.faqLinkText}>{faq.linkText}</Text>
-                      </TouchableOpacity>
+                  <View style={styles.faqQuestionRow}>
+                    <Text style={[styles.faqQuestionText, isOpen && styles.faqQuestionTextExpanded]}>
+                      {item.question}
+                    </Text>
+                    {isOpen ? (
+                      <ChevronUpSvg size={18} color={P.greenDeep1} />
+                    ) : (
+                      <ChevronDownSvg size={18} color={P.twGray600} />
                     )}
                   </View>
-                )}
-              </View>
-            );
-          })}
+                  {isOpen ? (
+                    <Text style={styles.faqAnswerText}>{item.answer}</Text>
+                  ) : null}
+                </TouchableOpacity>
+              );
+            })
+          )}
         </View>
 
-        {/* ── SECTION: CONTACT TOHFA ── */}
-        <Text style={styles.sectionHeaderTitle}>CONTACT TOHFA</Text>
-
-        {/* Helpline */}
+        {/* Raise a Support Request */}
+        <Text style={styles.sectionHeading}>{t('farmer.support.home.raiseTitle')}</Text>
         <TouchableOpacity
-          style={styles.contactCard}
-          onPress={handleCallHelpline}
-          activeOpacity={0.8}
+          style={styles.navCard}
+          onPress={onNavigateToCreateTicket}
+          activeOpacity={0.78}
+          accessibilityRole="button"
+          testID="farmer-support-create-ticket-card"
         >
-          <View style={[styles.contactIconBox, { backgroundColor: P.greenTint3 }]}>
-            <PhoneIcon size={20} color={P.greenDeep1} />
+          <View style={styles.navCardIconBox}>
+            <HeadsetIcon size={22} color={P.greenDeep1} />
           </View>
-          <View style={styles.contactTextCol}>
-            <Text style={styles.contactTitle}>Helpline · 1800 425 1661</Text>
-            <Text style={styles.contactSubtitle}>Mon–Sat, 9:00 am – 6:00 pm</Text>
+          <View style={styles.navCardTextCol}>
+            <Text style={styles.navCardTitle}>{t('farmer.support.home.createTicketTitle')}</Text>
+            <Text style={styles.navCardSubtitle}>{t('farmer.support.home.createTicketSubtitle')}</Text>
           </View>
-          <ChevronRightIcon size={18} color={P.twGray400} />
+          <ChevronRightSvg size={20} color={P.twGray500} />
         </TouchableOpacity>
 
-        {/* Email */}
+        {/* My Requests */}
+        <Text style={styles.sectionHeading}>{t('farmer.support.home.myRequestsTitle')}</Text>
         <TouchableOpacity
-          style={styles.contactCard}
-          onPress={handleEmailSupport}
-          activeOpacity={0.8}
+          style={styles.navCard}
+          onPress={onNavigateToTickets}
+          activeOpacity={0.78}
+          accessibilityRole="button"
+          testID="farmer-support-view-tickets-card"
         >
-          <View style={[styles.contactIconBox, { backgroundColor: P.blueTint1 }]}>
-            <MailIcon size={20} color={P.twBlue600} />
+          <View style={styles.navCardIconBox}>
+            <ClipboardTicketIcon size={22} color={P.greenDeep1} />
           </View>
-          <View style={styles.contactTextCol}>
-            <Text style={styles.contactTitle}>support@tohfa.org</Text>
-            <Text style={styles.contactSubtitle}>Email support</Text>
+          <View style={styles.navCardTextCol}>
+            <Text style={styles.navCardTitle}>{t('farmer.support.home.viewTicketsTitle')}</Text>
+            <Text style={styles.navCardSubtitle}>{t('farmer.support.home.viewTicketsSubtitle')}</Text>
           </View>
-          <ChevronRightIcon size={18} color={P.twGray400} />
+          <ChevronRightSvg size={20} color={P.twGray500} />
         </TouchableOpacity>
 
-        {/* Regional Offices */}
-        <View style={styles.officesCard}>
-          <View style={styles.officesHeader}>
-            <MapPinIcon size={18} color={P.greyMid1} />
-            <Text style={styles.officesTitle}>Regional offices</Text>
+        {/* Need Immediate Help */}
+        <View style={styles.callBanner}>
+          <View style={styles.callIconBox}>
+            <PhoneCallIcon size={20} color={P.twOrange700} />
           </View>
-          <View style={styles.chipsRow}>
-            {['Ooty', 'Coonoor', 'Kotagiri', 'Gudalur'].map((office) => (
-              <View key={office} style={styles.officeChip}>
-                <Text style={styles.officeChipText}>{office}</Text>
-              </View>
-            ))}
+          <View style={styles.callTextCol}>
+            <Text style={styles.callTitle}>{t('farmer.support.home.needHelpTitle')}</Text>
+            <Text style={styles.callSubtitle}>{t('farmer.support.home.needHelpSubtitle')}</Text>
           </View>
-        </View>
-
-        {/* ── SECTION: FEEDBACK ── */}
-        <Text style={styles.sectionHeaderTitle}>FEEDBACK</Text>
-        <View style={styles.feedbackCard}>
-          <Text style={styles.feedbackTitle}>How's the app working for you?</Text>
-
-          {/* 5-Star Row */}
-          <View style={styles.starsRow}>
-            {[1, 2, 3, 4, 5].map((starIndex) => (
-              <TouchableOpacity
-                key={starIndex}
-                onPress={() => setRating(starIndex)}
-                activeOpacity={0.7}
-                style={styles.starTouch}
-              >
-                <StarIcon size={28} filled={starIndex <= rating} />
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {/* Feedback Text Input */}
-          <TextInput
-            style={styles.feedbackInput}
-            value={feedbackText}
-            onChangeText={setFeedbackText}
-            onBlur={() => feedbackValidation.onBlur('feedback')}
-            maxLength={FEEDBACK_MAX_LENGTH + 100}
-            placeholder="Tell us what's working or what could be better... (optional)"
-            placeholderTextColor={P.twGray400}
-            multiline
-            numberOfLines={3}
-          />
-          {feedbackValidation.messageFor('feedback') ? (
-            <Text style={styles.feedbackErrorText}>{feedbackValidation.messageFor('feedback')}</Text>
-          ) : null}
-
-          {/* Submit Feedback Button */}
           <TouchableOpacity
-            style={styles.submitFeedbackBtn}
-            onPress={handleSubmitFeedback}
-            activeOpacity={0.85}
+            style={styles.callBtn}
+            onPress={handleCallSupport}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            testID="farmer-support-call-btn"
           >
-            <Text style={styles.submitFeedbackBtnText}>Submit feedback</Text>
+            <PhoneCallIcon size={15} color={P.twOrange700} />
+            <Text style={styles.callBtnText}>{t('farmer.support.home.callBtn')}</Text>
           </TouchableOpacity>
         </View>
-
-        <View style={{ height: 32 }} />
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-// ── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: P.creamTint2,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: Platform.OS === 'android' ? 14 : 10,
-    paddingBottom: 14,
     backgroundColor: P.weatherCloudWhite,
-    borderBottomWidth: 1,
-    borderBottomColor: P.tanTint1,
-  },
-  backCircleBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: P.weatherCloudWhite,
-    borderWidth: 1,
-    borderColor: P.twGray200,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 14,
-  },
-  headerTitle: {
-    fontSize: typography.title,
-    fontWeight: '800',
-    color: P.nearBlackDark2,
-  },
-  scrollArea: {
-    flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 24,
+    padding: spacing.lg,
+    paddingBottom: spacing.xxl,
   },
-  appCard: {
+  heroCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: P.weatherCloudWhite,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: P.tanTint4,
-    marginBottom: 20,
-    shadowColor: P.nearBlackDark1,
-    shadowOffset: { width: 0, height: 1.5 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1.5,
-  },
-  appIconBox: {
-    width: 52,
-    height: 52,
-    borderRadius: 15,
-    backgroundColor: P.greenDeep2,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 14,
-  },
-  appInfoCol: {
-    flex: 1,
-  },
-  appName: {
-    fontSize: typography.bodyLarge,
-    fontWeight: '800',
-    color: P.nearBlackDark2,
-  },
-  appVersion: {
-    fontSize: typography.bodySmall,
-    color: P.greyMid3,
-    marginTop: 2,
-    fontWeight: '500',
-  },
-  appOrg: {
-    fontSize: typography.bodySmall,
-    color: P.greyMid3,
-    marginTop: 2,
-    fontWeight: '500',
-  },
-  sectionHeaderTitle: {
-    fontSize: typography.bodySmall,
-    fontWeight: '800',
-    color: P.greyMid1,
-    letterSpacing: 0.8,
-    marginBottom: 8,
-    marginTop: 6,
-  },
-  cardContainer: {
-    backgroundColor: P.weatherCloudWhite,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: P.tanTint4,
-    marginBottom: 20,
+    backgroundColor: P.greenTint3,
+    borderRadius: radius.xl,
+    paddingLeft: spacing.lg,
+    paddingTop: spacing.md,
+    paddingRight: spacing.xs,
     overflow: 'hidden',
-    shadowColor: P.nearBlackDark1,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 3,
-    elevation: 1,
+    marginBottom: spacing.mdLg,
   },
-  legalRow: {
+  heroTextCol: {
+    flex: 1,
+    paddingBottom: spacing.md,
+    paddingRight: spacing.xs,
+  },
+  heroTitle: {
+    fontSize: typography.title,
+    fontWeight: weights.bold,
+    color: P.nearBlackDark2,
+    lineHeight: 26,
+  },
+  heroSubtitle: {
+    fontSize: typography.bodySmall,
+    color: P.greenDeep3,
+    marginTop: spacing.xsSm,
+    lineHeight: 18,
+  },
+  heroIllustrationWrap: {
+    alignSelf: 'flex-end',
+  },
+  searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    backgroundColor: P.weatherCloudWhite,
+    borderWidth: 1,
+    borderColor: P.sageBorder,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.mdLg,
+    minHeight: MIN_TOUCH_TARGET + 4,
+    gap: spacing.smMd,
+    marginBottom: spacing.lg,
   },
-  legalRowText: {
+  searchInput: {
     flex: 1,
     fontSize: typography.body,
-    fontWeight: '700',
     color: P.nearBlackDark2,
-    marginLeft: 12,
+    paddingVertical: spacing.sm,
   },
-  rowDivider: {
-    height: 1,
-    backgroundColor: P.tanTint5,
-    marginLeft: 16,
+  clearBtn: {
+    padding: spacing.xs,
   },
-  faqHeaderRow: {
+  clearBtnText: {
+    fontSize: typography.body,
+    color: P.greyMid1,
+    fontWeight: weights.bold,
+  },
+  sectionHeading: {
+    fontSize: typography.bodyLarge,
+    fontWeight: weights.bold,
+    color: P.nearBlackDark2,
+    marginBottom: spacing.smMd,
+  },
+  faqList: {
+    gap: spacing.smMd,
+    marginBottom: spacing.lg,
+  },
+  faqCard: {
+    backgroundColor: P.weatherCloudWhite,
+    borderWidth: 1,
+    borderColor: P.sageBorder,
+    borderRadius: radius.xl,
+    paddingHorizontal: spacing.mdLg,
+    paddingVertical: spacing.mdLg,
+  },
+  faqCardExpanded: {
+    backgroundColor: P.greenTint3,
+    borderColor: P.greenTint5,
+  },
+  faqQuestionRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    gap: spacing.smMd,
   },
   faqQuestionText: {
     flex: 1,
     fontSize: typography.body,
-    fontWeight: '700',
+    fontWeight: weights.semibold,
     color: P.nearBlackDark2,
-    paddingRight: 8,
+    lineHeight: 20,
   },
-  faqBodyBox: {
-    paddingHorizontal: 16,
-    paddingBottom: 14,
-    paddingTop: 2,
+  faqQuestionTextExpanded: {
+    color: P.greenDeep1,
+    fontWeight: weights.bold,
   },
   faqAnswerText: {
+    marginTop: spacing.smMd,
     fontSize: typography.bodySmall,
-    lineHeight: 18,
     color: P.greenDeep3,
+    lineHeight: 19,
   },
-  faqLinkBtn: {
-    marginTop: 8,
-    alignSelf: 'flex-start',
+  emptySearchBox: {
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    backgroundColor: P.creamTint1,
+    borderWidth: 1,
+    borderColor: P.sageBorder,
+    alignItems: 'center',
   },
-  faqLinkText: {
-    fontSize: typography.bodySmall,
-    fontWeight: '800',
-    color: P.greenDeep2,
+  emptySearchText: {
+    fontSize: typography.body,
+    color: P.greyMid1,
   },
-  contactCard: {
+  navCard: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: P.weatherCloudWhite,
-    borderRadius: 16,
-    padding: 14,
     borderWidth: 1,
-    borderColor: P.tanTint4,
-    marginBottom: 10,
-    shadowColor: P.nearBlackDark1,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 3,
-    elevation: 1,
+    borderColor: P.sageBorder,
+    borderRadius: radius.xl,
+    padding: spacing.mdLg,
+    gap: spacing.md,
+    marginBottom: spacing.lg,
   },
-  contactIconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 13,
+  navCardIconBox: {
+    width: MIN_TOUCH_TARGET,
+    height: MIN_TOUCH_TARGET,
+    borderRadius: radius.lg,
+    backgroundColor: P.greenTint3,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 14,
   },
-  contactTextCol: {
+  navCardTextCol: {
     flex: 1,
   },
-  contactTitle: {
-    fontSize: typography.body,
-    fontWeight: '700',
+  navCardTitle: {
+    fontSize: typography.bodyLarge,
+    fontWeight: weights.bold,
     color: P.nearBlackDark2,
   },
-  contactSubtitle: {
+  navCardSubtitle: {
     fontSize: typography.bodySmall,
     color: P.greyMid1,
     marginTop: 2,
   },
-  officesCard: {
-    backgroundColor: P.weatherCloudWhite,
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: P.tanTint4,
-    marginBottom: 20,
-    shadowColor: P.nearBlackDark1,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 3,
-    elevation: 1,
-  },
-  officesHeader: {
+  callBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginBottom: 12,
-  },
-  officesTitle: {
-    fontSize: typography.body,
-    fontWeight: '700',
-    color: P.nearBlackDark2,
-  },
-  chipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  officeChip: {
-    backgroundColor: P.tanTint1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  officeChipText: {
-    fontSize: typography.bodySmall,
-    fontWeight: '700',
-    color: P.greenDeep3,
-  },
-  feedbackCard: {
-    backgroundColor: P.weatherCloudWhite,
-    borderRadius: 18,
-    padding: 18,
+    backgroundColor: P.warnCardBg,
     borderWidth: 1,
-    borderColor: P.tanTint4,
-    marginBottom: 16,
-    shadowColor: P.nearBlackDark1,
-    shadowOffset: { width: 0, height: 1.5 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1.5,
+    borderColor: P.warnCardBorder,
+    borderRadius: radius.xl,
+    padding: spacing.mdLg,
+    gap: spacing.md,
   },
-  feedbackTitle: {
-    fontSize: typography.body,
-    fontWeight: '700',
-    color: P.nearBlackDark2,
-    marginBottom: 14,
-  },
-  starsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 14,
-  },
-  starTouch: {
-    padding: 2,
-  },
-  feedbackErrorText: { color: P.red600, fontSize: typography.bodySmall, fontWeight: '600', marginBottom: 10 },
-  feedbackInput: {
-    backgroundColor: P.tanTint5,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: P.tanTint7,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    fontSize: typography.body,
-    color: P.nearBlackDark2,
-    minHeight: 70,
-    textAlignVertical: 'top',
-    marginBottom: 14,
-  },
-  submitFeedbackBtn: {
-    backgroundColor: P.greenDeep2,
-    borderRadius: 13,
-    height: 48,
+  callIconBox: {
+    width: MIN_TOUCH_TARGET,
+    height: MIN_TOUCH_TARGET,
+    borderRadius: radius.lg,
+    backgroundColor: P.twOrange100,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  submitFeedbackBtnText: {
+  callTextCol: {
+    flex: 1,
+  },
+  callTitle: {
     fontSize: typography.body,
-    fontWeight: '800',
-    color: P.weatherCloudWhite,
+    fontWeight: weights.bold,
+    color: P.twOrange700,
+  },
+  callSubtitle: {
+    fontSize: typography.bodySmall,
+    color: P.rustDeep1,
+    marginTop: 2,
+  },
+  callBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xsSm,
+    backgroundColor: P.weatherCloudWhite,
+    borderWidth: 1,
+    borderColor: P.twOrange500,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.md,
+    minHeight: MIN_TOUCH_TARGET - 4,
+  },
+  callBtnText: {
+    fontSize: typography.bodySmall,
+    fontWeight: weights.bold,
+    color: P.twOrange700,
   },
 });
