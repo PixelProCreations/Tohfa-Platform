@@ -5,11 +5,14 @@ import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { pool } from '../../db/pool.js';
 import { aScope, databaseReady, describeIfDatabase, IDS, newId } from '../../test/factories.js';
 import type {
+  AttachmentRow,
   CategoryRow,
   MessageRow,
   StatusHistoryRow,
   SupportTicketsRepo,
+  TicketCounts,
   TicketRow,
+  UploadRecord,
 } from './support-tickets.repo.js';
 import {
   assignTicketBody,
@@ -50,6 +53,8 @@ interface FakeDbState {
   categories: Map<string, CategoryRow>;
   tickets: Map<string, TicketRow>;
   messages: MessageRow[];
+  attachments: AttachmentRow[];
+  uploads: Map<string, UploadRecord>;
   history: StatusHistoryRow[];
   auditLogs: unknown[][];
   /** Users the fake repo reports as active admins holding the ticket permission. */
@@ -67,16 +72,34 @@ function createFakeRepo(state: FakeDbState): SupportTicketsRepo {
       return state.categories.get(code) ?? null;
     },
 
-    async findTicketsByFarmer(_db, farmerId, { page, limit, status }) {
-      let list = Array.from(state.tickets.values()).filter((t) => t.farmer_id === farmerId);
+    async findTicketsByFarmer(_db, farmerId, { page, limit, status, categoryCode, search }) {
+      const own = Array.from(state.tickets.values()).filter((t) => t.farmer_id === farmerId);
+      const counts: TicketCounts = {
+        all: own.length,
+        open: own.filter((t) => t.status === 'OPEN').length,
+        inProgress: own.filter((t) => t.status === 'IN_PROGRESS').length,
+        resolved: own.filter((t) => t.status === 'RESOLVED').length,
+        closed: own.filter((t) => t.status === 'CLOSED').length,
+      };
+      let list = own;
       if (status) list = list.filter((t) => t.status === status);
+      if (categoryCode) list = list.filter((t) => t.category_code === categoryCode);
+      if (search) {
+        const needle = search.toLowerCase();
+        list = list.filter(
+          (t) =>
+            t.ticket_number.toLowerCase().includes(needle) ||
+            t.subject.toLowerCase().includes(needle) ||
+            t.description.toLowerCase().includes(needle),
+        );
+      }
       const total = list.length;
       const offset = (page - 1) * limit;
       const rows = list.slice(offset, offset + limit).map((t) => ({
         ...t,
         message_count: state.messages.filter((m) => m.ticket_id === t.id).length,
       }));
-      return { rows, total };
+      return { rows, total, counts };
     },
 
     async findTicketByIdAndFarmer(_db, id, farmerId) {
@@ -141,7 +164,7 @@ function createFakeRepo(state: FakeDbState): SupportTicketsRepo {
         description: body.description,
         attachment_url: body.attachmentUrl ?? null,
         status: 'OPEN',
-        priority: 'NORMAL',
+        priority: body.priority ?? 'NORMAL',
         assigned_to_user_id: null,
         resolved_at: null,
         closed_at: null,
@@ -212,6 +235,35 @@ function createFakeRepo(state: FakeDbState): SupportTicketsRepo {
       state.history.push(row);
       return { ...row };
     },
+
+    async findUploadsByIds(_db, ids) {
+      return ids.flatMap((id) => {
+        const u = state.uploads.get(id);
+        return u ? [u] : [];
+      });
+    },
+
+    async createAttachments(_db, { ticketId, messageId, uploadedBy, items }) {
+      const created: AttachmentRow[] = items.map((item) => ({
+        id: newId(),
+        ticket_id: ticketId,
+        message_id: messageId,
+        upload_id: item.uploadId,
+        storage_key: item.storageKey,
+        file_name: item.fileName,
+        mime_type: item.mimeType,
+        size_bytes: String(item.sizeBytes),
+        uploaded_by: uploadedBy,
+        created_at: new Date().toISOString(),
+      }));
+      state.attachments.push(...created);
+      return created;
+    },
+
+    async findAttachmentsByTicketIds(_db, ticketIds) {
+      const set = new Set(ticketIds);
+      return state.attachments.filter((a) => set.has(a.ticket_id));
+    },
   };
 }
 
@@ -226,6 +278,8 @@ function createTestContext() {
     ]),
     tickets: new Map(),
     messages: [],
+    attachments: [],
+    uploads: new Map(),
     history: [],
     auditLogs: [],
     eligibleAssignees: new Set(),
@@ -466,26 +520,118 @@ describe('Support Tickets (BR-60)', () => {
     expect(state.touched).toEqual([ticket.id, ticket.id]);
   });
 
-  it('BR-60f: a farmer cannot set triage priority at creation (strict body schema rejects it)', () => {
+  it('BR-60f: farmer may pick NORMAL, HIGH, or URGENT priority (default NORMAL; LOW or extra fields rejected)', async () => {
     const ok = createSupportTicketBody.safeParse({ categoryCode: 'OTHER', subject: 's', description: 'd' });
     expect(ok.success).toBe(true);
-    const withPriority = createSupportTicketBody.safeParse({
+    expect(ok.success && ok.data.priority).toBe('NORMAL');
+
+    const urgent = createSupportTicketBody.safeParse({
       categoryCode: 'OTHER',
       subject: 's',
       description: 'd',
       priority: 'URGENT',
     });
-    expect(withPriority.success).toBe(false);
+    expect(urgent.success).toBe(true);
+
+    const low = createSupportTicketBody.safeParse({
+      categoryCode: 'OTHER',
+      subject: 's',
+      description: 'd',
+      priority: 'LOW',
+    });
+    expect(low.success).toBe(false);
+
+    const { service, state } = createTestContext();
+    const { ticket: tDefault } = await service.createTicket(
+      farmerScope(FARMER_A),
+      createSupportTicketBody.parse({ categoryCode: 'OTHER', subject: 'Priority', description: 'Defaults to NORMAL.' }),
+    );
+    expect(state.tickets.get(tDefault.id)?.priority).toBe('NORMAL');
+
+    const { ticket: tHigh } = await service.createTicket(
+      farmerScope(FARMER_A),
+      createSupportTicketBody.parse({
+        categoryCode: 'OTHER',
+        subject: 'Urgent',
+        description: 'Farmer picked HIGH.',
+        priority: 'HIGH',
+      }),
+    );
+    expect(state.tickets.get(tHigh.id)?.priority).toBe('HIGH');
   });
 
-  it('BR-60f: a created ticket is NORMAL priority', async () => {
+  it('BR-60k: attaches up to 5 ISSUE_PHOTO files owned by the farmer and rejects non-owned or oversized uploads', async () => {
     const { service, state } = createTestContext();
-    const { ticket } = await service.createTicket(farmerScope(FARMER_A), {
-      categoryCode: 'OTHER',
-      subject: 'Priority',
-      description: 'Defaults to NORMAL.',
+    const farmerUserId = newId();
+    const otherUserId = newId();
+    const ownedId = newId();
+    const foreignId = newId();
+    const hugeId = newId();
+    state.uploads.set(ownedId, {
+      id: ownedId,
+      storage_key: `issue_photo/${ownedId}.pdf`,
+      mime_type: 'application/pdf',
+      size_bytes: '1258291',
+      uploaded_by: farmerUserId,
     });
-    expect(state.tickets.get(ticket.id)?.priority).toBe('NORMAL');
+    state.uploads.set(foreignId, {
+      id: foreignId,
+      storage_key: `issue_photo/${foreignId}.png`,
+      mime_type: 'image/png',
+      size_bytes: '1024',
+      uploaded_by: otherUserId,
+    });
+    state.uploads.set(hugeId, {
+      id: hugeId,
+      storage_key: `issue_photo/${hugeId}.pdf`,
+      mime_type: 'application/pdf',
+      size_bytes: String(11 * 1024 * 1024),
+      uploaded_by: farmerUserId,
+    });
+
+    const tooMany = createSupportTicketBody.safeParse({
+      categoryCode: 'OTHER',
+      subject: 's',
+      description: 'd',
+      attachments: Array.from({ length: 6 }, () => ({ uploadId: newId() })),
+    });
+    expect(tooMany.success).toBe(false);
+
+    const { ticket } = await service.createTicket(
+      farmerScope(FARMER_A, farmerUserId),
+      createSupportTicketBody.parse({
+        categoryCode: 'PAYMENTS',
+        subject: 'Payout slip missing',
+        description: 'Attached PDF.',
+        attachments: [{ uploadId: ownedId, fileName: 'Order_Details.pdf' }],
+      }),
+    );
+    expect(ticket.attachments).toHaveLength(1);
+    expect(ticket.attachments[0]?.fileName).toBe('Order_Details.pdf');
+
+    await expect(
+      service.createTicket(
+        farmerScope(FARMER_A, farmerUserId),
+        createSupportTicketBody.parse({
+          categoryCode: 'OTHER',
+          subject: 's',
+          description: 'd',
+          attachments: [{ uploadId: foreignId }],
+        }),
+      ),
+    ).rejects.toThrow(expect.objectContaining({ status: 422, code: 'VALIDATION_FAILED' }));
+
+    await expect(
+      service.createTicket(
+        farmerScope(FARMER_A, farmerUserId),
+        createSupportTicketBody.parse({
+          categoryCode: 'OTHER',
+          subject: 's',
+          description: 'd',
+          attachments: [{ uploadId: hugeId }],
+        }),
+      ),
+    ).rejects.toThrow(expect.objectContaining({ status: 422, code: 'VALIDATION_FAILED' }));
   });
 
   it('BR-60g: farmer responses hide staff identity; admin responses keep the full fields', async () => {

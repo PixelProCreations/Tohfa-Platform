@@ -54,6 +54,35 @@ export interface StatusHistoryRow {
   created_at: string;
 }
 
+export interface TicketCounts {
+  all: number;
+  open: number;
+  inProgress: number;
+  resolved: number;
+  closed: number;
+}
+
+export interface AttachmentRow {
+  id: string;
+  ticket_id: string;
+  message_id: string | null;
+  upload_id: string;
+  storage_key: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: string | number;
+  uploaded_by: string;
+  created_at: string;
+}
+
+export interface UploadRecord {
+  id: string;
+  storage_key: string;
+  mime_type: string;
+  size_bytes: string | number;
+  uploaded_by: string | null;
+}
+
 export interface SupportTicketsRepo {
   // Categories
   findActiveCategories(db: Executor): Promise<CategoryRow[]>;
@@ -64,7 +93,7 @@ export interface SupportTicketsRepo {
     db: Executor,
     farmerId: string,
     params: ListMyTicketsQuery,
-  ): Promise<{ rows: TicketRow[]; total: number }>;
+  ): Promise<{ rows: TicketRow[]; total: number; counts: TicketCounts }>;
   findTicketByIdAndFarmer(db: Executor, id: string, farmerId: string): Promise<TicketRow | null>;
   findTicketById(db: Executor, id: string): Promise<TicketRow | null>;
   findAllTickets(
@@ -118,6 +147,25 @@ export interface SupportTicketsRepo {
       reason?: string | null | undefined;
     },
   ): Promise<StatusHistoryRow>;
+
+  // Attachments & Uploads
+  findUploadsByIds(db: Executor, ids: string[]): Promise<UploadRecord[]>;
+  createAttachments(
+    db: Executor,
+    params: {
+      ticketId: string;
+      messageId: string | null;
+      uploadedBy: string;
+      items: Array<{
+        uploadId: string;
+        storageKey: string;
+        fileName: string;
+        mimeType: string;
+        sizeBytes: number;
+      }>;
+    },
+  ): Promise<AttachmentRow[]>;
+  findAttachmentsByTicketIds(db: Executor, ticketIds: string[]): Promise<AttachmentRow[]>;
 }
 
 // Column list shared by every ticket read so the TicketRow shape has one definition.
@@ -137,7 +185,7 @@ export const supportTicketsRepo: SupportTicketsRepo = {
       `SELECT id, code, name, description, is_active, created_at
        FROM support_ticket_categories
        WHERE is_active = true
-       ORDER BY name ASC`,
+       ORDER BY sort_order ASC, name ASC`,
     );
     return res.rows;
   },
@@ -153,7 +201,32 @@ export const supportTicketsRepo: SupportTicketsRepo = {
   },
 
   // ── Tickets ────────────────────────────────────────────────────────────────
-  async findTicketsByFarmer(db, farmerId, { page, limit, status }) {
+  async findTicketsByFarmer(db, farmerId, { page, limit, status, categoryCode, search }) {
+    const countsRes = await db.query<{
+      all: number;
+      open: number;
+      in_progress: number;
+      resolved: number;
+      closed: number;
+    }>(
+      `SELECT count(*)::int AS all,
+              count(*) FILTER (WHERE status = 'OPEN')::int AS open,
+              count(*) FILTER (WHERE status = 'IN_PROGRESS')::int AS in_progress,
+              count(*) FILTER (WHERE status = 'RESOLVED')::int AS resolved,
+              count(*) FILTER (WHERE status = 'CLOSED')::int AS closed
+       FROM farmer_support_tickets
+       WHERE farmer_id = $1`,
+      [farmerId],
+    );
+    const rawCounts = countsRes.rows[0];
+    const counts: TicketCounts = {
+      all: rawCounts?.all ?? 0,
+      open: rawCounts?.open ?? 0,
+      inProgress: rawCounts?.in_progress ?? 0,
+      resolved: rawCounts?.resolved ?? 0,
+      closed: rawCounts?.closed ?? 0,
+    };
+
     const conditions: string[] = ['t.farmer_id = $1'];
     const params: unknown[] = [farmerId];
     let idx = 2;
@@ -161,6 +234,17 @@ export const supportTicketsRepo: SupportTicketsRepo = {
     if (status) {
       conditions.push(`t.status = $${idx++}`);
       params.push(status);
+    }
+    if (categoryCode) {
+      conditions.push(`t.category_code = $${idx++}`);
+      params.push(categoryCode);
+    }
+    if (search) {
+      const escaped = search.replace(/[\\%_]/g, '\\$&');
+      const pattern = `%${escaped}%`;
+      conditions.push(`(t.ticket_number ILIKE $${idx} ESCAPE '\\' OR t.subject ILIKE $${idx} ESCAPE '\\' OR t.description ILIKE $${idx} ESCAPE '\\')`);
+      params.push(pattern);
+      idx += 1;
     }
 
     const where = `WHERE ${conditions.join(' AND ')}`;
@@ -180,7 +264,7 @@ export const supportTicketsRepo: SupportTicketsRepo = {
     `;
     params.push(limit, offset);
     const res = await db.query<TicketRow>(querySql, params);
-    return { rows: res.rows, total };
+    return { rows: res.rows, total, counts };
   },
 
   async findTicketByIdAndFarmer(db, id, farmerId) {
@@ -276,13 +360,19 @@ export const supportTicketsRepo: SupportTicketsRepo = {
   },
 
   async createTicket(db, farmerId, body) {
-    // Priority is not inserted: it is triage, owned by staff, and takes the column default (NORMAL).
     const res = await db.query<TicketRow>(
       `INSERT INTO farmer_support_tickets
-       (farmer_id, category_code, subject, description, attachment_url)
-       VALUES ($1, $2, $3, $4, $5)
+       (farmer_id, category_code, subject, description, attachment_url, priority)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING ${TICKET_COLUMNS}`,
-      [farmerId, body.categoryCode, body.subject, body.description, body.attachmentUrl ?? null],
+      [
+        farmerId,
+        body.categoryCode,
+        body.subject,
+        body.description,
+        body.attachmentUrl ?? null,
+        body.priority ?? 'NORMAL',
+      ],
     );
     const row = res.rows[0]!;
     row.message_count = 0;
@@ -397,5 +487,45 @@ export const supportTicketsRepo: SupportTicketsRepo = {
       ],
     );
     return res.rows[0]!;
+  },
+
+  // ── Attachments & Uploads ──────────────────────────────────────────────────
+  async findUploadsByIds(db, ids) {
+    if (ids.length === 0) return [];
+    const res = await db.query<UploadRecord>(
+      `SELECT id, storage_key, mime_type, size_bytes::text, uploaded_by
+       FROM uploads
+       WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+      [ids],
+    );
+    return res.rows;
+  },
+
+  async createAttachments(db, { ticketId, messageId, uploadedBy, items }) {
+    if (items.length === 0) return [];
+    const rows: AttachmentRow[] = [];
+    for (const item of items) {
+      const res = await db.query<AttachmentRow>(
+        `INSERT INTO support_ticket_attachments
+         (ticket_id, message_id, upload_id, storage_key, file_name, mime_type, size_bytes, uploaded_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING id, ticket_id, message_id, upload_id, storage_key, file_name, mime_type, size_bytes::text, uploaded_by, created_at`,
+        [ticketId, messageId, item.uploadId, item.storageKey, item.fileName, item.mimeType, item.sizeBytes, uploadedBy],
+      );
+      if (res.rows[0]) rows.push(res.rows[0]);
+    }
+    return rows;
+  },
+
+  async findAttachmentsByTicketIds(db, ticketIds) {
+    if (ticketIds.length === 0) return [];
+    const res = await db.query<AttachmentRow>(
+      `SELECT id, ticket_id, message_id, upload_id, storage_key, file_name, mime_type, size_bytes::text, uploaded_by, created_at
+       FROM support_ticket_attachments
+       WHERE ticket_id = ANY($1::uuid[])
+       ORDER BY created_at ASC, id ASC`,
+      [ticketIds],
+    );
+    return res.rows;
   },
 };
