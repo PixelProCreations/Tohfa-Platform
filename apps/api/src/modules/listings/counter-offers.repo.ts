@@ -116,7 +116,7 @@ export interface ExpiredPendingOffer {
 export interface OfferDueExpiryReminder {
   offerId: string;
   listingId: string;
-  /** BR-321: produce_listings.listing_number, shown in the reminder text. */
+  /** BR-352: produce_listings.listing_number, shown in the reminder text. */
   listingNumber: string;
   ownerUserId: string;
   expiresAt: Date;
@@ -155,7 +155,7 @@ export const counterOffersRepo = {
    * into an INTERNAL error rather than silently negotiating on a guess.
    */
   /**
-   * BR-319 rule 4: how close to expiry (hours) a PENDING admin offer gets its one reminder.
+   * BR-350 rule 4: how close to expiry (hours) a PENDING admin offer gets its one reminder.
    * NaN when the key is missing or not a number; the caller decides what that means.
    */
   async getExpiryReminderHours(db: Executor): Promise<number> {
@@ -385,8 +385,8 @@ export const counterOffersRepo = {
   },
 
   /**
-   * BR-319 / counter_offer.expiring: PENDING ADMIN offers expiring within `withinHours` whose
-   * owner has not had the reminder yet. "Had the reminder" = the in-app row carrying the BR-319
+   * BR-350 / counter_offer.expiring: PENDING ADMIN offers expiring within `withinHours` whose
+   * owner has not had the reminder yet. "Had the reminder" = the in-app row carrying the BR-350
    * key `<inAppKeyPrefix><ownerUserId>:<offerId>` exists, the same key the notifications service
    * writes, so a sweep that runs every few minutes never re-selects a reminded offer and the batch
    * is not filled with offers that would only be deduplicated. (The column is `actor`; the earlier

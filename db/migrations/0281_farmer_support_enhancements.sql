@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0260_farmer_support_enhancements.sql
+-- 0281_farmer_support_enhancements.sql
 -- Farmer Help & Support (BR-60 updates):
 --   1. Align support_ticket_categories with the 6 farmer categories + sort order.
 --   2. Add support_ticket_attachments for multi-file (up to 5 files, 10 MiB max)

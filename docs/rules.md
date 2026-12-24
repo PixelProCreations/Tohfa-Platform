@@ -1426,7 +1426,7 @@ See also BR-66.
 **Failure mode if unenforced.** Leaked support tickets expose farmer financial/compliance disputes; illegal status mutations allow ghost replies on closed cases; message modifications falsify support dispute audit trails.
 
 **Test contract.** (`apps/api/src/modules/support-tickets/support-tickets.test.ts`)
-- `BR-60` (database-gated) Migration 0039 created the farmer ticket tables, sequence and triggers and left the 0008 `support_tickets` table alone; migration 0260 added `support_ticket_attachments` and updated the 6 farmer categories.
+- `BR-60` (database-gated) Migration 0039 created the farmer ticket tables, sequence and triggers and left the 0008 `support_tickets` table alone; migration 0281 added `support_ticket_attachments` and updated the 6 farmer categories.
 - `BR-60a` Scopes farmer tickets to own profile; returns 404 for cross-farmer ticket access.
 - `BR-60b` Enforces the ticket lifecycle state machine as shipped and rejects illegal transitions, including a transition to the current status (and `CLOSED` -> `CLOSED`), with 409 INVALID_STATE_TRANSITION and no history row; creation is history NULL -> `OPEN`; `resolved_at` is cleared on leaving `RESOLVED` and kept on closing.
 - `BR-60c` Permits farmers to close their own tickets; prevents mutations once closed; parallel closes are serialised.
@@ -4406,7 +4406,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Rule.** `order.confirmed` (checkout), `order.dispatched` (dispatch of a DELIVERY order; a pickup order made READY_FOR_PICKUP publishes nothing), `order.delivered` (OTP-verified handover, DELIVERED or PICKED_UP) and `wallet.credited` (cash top-up, digital top-up capture) are published to the customer's user AFTER the transaction commits, never on an idempotent replay. Publishing is best-effort: a lookup or subscriber failure is logged and never fails or rolls back the business action. The notifications service maps each to in-app, push and (for confirmed / credited) SMS.
 
-**Amendment (added 2026-12-22, spec-gap addition, not yet owner-reviewed; live check D-12).** `order.cancelled` is a customer event too. It is published after commit, once (never on a replay), with `cancelledBy`, a CODE: `CUSTOMER` (the customer's own cancel, `POST /orders/{id}/cancel`, a CONFIRMED order or an unpaid gateway order), `ADMIN` (`POST /admin/orders/{id}/cancel`), `PAYMENT_EXPIRED` (the BR-306 expiry sweep) or `STOCK_UNAVAILABLE` (BR-305 capture after the stock went, payment REFUND_DUE). The free-text cancellation reason is never in the event (an admin's note is internal). Template `ORDER_CANCELLED` (in-app, en and ta, migration 0259) shows the order number and the localised label of `cancelledBy` (BR-321, label set `ORDER_CANCEL_SOURCE`); it is emailed as transactional like the other order events. When a customer cancel refunds a wallet-paid order (`ORDER_REFUND` ledger row), `wallet.credited` is also published after commit with the refunded amount, the balance after and the order number as the reference. The admin cancel moves no money today (no refund, no restock, `payment_status` stays PAID: reported 2026-12-22, outside this rule), so its text promises no refund.
+**Amendment (added 2026-12-22, spec-gap addition, not yet owner-reviewed; live check D-12).** `order.cancelled` is a customer event too. It is published after commit, once (never on a replay), with `cancelledBy`, a CODE: `CUSTOMER` (the customer's own cancel, `POST /orders/{id}/cancel`, a CONFIRMED order or an unpaid gateway order), `ADMIN` (`POST /admin/orders/{id}/cancel`), `PAYMENT_EXPIRED` (the BR-306 expiry sweep) or `STOCK_UNAVAILABLE` (BR-305 capture after the stock went, payment REFUND_DUE). The free-text cancellation reason is never in the event (an admin's note is internal). Template `ORDER_CANCELLED` (in-app, en and ta, migration 0280) shows the order number and the localised label of `cancelledBy` (BR-352, label set `ORDER_CANCEL_SOURCE`); it is emailed as transactional like the other order events. When a customer cancel refunds a wallet-paid order (`ORDER_REFUND` ledger row), `wallet.credited` is also published after commit with the refunded amount, the balance after and the order number as the reference. The admin cancel moves no money today (no refund, no restock, `payment_status` stays PAID: reported 2026-12-22, outside this rule), so its text promises no refund.
 
 **Test contract.** `orders.events.test.ts`; amendment: `BR-163` tests in `orders.events.test.ts` (cancel source on the payload), `orders.cancel.test.ts` (customer cancel: `cancelledBy` CUSTOMER and `wallet.credited` for the refund), `fulfilment.batch7.test.ts` (admin cancel: `cancelledBy` ADMIN, once, no free text), `orders.gateway-payment.test.ts` (expiry: PAYMENT_EXPIRED; stock gone at capture: STOCK_UNAVAILABLE), `notifications.test.ts` (the shipped en/ta text).
 
@@ -6951,7 +6951,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-319 — Each distinct notifiable occurrence notifies once; a replay of the same occurrence notifies nobody again
+### BR-350 — Each distinct notifiable occurrence notifies once; a replay of the same occurrence notifies nobody again
 
 | | |
 |---|---|
@@ -6964,26 +6964,26 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 1. **Dedupe identifies an occurrence, not an entity.** Every channel row of a domain event carries the key `<channel>:<event>:<userId>:<occurrence>`. When the event payload carries an occurrence discriminator it is the occurrence: `counterOfferId` (counter_offer.received, counter_offer.expiring) and `infoRequestId` (farmer.application.info_requested). Otherwise the key keeps its earlier form (the first of intimationId, applicationId, orderId, listingId, payoutId, grnNumber, reference), so the keys of every other event are unchanged.
 2. **Distinct occurrences notify.** A new counter-offer round on a listing (admin round 1, admin round 3 after a farmer counter-back) and a goods-receipt quality counter-offer on a listing that already had an offer each create their own notification rows. A second "request more information" on the same application notifies the applicant again (BR-217; an applicant with no user account is still not notified).
 3. **Replays do not.** The same occurrence delivered twice (an idempotent request replay that re-publishes, a double publish, a re-run job) creates no second row on any channel.
-4. **Expiry reminder once per offer.** `counter_offer.expiring` is sent once per PENDING ADMIN offer that is within the reminder window. The window is `system_config.counter_offer_expiry_reminder_hours` (amended 2026-12-22, spec-gap addition, not yet owner-reviewed: migration 0259 seeds 4, the value the sweep had hard-coded); a missing or non-positive value sends no reminder in that run and never falls back to a literal, while the lapse sweep still runs (`BR-319e`, `counter-offers.test.ts`). The sweep skips an offer whose in-app reminder row (the rule 1 key) already exists, and the key itself makes a repeated or concurrent sweep create no second row. A later offer on the same listing gets its own reminder.
+4. **Expiry reminder once per offer.** `counter_offer.expiring` is sent once per PENDING ADMIN offer that is within the reminder window. The window is `system_config.counter_offer_expiry_reminder_hours` (amended 2026-12-22, spec-gap addition, not yet owner-reviewed: migration 0280 seeds 4, the value the sweep had hard-coded); a missing or non-positive value sends no reminder in that run and never falls back to a literal, while the lapse sweep still runs (`BR-350e`, `counter-offers.test.ts`). The sweep skips an offer whose in-app reminder row (the rule 1 key) already exists, and the key itself makes a repeated or concurrent sweep create no second row. A later offer on the same listing gets its own reminder.
 5. `counterOfferId` is the `counter_offers.id` of the new offer; `infoRequestId` is the id of the `audit_log` row written for that request in the same transaction. Neither is shown in template text.
 
 **Failure mode if unenforced.** The admin's second and third offers and a quality offer at receipt are silently dropped (the farmer never learns of them and lets them lapse); an applicant asked twice for documents never hears the second request; the expiry reminder is either never provably once or repeats every sweep.
 
-**Test contract.** Every test named `BR-319…`:
-- `BR-319a` notifications: two counter_offer.received events with different `counterOfferId` on the same listing create two IN_APP rows; the same `counterOfferId` twice creates one (unit, mocked repo, and DB against the real repo) — `notifications.test.ts`.
-- `BR-319b` notifications: two info_requested events with different `infoRequestId` on the same application create two rows; a replay creates none; events without a discriminator keep their earlier key — `notifications.test.ts`.
-- `BR-319c` emit sites publish the discriminator: `counter-offers.test.ts` (admin rounds 1 and 3 each publish their offer id), `goods-receipts.counter-offer.test.ts` (quality offer publishes its offer id; DB: listing offer then quality offer = two farmer rows), `application-review.test.ts` (info request publishes the audit row id).
-- `BR-319d` expiry sweep: run twice against the DB with an offer inside the window = exactly one IN_APP `counter_offer.expiring` row for that offer — `goods-receipts.counter-offer.test.ts`.
+**Test contract.** Every test named `BR-350…`:
+- `BR-350a` notifications: two counter_offer.received events with different `counterOfferId` on the same listing create two IN_APP rows; the same `counterOfferId` twice creates one (unit, mocked repo, and DB against the real repo) — `notifications.test.ts`.
+- `BR-350b` notifications: two info_requested events with different `infoRequestId` on the same application create two rows; a replay creates none; events without a discriminator keep their earlier key — `notifications.test.ts`.
+- `BR-350c` emit sites publish the discriminator: `counter-offers.test.ts` (admin rounds 1 and 3 each publish their offer id), `goods-receipts.counter-offer.test.ts` (quality offer publishes its offer id; DB: listing offer then quality offer = two farmer rows), `application-review.test.ts` (info request publishes the audit row id).
+- `BR-350d` expiry sweep: run twice against the DB with an offer inside the window = exactly one IN_APP `counter_offer.expiring` row for that offer — `goods-receipts.counter-offer.test.ts`.
 
 ---
 
-### BR-320 — Payout notifications say what happened: "approved" at approval, "paid" when it is paid
+### BR-351 — Payout notifications say what happened: "approved" at approval, "paid" when it is paid
 
 | | |
 |---|---|
 | **Source** | Added 2026-12-22, spec-gap addition, not yet owner-reviewed. Live check `docs/test-cases/results/notifications-live-check.md` D-07. Extends BR-31, BR-246, BR-250 (which listed "a farmer notification on PAID" as not done). |
 | **Status** | DERIVED (spec-gap addition, not yet owner-reviewed) |
-| **Layer** | `apps/api/src/modules/payouts/payouts.service.ts` (`markPayoutPaid`, `pollProcessingPayouts`), event `payout.paid` (`events/bus.ts`), templates `PAYOUT_RELEASED` (reworded) and `PAYOUT_PAID` (migration 0259) |
+| **Layer** | `apps/api/src/modules/payouts/payouts.service.ts` (`markPayoutPaid`, `pollProcessingPayouts`), event `payout.paid` (`events/bus.ts`), templates `PAYOUT_RELEASED` (reworded) and `PAYOUT_PAID` (migration 0280) |
 | **Scope** | Track 1 |
 
 **Rule.**
@@ -6991,17 +6991,17 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 2. `payout.paid` is published to the farmer's user after commit when a payout actually becomes PAID: `POST /admin/payouts/{id}/mark-paid` (once; a replay or a refused mark publishes nothing) and the settlement poll (only the run whose UPDATE moved it PROCESSING -> PAID). Payload: `payoutId`, `amount`, `reference` (the payout number). Category PAYROLL (BR-52), email non-transactional like `payout.released`, deep link to the same payout.
 3. `payout.rejected` and `payout.intimated` are unchanged and now also have Tamil templates (in-app, push, and email for the intimation).
 
-**Test contract.** `BR-320` in `payouts/payout-mark-paid.test.ts` (mark-paid publishes once, not on replay or refusal; the settlement poll publishes once) and `notifications/notifications.test.ts` (shipped en text of both).
+**Test contract.** `BR-351` in `payouts/payout-mark-paid.test.ts` (mark-paid publishes once, not on replay or refusal; the settlement poll publishes once) and `notifications/notifications.test.ts` (shipped en text of both).
 
 ---
 
-### BR-321 — Notification text names things by the codes people see, and shows codes through localised labels
+### BR-352 — Notification text names things by the codes people see, and shows codes through localised labels
 
 | | |
 |---|---|
 | **Source** | Added 2026-12-22, spec-gap addition, not yet owner-reviewed. Live check D-03, D-04. |
 | **Status** | DERIVED (spec-gap addition, not yet owner-reviewed) |
-| **Layer** | `notification_labels` table and template text changes (migration 0259, seed 001), `EVENT_LABEL_FIELDS` in `notifications.service.ts`, payloads in `events/bus.ts`, emit sites in listings, goods-receipts and farmer-applications |
+| **Layer** | `notification_labels` table and template text changes (migration 0280, seed 001), `EVENT_LABEL_FIELDS` in `notifications.service.ts`, payloads in `events/bus.ts`, emit sites in listings, goods-receipts and farmer-applications |
 | **Scope** | Track 1 |
 
 **Rule.**
@@ -7009,13 +7009,13 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 2. Goods texts show the GRN number once ("Goods receipt GRN-2026-000022 …", not "GRN GRN-…").
 3. A coded field is shown through its label in the recipient's locale from `notification_labels` (label set, code, locale; en fallback, then the raw code): `goods.receipt.short` `reasonCode` -> `reasonLabel` (set `SHORTFALL_REASON`), `order.cancelled` `cancelledBy` -> `cancelledByLabel` (set `ORDER_CANCEL_SOURCE`). Only the code is ever sent, never an admin's free-text note (BR-310).
 4. Every mapped event has an in-app template in en and ta, and every channel-specific (PUSH/EMAIL) template in en has a ta twin.
-5. Migration 0259 rewrites a shipped template only where it still holds the shipped text, so an admin's BR-231 edit is never overwritten.
+5. Migration 0280 rewrites a shipped template only where it still holds the shipped text, so an admin's BR-231 edit is never overwritten.
 
-**Test contract.** `BR-321` in `notifications.test.ts` (labels with fallback; DB: en+ta coverage and the rendered texts), `counter-offers.test.ts`, `goods-receipts.counter-offer.test.ts`, `application-review.test.ts` (emit sites carry the codes).
+**Test contract.** `BR-352` in `notifications.test.ts` (labels with fallback; DB: en+ta coverage and the rendered texts), `counter-offers.test.ts`, `goods-receipts.counter-offer.test.ts`, `application-review.test.ts` (emit sites carry the codes).
 
 ---
 
-### BR-322 — A notification row's status says what really happened to it
+### BR-353 — A notification row's status says what really happened to it
 
 | | |
 |---|---|
@@ -7029,11 +7029,11 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 2. A push that cannot be sent is recorded SKIPPED at once, with `error` = `provider_not_configured` (no real push provider: the mock transport reaches no phone) or `no_device_token` (the user has no active device token), and no dispatch job is queued. The dispatcher applies the same two checks before sending.
 3. The in-app list never depends on a push outcome; BR-52 still suppresses only the push.
 
-**Test contract.** `BR-322` in `notifications.test.ts` (unit: skipped reasons, queued with provider and token, list independent, dispatcher; DB: real insert statuses) and `notifications.db.test.ts`.
+**Test contract.** `BR-353` in `notifications.test.ts` (unit: skipped reasons, queued with provider and token, list independent, dispatcher; DB: real insert statuses) and `notifications.db.test.ts`.
 
 ---
 
-### BR-331 — A farmer's "Earned this month" is the sum of their own PAID payouts dated in this Asia/Kolkata calendar month, compared with last month; mobile shows a 0.0% fallback when last month is zero
+### BR-354 — A farmer's "Earned this month" is the sum of their own PAID payouts dated in this Asia/Kolkata calendar month, compared with last month; mobile shows a 0.0% fallback when last month is zero
 
 | | |
 |---|---|
@@ -7043,31 +7043,31 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | **Scope** | Track 1 |
 
 **Rule.**
-1. **What counts (`BR-331a`).** Only the caller's own payouts (`payouts.farmer_id` = the farmer id on the resolved scope, never a request parameter) whose `status = 'PAID'` and whose `paid_at` is set. `REQUESTED`, `PENDING_APPROVAL`, `APPROVED`, `PROCESSING`, `FAILED`, `REVERSED` and `REJECTED` payouts never count. The amount is `payouts.amount` (the amount paid to the farmer; there is no separate fee or net column).
-2. **Which month (`BR-331b`).** A payout belongs to the Asia/Kolkata calendar month of its `paid_at`: from 00:00 IST on the 1st (inclusive) to 00:00 IST on the 1st of the next month (exclusive). "This month" is the IST month containing the server's current time; "last month" is the IST month before it.
-3. **Money (`BR-331c`).** Sums are computed in integer paise and returned as `Money` strings (`thisMonth`, `lastMonth`), never floats. No payouts in a month is `"0.00"`, not null.
-4. **Percentage (`BR-331d`).** `percentChange` = (thisMonth − lastMonth) / lastMonth × 100, rounded half away from zero to one decimal place, computed from integer paise. When `lastMonth` is zero the API returns `null` (no base to compare with) — never 100 or an invented trend. On mobile, when earnings have loaded cleanly and `percentChange` is `null`, the card renders a neutral `0.0%` fallback pill and the `vs last month` caption so the card matches the design; on load failure or malformed data it shows `—` with no pill or caption.
-5. **Scope (`BR-331e`).** A caller whose scope carries no farmer id gets 404 `NOT_FOUND` (fail closed, same as `GET /farmers/me/weather`); other roles are denied by the permission. Another farmer's payouts are never summed.
+1. **What counts (`BR-354a`).** Only the caller's own payouts (`payouts.farmer_id` = the farmer id on the resolved scope, never a request parameter) whose `status = 'PAID'` and whose `paid_at` is set. `REQUESTED`, `PENDING_APPROVAL`, `APPROVED`, `PROCESSING`, `FAILED`, `REVERSED` and `REJECTED` payouts never count. The amount is `payouts.amount` (the amount paid to the farmer; there is no separate fee or net column).
+2. **Which month (`BR-354b`).** A payout belongs to the Asia/Kolkata calendar month of its `paid_at`: from 00:00 IST on the 1st (inclusive) to 00:00 IST on the 1st of the next month (exclusive). "This month" is the IST month containing the server's current time; "last month" is the IST month before it.
+3. **Money (`BR-354c`).** Sums are computed in integer paise and returned as `Money` strings (`thisMonth`, `lastMonth`), never floats. No payouts in a month is `"0.00"`, not null.
+4. **Percentage (`BR-354d`).** `percentChange` = (thisMonth − lastMonth) / lastMonth × 100, rounded half away from zero to one decimal place, computed from integer paise. When `lastMonth` is zero the API returns `null` (no base to compare with) — never 100 or an invented trend. On mobile, when earnings have loaded cleanly and `percentChange` is `null`, the card renders a neutral `0.0%` fallback pill and the `vs last month` caption so the card matches the design; on load failure or malformed data it shows `—` with no pill or caption.
+5. **Scope (`BR-354e`).** A caller whose scope carries no farmer id gets 404 `NOT_FOUND` (fail closed, same as `GET /farmers/me/weather`); other roles are denied by the permission. Another farmer's payouts are never summed.
 
-**Test contract.** `BR-331` in `apps/api/src/modules/farmer-earnings/farmer-earnings.test.ts` (unit, mocked repo: IST month bounds incl. the IST-midnight boundary, null percent when last month is zero, rounding, Money exactness, scope id) and `farmer-earnings.db.test.ts` (PostgreSQL, rolled back: only PAID counted, IST-midnight boundary, other farmers excluded, 0.10 + 0.20 = 0.30 exactly).
+**Test contract.** `BR-354` in `apps/api/src/modules/farmer-earnings/farmer-earnings.test.ts` (unit, mocked repo: IST month bounds incl. the IST-midnight boundary, null percent when last month is zero, rounding, Money exactness, scope id) and `farmer-earnings.db.test.ts` (PostgreSQL, rolled back: only PAID counted, IST-midnight boundary, other farmers excluded, 0.10 + 0.20 = 0.30 exactly).
 
-### BR-332 — Tip of the Day: admins with `daily_tips.manage` write photo cards; farmers see only the active ones
+### BR-355 — Tip of the Day: admins with `daily_tips.manage` write photo cards; farmers see only the active ones
 
 | | |
 |---|---|
-| **Source** | Added 2026-12-23, spec-gap addition, not yet owner-reviewed. User request: "one screen to add tip of the day with some images ... in super admin and tohfa admin role in community", feeding the farmer dashboard's Tip of the Day slider. No earlier rule covered it. BR-323 to BR-330 are taken on teammate branches; BR-331 is the farmer earnings card. |
+| **Source** | Added 2026-12-23, spec-gap addition, not yet owner-reviewed. User request: "one screen to add tip of the day with some images ... in super admin and tohfa admin role in community", feeding the farmer dashboard's Tip of the Day slider. No earlier rule covered it. BR-323 to BR-330 are taken on teammate branches; BR-354 is the farmer earnings card. |
 | **Status** | DERIVED (spec-gap addition) |
-| **Layer** | `GET/POST /admin/daily-tips`, `PATCH/DELETE /admin/daily-tips/{id}` (permission `daily_tips.manage`, new code: SUPER_ADMIN and TOHFA_ADMIN `all`, every other role `none`); `GET /farmers/me/daily-tips` (existing `farmer.learning.view`, the code guarding the farmer's learning content). `apps/api/src/modules/daily-tips/`, table `daily_tips` (migration 0270), upload purpose `DAILY_TIP_IMAGE` |
+| **Layer** | `GET/POST /admin/daily-tips`, `PATCH/DELETE /admin/daily-tips/{id}` (permission `daily_tips.manage`, new code: SUPER_ADMIN and TOHFA_ADMIN `all`, every other role `none`); `GET /farmers/me/daily-tips` (existing `farmer.learning.view`, the code guarding the farmer's learning content). `apps/api/src/modules/daily-tips/`, table `daily_tips` (migration 0282), upload purpose `DAILY_TIP_IMAGE` |
 | **Scope** | Track 1 |
 
 **Rule.**
-1. **Who writes (`BR-332a`).** Only a holder of `daily_tips.manage` may list every tip (active and inactive), create, edit or delete one, and sign a `DAILY_TIP_IMAGE` upload. Every other caller is 403 at the route, before any SQL. A PATCH or DELETE of an unknown id is 404 `NOT_FOUND`, never 403.
-2. **What a farmer sees (`BR-332b`).** `GET /farmers/me/daily-tips` returns only tips with `is_active = true`, at most 10, ordered `sort_order` ascending then `created_at` newest first. Each item is an allow-list: `id`, `title`, `body`, `titleTa`, `bodyTa`, `imageUrl`. No author, upload id, flag or timestamp.
-3. **The photo (`BR-332c`).** A tip has at most one photo, stored as `daily_tips.image_upload_id` (the `uploads` row, as BR-269 stores an article photo). A NEW photo must be an upload the caller signed with purpose `DAILY_TIP_IMAGE`, recorded as JPEG/PNG/WebP, whose bytes are in storage and sniff as an image; otherwise 422 `VALIDATION_FAILED` on `body.imageUploadId` and nothing is written. EXIF/XMP/IPTC is stripped before attaching (BR-16). The photo already on a tip is kept without re-checking whose it was. `imageUploadId: null` removes it; the file is not deleted. The photo is served only as a 15-minute signed read URL; the storage key never leaves the API.
-4. **Audit (`BR-332d`).** Create, edit and delete each write one `audit_log` row (`daily_tip.create` / `daily_tip.update` / `daily_tip.delete`, entity `daily_tip`) in the same transaction, recording the photo by upload id, never by URL.
+1. **Who writes (`BR-355a`).** Only a holder of `daily_tips.manage` may list every tip (active and inactive), create, edit or delete one, and sign a `DAILY_TIP_IMAGE` upload. Every other caller is 403 at the route, before any SQL. A PATCH or DELETE of an unknown id is 404 `NOT_FOUND`, never 403.
+2. **What a farmer sees (`BR-355b`).** `GET /farmers/me/daily-tips` returns only tips with `is_active = true`, at most 10, ordered `sort_order` ascending then `created_at` newest first. Each item is an allow-list: `id`, `title`, `body`, `titleTa`, `bodyTa`, `imageUrl`. No author, upload id, flag or timestamp.
+3. **The photo (`BR-355c`).** A tip has at most one photo, stored as `daily_tips.image_upload_id` (the `uploads` row, as BR-269 stores an article photo). A NEW photo must be an upload the caller signed with purpose `DAILY_TIP_IMAGE`, recorded as JPEG/PNG/WebP, whose bytes are in storage and sniff as an image; otherwise 422 `VALIDATION_FAILED` on `body.imageUploadId` and nothing is written. EXIF/XMP/IPTC is stripped before attaching (BR-16). The photo already on a tip is kept without re-checking whose it was. `imageUploadId: null` removes it; the file is not deleted. The photo is served only as a 15-minute signed read URL; the storage key never leaves the API.
+4. **Audit (`BR-355d`).** Create, edit and delete each write one `audit_log` row (`daily_tip.create` / `daily_tip.update` / `daily_tip.delete`, entity `daily_tip`) in the same transaction, recording the photo by upload id, never by URL.
 5. **Limits.** Title 1-120 characters, body 1-600 (trimmed); the Tamil fields are optional with the same caps; `sortOrder` is an integer 0-1,000,000. The table repeats the length caps as CHECKs.
 
-**Test contract.** `BR-332` in `apps/api/src/modules/daily-tips/daily-tips.test.ts` (unit, in-memory repo and storage: farmer sees only active tips, at most 10, allow-listed fields; only `daily_tips.manage` can mutate (router gate 401/403 for every other role) and sign `DAILY_TIP_IMAGE`; the photo is stored by upload id and refused when it is not the caller's own, the wrong purpose, not an image or not uploaded; EXIF stripped; 404 for unknown id; audit row per mutation inside the transaction) and `daily_tips.manage` rows in `apps/api/src/rbac/rbac.test.ts`. No PostgreSQL test yet.
+**Test contract.** `BR-355` in `apps/api/src/modules/daily-tips/daily-tips.test.ts` (unit, in-memory repo and storage: farmer sees only active tips, at most 10, allow-listed fields; only `daily_tips.manage` can mutate (router gate 401/403 for every other role) and sign `DAILY_TIP_IMAGE`; the photo is stored by upload id and refused when it is not the caller's own, the wrong purpose, not an image or not uploaded; EXIF stripped; 404 for unknown id; audit row per mutation inside the transaction) and `daily_tips.manage` rows in `apps/api/src/rbac/rbac.test.ts`. No PostgreSQL test yet.
 
 ---
 

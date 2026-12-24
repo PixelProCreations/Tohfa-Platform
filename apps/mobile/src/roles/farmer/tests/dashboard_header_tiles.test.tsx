@@ -1,5 +1,5 @@
 /**
- * Farmer home header cards (design 2026-12-23): "Upcoming Harvest", "Earned This Month" (BR-331)
+ * Farmer home header cards (design 2026-12-23): "Upcoming Harvest", "Earned This Month" (BR-354)
  * and "Wallet Balance". They replaced "Next harvest" / "Today's max price" / "Wallet". The BR-07
  * "Today's max price" (fair-price ceiling of the next-harvest crop) moved out of the header into a
  * small row under the weather card, so the dashboard still shows it.
@@ -7,7 +7,7 @@
  *  - Upcoming Harvest: the GROWING crop with the nearest expected harvest date
  *    (IST calendar days, same maths as the Active Crops cards), its countdown chip, and
  *    the crop's picture; tap opens it.
- *  - Earned This Month: GET /farmers/me/earnings (BR-331) -- this month's PAID payouts,
+ *  - Earned This Month: GET /farmers/me/earnings (BR-354) -- this month's PAID payouts,
  *    the change against last month (hidden when the server sends null); tap opens the Wallet.
  *  - Wallet Balance: GET /wallets/me balance; tap opens the Wallet tab.
  *
@@ -332,11 +332,11 @@ describe('Dashboard: selectTileCeiling()', () => {
 });
 
 describe('Dashboard header: earningsView() / headerAmount() / walletBalance()', () => {
-  it('BR-331: earningsView keeps the amount as Money and the server change as a direction + one-decimal percent', () => {
+  it('BR-354: earningsView keeps the amount as Money and the server change as a direction + one-decimal percent', () => {
     expect(earningsView(earnings('24560', 12.5))).toEqual({ amount: '24560.00', change: { direction: 'up', percent: '12.5' } });
     expect(earningsView(earnings('10.00', -3))).toEqual({ amount: '10.00', change: { direction: 'down', percent: '3.0' } });
     expect(earningsView(earnings('10.00', 0))).toEqual({ amount: '10.00', change: { direction: 'flat', percent: '0.0' } });
-    // BR-331d: null from the server (no paid payouts last month) -> no change at all, never a made-up 0%.
+    // BR-354d: null from the server (no paid payouts last month) -> no change at all, never a made-up 0%.
     expect(earningsView(earnings('10.00', null))).toEqual({ amount: '10.00', change: null });
     // Malformed amount or nothing loaded -> null (the card shows the dash).
     expect(earningsView(earnings('12,50', 1))).toBeNull();
@@ -483,8 +483,8 @@ describe("Dashboard: Today's max price row (BR-07, moved out of the header)", ()
   });
 });
 
-describe('Dashboard header: Earned This Month card (BR-331)', () => {
-  it('BR-331: shows this month\'s paid payouts as whole rupees, the change chip with an up arrow, and "vs last month"', async () => {
+describe('Dashboard header: Earned This Month card (BR-354)', () => {
+  it('BR-354: shows this month\'s paid payouts as whole rupees, the change chip with an up arrow, and "vs last month"', async () => {
     client.earnings.mockResolvedValue(earnings('24560.00', 12.5, '21831.11'));
     const tree = await renderHome([]);
     expect(valueOf(tree, EARNED)).toBe('₹ 24,560');
@@ -494,7 +494,7 @@ describe('Dashboard header: Earned This Month card (BR-331)', () => {
     expect(tileOf(tree, EARNED).props.accessibilityLabel).toBe('Earned This Month: ₹ 24,560, +12.5% vs last month');
   });
 
-  it('BR-331: a drop shows a down arrow, "−3.0%", in the danger tone', async () => {
+  it('BR-354: a drop shows a down arrow, "−3.0%", in the danger tone', async () => {
     client.earnings.mockResolvedValue(earnings('9700.00', -3, '10000.00'));
     const tree = await renderHome([]);
     expect(metaOf(tree, EARNED)).toBe('−3.0%');
@@ -506,7 +506,7 @@ describe('Dashboard header: Earned This Month card (BR-331)', () => {
     expect(color).not.toBe(authPalette.deepGreen);
   });
 
-  it('BR-331d: no paid payouts last month (percentChange null) -> shows fallback 0.0% pill and "vs last month"', async () => {
+  it('BR-354d: no paid payouts last month (percentChange null) -> shows fallback 0.0% pill and "vs last month"', async () => {
     client.earnings.mockResolvedValue(earnings('500.00', null));
     const tree = await renderHome([]);
     expect(valueOf(tree, EARNED)).toBe('₹ 500');
@@ -515,14 +515,14 @@ describe('Dashboard header: Earned This Month card (BR-331)', () => {
     expect(tileOf(tree, EARNED).props.accessibilityLabel).toBe('Earned This Month: ₹ 500, 0.0% vs last month');
   });
 
-  it('BR-331c: the amount is exact from the Money string, paise kept when there are any', async () => {
+  it('BR-354c: the amount is exact from the Money string, paise kept when there are any', async () => {
     client.earnings.mockResolvedValue(earnings('0.30', null));
     expect(valueOf(await renderHome([]), EARNED)).toBe('₹ 0.30');
     client.earnings.mockResolvedValue(earnings('1234567.89', 1));
     expect(valueOf(await renderHome([]), EARNED)).toBe('₹ 12,34,567.89');
   });
 
-  it('BR-331: a failed or malformed load shows "—" and no chip -- never a guessed figure', async () => {
+  it('BR-354: a failed or malformed load shows "—" and no chip -- never a guessed figure', async () => {
     client.earnings.mockRejectedValue(new Error('network'));
     const failed = await renderHome([]);
     expect(valueOf(failed, EARNED)).toBe('—');

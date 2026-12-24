@@ -719,7 +719,7 @@ export function DashboardScreen({
 
   // Header "Upcoming Harvest" card: the GROWING crop harvested soonest (same crop load as Active Crops).
   const nextHarvest = cropsState.kind === 'ready' ? selectNextHarvest(cropsState.data, new Date()) : null;
-  // Header "Earned This Month" card (BR-331): its own load; a failure leaves the dash, never a guess.
+  // Header "Earned This Month" card (BR-354): its own load; a failure leaves the dash, never a guess.
   const earningsState = useMyEarnings(widgetReloadKey);
 
   // "Today's max price" row (BR-07): the fair-price ceiling of that same next-harvest crop (GET
@@ -863,7 +863,7 @@ export function DashboardScreen({
   const earned = earningsState.kind === 'ready' ? earningsView(earningsState.data) : null;
   const earnedValue = earned !== null ? headerAmount(earned.amount) : '—';
   const earnedChange = earned?.change ?? null;
-  // BR-331d (user decision 2026-12-23): when earnings loaded with null percentChange (lastMonth = 0),
+  // BR-354d (user decision 2026-12-23): when earnings loaded with null percentChange (lastMonth = 0),
   // show a neutral 0.0% fallback pill + "vs last month" caption; hide both when the load failed.
   const earnedDisplayChange: NonNullable<EarningsView['change']> | null =
     earned !== null ? (earnedChange ?? { direction: 'flat', percent: '0.0' }) : null;
@@ -1054,7 +1054,7 @@ export function DashboardScreen({
             </View>
           </View>
 
-          {/* Header Mini Cards (design 2026-12-23): the next harvest, this month's earnings (BR-331), the wallet. */}
+          {/* Header Mini Cards (design 2026-12-23): the next harvest, this month's earnings (BR-354), the wallet. */}
           <View style={styles.headerCardsRow} testID="farmer-dashboard-header-cards">
             {headerTiles.map((tile) => (
               <TouchableOpacity

@@ -88,7 +88,7 @@ export const NOTIFICATION_DEEP_LINKS: Record<NotificationTemplateCode, DeepLinkR
   // BR-321: a delivery received short lands on the same farmer screen as a normal receipt.
   GOODS_RECEIPT_SHORT: (data) => goodsReceiptLink(data),
   PAYOUT_RELEASED: (data) => payoutLink(data),
-  // BR-320: the paid notice opens the same payout as the approval notice.
+  // BR-351: the paid notice opens the same payout as the approval notice.
   PAYOUT_PAID: (data) => payoutLink(data),
   PAYOUT_REJECTED: (data) => {
     const payoutId = String(data['payoutId'] ?? '');

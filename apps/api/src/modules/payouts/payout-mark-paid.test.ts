@@ -157,7 +157,7 @@ describe('BR-250: mark a payout PAID (service, fake repo)', () => {
   });
 });
 
-describe('BR-320: payout notifications say what actually happened (service, fake repo)', () => {
+describe('BR-351: payout notifications say what actually happened (service, fake repo)', () => {
   const admin = { userId: newId(), roles: [{ code: 'SUPER_ADMIN' as const }], farmerId: null, customerId: null };
   const scope = aScope({ permission: 'payout.mark_paid' });
   const FARMER_USER = newId();
@@ -185,7 +185,7 @@ describe('BR-320: payout notifications say what actually happened (service, fake
     return { svc, row };
   }
 
-  it('BR-320: marking a payout PAID publishes payout.paid to the farmer once; a replay and a refused mark publish nothing', async () => {
+  it('BR-351: marking a payout PAID publishes payout.paid to the farmer once; a replay and a refused mark publish nothing', async () => {
     const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
     try {
       const { svc, row } = harness('APPROVED');
@@ -319,7 +319,7 @@ describeIfDatabase('BR-250: mark a payout PAID (real database)', () => {
     expect(await auditRows(payout.id)).toBe(1);
   });
 
-  it('BR-320: the settlement poll publishes payout.paid for a payout it moves PROCESSING -> PAID, once', async () => {
+  it('BR-351: the settlement poll publishes payout.paid for a payout it moves PROCESSING -> PAID, once', async () => {
     const admin = await makeUser('SUPER_ADMIN');
     const farmerId = await makeFarmer();
     const payout = await createPayout(admin, farmerId, '640.00');

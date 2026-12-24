@@ -15,7 +15,7 @@ export interface PushSendResult {
   unregistered?: boolean | undefined;
 }
 
-/** BR-322: why a PUSH row was not sent; stored in notifications.error. */
+/** BR-353: why a PUSH row was not sent; stored in notifications.error. */
 export const PUSH_SKIP_REASON = {
   providerNotConfigured: 'provider_not_configured',
   noDeviceToken: 'no_device_token',

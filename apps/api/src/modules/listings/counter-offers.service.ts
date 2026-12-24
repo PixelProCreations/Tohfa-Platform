@@ -414,7 +414,7 @@ export class CounterOffersService {
     // never roll back the business change (S-15 fault isolation).
     const listing = await this.repo.findAdminListing(this.dbPool, listingId);
     if (listing !== null) {
-      // BR-319: keyed on the offer, so round 3 is notified; an idempotent replay returns
+      // BR-350: keyed on the offer, so round 3 is notified; an idempotent replay returns
       // the same offer and is deduplicated.
       await eventBus.publish('counter_offer.received', {
         userId: listing.ownerUserId,
@@ -927,12 +927,12 @@ export class CounterOffersService {
     let offersLapsed = 0;
     let listingsReverted = 0;
 
-    // BR-319 rule 4: one counter_offer.expiring per PENDING admin offer inside the reminder window.
-    // The query skips offers whose in-app reminder row (the BR-319 key) already exists, and that
+    // BR-350 rule 4: one counter_offer.expiring per PENDING admin offer inside the reminder window.
+    // The query skips offers whose in-app reminder row (the BR-350 key) already exists, and that
     // key also makes a concurrent or repeated sweep create no second row. Best effort: a reminder
     // failure never blocks the lapse below.
     try {
-      // The window is system_config.counter_offer_expiry_reminder_hours (migration 0259 seeded the
+      // The window is system_config.counter_offer_expiry_reminder_hours (migration 0280 seeded the
       // earlier hard-coded 4). Missing or not positive: no reminders this run, never a guessed window.
       const withinHours = await this.repo.getExpiryReminderHours(this.dbPool);
       if (!Number.isFinite(withinHours) || withinHours <= 0) {

@@ -9,7 +9,7 @@
 import { api } from '../../../shell/api/client';
 import { signUpload, uploadToSignedTarget } from '../../../shell/uploads/signedUpload';
 
-/** Seeded `support_ticket_categories` codes (0039 + 0260). */
+/** Seeded `support_ticket_categories` codes (0039 + 0281). */
 export type SupportTicketCategoryCode =
   | 'LISTINGS'
   | 'PAYMENTS'

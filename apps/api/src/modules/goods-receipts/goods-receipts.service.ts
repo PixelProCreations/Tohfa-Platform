@@ -1018,7 +1018,7 @@ export function createGoodsReceiptsService(
       if (outcome.replayed) return outcome.offer;
 
       // After commit, like the listing counter-offer: a failing subscriber never rolls the offer back.
-      // BR-319: the offer id is the occurrence; the listing may already have had a notified offer.
+      // BR-350: the offer id is the occurrence; the listing may already have had a notified offer.
       await eventBus.publish('counter_offer.received', {
         userId: outcome.target.ownerUserId,
         listingId: outcome.target.listingId,

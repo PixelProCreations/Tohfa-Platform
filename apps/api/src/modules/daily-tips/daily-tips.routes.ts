@@ -1,5 +1,5 @@
 /**
- * daily-tips — wiring only (BR-332, Tip of the Day).
+ * daily-tips — wiring only (BR-355, Tip of the Day).
  *
  *   adminDailyTipsRouter   -> /v1/admin/daily-tips          `daily_tips.manage` (SUPER_ADMIN, TOHFA_ADMIN)
  *   farmerDailyTipsRouter  -> /v1/farmers/me/daily-tips     `farmer.learning.view` (the code that
@@ -75,7 +75,7 @@ adminDailyTipsRouter.delete(
 
 export const farmerDailyTipsRouter: Router = Router();
 
-// GET /v1/farmers/me/daily-tips — active tips only, at most 10 (BR-332b).
+// GET /v1/farmers/me/daily-tips — active tips only, at most 10 (BR-355b).
 farmerDailyTipsRouter.get(
   '/',
   requireAuth,

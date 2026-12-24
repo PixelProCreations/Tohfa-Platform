@@ -148,7 +148,7 @@ export interface InsertCounterOfferData {
 /** The listing a receipt's quality counter-offer negotiates on, locked for the transaction. */
 export interface QualityNegotiationTarget {
   listingId: string;
-  /** BR-321: the listing number shown in the farmer's notification. */
+  /** BR-352: the listing number shown in the farmer's notification. */
   listingNumber: string;
   listingStatus: string;
   listingVersion: number;

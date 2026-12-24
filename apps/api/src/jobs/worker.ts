@@ -333,7 +333,7 @@ export const notificationDispatch: Handler<'notification-dispatch'> = async (pay
         throw error;
       }
     } else if (payload.channel === 'PUSH') {
-      // BR-322: the mock transport reaches no phone; a push "sent" through it is SKIPPED, not DELIVERED.
+      // BR-353: the mock transport reaches no phone; a push "sent" through it is SKIPPED, not DELIVERED.
       if (!isPushProviderConfigured()) {
         logger.info(
           { userId: payload.userId, notificationId: payload.notificationId },

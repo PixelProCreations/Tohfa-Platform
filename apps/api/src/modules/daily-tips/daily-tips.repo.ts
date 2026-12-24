@@ -1,5 +1,5 @@
 /**
- * daily-tips — SQL only (BR-332). Every function takes an Executor so the service can run it
+ * daily-tips — SQL only (BR-355). Every function takes an Executor so the service can run it
  * inside its own transaction alongside the audit row.
  *
  * Every read joins the photo's `uploads` row for its storage key, so the service can sign it

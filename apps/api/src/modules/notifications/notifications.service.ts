@@ -88,7 +88,7 @@ export const EVENT_EMAIL_MAP: Partial<Record<DomainEventName, { transactional: b
 };
 
 /**
- * BR-321: payload fields that carry a machine code and are shown through a localised label
+ * BR-352: payload fields that carry a machine code and are shown through a localised label
  * (table notification_labels). The label is added to the template data as `target`; an unknown
  * code is shown as the code itself rather than as an empty gap.
  */
@@ -101,7 +101,7 @@ export type CategoryPreferenceLookup = Pick<NotificationPreferencesRepo, 'isCate
 
 export interface NotificationsServiceOptions {
   /**
-   * BR-322: whether a real push provider is configured. False with the mock transport (no FCM
+   * BR-353: whether a real push provider is configured. False with the mock transport (no FCM
    * credentials): a push row is then SKIPPED `provider_not_configured`, never reported DELIVERED.
    */
   pushProviderConfigured?: () => boolean;
@@ -248,7 +248,7 @@ export function createNotificationsService(
 ): NotificationsService {
   const pushProviderConfigured = options.pushProviderConfigured ?? isPushProviderConfigured;
 
-  /** BR-321: payload + the localised label of every coded field of this event. */
+  /** BR-352: payload + the localised label of every coded field of this event. */
   async function withLabels(
     eventName: DomainEventName,
     payload: Record<string, unknown>,
@@ -265,7 +265,7 @@ export function createNotificationsService(
     return data;
   }
 
-  /** BR-322: SKIPPED reason when a push cannot be sent now; null when it can be queued. */
+  /** BR-353: SKIPPED reason when a push cannot be sent now; null when it can be queued. */
   async function pushSkipReason(userId: string): Promise<string | null> {
     if (!pushProviderConfigured()) return PUSH_SKIP_REASON.providerNotConfigured;
     const tokens = await repo.findActiveDeviceTokens(pool, userId);
@@ -366,7 +366,7 @@ export function createNotificationsService(
       const title = template.subject ? interpolateTemplate(template.subject, rawData) : null;
       const body = interpolateTemplate(template.body_template, rawData);
 
-      // BR-319: one key per occurrence (a new offer, a new info request), so a replay is
+      // BR-350: one key per occurrence (a new offer, a new info request), so a replay is
       // deduplicated while a distinct occurrence on the same entity still notifies.
       const dedupeKey = eventDedupeKey(eventName, userId, rawData);
 
@@ -394,7 +394,7 @@ export function createNotificationsService(
           const pushTemplate = (await repo.findTemplate(pool, templateCode, 'PUSH', locale)) ?? template;
           const pushTitle = pushTemplate.subject ? interpolateTemplate(pushTemplate.subject, rawData) : title;
           const pushBody = interpolateTemplate(pushTemplate.body_template, rawData);
-          // BR-322: the row records what will really happen. No provider or no device: SKIPPED
+          // BR-353: the row records what will really happen. No provider or no device: SKIPPED
           // with the reason and no dispatch job; otherwise QUEUED until the dispatcher reports.
           const skipReason = await pushSkipReason(userId);
 

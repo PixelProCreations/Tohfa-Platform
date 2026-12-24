@@ -763,7 +763,7 @@ describe('BR-217: request more information, and resubmission', () => {
     );
   });
 
-  it('BR-319c: the info_requested event carries infoRequestId = the audit row written for that request, so a second request is a distinct occurrence', async () => {
+  it('BR-350c: the info_requested event carries infoRequestId = the audit row written for that request, so a second request is a distinct occurrence', async () => {
     const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
     const h = harness(anApplication());
     capture.queries.length = 0;
@@ -778,8 +778,8 @@ describe('BR-217: request more information, and resubmission', () => {
   });
 });
 
-describe('BR-321: application notifications name the application by its code, not its UUID', () => {
-  it('BR-321: approve, reject and request-info publish applicationCode (APP-<year>-<last 4 of id>), the code the applicant sees', async () => {
+describe('BR-352: application notifications name the application by its code, not its UUID', () => {
+  it('BR-352: approve, reject and request-info publish applicationCode (APP-<year>-<last 4 of id>), the code the applicant sees', async () => {
     const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
     try {
       const info = harness(anApplication());

@@ -1,6 +1,6 @@
 -- =============================================================================
--- 0270_daily_tips.sql
--- BR-332: "Tip of the Day". Short advice cards an admin (SUPER_ADMIN / TOHFA_ADMIN, permission
+-- 0282_daily_tips.sql
+-- BR-355: "Tip of the Day". Short advice cards an admin (SUPER_ADMIN / TOHFA_ADMIN, permission
 -- `daily_tips.manage`) writes in the Community section, each with one optional photo, and that
 -- farmers read on their dashboard (active tips only).
 --
@@ -41,9 +41,9 @@ CREATE INDEX idx_daily_tips_active_order
     WHERE is_active;
 
 COMMENT ON TABLE daily_tips IS
-    'BR-332: Tip of the Day cards written by admins (daily_tips.manage); farmers read active ones. Photo served only as a signed URL.';
+    'BR-355: Tip of the Day cards written by admins (daily_tips.manage); farmers read active ones. Photo served only as a signed URL.';
 COMMENT ON COLUMN daily_tips.image_upload_id IS
-    'BR-332: the DAILY_TIP_IMAGE upload. The storage key is read through it and signed per response; never stored or returned raw.';
+    'BR-355: the DAILY_TIP_IMAGE upload. The storage key is read through it and signed per response; never stored or returned raw.';
 
 SELECT app_attach_updated_at_triggers();
 

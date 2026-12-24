@@ -385,7 +385,7 @@ export function selectTileCeiling(items: readonly FairPriceCeiling[], cropMaster
 }
 
 /**
- * BR-331: the "Earned This Month" card. The amount is the server's Money string normalised through
+ * BR-354: the "Earned This Month" card. The amount is the server's Money string normalised through
  * `parseMoney` (never a float); the change is the server's own `percentChange`, shown only when
  * the server sent one (null = no paid payouts last month -> no chip, never an invented number).
  * Null when the summary is malformed, so the card shows the dash.

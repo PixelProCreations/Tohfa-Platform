@@ -1,11 +1,11 @@
 -- =============================================================================
--- 0259_notification_text_labels_and_cancel.sql
+-- 0280_notification_text_labels_and_cancel.sql
 -- Added 2026-12-22, spec-gap addition, not yet owner-reviewed (docs/rules.md BR-163 amendment,
--- BR-320, BR-321, BR-319 rule 4 amendment). Live check docs/test-cases/results/notifications-live-check.md
+-- BR-351, BR-352, BR-350 rule 4 amendment). Live check docs/test-cases/results/notifications-live-check.md
 -- defects D-03, D-04, D-07, D-12 and the hard-coded 4-hour expiry-reminder window.
 --
 --   1. notification_labels: localised human labels for machine codes that appear in notification
---      text (BR-321). The notifications service turns e.g. goods.receipt.short `reasonCode`
+--      text (BR-352). The notifications service turns e.g. goods.receipt.short `reasonCode`
 --      TRANSIT_LOSS into `reasonLabel` "lost in transit" in the recipient's locale (en fallback,
 --      then the raw code). Data, not code: an admin-editable string never lives in a service.
 --   2. ORDER_CANCELLED in-app templates (en, ta). order.cancelled was published but had no
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS notification_labels (
 );
 
 COMMENT ON TABLE notification_labels IS
-    'BR-321: localised human labels for codes interpolated into notification text (label_set, code, locale). Missing locale falls back to en, then to the raw code.';
+    'BR-352: localised human labels for codes interpolated into notification text (label_set, code, locale). Missing locale falls back to en, then to the raw code.';
 
 INSERT INTO notification_labels (label_set, code, locale, label) VALUES
     -- BR-310 shortfall reasons (goods_receipts_shortfall_reason_chk set).
@@ -162,7 +162,7 @@ UPDATE notification_templates SET updated_at = now(),
 
 INSERT INTO system_config (key, value, data_type, description) VALUES
     ('counter_offer_expiry_reminder_hours', '4'::jsonb, 'number',
-     'BR-319 rule 4: a PENDING admin counter-offer gets its one counter_offer.expiring reminder once it expires within this many hours. Must be a positive number; an invalid value skips the reminders (the lapse sweep still runs).')
+     'BR-350 rule 4: a PENDING admin counter-offer gets its one counter_offer.expiring reminder once it expires within this many hours. Must be a positive number; an invalid value skips the reminders (the lapse sweep still runs).')
 ON CONFLICT (key) DO NOTHING;
 
 -- +migrate Down

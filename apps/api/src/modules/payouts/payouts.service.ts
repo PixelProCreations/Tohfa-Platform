@@ -749,7 +749,7 @@ export function createPayoutsService(
         return { replayed: false as const, response: result };
       });
 
-      // BR-320: the money has actually left: tell the farmer now (after commit, once; a replay
+      // BR-351: the money has actually left: tell the farmer now (after commit, once; a replay
       // announced it already). payout.released was only the approval.
       if (!outcome.replayed) await publishPayoutPaid(db, repo.getFarmerUserId.bind(repo), outcome.response);
       return outcome.response;
@@ -1011,7 +1011,7 @@ export function createPayoutsService(
 }
 
 /**
- * BR-320: payout.paid to the farmer's user, best effort: a lookup or subscriber failure is logged
+ * BR-351: payout.paid to the farmer's user, best effort: a lookup or subscriber failure is logged
  * and never undoes the committed PAID status.
  */
 async function publishPayoutPaid(
@@ -1110,7 +1110,7 @@ export async function pollProcessingPayouts(
       }
       return false;
     });
-    // BR-320: only the run that actually moved it to PAID announces it (a second poll finds it PAID).
+    // BR-351: only the run that actually moved it to PAID announces it (a second poll finds it PAID).
     if (becamePaid) {
       await publishPayoutPaid(pool, payoutsRepo.getFarmerUserId.bind(payoutsRepo), {
         id: row.id,

@@ -504,7 +504,7 @@ INSERT INTO notification_templates (code, channel, locale, subject, body_templat
     ('PAYOUT_RELEASED', 'IN_APP', 'en', 'Payout Approved', 'Your payout {{reference}} of ₹{{amount}} has been approved and is being processed to your bank account.', true),
     ('PAYOUT_RELEASED', 'IN_APP', 'ta', 'பணம் அங்கீகரிக்கப்பட்டது', 'உங்கள் பணம் {{reference}} (₹{{amount}}) அங்கீகரிக்கப்பட்டது; உங்கள் வங்கிக் கணக்கிற்கு அனுப்பும் பணி நடைபெறுகிறது.', true),
 
-    -- BR-320 (0259): sent when the payout actually becomes PAID.
+    -- BR-351 (0280): sent when the payout actually becomes PAID.
     ('PAYOUT_PAID', 'IN_APP', 'en', 'Payout Paid', 'Your payout {{reference}} of ₹{{amount}} has been paid to your bank account.', true),
     ('PAYOUT_PAID', 'IN_APP', 'ta', 'பணம் செலுத்தப்பட்டது', 'உங்கள் பணம் {{reference}} (₹{{amount}}) உங்கள் வங்கிக் கணக்கில் செலுத்தப்பட்டது.', true),
 
@@ -517,7 +517,7 @@ INSERT INTO notification_templates (code, channel, locale, subject, body_templat
     ('ORDER_DELIVERED', 'IN_APP', 'en', 'Order Delivered', 'Order #{{orderNumber}} has been delivered.', true),
     ('ORDER_DELIVERED', 'IN_APP', 'ta', 'ஆர்டர் டெலிவரி செய்யப்பட்டது', 'ஆர்டர் #{{orderNumber}} டெலிவரி செய்யப்பட்டது.', true),
 
-    -- BR-163 (0259): {{cancelledByLabel}} comes from notification_labels set ORDER_CANCEL_SOURCE.
+    -- BR-163 (0280): {{cancelledByLabel}} comes from notification_labels set ORDER_CANCEL_SOURCE.
     ('ORDER_CANCELLED', 'IN_APP', 'en', 'Order Cancelled', 'Order #{{orderNumber}} has been cancelled. {{cancelledByLabel}}', true),
     ('ORDER_CANCELLED', 'IN_APP', 'ta', 'ஆர்டர் ரத்து செய்யப்பட்டது', 'ஆர்டர் #{{orderNumber}} ரத்து செய்யப்பட்டது. {{cancelledByLabel}}', true),
 

@@ -555,7 +555,7 @@ describe('S-22 counter-offer state machine', () => {
     expect(store.listing.status).toBe('COUNTER_OFFERED');
   });
 
-  it('BR-319c: admin round 1 and admin round 3 (after a farmer counter-back) each publish counter_offer.received with their own counterOfferId; a replay publishes the same id', async () => {
+  it('BR-350c: admin round 1 and admin round 3 (after a farmer counter-back) each publish counter_offer.received with their own counterOfferId; a replay publishes the same id', async () => {
     const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
     try {
       const store = freshStore();
@@ -584,7 +584,7 @@ describe('S-22 counter-offer state machine', () => {
     }
   });
 
-  it('BR-321: counter_offer.received carries the listing number the farmer knows (LST-…), not only the listing UUID', async () => {
+  it('BR-352: counter_offer.received carries the listing number the farmer knows (LST-…), not only the listing UUID', async () => {
     const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
     try {
       const store = freshStore();
@@ -602,7 +602,7 @@ describe('S-22 counter-offer state machine', () => {
     }
   });
 
-  it('BR-319e: the expiry-reminder window is read from system_config (counter_offer_expiry_reminder_hours), not a literal, and the reminder carries the listing number', async () => {
+  it('BR-350e: the expiry-reminder window is read from system_config (counter_offer_expiry_reminder_hours), not a literal, and the reminder carries the listing number', async () => {
     const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
     try {
       const store = freshStore();
@@ -625,7 +625,7 @@ describe('S-22 counter-offer state machine', () => {
     }
   });
 
-  it('BR-319e: an invalid counter_offer_expiry_reminder_hours sends no reminder but the lapse sweep still runs', async () => {
+  it('BR-350e: an invalid counter_offer_expiry_reminder_hours sends no reminder but the lapse sweep still runs', async () => {
     const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
     try {
       const store = freshStore();

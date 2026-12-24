@@ -1,7 +1,7 @@
 /**
  * Generated from the warehouses reference module. See CLAUDE.md.
  *
- * BR-331 — the farmer dashboard's "Earned this month".
+ * BR-354 — the farmer dashboard's "Earned this month".
  *
  * There is no `scopedWhere` here, for the same reason as the weather module: the endpoint has
  * exactly one addressable subject, the caller's own farmer row, so `scope.farmerId` IS the
@@ -43,7 +43,7 @@ function istMonthStart(year: number, monthIndex: number): Date {
   return new Date(Date.UTC(year, monthIndex, 1) - IST_OFFSET_MS);
 }
 
-/** BR-331b: the IST calendar month of `now`, and the bounds of it and the month before. */
+/** BR-354b: the IST calendar month of `now`, and the bounds of it and the month before. */
 export function istMonthBounds(now: Date): IstMonthBounds {
   // Shift into IST wall-clock and read it with the UTC getters.
   const ist = new Date(now.getTime() + IST_OFFSET_MS);
@@ -58,7 +58,7 @@ export function istMonthBounds(now: Date): IstMonthBounds {
 }
 
 /**
- * BR-331d: (this - last) / last x 100 to one decimal, half away from zero; null when last is 0.
+ * BR-354d: (this - last) / last x 100 to one decimal, half away from zero; null when last is 0.
  * Integer maths: tenths of a percent = diff x 1000 / last, rounded, then / 10.
  */
 export function percentChange(thisPaise: number, lastPaise: number): number | null {
@@ -93,7 +93,7 @@ export function createFarmerEarningsService(deps: Partial<FarmerEarningsServiceD
   return {
     async getMyEarnings(scope): Promise<FarmerEarningsSummary> {
       const farmerId = scope.farmerId;
-      // BR-331e: fail closed. The code is granted to FARMER alone; a scope without a farmer id
+      // BR-354e: fail closed. The code is granted to FARMER alone; a scope without a farmer id
       // means the grant was widened without this service being updated. NOT_FOUND, not
       // FORBIDDEN, so the response confirms nothing about anybody's payouts.
       if (farmerId === undefined || farmerId === null) {

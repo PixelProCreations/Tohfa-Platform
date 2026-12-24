@@ -810,11 +810,11 @@ describeIfDatabase('quality counter-offer over HTTP (real app router, PostgreSQL
 
 
 // ===========================================================================
-// 3. BR-319: the farmer's notifications for counter-offers, through the real event bus and the
+// 3. BR-350: the farmer's notifications for counter-offers, through the real event bus and the
 //    real notifications subscriber (committed rows, removed afterwards). The notifications service
 //    writes on the pool, so these rows cannot live inside the rolled-back transaction of section 1.
 // ===========================================================================
-describeIfDatabase('BR-319: counter-offer notifications through the real subscriber (PostgreSQL, committed rows)', () => {
+describeIfDatabase('BR-350: counter-offer notifications through the real subscriber (PostgreSQL, committed rows)', () => {
   let ready = false;
   let db: Executor;
   let counterOffers: CounterOffersService;
@@ -836,7 +836,7 @@ describeIfDatabase('BR-319: counter-offer notifications through the real subscri
     userId: IDS.userSuperAdmin,
   });
 
-  const dbIt319 = (name: string, fn: () => Promise<void>): void => {
+  const dbIt350 = (name: string, fn: () => Promise<void>): void => {
     it(name, async (ctx) => {
       if (!ready) return ctx.skip();
       await fn();
@@ -902,7 +902,7 @@ describeIfDatabase('BR-319: counter-offer notifications through the real subscri
     await db.query(`DELETE FROM produce_listings WHERE id = ANY($1::uuid[])`, [listingIds]);
   });
 
-  dbIt319('BR-319a: admin round 1, farmer counter-back, admin round 3 = two counter_offer.received rows for the farmer; replaying round 3 adds none', async () => {
+  dbIt350('BR-350a: admin round 1, farmer counter-back, admin round 3 = two counter_offer.received rows for the farmer; replaying round 3 adds none', async () => {
     const lot = await newLot('PENDING_APPROVAL_NO_PO');
     const farmer = farmerOf(lot);
     const r1 = await counterOffers.sendCounterOffer(admin, listingAdminScope, lot.listingId, { pricePerKg: '45.00', quantityKg: '100.000' }, newId());
@@ -918,7 +918,7 @@ describeIfDatabase('BR-319: counter-offer notifications through the real subscri
     ]);
   });
 
-  dbIt319('BR-319c: a goods-receipt quality counter-offer on a listing that already had a notified offer is notified as its own occurrence', async () => {
+  dbIt350('BR-350c: a goods-receipt quality counter-offer on a listing that already had a notified offer is notified as its own occurrence', async () => {
     const lot = await newLot('ACCEPTED_WITH_RECEIPT');
     // The earlier listing negotiation: round 1 closed, and its notification already delivered.
     await insertClosedRound(db, lot.listingId, 1, IDS.userSuperAdmin);
@@ -944,7 +944,7 @@ describeIfDatabase('BR-319: counter-offer notifications through the real subscri
       `in_app:counter_offer.received:${lot.farmerUserId}:${quality.id}`,
     ]);
 
-    // BR-321: the quality offer's text names the listing by its number, never its UUID.
+    // BR-352: the quality offer's text names the listing by its number, never its UUID.
     const qualityBody = (
       await db.query<{ body: string }>(
         `SELECT body FROM notifications WHERE user_id = $1 AND provider_message_id = $2`,
@@ -955,7 +955,7 @@ describeIfDatabase('BR-319: counter-offer notifications through the real subscri
     expect(qualityBody).not.toContain(lot.listingId);
   });
 
-  dbIt319('BR-319d: the expiry sweep run twice sends exactly one counter_offer.expiring per offer, and a later offer on the same listing gets its own', async () => {
+  dbIt350('BR-350d: the expiry sweep run twice sends exactly one counter_offer.expiring per offer, and a later offer on the same listing gets its own', async () => {
     const lot = await newLot('PENDING_APPROVAL_NO_PO');
     const farmer = farmerOf(lot);
     const r1 = await counterOffers.sendCounterOffer(admin, listingAdminScope, lot.listingId, { pricePerKg: '45.00', quantityKg: '100.000' }, newId());

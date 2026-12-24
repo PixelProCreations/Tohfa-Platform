@@ -1,7 +1,7 @@
 /**
  * Generated from the warehouses reference module. See CLAUDE.md.
  *
- * `GET /v1/farmers/me/earnings` (BR-331) takes no input: the farmer id comes from the resolved
+ * `GET /v1/farmers/me/earnings` (BR-354) takes no input: the farmer id comes from the resolved
  * scope. The response mirrors `FarmerEarningsSummary` in docs/openapi.yaml.
  */
 import { z } from 'zod';

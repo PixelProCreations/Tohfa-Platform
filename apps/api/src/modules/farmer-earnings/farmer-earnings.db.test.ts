@@ -1,5 +1,5 @@
 /**
- * BR-331 against PostgreSQL: the payout sum the "Earned this month" card reads. Everything runs
+ * BR-354 against PostgreSQL: the payout sum the "Earned this month" card reads. Everything runs
  * inside one transaction that is rolled back, so nothing is left behind.
  *
  * The month arithmetic and the percent rule are unit-tested in farmer-earnings.test.ts; this
@@ -30,7 +30,7 @@ async function inRolledBackTx(fn: (tx: Executor) => Promise<void>): Promise<void
 }
 
 async function addFarmer(tx: Executor): Promise<string> {
-  const userId = await insertUser(tx, 'FARMER', 'BR-331 Farmer');
+  const userId = await insertUser(tx, 'FARMER', 'BR-354 Farmer');
   const farmerId = newId();
   await tx.query(`INSERT INTO farmers (id, user_id, tohfa_farmer_id) VALUES ($1, $2, $3)`, [
     farmerId,
@@ -57,11 +57,11 @@ const DEC_START = new Date('2026-11-30T18:30:00.000Z');
 const JAN_START = new Date('2026-12-31T18:30:00.000Z');
 const NOV_START = new Date('2026-10-31T18:30:00.000Z');
 
-describe('BR-331: own PAID payout sums (PostgreSQL, rolled back)', () => {
-  it('BR-331a/b/c: counts only PAID, only this farmer, only inside the IST month, exactly in paise', async (ctx) => {
+describe('BR-354: own PAID payout sums (PostgreSQL, rolled back)', () => {
+  it('BR-354a/b/c: counts only PAID, only this farmer, only inside the IST month, exactly in paise', async (ctx) => {
     if (!(await dbReady())) return ctx.skip();
     await inRolledBackTx(async (tx) => {
-      const admin = await insertUser(tx, 'ADMIN', 'BR-331 Admin');
+      const admin = await insertUser(tx, 'ADMIN', 'BR-354 Admin');
       const me = await addFarmer(tx);
       const other = await addFarmer(tx);
       const pay = (farmerId: string, amount: string, status: string, paidAt: string | null) =>
@@ -99,7 +99,7 @@ describe('BR-331: own PAID payout sums (PostgreSQL, rolled back)', () => {
     });
   });
 
-  it('BR-331c/d: a farmer with no payouts gets "0.00" both months and a null percent', async (ctx) => {
+  it('BR-354c/d: a farmer with no payouts gets "0.00" both months and a null percent', async (ctx) => {
     if (!(await dbReady())) return ctx.skip();
     await inRolledBackTx(async (tx) => {
       const me = await addFarmer(tx);

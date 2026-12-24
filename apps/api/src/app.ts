@@ -304,7 +304,7 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/admin', router: tierConfigRouter },
   { prefix: '/v1/admin/accounts', router: adminAccountsRouter },
   { prefix: '/v1/admin/announcements', router: adminAnnouncementsRouter },
-  // BR-332: Tip of the Day (admin authoring; the farmer feed is /v1/farmers/me/daily-tips).
+  // BR-355: Tip of the Day (admin authoring; the farmer feed is /v1/farmers/me/daily-tips).
   { prefix: '/v1/admin/daily-tips', router: adminDailyTipsRouter },
   { prefix: '/v1/farmers/me/daily-tips', router: farmerDailyTipsRouter },
   { prefix: '/v1/zones', router: publicZonesRouter },

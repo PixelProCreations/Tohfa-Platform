@@ -1,7 +1,7 @@
 /**
  * Generated from the warehouses reference module. See CLAUDE.md.
  *
- * SQL only. BR-331: the sum of one farmer's PAID payouts whose `paid_at` falls in a
+ * SQL only. BR-354: the sum of one farmer's PAID payouts whose `paid_at` falls in a
  * half-open [from, to) window. The window is computed by the service (Asia/Kolkata month
  * bounds); this file applies the filter it is handed and decides nothing.
  *

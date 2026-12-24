@@ -136,7 +136,7 @@ function mockNotificationsRepo(): NotificationsRepo & {
         body: params.body,
         locale: params.locale ?? 'en',
         data: params.data ?? {},
-        // Mirrors the real repo (BR-322): an IN_APP row is delivered when written; every other
+        // Mirrors the real repo (BR-353): an IN_APP row is delivered when written; every other
         // channel starts QUEUED unless the caller states the outcome (e.g. SKIPPED).
         status: params.status ?? (params.channel === undefined || params.channel === 'IN_APP' ? 'DELIVERED' : 'QUEUED'),
         error: params.error ?? null,
@@ -298,7 +298,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
 
     it('all 17 domain events have a defined template code mapping', () => {
       expect(Object.keys(EVENT_TEMPLATE_MAP)).toHaveLength(17);
-      expect(EVENT_TEMPLATE_MAP['payout.paid']).toBe('PAYOUT_PAID'); // BR-320
+      expect(EVENT_TEMPLATE_MAP['payout.paid']).toBe('PAYOUT_PAID'); // BR-351
       expect(EVENT_TEMPLATE_MAP['order.cancelled']).toBe('ORDER_CANCELLED'); // BR-163
       expect(EVENT_TEMPLATE_MAP['goods.receipt.short']).toBe('GOODS_RECEIPT_SHORT'); // BR-321
       expect(EVENT_TEMPLATE_MAP['wallet.debited']).toBe('WALLET_DEBITED'); // BR-150h sender
@@ -747,7 +747,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
 
     it('BR-52: an enabled category still delivers, and a disabled one only affects its own user and events', async () => {
       const repo = repoWithCategoryTemplates();
-      // BR-322: a push is only dispatched to a configured provider and a registered device.
+      // BR-353: a push is only dispatched to a configured provider and a registered device.
       await repo.registerDeviceToken(null as unknown as Executor, {
         userId: IDS.userFarmer,
         token: 'fcm-token-br52',
@@ -818,7 +818,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
     });
   });
 
-  describe('BR-319: dedupe identifies an occurrence, not an entity (mocked repo)', () => {
+  describe('BR-350: dedupe identifies an occurrence, not an entity (mocked repo)', () => {
     function repoWithOccurrenceTemplates() {
       const repo = mockNotificationsRepo();
       repo.templates.push(
@@ -864,7 +864,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       originalPrice: '30.00',
     });
 
-    it('BR-319a: a second and third counter-offer on the same listing each notify; replaying one offer notifies nobody again', async () => {
+    it('BR-350a: a second and third counter-offer on the same listing each notify; replaying one offer notifies nobody again', async () => {
       const repo = repoWithOccurrenceTemplates();
       const service = createNotificationsService(repo);
 
@@ -885,7 +885,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       ]);
     });
 
-    it('BR-319b: a second info request on the same application notifies; a replay does not', async () => {
+    it('BR-350b: a second info request on the same application notifies; a replay does not', async () => {
       const repo = repoWithOccurrenceTemplates();
       const service = createNotificationsService(repo);
       const request = (infoRequestId: string, message: string) => ({
@@ -907,7 +907,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       ]);
     });
 
-    it('BR-319b: events without an occurrence discriminator keep their earlier dedupe key', async () => {
+    it('BR-350b: events without an occurrence discriminator keep their earlier dedupe key', async () => {
       const repo = repoWithOccurrenceTemplates();
       const service = createNotificationsService(repo);
       await service.handleDomainEvent('farmer.application.approved', {
@@ -928,7 +928,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       ]);
     });
 
-    it('BR-319d: counter_offer.expiring is keyed per offer: one reminder per offer, a later offer on the same listing gets its own', async () => {
+    it('BR-350d: counter_offer.expiring is keyed per offer: one reminder per offer, a later offer on the same listing gets its own', async () => {
       const repo = repoWithOccurrenceTemplates();
       const service = createNotificationsService(repo);
       const expiring = (counterOfferId: string, hoursRemaining: number) => ({
@@ -949,7 +949,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
     });
   });
 
-  describeIfDatabase('BR-319: occurrence dedupe against PostgreSQL (real repo, committed rows removed afterwards)', () => {
+  describeIfDatabase('BR-350: occurrence dedupe against PostgreSQL (real repo, committed rows removed afterwards)', () => {
     let ready = false;
     let userId = '';
 
@@ -959,7 +959,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       const { pool } = await import('../../db/pool.js');
       userId = newId();
       await pool.query(
-        `INSERT INTO users (id, mobile, full_name, user_type, status) VALUES ($1, $2, 'BR-319 Farmer', 'FARMER', 'ACTIVE')`,
+        `INSERT INTO users (id, mobile, full_name, user_type, status) VALUES ($1, $2, 'BR-350 Farmer', 'FARMER', 'ACTIVE')`,
         [userId, `+9192${Math.floor(10000000 + Math.random() * 89999999)}`],
       );
     });
@@ -971,7 +971,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       await pool.query(`DELETE FROM users WHERE id = $1`, [userId]);
     });
 
-    it('BR-319a: distinct counter-offers on one listing are two in-app rows, a replay adds none; distinct info requests likewise', async (ctx) => {
+    it('BR-350a: distinct counter-offers on one listing are two in-app rows, a replay adds none; distinct info requests likewise', async (ctx) => {
       if (!ready) return ctx.skip();
       const { pool } = await import('../../db/pool.js');
       const service = createNotificationsService();
@@ -1020,7 +1020,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
     });
   });
 
-  describe('BR-322: channel rows state what actually happened (mocked repo)', () => {
+  describe('BR-353: channel rows state what actually happened (mocked repo)', () => {
     const order = { userId: IDS.customer, orderId: 'ORD-322', orderNumber: 'TOH-2026-000322', totalAmount: '10.00' };
     const rowOf = (repo: { notifications: NotificationRow[] }, channel: string) =>
       repo.notifications.find((n) => n.channel === channel);
@@ -1041,7 +1041,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       vi.mocked(enqueue).mockClear();
     });
 
-    it('BR-322a: with no push provider configured the PUSH row is SKIPPED provider_not_configured, never DELIVERED, and no push job is queued; the IN_APP row is DELIVERED', async () => {
+    it('BR-353a: with no push provider configured the PUSH row is SKIPPED provider_not_configured, never DELIVERED, and no push job is queued; the IN_APP row is DELIVERED', async () => {
       const repo = await withCustomerToken();
       const service = createNotificationsService(repo, undefined, { pushProviderConfigured: () => false });
 
@@ -1052,7 +1052,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       expect(enqueuedFor('PUSH')).toEqual([]);
     });
 
-    it('BR-322b: a user with no registered device token gets a PUSH row SKIPPED no_device_token and no push job', async () => {
+    it('BR-353b: a user with no registered device token gets a PUSH row SKIPPED no_device_token and no push job', async () => {
       const repo = mockNotificationsRepo();
       const service = createNotificationsService(repo, undefined, { pushProviderConfigured: () => true });
 
@@ -1062,7 +1062,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       expect(enqueuedFor('PUSH')).toEqual([]);
     });
 
-    it('BR-322c: with a provider and a device token the PUSH row is QUEUED with no sent time and exactly one push job; SMS is QUEUED too', async () => {
+    it('BR-353c: with a provider and a device token the PUSH row is QUEUED with no sent time and exactly one push job; SMS is QUEUED too', async () => {
       const repo = await withCustomerToken();
       const service = createNotificationsService(repo, undefined, { pushProviderConfigured: () => true });
 
@@ -1073,7 +1073,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       expect(enqueuedFor('PUSH')).toHaveLength(1);
     });
 
-    it('BR-322d: the in-app list does not depend on the push outcome', async () => {
+    it('BR-353d: the in-app list does not depend on the push outcome', async () => {
       const repo = mockNotificationsRepo();
       const service = createNotificationsService(repo, undefined, { pushProviderConfigured: () => false });
       await service.handleDomainEvent('order.confirmed', order);
@@ -1086,7 +1086,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       expect(list.unreadCount).toBe(1);
     });
 
-    it('BR-322e: the dispatcher marks a PUSH SKIPPED provider_not_configured when only the mock transport exists, even with a device token', async () => {
+    it('BR-353e: the dispatcher marks a PUSH SKIPPED provider_not_configured when only the mock transport exists, even with a device token', async () => {
       const { notificationDispatch } = await import('../../jobs/worker.js');
       const { notificationsRepo } = await import('./notifications.repo.js');
       const tokens = vi.spyOn(notificationsRepo, 'findActiveDeviceTokens').mockResolvedValue([
@@ -1122,8 +1122,8 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
     });
   });
 
-  describe('BR-321: notification text uses human codes and localised labels (mocked repo)', () => {
-    it('BR-321a: a coded field is shown through its localised label, never the raw code; an unknown code falls back to the code', async () => {
+  describe('BR-352: notification text uses human codes and localised labels (mocked repo)', () => {
+    it('BR-352a: a coded field is shown through its localised label, never the raw code; an unknown code falls back to the code', async () => {
       const repo = mockNotificationsRepo();
       repo.templates.push(
         {
@@ -1178,7 +1178,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
     });
   });
 
-  describeIfDatabase('BR-163 / BR-320 / BR-321 / BR-322: shipped templates and rows against PostgreSQL (committed rows removed afterwards)', () => {
+  describeIfDatabase('BR-163 / BR-351 / BR-352 / BR-353: shipped templates and rows against PostgreSQL (committed rows removed afterwards)', () => {
     let ready = false;
     let userId = '';
 
@@ -1188,7 +1188,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       const { pool } = await import('../../db/pool.js');
       userId = newId();
       await pool.query(
-        `INSERT INTO users (id, mobile, full_name, user_type, status) VALUES ($1, $2, 'BR-321 User', 'FARMER', 'ACTIVE')`,
+        `INSERT INTO users (id, mobile, full_name, user_type, status) VALUES ($1, $2, 'BR-352 User', 'FARMER', 'ACTIVE')`,
         [userId, `+9193${Math.floor(10000000 + Math.random() * 89999999)}`],
       );
     });
@@ -1200,7 +1200,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       await pool.query(`DELETE FROM users WHERE id = $1`, [userId]);
     });
 
-    it('BR-321b: every mapped event has an active IN_APP template in en and in ta', async (ctx) => {
+    it('BR-352b: every mapped event has an active IN_APP template in en and in ta', async (ctx) => {
       if (!ready) return ctx.skip();
       const { pool } = await import('../../db/pool.js');
       const res = await pool.query<{ code: string; locale: string }>(
@@ -1213,7 +1213,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       expect(missing).toEqual([]);
     });
 
-    it('BR-321b: a channel-specific (PUSH/EMAIL) template that exists in en also exists in ta', async (ctx) => {
+    it('BR-352b: a channel-specific (PUSH/EMAIL) template that exists in en also exists in ta', async (ctx) => {
       if (!ready) return ctx.skip();
       const { pool } = await import('../../db/pool.js');
       const res = await pool.query<{ code: string; channel: string }>(
@@ -1226,7 +1226,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       expect(res.rows).toEqual([]);
     });
 
-    it('BR-321c / BR-163 / BR-320: the shipped texts show human codes and labels, never a UUID, a doubled GRN or a raw reason code', async (ctx) => {
+    it('BR-352c / BR-163 / BR-351: the shipped texts show human codes and labels, never a UUID, a doubled GRN or a raw reason code', async (ctx) => {
       if (!ready) return ctx.skip();
       const { pool } = await import('../../db/pool.js');
       const service = createNotificationsService(undefined, undefined, { pushProviderConfigured: () => false });
@@ -1361,7 +1361,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       expect(rejectedTa?.title).toBe('பணம் நிராகரிக்கப்பட்டது');
     });
 
-    it('BR-322: the real repo writes PUSH, SMS and EMAIL rows QUEUED with no sent time and IN_APP rows DELIVERED', async (ctx) => {
+    it('BR-353: the real repo writes PUSH, SMS and EMAIL rows QUEUED with no sent time and IN_APP rows DELIVERED', async (ctx) => {
       if (!ready) return ctx.skip();
       const { notificationsRepo } = await import('./notifications.repo.js');
       const { pool } = await import('../../db/pool.js');
@@ -1371,7 +1371,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
           await notificationsRepo.createNotification(pool, {
             userId,
             channel,
-            body: `BR-322 ${channel}`,
+            body: `BR-353 ${channel}`,
             dedupeKey: `br322:${channel}:${newId()}`,
           }),
         );

@@ -3,7 +3,7 @@
  *
  * Wiring only: requireAuth -> requirePermission -> handler. There is no `validate` step
  * because the operation takes no input at all — the farmer id comes from the resolved
- * scope (BR-331e), so there is no parameter one farmer could use to read another's sums.
+ * scope (BR-354e), so there is no parameter one farmer could use to read another's sums.
  */
 import { Router } from 'express';
 import { requireAuth } from '../../auth/requireAuth.js';

@@ -3403,7 +3403,7 @@ paths:
       operationId: getMyFarmerEarnings
       summary: Own earnings this month vs last month
       description: |
-        The farmer dashboard's "Earned This Month" card (BR-331, spec-gap addition 2026-12-23,
+        The farmer dashboard's "Earned This Month" card (BR-354, spec-gap addition 2026-12-23,
         not yet owner-reviewed). `thisMonth` is the sum of the caller's own payouts with
         `status = PAID` whose `paid_at` falls in the current Asia/Kolkata calendar month;
         `lastMonth` is the same sum for the previous IST month. Sums are exact (integer paise)
@@ -3414,7 +3414,7 @@ paths:
         Takes no input: the farmer id comes from the resolved scope only (BR-36). A caller
         whose scope has no farmer id gets 404.
       x-permission: farmer.earnings.view_own
-      x-business-rules: [BR-331]
+      x-business-rules: [BR-354]
       responses:
         '200':
           description: The caller's earnings summary.
@@ -9221,10 +9221,10 @@ paths:
       summary: Tip of the Day cards for the farmer dashboard
       description: |
         The ACTIVE Tip of the Day cards only, at most 10, ordered `sortOrder` ascending then
-        newest first (BR-332). Each carries only `id`, the English and Tamil text and a
+        newest first (BR-355). Each carries only `id`, the English and Tamil text and a
         15-minute signed `imageUrl` (or null); no author, upload id or flag.
       x-permission: farmer.learning.view
-      x-business-rules: [BR-332]
+      x-business-rules: [BR-355]
       responses:
         '200':
           description: Active tips.
@@ -22413,7 +22413,7 @@ paths:
         Purpose `CROP_IMAGE` (BR-263) additionally requires `admin.crop_taxonomy.manage` (403
         `FORBIDDEN` otherwise) and accepts images only. Purpose `ARTICLE_IMAGE` (BR-269)
         additionally requires `learning.admin.manage` (403 `FORBIDDEN` otherwise) and accepts
-        images only. Purpose `DAILY_TIP_IMAGE` (BR-332) additionally requires `daily_tips.manage`
+        images only. Purpose `DAILY_TIP_IMAGE` (BR-355) additionally requires `daily_tips.manage`
         (403 `FORBIDDEN` otherwise) and accepts images only. Purpose `QC_PHOTO` (BR-314) additionally requires
         `inventory.quality_check.perform` (403 `FORBIDDEN` otherwise) and accepts images only.
         Purpose `QC_ITEM_PHOTO` (BR-314, one point of a quality check) needs the same permission;
@@ -26047,10 +26047,10 @@ paths:
       summary: List every Tip of the Day (admin)
       description: |
         Every Tip of the Day card, active and inactive, ordered `sortOrder` ascending then
-        `createdAt` newest first (BR-332). `imageUrl` is a 15-minute signed read URL of the
+        `createdAt` newest first (BR-355). `imageUrl` is a 15-minute signed read URL of the
         card's photo (or null); the storage key is never returned.
       x-permission: daily_tips.manage
-      x-business-rules: [BR-332]
+      x-business-rules: [BR-355]
       responses:
         '200':
           description: All tips.
@@ -26065,14 +26065,14 @@ paths:
       operationId: createAdminDailyTip
       summary: Write a Tip of the Day
       description: |
-        Creates a Tip of the Day card (BR-332). `imageUploadId` is the id of a
+        Creates a Tip of the Day card (BR-355). `imageUploadId` is the id of a
         `DAILY_TIP_IMAGE` upload (`SignedUploadTarget.id`) that the caller signed themself,
         whose bytes are in storage and are a JPEG/PNG/WebP; anything else is 422
         `VALIDATION_FAILED` on `body.imageUploadId`. EXIF is stripped before the photo is
         attached (BR-16). Writes an `audit_log` row (`daily_tip.create`) in the same
         transaction.
       x-permission: daily_tips.manage
-      x-business-rules: [BR-332, BR-16]
+      x-business-rules: [BR-355, BR-16]
       requestBody:
         required: true
         content:
@@ -26095,13 +26095,13 @@ paths:
       operationId: updateAdminDailyTip
       summary: Edit a Tip of the Day
       description: |
-        Changes any field (BR-332); `null` clears an optional one, and `imageUploadId: null`
+        Changes any field (BR-355); `null` clears an optional one, and `imageUploadId: null`
         removes the photo. A NEW `imageUploadId` passes the same checks as on create; the photo
         already on the tip is kept without re-checking whose upload it was. `isActive: false`
         hides the tip from farmers. Unknown id is 404 `NOT_FOUND`. Writes an `audit_log` row
         (`daily_tip.update`, before and after) in the same transaction.
       x-permission: daily_tips.manage
-      x-business-rules: [BR-332, BR-16]
+      x-business-rules: [BR-355, BR-16]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       requestBody:
@@ -26125,11 +26125,11 @@ paths:
       operationId: deleteAdminDailyTip
       summary: Delete a Tip of the Day
       description: |
-        Deletes the tip (BR-332). The photo file is not deleted. Unknown id is 404
+        Deletes the tip (BR-355). The photo file is not deleted. Unknown id is 404
         `NOT_FOUND`. Writes an `audit_log` row (`daily_tip.delete`, with the before image) in
         the same transaction.
       x-permission: daily_tips.manage
-      x-business-rules: [BR-332]
+      x-business-rules: [BR-355]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       responses:
@@ -28189,7 +28189,7 @@ components:
             `ARTICLE_IMAGE` (BR-269) is a learning article's cover or extra photo: the same image-only
             rule, and signing it also needs `learning.admin.manage` (else 403). Keys are
             `article_image/<uuid><ext>`. Never a public upload.
-            `DAILY_TIP_IMAGE` (BR-332) is a Tip of the Day photo: the same image-only rule, and
+            `DAILY_TIP_IMAGE` (BR-355) is a Tip of the Day photo: the same image-only rule, and
             signing it also needs `daily_tips.manage` (else 403). Keys are
             `daily_tip_image/<uuid><ext>`. Never a public upload.
             `DIARY_VOICE_NOTE` (BR-272) is a farmer's private diary voice note: accepts only
@@ -30294,7 +30294,7 @@ components:
 
     FarmerEarningsSummary:
       type: object
-      description: Own monthly earnings from PAID payouts (BR-331).
+      description: Own monthly earnings from PAID payouts (BR-354).
       required: [month, thisMonth, lastMonth, percentChange, currency]
       additionalProperties: false
       properties:
@@ -41401,7 +41401,7 @@ components:
       type: object
       additionalProperties: false
       description: |
-        A Tip of the Day card as the admin sees it (BR-332). `imageUrl` is a 15-minute signed
+        A Tip of the Day card as the admin sees it (BR-355). `imageUrl` is a 15-minute signed
         read URL of the `imageUploadId` photo, or null.
       required: [id, title, body, titleTa, bodyTa, imageUrl, imageUploadId, isActive, sortOrder, createdAt, updatedAt]
       properties:
@@ -41431,7 +41431,7 @@ components:
       additionalProperties: false
       required: [title, body]
       description: |
-        BR-332. `imageUploadId` is a `DAILY_TIP_IMAGE` upload id the caller signed. `isActive`
+        BR-355. `imageUploadId` is a `DAILY_TIP_IMAGE` upload id the caller signed. `isActive`
         defaults to true, `sortOrder` to 0. Text is trimmed.
       properties:
         title: { type: string, minLength: 1, maxLength: 120 }
@@ -41447,7 +41447,7 @@ components:
       additionalProperties: false
       minProperties: 1
       description: |
-        BR-332. Any field of the create request; `null` clears an optional one and
+        BR-355. Any field of the create request; `null` clears an optional one and
         `imageUploadId: null` removes the photo.
       properties:
         title: { type: string, minLength: 1, maxLength: 120 }
@@ -41461,7 +41461,7 @@ components:
     FarmerDailyTip:
       type: object
       additionalProperties: false
-      description: A Tip of the Day card as a farmer sees it (BR-332); an allow-list.
+      description: A Tip of the Day card as a farmer sees it (BR-355); an allow-list.
       required: [id, title, body, titleTa, bodyTa, imageUrl]
       properties:
         id: { type: string, format: uuid }

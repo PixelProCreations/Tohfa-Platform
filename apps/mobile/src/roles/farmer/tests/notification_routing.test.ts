@@ -47,7 +47,7 @@ describe('farmerNotificationEvent: event from the payload shape', () => {
     expect(farmerNotificationEvent(data)).toBe(event);
   });
 
-  it('a pre-BR-319 counter-offer row without counterOfferId is still a counter offer', () => {
+  it('a pre-BR-350 counter-offer row without counterOfferId is still a counter offer', () => {
     expect(farmerNotificationEvent({ ...U, listingId: 'l-1', offerPrice: '35.00', originalPrice: '40.00' })).toBe(
       'counter_offer.received',
     );

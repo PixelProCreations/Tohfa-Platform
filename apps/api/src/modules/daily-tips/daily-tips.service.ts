@@ -1,5 +1,5 @@
 /**
- * daily-tips — business logic (BR-332, Tip of the Day).
+ * daily-tips — business logic (BR-355, Tip of the Day).
  *
  * Takes a ResolvedScope, never a Request, so it is callable from a job, a script or a test.
  * Who may call which method is decided at the route by `requirePermission` against
@@ -97,7 +97,7 @@ export function createDailyTipsService(deps: Partial<DailyTipsServiceDeps> = {})
     };
   }
 
-  /** BR-332b: the farmer view is an allow-list; nothing else on the row can reach a farmer. */
+  /** BR-355b: the farmer view is an allow-list; nothing else on the row can reach a farmer. */
   async function toFarmer(row: DailyTipRow): Promise<FarmerDailyTip> {
     return {
       id: row.id,
@@ -109,7 +109,7 @@ export function createDailyTipsService(deps: Partial<DailyTipsServiceDeps> = {})
     };
   }
 
-  /** BR-332c: a NEW photo must pass the shared attach checks for purpose DAILY_TIP_IMAGE. */
+  /** BR-355c: a NEW photo must pass the shared attach checks for purpose DAILY_TIP_IMAGE. */
   async function checkNewImage(tx: Executor, scope: ResolvedScope, uploadId: string): Promise<void> {
     await resolveImageUpload(tx, attachDeps, scope.userId, uploadId, {
       purpose: UploadPurpose.DAILY_TIP_IMAGE,

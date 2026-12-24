@@ -1660,7 +1660,7 @@ export function createFarmerApplicationsService(
         await eventBus.publish('farmer.application.approved', {
           userId: result.event.userId,
           applicationId: id,
-          // BR-321: the code the applicant sees, never the UUID, in the notification text.
+          // BR-352: the code the applicant sees, never the UUID, in the notification text.
           applicationCode: result.response.applicationCode,
           tohfaFarmerId: result.event.tohfaFarmerId,
         });
@@ -1745,7 +1745,7 @@ export function createFarmerApplicationsService(
       type InfoOutcome = {
         response: ReturnType<typeof mapApplicationResponse>;
         userId: string | null;
-        /** BR-319: the audit row of this request, the notification's occurrence id. */
+        /** BR-350: the audit row of this request, the notification's occurrence id. */
         infoRequestId: string;
       };
       const { result, replayed } = await adminMutation<InfoOutcome>(
@@ -1815,7 +1815,7 @@ export function createFarmerApplicationsService(
           userId: result.userId,
           applicationId: id,
           applicationCode: result.response.applicationCode,
-          // BR-319: a second request on the same application is its own notification.
+          // BR-350: a second request on the same application is its own notification.
           infoRequestId: result.infoRequestId,
           steps: body.requiredSteps ?? [4],
           items,

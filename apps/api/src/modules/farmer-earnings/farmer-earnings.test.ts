@@ -1,5 +1,5 @@
 /**
- * BR-331 — the farmer dashboard's "Earned this month" summary.
+ * BR-354 — the farmer dashboard's "Earned this month" summary.
  *
  * Service tests against a recording fake repo: no database. They pin
  *  - the Asia/Kolkata month bounds the repo is asked for (including the IST-midnight edge),
@@ -56,8 +56,8 @@ const DEC_START = '2026-11-30T18:30:00.000Z';
 const NOV_START = '2026-10-31T18:30:00.000Z';
 const JAN_START = '2026-12-31T18:30:00.000Z';
 
-describe('BR-331: IST calendar-month bounds', () => {
-  it('BR-331b: a mid-month instant maps to its IST month, the previous month and the next month start', () => {
+describe('BR-354: IST calendar-month bounds', () => {
+  it('BR-354b: a mid-month instant maps to its IST month, the previous month and the next month start', () => {
     const b = istMonthBounds(new Date('2026-12-23T06:00:00Z'));
     expect(b.month).toBe('2026-12');
     expect(b.thisStart.toISOString()).toBe(DEC_START);
@@ -65,14 +65,14 @@ describe('BR-331: IST calendar-month bounds', () => {
     expect(b.prevStart.toISOString()).toBe(NOV_START);
   });
 
-  it('BR-331b: 18:30 UTC on the last day of the month is already the next IST month', () => {
+  it('BR-354b: 18:30 UTC on the last day of the month is already the next IST month', () => {
     // 30 Nov 18:30 UTC = 1 Dec 00:00 IST.
     expect(istMonthBounds(new Date(DEC_START)).month).toBe('2026-12');
     // One millisecond earlier is still 30 Nov IST.
     expect(istMonthBounds(new Date(Date.parse(DEC_START) - 1)).month).toBe('2026-11');
   });
 
-  it('BR-331b: January rolls the previous month back into December of the prior year', () => {
+  it('BR-354b: January rolls the previous month back into December of the prior year', () => {
     const b = istMonthBounds(new Date('2027-01-10T00:00:00Z'));
     expect(b.month).toBe('2027-01');
     expect(b.prevStart.toISOString()).toBe(JAN_START.replace('2026-12-31', '2026-11-30'));
@@ -80,13 +80,13 @@ describe('BR-331: IST calendar-month bounds', () => {
   });
 });
 
-describe('BR-331: percent change', () => {
-  it('BR-331d: null when last month is zero (no base), never 0 or 100', () => {
+describe('BR-354: percent change', () => {
+  it('BR-354d: null when last month is zero (no base), never 0 or 100', () => {
     expect(percentChange(0, 0)).toBeNull();
     expect(percentChange(2_456_000, 0)).toBeNull();
   });
 
-  it('BR-331d: (this - last) / last x 100, one decimal, half away from zero', () => {
+  it('BR-354d: (this - last) / last x 100, one decimal, half away from zero', () => {
     expect(percentChange(11_250, 10_000)).toBe(12.5);
     expect(percentChange(9_700, 10_000)).toBe(-3);
     expect(percentChange(10_000, 10_000)).toBe(0);
@@ -102,10 +102,10 @@ describe('BR-331: percent change', () => {
   });
 });
 
-describe('BR-331: farmerEarningsService.getMyEarnings', () => {
+describe('BR-354: farmerEarningsService.getMyEarnings', () => {
   const now = () => new Date('2026-12-23T06:00:00Z');
 
-  it('BR-331e: sums by the farmer id on the resolved scope, for this IST month and last', async () => {
+  it('BR-354e: sums by the farmer id on the resolved scope, for this IST month and last', async () => {
     const repo = fakeRepo();
     await createFarmerEarningsService({ repo, db: noopDb, now }).getMyEarnings(farmerScope);
     expect(repo.calls).toEqual([
@@ -114,12 +114,12 @@ describe('BR-331: farmerEarningsService.getMyEarnings', () => {
     ]);
   });
 
-  it('BR-331c: no payouts in either month -> "0.00" and "0.00" with a null percent', async () => {
+  it('BR-354c: no payouts in either month -> "0.00" and "0.00" with a null percent', async () => {
     const res = await createFarmerEarningsService({ repo: fakeRepo(), db: noopDb, now }).getMyEarnings(farmerScope);
     expect(res).toEqual({ month: '2026-12', thisMonth: '0.00', lastMonth: '0.00', percentChange: null, currency: 'INR' });
   });
 
-  it('BR-331c/d: returns Money strings and the change from paise', async () => {
+  it('BR-354c/d: returns Money strings and the change from paise', async () => {
     const repo = fakeRepo({ [DEC_START]: '24560.00', [NOV_START]: '21831.11' });
     const res = await createFarmerEarningsService({ repo, db: noopDb, now }).getMyEarnings(farmerScope);
     expect(res.thisMonth).toBe('24560.00');
@@ -128,7 +128,7 @@ describe('BR-331: farmerEarningsService.getMyEarnings', () => {
     expect(res.percentChange).toBe(12.5);
   });
 
-  it('BR-331c: a pg NUMERIC sum like "0.3" or "0" is normalised to a two-decimal Money', async () => {
+  it('BR-354c: a pg NUMERIC sum like "0.3" or "0" is normalised to a two-decimal Money', async () => {
     const repo = fakeRepo({ [DEC_START]: '0.3', [NOV_START]: '0' });
     const res = await createFarmerEarningsService({ repo, db: noopDb, now }).getMyEarnings(farmerScope);
     expect(res.thisMonth).toBe('0.30');
@@ -136,7 +136,7 @@ describe('BR-331: farmerEarningsService.getMyEarnings', () => {
     expect(res.percentChange).toBeNull();
   });
 
-  it('BR-331e: a scope without a farmer id fails closed with NOT_FOUND and queries nothing', async () => {
+  it('BR-354e: a scope without a farmer id fails closed with NOT_FOUND and queries nothing', async () => {
     const repo = fakeRepo();
     const scope = aScope({ level: ScopeLevel.OWN, permission: 'farmer.earnings.view_own', roleCode: RoleCode.FARMER });
     await expect(createFarmerEarningsService({ repo, db: noopDb, now }).getMyEarnings(scope)).rejects.toSatisfy(

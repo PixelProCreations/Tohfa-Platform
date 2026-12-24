@@ -1,12 +1,12 @@
 /**
- * BR-332 Tip of the Day (unit). Service against an in-memory repo and blob storage; the router
+ * BR-355 Tip of the Day (unit). Service against an in-memory repo and blob storage; the router
  * gate through supertest (refused before any SQL). No database is needed.
  *
- *   BR-332a  only `daily_tips.manage` (SUPER_ADMIN, TOHFA_ADMIN) may list all / create / edit / delete
- *   BR-332b  a farmer sees only ACTIVE tips, at most 10, in display order, allow-listed fields only
- *   BR-332c  the photo is stored by upload id (purpose DAILY_TIP_IMAGE, the caller's own, a real
+ *   BR-355a  only `daily_tips.manage` (SUPER_ADMIN, TOHFA_ADMIN) may list all / create / edit / delete
+ *   BR-355b  a farmer sees only ACTIVE tips, at most 10, in display order, allow-listed fields only
+ *   BR-355c  the photo is stored by upload id (purpose DAILY_TIP_IMAGE, the caller's own, a real
  *            image, EXIF stripped) and served only as a short-lived signed URL
- *   BR-332d  every mutation writes an audit_log row in the same transaction; unknown id is 404
+ *   BR-355d  every mutation writes an audit_log row in the same transaction; unknown id is 404
  */
 import type { Server } from 'node:http';
 import sharp from 'sharp';
@@ -219,8 +219,8 @@ const auditAfter = (a: unknown[]) => (a[9] === null ? null : (JSON.parse(a[9] as
 
 const base = { title: 'Mulch your beds', body: 'A layer of dry leaves keeps the soil moist through the dry spell.' };
 
-describe('BR-332 daily tip request schemas', () => {
-  it('BR-332: title is capped at 120 and body at 600; both are required on create', () => {
+describe('BR-355 daily tip request schemas', () => {
+  it('BR-355: title is capped at 120 and body at 600; both are required on create', () => {
     expect(createDailyTipBody.safeParse(base).success).toBe(true);
     expect(createDailyTipBody.safeParse({ ...base, title: 'x'.repeat(121) }).success).toBe(false);
     expect(createDailyTipBody.safeParse({ ...base, body: 'x'.repeat(601) }).success).toBe(false);
@@ -228,15 +228,15 @@ describe('BR-332 daily tip request schemas', () => {
     expect(createDailyTipBody.safeParse({ ...base, unknown: 1 }).success).toBe(false);
   });
 
-  it('BR-332: a patch must change at least one field; imageUploadId may be null', () => {
+  it('BR-355: a patch must change at least one field; imageUploadId may be null', () => {
     expect(updateDailyTipBody.safeParse({}).success).toBe(false);
     expect(updateDailyTipBody.safeParse({ imageUploadId: null }).success).toBe(true);
     expect(updateDailyTipBody.safeParse({ isActive: false }).success).toBe(true);
   });
 });
 
-describe('BR-332 daily tips service (unit)', () => {
-  it('BR-332c: create with an own DAILY_TIP_IMAGE stores the upload id and returns a signed imageUrl, never the key', async () => {
+describe('BR-355 daily tips service (unit)', () => {
+  it('BR-355c: create with an own DAILY_TIP_IMAGE stores the upload id and returns a signed imageUrl, never the key', async () => {
     const { service, data, addUpload, audits, auditInTx } = setup();
     const up = await addUpload();
     const tip = await service.create(adminScope, { ...base, imageUploadId: up.id, titleTa: 'மூடாக்கு' });
@@ -248,7 +248,7 @@ describe('BR-332 daily tips service (unit)', () => {
     expect(JSON.stringify(tip)).not.toContain('"storageKey"');
     expect(data.rows.get(tip.id)!.image_upload_id).toBe(up.id);
 
-    // BR-332d: one audit row, in the transaction, recording the upload id (not a signed URL).
+    // BR-355d: one audit row, in the transaction, recording the upload id (not a signed URL).
     expect(audits).toHaveLength(1);
     expect(auditInTx).toEqual([true]);
     expect(auditAction(audits[0]!)).toBe('daily_tip.create');
@@ -257,14 +257,14 @@ describe('BR-332 daily tips service (unit)', () => {
     expect(JSON.stringify(auditAfter(audits[0]!))).not.toContain('sig=');
   });
 
-  it('BR-332c: create without a photo has imageUrl null', async () => {
+  it('BR-355c: create without a photo has imageUrl null', async () => {
     const { service } = setup();
     const tip = await service.create(adminScope, base);
     expect(tip.imageUrl).toBeNull();
     expect(tip.imageUploadId).toBeNull();
   });
 
-  it("BR-332c: refuses another user's upload, a wrong purpose, a PDF and an unfinished upload with 422 on body.imageUploadId, writing nothing", async () => {
+  it("BR-355c: refuses another user's upload, a wrong purpose, a PDF and an unfinished upload with 422 on body.imageUploadId, writing nothing", async () => {
     const { service, data, addUpload, audits } = setup();
     const cases = [
       await addUpload({ uploaded_by: OTHER_ADMIN }),
@@ -284,7 +284,7 @@ describe('BR-332 daily tips service (unit)', () => {
     expect(audits).toHaveLength(0);
   });
 
-  it('BR-332c: a photo that still carries EXIF is stripped in storage before it is attached (BR-16)', async () => {
+  it('BR-355c: a photo that still carries EXIF is stripped in storage before it is attached (BR-16)', async () => {
     const { service, storage, addUpload } = setup();
     const up = await addUpload({}, await realJpeg(true));
     expect((await sharp((await storage.download(up.storage_key))!).metadata()).exif).toBeDefined();
@@ -292,7 +292,7 @@ describe('BR-332 daily tips service (unit)', () => {
     expect((await sharp((await storage.download(up.storage_key))!).metadata()).exif).toBeUndefined();
   });
 
-  it('BR-332c: PATCH imageUploadId null removes the photo; a new own upload replaces it; keeping a colleague\'s photo is allowed', async () => {
+  it('BR-355c: PATCH imageUploadId null removes the photo; a new own upload replaces it; keeping a colleague\'s photo is allowed', async () => {
     const { service, addUpload, audits } = setup();
     const first = await addUpload();
     const tip = await service.create(adminScope, { ...base, imageUploadId: first.id });
@@ -321,7 +321,7 @@ describe('BR-332 daily tips service (unit)', () => {
     expect(auditAfter(updates[1]!)).toMatchObject({ imageUploadId: null });
   });
 
-  it('BR-332d: PATCH and DELETE of an unknown id are 404 NOT_FOUND, never 403, and write nothing', async () => {
+  it('BR-355d: PATCH and DELETE of an unknown id are 404 NOT_FOUND, never 403, and write nothing', async () => {
     const { service, audits } = setup();
     const id = newId();
     const patch = await rejection(service.update(adminScope, id, { title: 'x' }));
@@ -333,7 +333,7 @@ describe('BR-332 daily tips service (unit)', () => {
     expect(audits).toHaveLength(0);
   });
 
-  it('BR-332d: DELETE removes the tip and audits its before image', async () => {
+  it('BR-355d: DELETE removes the tip and audits its before image', async () => {
     const { service, data, audits } = setup();
     const tip = await service.create(adminScope, base);
     await service.remove(adminScope, tip.id);
@@ -344,7 +344,7 @@ describe('BR-332 daily tips service (unit)', () => {
     expect(auditAfter(del)).toBeNull();
   });
 
-  it('BR-332a: the admin list shows active and inactive tips in sort_order asc, created_at desc', async () => {
+  it('BR-355a: the admin list shows active and inactive tips in sort_order asc, created_at desc', async () => {
     const { service } = setup();
     const a = await service.create(adminScope, { ...base, title: 'A', sortOrder: 1 });
     const b = await service.create(adminScope, { ...base, title: 'B', sortOrder: 0, isActive: false });
@@ -354,7 +354,7 @@ describe('BR-332 daily tips service (unit)', () => {
     expect(items.find((t) => t.id === b.id)!.isActive).toBe(false);
   });
 
-  it('BR-332b: a farmer sees only active tips, at most 10, with the allow-listed fields only', async () => {
+  it('BR-355b: a farmer sees only active tips, at most 10, with the allow-listed fields only', async () => {
     const { service, data, addUpload } = setup();
     const up = await addUpload();
     const withPhoto = await service.create(adminScope, { ...base, imageUploadId: up.id });
@@ -373,7 +373,7 @@ describe('BR-332 daily tips service (unit)', () => {
     }
   });
 
-  it('BR-332b: deactivating a tip removes it from the farmer feed', async () => {
+  it('BR-355b: deactivating a tip removes it from the farmer feed', async () => {
     const { service } = setup();
     const tip = await service.create(adminScope, base);
     expect((await service.listForFarmer(farmerScope)).items).toHaveLength(1);
@@ -382,7 +382,7 @@ describe('BR-332 daily tips service (unit)', () => {
   });
 });
 
-describe('BR-332 DAILY_TIP_IMAGE upload signing (unit)', () => {
+describe('BR-355 DAILY_TIP_IMAGE upload signing (unit)', () => {
   const repo: UploadsRepo = {
     createUpload: async (_db, p) => ({
       id: newId(),
@@ -402,7 +402,7 @@ describe('BR-332 DAILY_TIP_IMAGE upload signing (unit)', () => {
   };
   const service = createUploadsService(new InMemoryBlobStorage('http://api.test'), repo);
 
-  it('BR-332c: Super and Tohfa Admin sign a DAILY_TIP_IMAGE under daily_tip_image/', async () => {
+  it('BR-355c: Super and Tohfa Admin sign a DAILY_TIP_IMAGE under daily_tip_image/', async () => {
     for (const role of [RoleCode.SUPER_ADMIN, RoleCode.TOHFA_ADMIN]) {
       const target = await service.signUpload(anActor({ roles: [{ code: role }] }), {
         purpose: 'DAILY_TIP_IMAGE',
@@ -413,7 +413,7 @@ describe('BR-332 DAILY_TIP_IMAGE upload signing (unit)', () => {
     }
   });
 
-  it('BR-332a: a farmer, customer, warehouse admin or Farmer Admin is 403 for DAILY_TIP_IMAGE', async () => {
+  it('BR-355a: a farmer, customer, warehouse admin or Farmer Admin is 403 for DAILY_TIP_IMAGE', async () => {
     const others = [
       aFarmer(),
       anActor({ roles: [{ code: RoleCode.CUSTOMER }], customerId: IDS.customer }),
@@ -426,7 +426,7 @@ describe('BR-332 DAILY_TIP_IMAGE upload signing (unit)', () => {
     }
   });
 
-  it('BR-332c: DAILY_TIP_IMAGE refuses a PDF with 422 on body.contentType', async () => {
+  it('BR-355c: DAILY_TIP_IMAGE refuses a PDF with 422 on body.contentType', async () => {
     const err = await rejection(
       service.signUpload(anActor(), { purpose: 'DAILY_TIP_IMAGE', contentType: 'application/pdf', sizeBytes: 2048 }),
     );
@@ -435,7 +435,7 @@ describe('BR-332 DAILY_TIP_IMAGE upload signing (unit)', () => {
   });
 });
 
-describe('BR-332 daily tips router gate', () => {
+describe('BR-355 daily tips router gate', () => {
   let server: Server;
   const token = (
     roles: Array<{ code: RoleCode; warehouseId?: string; zoneId?: string }>,
@@ -455,7 +455,7 @@ describe('BR-332 daily tips router gate', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  it('BR-332a: 401 without a token on every route', async () => {
+  it('BR-355a: 401 without a token on every route', async () => {
     const id = newId();
     expect((await request(server).get('/v1/admin/daily-tips')).status).toBe(401);
     expect((await request(server).post('/v1/admin/daily-tips').send(base)).status).toBe(401);
@@ -464,7 +464,7 @@ describe('BR-332 daily tips router gate', () => {
     expect((await request(server).get('/v1/farmers/me/daily-tips')).status).toBe(401);
   });
 
-  it('BR-332a: callers without daily_tips.manage are 403 on every admin route, before any SQL', async () => {
+  it('BR-355a: callers without daily_tips.manage are 403 on every admin route, before any SQL', async () => {
     const id = newId();
     for (const auth of [
       token([{ code: RoleCode.FARMER_ADMIN, zoneId: IDS.zoneNorth }]),
@@ -482,7 +482,7 @@ describe('BR-332 daily tips router gate', () => {
     }
   });
 
-  it('BR-332b: a customer or warehouse admin cannot read the farmer feed', async () => {
+  it('BR-355b: a customer or warehouse admin cannot read the farmer feed', async () => {
     for (const auth of [
       token([{ code: RoleCode.CUSTOMER }], { customerId: IDS.customer }),
       token([{ code: RoleCode.SUB_WH_ADMIN, warehouseId: IDS.warehouseOoty }]),
@@ -491,7 +491,7 @@ describe('BR-332 daily tips router gate', () => {
     }
   });
 
-  it('BR-332a: a malformed body or id is 422 before any SQL', async () => {
+  it('BR-355a: a malformed body or id is 422 before any SQL', async () => {
     const auth = token([{ code: RoleCode.TOHFA_ADMIN }]);
     const res = await request(server).post('/v1/admin/daily-tips').set('Authorization', auth).send({ title: 'x'.repeat(121), body: 'b' });
     expect(res.status).toBe(422);

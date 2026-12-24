@@ -1,15 +1,15 @@
 /**
- * daily-tips — Zod schemas (BR-332). Must match docs/openapi.yaml (`DailyTipAdmin`,
+ * daily-tips — Zod schemas (BR-355). Must match docs/openapi.yaml (`DailyTipAdmin`,
  * `DailyTipCreateRequest`, `DailyTipUpdateRequest`, `FarmerDailyTip`) exactly.
  */
 import { z } from 'zod';
 
-/** BR-332: the length caps of a card; the migration (0270) repeats them as CHECKs. */
+/** BR-355: the length caps of a card; the migration (0282) repeats them as CHECKs. */
 export const DAILY_TIP_TITLE_MAX = 120;
 export const DAILY_TIP_BODY_MAX = 600;
 
 /**
- * BR-332b: the most tips a farmer is sent at once. A response-size guard of the same kind as the
+ * BR-355b: the most tips a farmer is sent at once. A response-size guard of the same kind as the
  * learning-hub list limits, not a business threshold.
  */
 export const FARMER_DAILY_TIPS_MAX = 10;
@@ -72,7 +72,7 @@ export const dailyTipAdminListResponse = z.object({ items: z.array(dailyTipAdmin
 export type DailyTipAdminListResponse = z.infer<typeof dailyTipAdminListResponse>;
 
 /**
- * BR-332: what a farmer is sent. An allow-list (CLAUDE.md 2.5): no upload id, no author, no
+ * BR-355: what a farmer is sent. An allow-list (CLAUDE.md 2.5): no upload id, no author, no
  * active flag, no timestamps.
  */
 export const farmerDailyTip = z

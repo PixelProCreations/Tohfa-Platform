@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../../shell/api/client';
 
 /**
- * BR-331: GET /farmers/me/earnings -- `FarmerEarningsSummary` in docs/openapi.yaml.
+ * BR-354: GET /farmers/me/earnings -- `FarmerEarningsSummary` in docs/openapi.yaml.
  * Own data only: the request carries no farmer id (BR-36); the server reads it from the token.
  * `thisMonth` / `lastMonth` are Money decimal strings (never floats); `percentChange` is null
  * when last month had no paid payouts, and the dashboard then shows no change chip at all.

@@ -45,9 +45,9 @@ describe('notifications createNotification (real SQL) — BR-185', () => {
     expect(row?.sent_at).not.toBeNull();
   });
 
-  // BR-322 (2026-12-22): this used to assert PUSH = DELIVERED at insert, which was the defect
+  // BR-353 (2026-12-22): this used to assert PUSH = DELIVERED at insert, which was the defect
   // (D-18: nothing had been sent). A PUSH row is QUEUED until the dispatcher reports an outcome.
-  it_('BR-322: inserts a PUSH row as QUEUED with no sent_at (nothing has been sent yet)', async () => {
+  it_('BR-353: inserts a PUSH row as QUEUED with no sent_at (nothing has been sent yet)', async () => {
     const row = await notificationsRepo.createNotification(pool, { userId, channel: 'PUSH', title: 't', body: 'b-PUSH' });
     expect(row).toMatchObject({ channel: 'PUSH', status: 'QUEUED', sent_at: null });
   });

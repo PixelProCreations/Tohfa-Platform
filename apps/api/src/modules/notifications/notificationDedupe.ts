@@ -1,5 +1,5 @@
 /**
- * BR-319: the dedupe key of a domain-event notification identifies one OCCURRENCE.
+ * BR-350: the dedupe key of a domain-event notification identifies one OCCURRENCE.
  *
  * Kept in its own dependency-free file so the counter-offer expiry sweep can build the same key in
  * SQL without importing the notifications service (and with it the queue and every transport).

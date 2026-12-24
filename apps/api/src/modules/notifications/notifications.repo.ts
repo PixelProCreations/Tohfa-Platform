@@ -58,7 +58,7 @@ export interface CreateNotificationParams {
   data?: Record<string, unknown> | undefined;
   dedupeKey?: string | undefined;
   /**
-   * BR-322: the row's delivery state at insert. Defaults: IN_APP is DELIVERED (writing the row IS
+   * BR-353: the row's delivery state at insert. Defaults: IN_APP is DELIVERED (writing the row IS
    * the delivery: it is in the user's list); every other channel is QUEUED until its dispatcher
    * reports an outcome. A caller that already knows the channel cannot be sent passes SKIPPED.
    */
@@ -112,7 +112,7 @@ export interface NotificationsRepo {
     outcome: { status: 'SENT' | 'DELIVERED' | 'FAILED' | 'SKIPPED'; providerMessageId?: string | undefined; error?: string | undefined },
   ): Promise<NotificationRow | null>;
   findTemplate(db: Executor, code: string, channel: string, locale: 'en' | 'ta'): Promise<NotificationTemplateRow | null>;
-  /** BR-321: the label of `code` in `labelSet` for `locale`, falling back to en; null when none. */
+  /** BR-352: the label of `code` in `labelSet` for `locale`, falling back to en; null when none. */
   findLabel(db: Executor, labelSet: string, code: string, locale: 'en' | 'ta'): Promise<string | null>;
   getUserPreferredLocale(db: Executor, userId: string): Promise<'en' | 'ta'>;
   getUserMobile(db: Executor, userId: string): Promise<string | null>;
@@ -220,7 +220,7 @@ export const notificationsRepo: NotificationsRepo = {
       }
     }
 
-    // BR-322: only an IN_APP row is delivered by being written. PUSH/SMS/EMAIL rows start QUEUED
+    // BR-353: only an IN_APP row is delivered by being written. PUSH/SMS/EMAIL rows start QUEUED
     // (or SKIPPED when the caller knows they cannot be sent) with no sent time; the dispatcher
     // sets SENT/DELIVERED/FAILED/SKIPPED from what the transport actually reported.
     const result = await db.query<NotificationRow>(

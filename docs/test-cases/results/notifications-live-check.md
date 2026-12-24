@@ -34,8 +34,8 @@ Recipient: F-OK Mahalingam Bellie `[phone 1]` (user `6d516e86-78ee-594c-9986-4fe
 | Notification | Triggered how | DB row | API list | On screen | Text/locale | Tap behaviour | RESULT | Notes |
 |---|---|---|---|---|---|---|---|---|
 | counter_offer.received (listing, round 1) | F-OK `POST /listings` (LST-2026-0037 Potato 50 kg @30) → Farmer Admin `POST /admin/listings/{id}/counter-offers` @26 | IN_APP `adf84ae8…` DELIVERED en, key `in_app:counter_offer.received:<user>:<listingId>`; also PUSH (status DELIVERED at insert) + EMAIL QUEUED | yes, unreadCount 1 | yes, newest first, unread dot, "Approvals 1" badge (`03-farmer-counteroffer.png`) | title ok; body shows the listing **UUID** `67a67b8c-…` instead of `LST-2026-0037` | opens the Counter-Offer screen for that listing (Potato, 26 vs 30, admin reason) and marks read (`read_at` set) (`04-farmer-counteroffer-tap.png`) | PASS (DIFFERS on text) | D-03 |
-| counter_offer.received (listing, admin round 3 after farmer counter-back) | F-OK `POST /listings/{id}/counter-offers/{offerId}/counter` @28.50 → Farmer Admin counters again @27 (round 3 created, PENDING) | **none** (no IN_APP/PUSH/EMAIL row) | not listed | not shown | - | - | **FAIL** → **PASS on re-verification** | D-01: deduped by listingId. Fixed (BR-319), see Re-verification 2026-12-22 |
-| counter_offer.received (goods receipt) | Listing LST-2026-0038 (Cabbage 40 kg @20): admin counter @18 (notified), then admin approved → PO-2026-000030; Main WH admin GRN-2026-000022, then `POST /admin/goods-receipts/{id}/counter-offer` @17 (offer `059b411b…` round 2 PENDING) | **none** | not listed | not shown | - | - | **FAIL** → **PASS on re-verification** | D-01: same listingId key as the earlier listing counter-offer, silently dropped. Fixed (BR-319), see Re-verification 2026-12-22 |
+| counter_offer.received (listing, admin round 3 after farmer counter-back) | F-OK `POST /listings/{id}/counter-offers/{offerId}/counter` @28.50 → Farmer Admin counters again @27 (round 3 created, PENDING) | **none** (no IN_APP/PUSH/EMAIL row) | not listed | not shown | - | - | **FAIL** → **PASS on re-verification** | D-01: deduped by listingId. Fixed (BR-350), see Re-verification 2026-12-22 |
+| counter_offer.received (goods receipt) | Listing LST-2026-0038 (Cabbage 40 kg @20): admin counter @18 (notified), then admin approved → PO-2026-000030; Main WH admin GRN-2026-000022, then `POST /admin/goods-receipts/{id}/counter-offer` @17 (offer `059b411b…` round 2 PENDING) | **none** | not listed | not shown | - | - | **FAIL** → **PASS on re-verification** | D-01: same listingId key as the earlier listing counter-offer, silently dropped. Fixed (BR-350), see Re-verification 2026-12-22 |
 | goods.received | Main WH admin `POST /admin/goods-receipts` PO-2026-000030, 35 kg | IN_APP DELIVERED en "Goods Received (GRN)", key `…:GRN-2026-000022`; PUSH row | yes | yes (`05-farmer-grn.png`) | "GRN GRN-2026-000022 generated for 35 kg of Cabbage." (double "GRN" prefix) | marks read only, no navigation (`06-farmer-grn-tapped.png`) | PASS | D-04 (text), D-06 (shown under Reminders tab, not Success) |
 | goods.receipt.short | same GRN, 35 of 40 kg, `shortfallReason=TRANSIT_LOSS`, `shortfallNote="ADMIN-PRIVATE-NOTE do not show farmer"` | IN_APP DELIVERED en "Delivery received short"; `data` = grnNumber, produceName, shortfallKg, reasonCode only | yes | yes (`05-farmer-grn.png`) | "...short by 5.000 kg (reason: TRANSIT_LOSS)". Admin note absent from title, body and data (privacy OK). Reason shown as raw enum code | marks read only | PASS | D-04 (raw reason code) |
 | payout.released (single approval) | TOHFA Admin `POST /admin/payouts` 500.00 UPI (≤ Rs 10,000 threshold → APPROVED at once) PO-2026-000001 | IN_APP DELIVERED en "Payout Released", key `…:payout.released:<user>:<payoutId>`; PUSH; EMAIL QUEUED | yes | yes (`07-farmer-payouts.png`) | "Payout of ₹500.00 released to your bank account (Ref: PO-2026-000001)." | marks read only | PASS | D-07: says "released to your bank account" when the payout is only APPROVED (paidAt null); D-08: payout numbers use the same `PO-` prefix as purchase orders |
@@ -54,7 +54,7 @@ Recipient: F-OK Mahalingam Bellie `[phone 1]` (user `6d516e86-78ee-594c-9986-4fe
 | Duplicate trigger / replay | same `Idempotency-Key` sent twice on `POST /admin/payouts` 100.00 (PO-2026-000007) | exactly one IN_APP/PUSH/EMAIL set | one item | - | - | - | PASS | replay body has a different field set from the first response (noted, outside scope) |
 | farmer.application.approved | Application `b847515b…` ([phone 8] "QA Farmer One", no account, was a DRAFT): public `POST /farmers/applications/{id}/submit` → Super Admin request-info → public resubmit → verify both documents → advance FARM_VERIFICATION → verify FMB → `POST /admin/farmer-applications/{id}/approve` → user `266a605e…` created, TOHFA-F-2026-0007 | IN_APP DELIVERED en "Application Approved" for the NEW user (+PUSH, EMAIL QUEUED) | yes | yes after OTP sign-in + "Create Your Password" (`57-newfarmer-notifs.png`) | body shows the application UUID, not APP code; shown under "Approvals" with a shopping-cart icon | marks read only (`58-newfarmer-tap.png`) | PASS | D-03 |
 | farmer.application.info_requested (applicant WITH an account) | QA Cust Only `[phone 4]` (customer, user `c89db440…`) created application `05c67205…` (APP-2026-84A7) while signed in, steps 1-4, submit → Super Admin `POST …/request-info` (FARMER_ADMIN gets 403: no `farmer.application.request_info`) | IN_APP DELIVERED en "Information Requested" (+PUSH, EMAIL) | yes | yes in the **customer** app Notifications (`50-qacust-notifs.png`) | body: "…for application 05c67205-…: QA please upload a clearer patta copy." (UUID; list truncates to 2 lines) | marks read only, no detail view | PASS | D-03 |
-| farmer.application.info_requested (2nd request, same application) | applicant resubmits → Super Admin requests info again ("QA second request: aadhaar copy") | **none** | not listed | not shown | - | - | **FAIL** → **PASS on re-verification** | D-02: deduped by applicationId; the second request is never notified. Fixed (BR-319), see Re-verification 2026-12-22 |
+| farmer.application.info_requested (2nd request, same application) | applicant resubmits → Super Admin requests info again ("QA second request: aadhaar copy") | **none** | not listed | not shown | - | - | **FAIL** → **PASS on re-verification** | D-02: deduped by applicationId; the second request is never notified. Fixed (BR-350), see Re-verification 2026-12-22 |
 | farmer.application.info_requested (applicant WITHOUT an account) | request-info on `b847515b…` before approval | none (0 rows) | - | - | - | - | AS DESIGNED (BR-217) | DIFFERS from the expected list: a normal new applicant (signs up from the Welcome screen, no account) never gets info_requested or rejected in-app, because there is no user to notify until approval |
 | farmer.application.rejected | Super Admin `POST …/reject` DOCUMENTS_INVALID on `05c67205…` | IN_APP DELIVERED en "Application Rejected" (+PUSH, EMAIL) | yes | yes (customer app) | reason text included but cut off in the 2-line list | tap marks read, no navigation, full text unreachable (`51-qacust-tap-rejected.png`) | PASS (DIFFERS on text) | same BR-217 limitation for account-less applicants |
 | Payout mark-paid | Super Admin `POST /admin/payouts/{id}/mark-paid` PO-2026-000001 → PAID | no notification | - | - | - | - | NOT IN LIST (as expected by the code audit) | farmer is never told when money actually lands (D-07) |
@@ -123,13 +123,13 @@ Account > Notifications, and that row shows no count (`31-cust-account.png`, D-1
 
 Suggested fixes are proposals only; nothing was changed.
 
-- **D-01 (FAIL, FIXED 2026-12-22, BR-319) Repeat counter-offers on the same listing are silently dropped.** Dedupe key is
+- **D-01 (FAIL, FIXED 2026-12-22, BR-350) Repeat counter-offers on the same listing are silently dropped.** Dedupe key is
   `counter_offer.received:<user>:<listingId>` (`notifications.service.ts` handleDomainEvent, dedupeEntityId falls to
   `listingId`). Evidence: LST-2026-0037 admin round 3 (offer `fdfc2ab6…`) → 0 rows; GRN-2026-000022 quality
   counter-offer (`059b411b…`) on LST-2026-0038, which had an earlier listing counter-offer → 0 rows, while the farmer
   dashboard banner does show "Admin offered ₹17.00/kg for your Cabbage" (`10-farmer-dashboard-grn-offer-banner.png`).
   Fix: put the offer id in the payload (`offerId`) and use it first in the dedupe key; same for `counter_offer.expiring`.
-- **D-02 (FAIL, FIXED 2026-12-22, BR-319) A second info request on the same application is never notified.** Same dedupe pattern
+- **D-02 (FAIL, FIXED 2026-12-22, BR-350) A second info request on the same application is never notified.** Same dedupe pattern
   (`applicationId`). Fix: include the status-history/request id in the payload and key.
 - **D-03 Raw UUIDs in farmer-facing text.** COUNTER_OFFER_* bodies show `listingId` UUID instead of LST number;
   FARMER_APP_* bodies show the application UUID instead of `APP-2026-xxxx`. Fix: publish `listingNumber` /
@@ -159,7 +159,7 @@ Suggested fixes are proposals only; nothing was changed.
 - **D-16** Admin System Messages show "Message Type: —" / "Message ID: —" (mapper assumes the API has no type).
 - **D-17** Admin More > "Notifications & Tasks" shows no tasks; tasks/alerts appear only on the dashboard.
 - **D-18** PUSH rows are marked DELIVERED at insert; worker not running; no device tokens (see Push section).
-- **D-19 (FIXED 2026-12-22, BR-319) counter_offer.expiring guard never matches.** The sweep's "notify once" check looks for
+- **D-19 (FIXED 2026-12-22, BR-350) counter_offer.expiring guard never matches.** The sweep's "notify once" check looks for
   `provider_message_id = 'co-expiring-<offerId>'`, but rows are stored as `in_app:counter_offer.expiring:<user>:<listingId>`.
   Only the listingId dedupe stops repeats, so a later offer on the same listing never gets a reminder. Code reading only (sweep not run).
 - **Incidental (not notifications, worth a separate look):**
@@ -221,7 +221,7 @@ All on test accounts; nothing for Ganesh.
 
 ## Re-verification 2026-12-22 (D-01, D-02, counter_offer.expiring)
 
-Fix: BR-319 (`docs/rules.md`, spec-gap addition, not yet owner-reviewed). The dedupe key is now
+Fix: BR-350 (`docs/rules.md`, spec-gap addition, not yet owner-reviewed). The dedupe key is now
 `<channel>:<event>:<user>:<occurrence>`, where the occurrence is `counterOfferId` (counter_offer.received /
 .expiring) or `infoRequestId` (the audit_log row of that info request) when the payload carries one; every other
 event keeps its earlier key. The expiry sweep now selects reminders through `counterOffersRepo.findOffersDueExpiryReminder`,
@@ -251,10 +251,10 @@ F-OK and QA Cust Only notifications above; `counter_offers.expires_at` of `b116e
 ## Fixes 2026-12-22 (API)
 
 Scope: `apps/api` and `db/` only (no mobile change). Spec-gap rules added to `docs/rules.md` (not yet
-owner-reviewed): BR-163 amendment (order.cancelled), BR-319 rule 4 amendment (config window), BR-320
-(payout wording / payout.paid), BR-321 (human codes and labels), BR-322 (honest row status).
-Migration `0259_notification_text_labels_and_cancel.sql` (applied to `tohfa_farmland_test` and to dev `tohfa`;
-the runner applied only 0259). Seed `001_reference.sql` updated to the same texts (it re-applies them).
+owner-reviewed): BR-163 amendment (order.cancelled), BR-350 rule 4 amendment (config window), BR-351
+(payout wording / payout.paid), BR-352 (human codes and labels), BR-353 (honest row status).
+Migration `0280_notification_text_labels_and_cancel.sql` (applied to `tohfa_farmland_test` and to dev `tohfa`;
+the runner applied only 0280). Seed `001_reference.sql` updated to the same texts (it re-applies them).
 Every new test was run and seen failing before the implementation.
 
 | Defect | Root cause | Fix |
@@ -289,4 +289,4 @@ account is needed (credentials are the owner's).
 Dev data created/changed: TOH-2026-000011 CANCELLED + refund 76.00 to Customer A; LST-2026-0039 offers `e6045b3c…`
 (farmer round 2, COUNTERED) and `d0d834dd…` (admin round 3, PENDING); payout PO-2026-000008 `de326519…` (APPROVED 50.00);
 PO-2026-000002 PAID (UTR QAUTR0002); notifications for F-OK and Customer A above; curl sessions `qa-notif-fix-curl`;
-`notification_labels` table and the 0259 template/config rows. Their EMAIL/SMS jobs were enqueued to the (stopped) BullMQ queue.
+`notification_labels` table and the 0280 template/config rows. Their EMAIL/SMS jobs were enqueued to the (stopped) BullMQ queue.
