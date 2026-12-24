@@ -34,6 +34,7 @@ import {
 import type { CustomerListRow, CustomerRow, CustomersRepo, MessageRow, TicketRow } from './customers.repo.js';
 import { createCustomersRouter, customersRouter } from './customers.routes.js';
 import {
+  adminCustomerDashboardResponseSchema,
   adminCustomerDetailSchema,
   adminCustomerIssueSchema,
   adminCustomerListResponseSchema,
@@ -79,6 +80,14 @@ function aCustomerRow(overrides: Partial<CustomerRow> = {}): CustomerRow {
     isActive: true,
     isNew: false,
     createdAt: '2026-01-01T00:00:00.000Z',
+    // BR-323 (migration 0265): a RETAIL fixture has no business contact or billing address.
+    contactPerson: null,
+    businessPhone: null,
+    businessEmail: null,
+    registeredBusinessName: null,
+    gstRegisteredAddress: null,
+    businessAddress: null,
+    updatedAt: '2026-01-01T00:00:00.000Z',
     ...overrides,
   };
 }
@@ -101,6 +110,8 @@ function aTicketRow(overrides: Partial<TicketRow> = {}): TicketRow {
     description: 'The carrots from my last order were soft.',
     status: 'OPEN',
     priority: 'NORMAL',
+    assignedToUserId: null,
+    assignedToName: null,
     resolvedAt: null,
     createdAt: '2026-09-02T10:00:00.000Z',
     updatedAt: '2026-09-02T10:00:00.000Z',
@@ -134,7 +145,16 @@ function stubRepo(overrides: Partial<CustomersRepo> = {}): CustomersRepo {
   return {
     readActiveWindowDays: vi.fn(async () => 90),
     listCustomers: vi.fn(async () => ({ rows: [aListRow()], hasMore: false })),
-    summarize: vi.fn(async () => ({ total: 1, active: 1, new: 0 })),
+    summarize: vi.fn(async () => ({ total: 1, active: 1, new: 0, retail: 1, b2b: 0, horeca: 0, businessIncomplete: 0 })),
+    dashboard: vi.fn(async () => ({
+      total: 3,
+      individual: 2,
+      business: 1,
+      detailsPending: 1,
+      newRegistrations: 2,
+      recentOrders: 4,
+      registrationsTrend: [{ label: 'Sun 13', startDate: '2026-12-13', endDate: '2026-12-13', count: 2 }],
+    })),
     findCustomer: vi.fn(async () => aCustomerRow()),
     isVisible: vi.fn(async () => true),
     listAddresses: vi.fn(async () => [
@@ -157,12 +177,16 @@ function stubRepo(overrides: Partial<CustomersRepo> = {}): CustomersRepo {
     findWalletTransaction: vi.fn(async () => null),
     listIssues: vi.fn(async () => ({ rows: [], hasMore: false })),
     listTickets: vi.fn(async () => ({ rows: [aTicketRow()], hasMore: false })),
+    listAllTickets: vi.fn(async () => ({ rows: [], hasMore: false })),
     findTicket: vi.fn(async () => aTicketRow()),
     listMessages: vi.fn(async () => []),
     farmerIdentityTerms: vi.fn(async () => IDENTITY),
     customerContact: vi.fn(async () => ({ mobile: MOBILE, email: 'lakshmi@example.com' })),
     insertMessage: vi.fn(async () => ({ id: newId(), createdAt: '2026-09-03T10:00:00.000Z' })),
+    updateTicketAssignment: vi.fn(async () => true),
+    userHoldsPermission: vi.fn(async () => true),
     findLiveUserByMobile: vi.fn(async () => null),
+    findLiveUserByEmail: vi.fn(async () => null),
     findLiveCustomerByUserId: vi.fn(async () => null),
     findLiveRolesByUserId: vi.fn(async () => []),
     hasLiveFarmer: vi.fn(async () => false),
@@ -178,6 +202,8 @@ function stubRepo(overrides: Partial<CustomersRepo> = {}): CustomersRepo {
     getCustomerById: vi.fn(async () => aCustomerRow()),
     updateCustomer: vi.fn(async () => {}),
     updateUser: vi.fn(async () => {}),
+    countIssuedInvoices: vi.fn(async () => 0),
+    retireBillingAddress: vi.fn(async () => {}),
     ...overrides,
   };
 }
@@ -352,14 +378,76 @@ describe('customers service: list and detail (BR-91, BR-92, BR-98)', () => {
   });
 
   it('BR-91: the list hands the repo the resolved access (confined + masked for own) and returns the repo summary', async () => {
-    const repo = stubRepo({ summarize: vi.fn(async () => ({ total: 7, active: 4, new: 2 })) });
+    const repo = stubRepo({ summarize: vi.fn(async () => ({ total: 7, active: 4, new: 2, retail: 5, b2b: 1, horeca: 1, businessIncomplete: 1 })) });
     const res = await service(repo).list(subOoty(), { limit: 20, q: 'lak', status: 'ACTIVE' });
     expect(repo.listCustomers).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ access: { warehouseIds: [OOTY], denyAll: false, masked: true }, q: 'lak', status: 'ACTIVE', limit: 20, windowDays: 90 }),
     );
     expect(repo.summarize).toHaveBeenCalledWith(expect.anything(), { warehouseIds: [OOTY], denyAll: false, masked: true }, 90);
-    expect(res.summary).toEqual({ total: 7, active: 4, new: 2 });
+    expect(res.summary).toEqual({
+      total: 7,
+      active: 4,
+      new: 2,
+      individual: 5,
+      business: 2,
+      businessIncomplete: 1,
+      byType: { retail: 5, b2b: 1, horeca: 1, individual: 5, business: 2 },
+    });
+  });
+
+  it('BR-91j: the summary carries per-type counts (individual = RETAIL, business = B2B + HORECA) that sum to total, schema-valid', async () => {
+    const repo = stubRepo({ summarize: vi.fn(async () => ({ total: 14, active: 3, new: 6, retail: 11, b2b: 2, horeca: 1, businessIncomplete: 1 })) });
+    const res = await service(repo).list(superAll(), { limit: 1 });
+    expect(adminCustomerListResponseSchema.parse(res)).toEqual(res);
+    expect(res.summary).toEqual({
+      total: 14,
+      active: 3,
+      new: 6,
+      individual: 11,
+      business: 3,
+      businessIncomplete: 1,
+      byType: { retail: 11, b2b: 2, horeca: 1, individual: 11, business: 3 },
+    });
+    // BR-323 / BR-91j: the two spellings of the business count are one figure.
+    expect(res.summary.business).toBe(res.summary.byType.business);
+    const t = res.summary.byType;
+    expect(t.retail + t.b2b + t.horeca).toBe(res.summary.total);
+  });
+
+  it('BR-91j: the per-type counts come from the scope only: q, status, filters, sort and the cursor never reach the summary query', async () => {
+    const repo = stubRepo({ summarize: vi.fn(async () => ({ total: 4, active: 1, new: 1, retail: 2, b2b: 1, horeca: 1, businessIncomplete: 0 })) });
+    const svc = service(repo);
+    const plain = await svc.list(subOoty(), { limit: 20 });
+    const filtered = await svc.list(subOoty(), { limit: 1, q: 'srini', status: 'ACTIVE', sort: '-createdAt' });
+    expect(filtered.summary).toEqual(plain.summary);
+    for (const call of vi.mocked(repo.summarize).mock.calls) {
+      expect(call.slice(1)).toEqual([{ warehouseIds: [OOTY], denyAll: false, masked: true }, 90]);
+    }
+  });
+
+  it('BR-91j: a summary from an older repo shape is rejected by the response schema (byType is required in the response)', () => {
+    expect(() => adminCustomerListResponseSchema.parse({ items: [], page: { nextCursor: null, hasMore: false }, summary: { total: 1, active: 0, new: 0, individual: 1, business: 0, businessIncomplete: 0 } })).toThrow();
+  });
+
+  it('BR-91: dashboard forwards resolved access and period, returning validated counts and trend', async () => {
+    const repo = stubRepo();
+    const res = await service(repo).dashboard(subOoty(), 'last30Days');
+    expect(adminCustomerDashboardResponseSchema.parse(res)).toEqual(res);
+    expect(repo.dashboard).toHaveBeenCalledWith(
+      expect.anything(),
+      { warehouseIds: [OOTY], denyAll: false, masked: true },
+      'last30Days',
+    );
+    expect(res).toMatchObject({
+      period: 'last30Days',
+      total: 3,
+      individual: 2,
+      business: 1,
+      detailsPending: 1,
+      newRegistrations: 2,
+      recentOrders: 4,
+    });
   });
 
   it('list pagination: hasMore yields an opaque nextCursor naming the last row; the cursor is decoded for the next call', async () => {
@@ -704,6 +792,118 @@ describe('customers service: support tickets (BR-97)', () => {
   });
 });
 
+describe('customers service: create and edit identifier uniqueness (BR-160)', () => {
+  const EMAIL_TAKEN = 'A customer with this email already exists';
+  const createBody = { name: 'Asha Devi', mobile: '+919812345670', email: 'Taken@Example.com', customerType: 'RETAIL' as const };
+  const pgUniqueViolation = (constraint: string) => Object.assign(new Error('duplicate key'), { code: '23505', constraint });
+  const createScope = () => superAll('customer.record.create');
+  const editScope = () => superAll('customer.profile.edit');
+
+  it('BR-160g: create with an email that belongs to another live user is 409 CONFLICT and writes nothing', async () => {
+    const repo = stubRepo({ findLiveUserByEmail: vi.fn(async () => ({ id: newId() })) });
+    const error = await rejection(service(repo).create(createScope(), createBody));
+    expect(error.status).toBe(409);
+    expect(error.code).toBe('CONFLICT');
+    expect(error.detail).toBe(EMAIL_TAKEN);
+    expect(repo.findLiveUserByEmail).toHaveBeenCalledWith(expect.anything(), 'Taken@Example.com');
+    expect(repo.insertUser).not.toHaveBeenCalled();
+    expect(repo.assignCustomerRole).not.toHaveBeenCalled();
+    expect(repo.insertCustomer).not.toHaveBeenCalled();
+    expect(repo.createWallet).not.toHaveBeenCalled();
+  });
+
+  it('BR-160g: a lost race on uq_users_email_live at insert is the same 409 CONFLICT, never a 500', async () => {
+    const repo = stubRepo({
+      insertUser: vi.fn(async () => {
+        throw pgUniqueViolation('uq_users_email_live');
+      }),
+    });
+    const error = await rejection(service(repo).create(createScope(), createBody));
+    expect(error.status).toBe(409);
+    expect(error.detail).toBe(EMAIL_TAKEN);
+    expect(repo.insertCustomer).not.toHaveBeenCalled();
+  });
+
+  it('BR-160g: a lost race on uq_users_mobile_live at insert is 409 with the duplicate-mobile detail', async () => {
+    const repo = stubRepo({
+      insertUser: vi.fn(async () => {
+        throw pgUniqueViolation('uq_users_mobile_live');
+      }),
+    });
+    const error = await rejection(service(repo).create(createScope(), createBody));
+    expect(error.status).toBe(409);
+    expect(error.detail).toBe('A customer with this mobile number already exists');
+  });
+
+  it('BR-160g: a lost race on uq_customers_gstin at insert is 409 with the duplicate-GSTIN detail', async () => {
+    const repo = stubRepo({
+      insertCustomer: vi.fn(async () => {
+        throw pgUniqueViolation('uq_customers_gstin');
+      }),
+    });
+    const error = await rejection(
+      service(repo).create(createScope(), { ...createBody, customerType: 'B2B', businessName: 'Asha Stores', gstin: '33AABCT1332L1ZV' }),
+    );
+    expect(error.status).toBe(409);
+    expect(error.detail).toBe('A customer with this GSTIN already exists');
+  });
+
+  it('BR-160g: linking an existing user whose own email is supplied succeeds and does not rewrite their email', async () => {
+    const existingId = newId();
+    const repo = stubRepo({
+      findLiveUserByMobile: vi.fn(async () => ({ id: existingId, userType: 'FARMER', status: 'ACTIVE', fullName: 'Asha' })),
+      findLiveRolesByUserId: vi.fn(async () => ['FARMER']),
+      hasLiveFarmer: vi.fn(async () => true),
+      findLiveUserByEmail: vi.fn(async () => ({ id: existingId })),
+    });
+    const res = await service(repo).create(createScope(), createBody);
+    expect(res.linkedToExistingUser).toBe(true);
+    expect(repo.insertUser).not.toHaveBeenCalled();
+    expect(repo.updateUser).not.toHaveBeenCalled();
+  });
+
+  it('BR-160g: linking an existing user with an email owned by a different live user is 409 CONFLICT', async () => {
+    const repo = stubRepo({
+      findLiveUserByMobile: vi.fn(async () => ({ id: newId(), userType: 'FARMER', status: 'ACTIVE', fullName: 'Asha' })),
+      findLiveRolesByUserId: vi.fn(async () => ['FARMER']),
+      hasLiveFarmer: vi.fn(async () => true),
+      findLiveUserByEmail: vi.fn(async () => ({ id: newId() })),
+    });
+    const error = await rejection(service(repo).create(createScope(), createBody));
+    expect(error.status).toBe(409);
+    expect(error.detail).toBe(EMAIL_TAKEN);
+    expect(repo.assignCustomerRole).not.toHaveBeenCalled();
+    expect(repo.insertCustomer).not.toHaveBeenCalled();
+  });
+
+  it('BR-160g: edit to an email owned by another live user is 409 CONFLICT and updates nothing', async () => {
+    const repo = stubRepo({ findLiveUserByEmail: vi.fn(async () => ({ id: newId() })) });
+    const error = await rejection(service(repo).update(editScope(), null, IDS.customer, { email: 'taken@example.com' }));
+    expect(error.status).toBe(409);
+    expect(error.detail).toBe(EMAIL_TAKEN);
+    expect(repo.updateUser).not.toHaveBeenCalled();
+    expect(repo.updateCustomer).not.toHaveBeenCalled();
+  });
+
+  it('BR-160g: edit keeping the customer\'s own email (any case) is not a conflict', async () => {
+    const own = aCustomerRow();
+    const repo = stubRepo({ findLiveUserByEmail: vi.fn(async () => ({ id: own.userId })) });
+    await service(repo).update(editScope(), null, IDS.customer, { email: 'LAKSHMI@example.com' });
+    expect(repo.updateUser).toHaveBeenCalled();
+  });
+
+  it('BR-160g: a lost race on uq_users_email_live during edit is the same 409 CONFLICT', async () => {
+    const repo = stubRepo({
+      updateUser: vi.fn(async () => {
+        throw pgUniqueViolation('uq_users_email_live');
+      }),
+    });
+    const error = await rejection(service(repo).update(editScope(), null, IDS.customer, { email: 'new@example.com' }));
+    expect(error.status).toBe(409);
+    expect(error.detail).toBe(EMAIL_TAKEN);
+  });
+});
+
 // ===========================================================================
 // 3. Routes
 // ===========================================================================
@@ -723,6 +923,8 @@ describe('customers routes: route table', () => {
     expect(routeTable()).toEqual([
       { path: '/', method: 'GET' },
       { path: '/', method: 'POST' },
+      { path: '/dashboard', method: 'GET' },
+      { path: '/support-tickets', method: 'GET' },
       { path: '/:customerId', method: 'GET' },
       { path: '/:customerId', method: 'PATCH' },
       { path: '/:customerId/purchases', method: 'GET' },
@@ -734,6 +936,7 @@ describe('customers routes: route table', () => {
       { path: '/:customerId/support-tickets', method: 'GET' },
       { path: '/:customerId/support-tickets/:ticketId', method: 'GET' },
       { path: '/:customerId/support-tickets/:ticketId/replies', method: 'POST' },
+      { path: '/:customerId/support-tickets/:ticketId/assign', method: 'PATCH' },
     ]);
     expect(routeTable().filter((r) => r.path.includes('wallet') && r.method !== 'GET')).toEqual([]);
   });
@@ -774,6 +977,7 @@ describe('customers routes: permission matrix (real middleware, stub service)', 
   const c = IDS.customer;
   const reads = [
     `/v1/admin/customers`,
+    `/v1/admin/customers/dashboard`,
     `/v1/admin/customers/${c}`,
     `/v1/admin/customers/${c}/purchases`,
     `/v1/admin/customers/${c}/orders`,
@@ -836,5 +1040,12 @@ describe('customers routes: permission matrix (real middleware, stub service)', 
   it('a malformed customer id is 422, not 404 or 500', async () => {
     const res = await request(server).get('/v1/admin/customers/not-a-uuid').set('Authorization', tokens.SUPER_ADMIN);
     expect(res.status).toBe(422);
+  });
+
+  it('dashboard rejects an invalid period with 422 and defaults to thisWeek', async () => {
+    const bad = await request(server).get('/v1/admin/customers/dashboard').query({ period: 'yesterday' }).set('Authorization', tokens.SUPER_ADMIN);
+    expect(bad.status).toBe(422);
+    const ok = await request(server).get('/v1/admin/customers/dashboard').query({ period: 'allTime' }).set('Authorization', tokens.SUPER_ADMIN);
+    expect(ok.status).toBe(200);
   });
 });

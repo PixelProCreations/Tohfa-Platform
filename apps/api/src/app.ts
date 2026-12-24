@@ -162,6 +162,7 @@ import { tierConfigRouter } from './modules/tier-config/tier-config.routes.js';
 import { adminAccountsRouter } from './modules/admin-accounts/admin-accounts.routes.js';
 import { adminAnnouncementsRouter } from './modules/admin-announcements/admin-announcements.routes.js';
 import { adminZonesRouter, publicZonesRouter } from './modules/zones/zones.routes.js';
+import { adminPlatformAccountsRouter } from './modules/platform-accounts/platform-accounts.routes.js';
 import { adminMarketDaysRouter } from './modules/market-days/market-days.routes.js';
 import { adminPaymentMethodsRouter } from './modules/payment-methods/payment-methods.routes.js';
 import { adminPromotionsRouter } from './modules/admin-promotions/admin-promotions.routes.js';
@@ -269,6 +270,7 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/admin/announcements', router: adminAnnouncementsRouter },
   { prefix: '/v1/zones', router: publicZonesRouter },
   { prefix: '/v1/admin/zones', router: adminZonesRouter },
+  { prefix: '/v1/admin/platform-accounts', router: adminPlatformAccountsRouter },
   { prefix: '/v1/admin/market-days', router: adminMarketDaysRouter },
   { prefix: '/v1/admin/payment-methods', router: adminPaymentMethodsRouter },
   { prefix: '/v1/admin/promotions', router: adminPromotionsRouter },

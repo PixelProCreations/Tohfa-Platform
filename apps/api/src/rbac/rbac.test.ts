@@ -1620,6 +1620,64 @@ const GRANT_CASES: readonly GrantCase[] = [
     expected: ScopeLevel.NONE,
     because: 'An applicant or customer may never add a review note to an application (BR-218).',
   },
+  // --- Brief 10 D10: Zone management (BR-240), rows as on origin/Dev plus the remaining roles ---
+  {
+    permission: 'zone.manage',
+    role: RoleCode.SUPER_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'D10: Super Admin can create, update, deactivate zones and transfer farmers.',
+  },
+  {
+    permission: 'zone.manage',
+    role: RoleCode.TOHFA_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'D10: TOHFA Admin can manage zones aligned with zone assignment.',
+  },
+  {
+    permission: 'zone.manage',
+    role: RoleCode.FARMER_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'D10: Farmer Admin cannot create/deactivate zones or bulk-transfer farmers.',
+  },
+  {
+    permission: 'zone.manage',
+    role: RoleCode.MAIN_WH_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'D10: warehouse admins read zones (zone.view) but never change them (BR-240).',
+  },
+  {
+    permission: 'zone.manage',
+    role: RoleCode.SUB_WH_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'D10: warehouse admins read zones (zone.view) but never change them (BR-240).',
+  },
+  {
+    permission: 'zone.manage',
+    role: RoleCode.FARMER,
+    expected: ScopeLevel.NONE,
+    because: 'Farmers have no admin access (BR-240).',
+  },
+  {
+    permission: 'zone.manage',
+    role: RoleCode.CUSTOMER,
+    expected: ScopeLevel.NONE,
+    because: 'Customers have no admin access (BR-240).',
+  },
+  // --- BR-331: TOHFA platform bank accounts (GET/POST/PATCH /admin/platform-accounts) ---
+  {
+    permission: 'system.config.manage',
+    role: RoleCode.SUPER_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'BR-331: only the Super Admin lists, adds, makes primary and removes TOHFA bank accounts.',
+  },
+  ...([RoleCode.TOHFA_ADMIN, RoleCode.FARMER_ADMIN, RoleCode.MAIN_WH_ADMIN, RoleCode.SUB_WH_ADMIN, RoleCode.FARMER, RoleCode.CUSTOMER] as const).map(
+    (role) => ({
+      permission: 'system.config.manage',
+      role,
+      expected: ScopeLevel.NONE,
+      because: 'BR-331: no role but SUPER_ADMIN may see or change the platform bank accounts payouts are configured against.',
+    }),
+  ),
 ];
 
 describe('docs/rbac.json grants', () => {

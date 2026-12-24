@@ -106,6 +106,18 @@ export function farmerScopeFilter(scope: ResolvedScope): ScopedWhere {
   return warehouseScopeFilter(scope, 'z.warehouse_id');
 }
 
+/**
+ * BR-313: the same scope as `farmerScopeFilter`, expressed on the ZONE row (`z.id`, `z.warehouse_id`)
+ * so the summary can list a zone that currently holds no farmer. A zone outside the scope is simply
+ * not listed. A farmer-dimension (or customer-shaped) scope owns no zone and fails closed.
+ */
+export function zoneScopeFilter(scope: ResolvedScope): ScopedWhere {
+  const dimension = loadRbac().rolesByCode.get(scope.roleCode)?.scopeDimension;
+  if (dimension === 'zone_id') return scopedWhere(scope, { zoneColumn: 'z.id' });
+  if (dimension === 'farmer_id') return { sql: 'FALSE', params: [], nextIndex: 1 };
+  return warehouseScopeFilter(scope, 'z.warehouse_id');
+}
+
 function notFound(farmerId: string): AppError {
   return new AppError('NOT_FOUND', { detail: `No farmer with id "${farmerId}" is visible to you.` });
 }
@@ -254,7 +266,7 @@ export function createAdminFarmersService(deps: Partial<AdminFarmersServiceDeps>
     },
 
     async getSummary(scope) {
-      return await repo.getSummary(db, farmerScopeFilter(scope));
+      return await repo.getSummary(db, farmerScopeFilter(scope), zoneScopeFilter(scope));
     },
 
     async get(scope, farmerId) {

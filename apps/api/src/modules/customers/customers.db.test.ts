@@ -305,7 +305,15 @@ describeIfDatabase('Customers service and repo (PostgreSQL)', () => {
     await inRolledBackTx(async (w) => {
       const first = await w.svc.list(w.subA(), { limit: 1 });
       // cOrder (completed order at A) and cTopup (top-up at A) are active; cPref is not; all three are new.
-      expect(first.summary).toEqual({ total: 3, active: 2, new: 3 });
+      expect(first.summary).toEqual({
+        total: 3,
+        active: 2,
+        new: 3,
+        individual: 3,
+        business: 0,
+        businessIncomplete: 0,
+        byType: { retail: 3, b2b: 0, horeca: 0, individual: 3, business: 0 },
+      });
       const seen: typeof first.items = [...first.items];
       let cursor = first.page.nextCursor;
       while (cursor !== null) {
@@ -319,6 +327,33 @@ describeIfDatabase('Customers service and repo (PostgreSQL)', () => {
       expect(seen.map((s) => s.name)).toEqual([...seen.map((s) => s.name)].sort());
       expect(seen.filter((s) => s.status === 'ACTIVE')).toHaveLength(2);
       expect(seen.filter((s) => s.isNew)).toHaveLength(3);
+    });
+  });
+
+  dbIt('BR-91j: summary.byType counts the visible set per customer_type, sums to total, and ignores q, status and the cursor', async () => {
+    await inRolledBackTx(async (w) => {
+      // cOrder (visible at A) becomes B2B; cNone (order at B only, invisible to A) becomes HORECA.
+      await w.tx.query(`UPDATE customers SET customer_type = 'B2B', business_name = 'Srini Traders' WHERE id = $1`, [w.cOrder.id]);
+      await w.tx.query(`UPDATE customers SET customer_type = 'HORECA', business_name = 'Hill Cafe' WHERE id = $1`, [w.cNone.id]);
+      const first = await w.svc.list(w.subA(), { limit: 1 });
+      expect(first.summary.byType).toEqual({ retail: 2, b2b: 1, horeca: 0, individual: 2, business: 1 });
+      expect(first.summary.total).toBe(3);
+      const next = await w.svc.list(w.subA(), { limit: 1, cursor: first.page.nextCursor! });
+      expect(next.summary).toEqual(first.summary);
+      expect((await w.svc.list(w.subA(), { limit: 100, q: 'anitha' })).summary).toEqual(first.summary);
+      expect((await w.svc.list(w.subA(), { limit: 100, status: 'INACTIVE' })).summary).toEqual(first.summary);
+      // The `all` actor counts the HORECA customer that A cannot see, and every committed customer.
+      const all = (await w.svc.list(w.all(), { limit: 1 })).summary;
+      const t = all.byType;
+      expect(t.retail + t.b2b + t.horeca).toBe(all.total);
+      expect(t.individual).toBe(t.retail);
+      expect(t.business).toBe(t.b2b + t.horeca);
+      const db = await w.tx.query<{ t: string; n: number }>(
+        `SELECT customer_type AS t, count(*)::int AS n FROM customers WHERE deleted_at IS NULL GROUP BY 1`,
+      );
+      const byDb = Object.fromEntries(db.rows.map((r) => [r.t, r.n]));
+      expect({ retail: t.retail, b2b: t.b2b, horeca: t.horeca }).toEqual({ retail: byDb['RETAIL'] ?? 0, b2b: byDb['B2B'] ?? 0, horeca: byDb['HORECA'] ?? 0 });
+      expect(t.horeca).toBeGreaterThanOrEqual(1);
     });
   });
 

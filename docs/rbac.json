@@ -3457,6 +3457,21 @@
       "source": "Batch 10 Zones Priority 1"
     },
     {
+      "code": "zone.manage",
+      "module": "Farmer Management",
+      "description": "Create, update, deactivate zones and bulk-transfer farmers between active zones.",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "owner decision 2026-11-25 (D10): implementer default SA + TOHFA Admin aligned with BR-113 zone assignment — UNCONFIRMED"
+    },
+    {
       "code": "admin.main_wh_admin.create",
       "module": "Workforce & Staff",
       "description": "Create a Main Warehouse Admin account.",

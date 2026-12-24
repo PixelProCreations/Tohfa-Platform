@@ -160,18 +160,30 @@ export interface FarmerSummaryResult {
   expiredCertifications: number;
   activeSubscriptions: number;
   approvalInbox: number;
+  /** BR-313: live farmers with no zone, inside the caller's scope (always present, 0 when none). */
+  unassignedFarmers: number;
+  /** BR-313: every live zone in the caller's scope, active or not. */
   zones: Array<{
     id: string;
     code: string;
     name: string;
+    isActive: boolean;
     count: number;
     ratio: number;
+    /** farmers.kyc_status = 'VERIFIED' */
+    verifiedCount: number;
+    /** farmers.kyc_status = 'PENDING' (REJECTED is in neither bucket) */
+    pendingCount: number;
   }>;
 }
 
 export interface AdminFarmersRepo {
   list(db: Executor, args: ListArgs): Promise<ListResult>;
-  getSummary(db: Executor, scope: ScopedWhere): Promise<FarmerSummaryResult>;
+  /**
+   * `scope` confines farmers (columns `f.*`, `z.warehouse_id`); `zoneScope` confines the zone list
+   * (columns `z.id`, `z.warehouse_id`) so a zone outside the caller's scope is absent (BR-313).
+   */
+  getSummary(db: Executor, scope: ScopedWhere, zoneScope: ScopedWhere): Promise<FarmerSummaryResult>;
   /** The farmer's profile if it exists, is live and is inside `scope`; null otherwise. */
   findProfile(db: Executor, farmerId: string, scope: ScopedWhere): Promise<FarmerProfileRow | null>;
   /** True when the farmer exists, is live and is inside `scope`. */
@@ -244,7 +256,7 @@ function tierOf(row: FarmerBaseRow): FarmerProfileRow['ratingTier'] {
   return row.tier_code === null ? null : { code: row.tier_code, label: row.tier_label ?? row.tier_code };
 }
 
-function toListItem(row: FarmerBaseRow & { land_location_count: number }): AdminFarmerListItem {
+function toListItem(row: FarmerBaseRow & { land_location_count: number; village: string | null; area_acres: string | null }): AdminFarmerListItem {
   return {
     id: row.id,
     tohfaFarmerId: row.tohfa_farmer_id,
@@ -257,6 +269,8 @@ function toListItem(row: FarmerBaseRow & { land_location_count: number }): Admin
     overallRating: toNumber(row.overall_rating),
     ratingTier: tierOf(row) as AdminFarmerListItem['ratingTier'],
     landLocationCount: row.land_location_count,
+    village: row.village,
+    areaAcres: row.area_acres,
     isMarketBlocked: row.is_market_blocked,
     createdAt: row.created_at.toISOString(),
   };
@@ -364,9 +378,14 @@ export const adminFarmersRepo: AdminFarmersRepo = {
     }
     params.push(limit + 1);
 
-    const result = await db.query<FarmerBaseRow & { land_location_count: number; cursor_ts: string }>(
+    const result = await db.query<
+      FarmerBaseRow & { land_location_count: number; village: string | null; area_acres: string | null; cursor_ts: string }
+    >(
       `SELECT ${BASE_COLUMNS},
               (SELECT count(*)::int FROM farms fm WHERE fm.farmer_id = f.id AND fm.deleted_at IS NULL) AS land_location_count,
+              f.village,
+              -- BR-313: summed in SQL as numeric, handed out as a 2-decimal string (never a JS float).
+              (SELECT ROUND(SUM(fm.area_acres), 2)::text FROM farms fm WHERE fm.farmer_id = f.id AND fm.deleted_at IS NULL) AS area_acres,
               ${MICRO_TS_SQL('f.created_at')} AS cursor_ts
          ${FARMER_FROM}
         WHERE ${conditions.join(' AND ')}
@@ -678,9 +697,10 @@ export const adminFarmersRepo: AdminFarmersRepo = {
     return result.rows[0]?.value;
   },
 
-  async getSummary(db, scope) {
+  async getSummary(db, scope, zoneScope) {
     const scoped = renumber(scope, 1);
     const params: unknown[] = [...scoped.params];
+    const zoneScoped = renumber(zoneScope, 1);
 
     // 1. Farmer status counts
     const farmersCountsResult = await db.query<{
@@ -688,9 +708,11 @@ export const adminFarmersRepo: AdminFarmersRepo = {
       active_farmers: string;
       deactivated_farmers: string;
       inactive_farmers: string;
+      unassigned_farmers: string;
     }>(
       `SELECT
          COUNT(*)::text AS total_farmers,
+         COUNT(*) FILTER (WHERE f.zone_id IS NULL)::text AS unassigned_farmers,
          COUNT(*) FILTER (WHERE u.status = 'ACTIVE')::text AS active_farmers,
          COUNT(*) FILTER (WHERE u.status = 'DISABLED')::text AS deactivated_farmers,
          COUNT(*) FILTER (WHERE u.status = 'PENDING')::text AS inactive_farmers
@@ -731,23 +753,35 @@ export const adminFarmersRepo: AdminFarmersRepo = {
        WHERE s.status = 'ACTIVE'`,
     );
 
-    // 5. Zone breakdown
+    // 5. Zone breakdown (BR-313). Every live zone in the caller's scope, active or not, so the
+    // per-zone counts plus `unassignedFarmers` add up to the farmer total. Farmers are the same live
+    // farmers (live user) the totals above count.
     const zonesResult = await db.query<{
       id: string;
       code: string;
       name: string;
+      is_active: boolean;
       farmer_count: string;
+      verified_count: string;
+      pending_count: string;
     }>(
       `SELECT
          z.id,
          z.code,
          z.name,
-         COUNT(f.id)::text AS farmer_count
+         z.is_active,
+         COUNT(f.id)::text AS farmer_count,
+         COUNT(f.id) FILTER (WHERE f.kyc_status = 'VERIFIED')::text AS verified_count,
+         COUNT(f.id) FILTER (WHERE f.kyc_status = 'PENDING')::text AS pending_count
        FROM zones z
-       LEFT JOIN farmers f ON f.zone_id = z.id AND f.deleted_at IS NULL
-       WHERE z.is_active = true
-       GROUP BY z.id, z.code, z.name
+       LEFT JOIN (
+         farmers f
+         JOIN users fu ON fu.id = f.user_id AND fu.deleted_at IS NULL
+       ) ON f.zone_id = z.id AND f.deleted_at IS NULL
+       WHERE z.deleted_at IS NULL AND ${zoneScoped.sql}
+       GROUP BY z.id, z.code, z.name, z.is_active
        ORDER BY COUNT(f.id) DESC, z.name ASC`,
+      zoneScoped.params,
     );
 
     const fRow = farmersCountsResult.rows[0];
@@ -762,8 +796,11 @@ export const adminFarmersRepo: AdminFarmersRepo = {
         id: r.id,
         code: r.code,
         name: r.name,
+        isActive: r.is_active,
         count,
         ratio: totalFarmers > 0 ? Number((count / totalFarmers).toFixed(2)) : 0,
+        verifiedCount: parseInt(r.verified_count, 10),
+        pendingCount: parseInt(r.pending_count, 10),
       };
     });
 
@@ -776,6 +813,7 @@ export const adminFarmersRepo: AdminFarmersRepo = {
       expiredCertifications: parseInt(certRow?.expired_certifications ?? '0', 10),
       activeSubscriptions: parseInt(subRow?.active_subscriptions ?? '0', 10),
       approvalInbox: parseInt(appRow?.approval_inbox ?? '0', 10),
+      unassignedFarmers: parseInt(fRow?.unassigned_farmers ?? '0', 10),
       zones,
     };
   },

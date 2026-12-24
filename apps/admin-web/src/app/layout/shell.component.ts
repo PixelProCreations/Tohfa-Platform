@@ -13,16 +13,10 @@ import type { RoleCode } from '@tohfa/shared-types';
 import { NAV, type NavRoute } from '../app.routes';
 import { AuthService } from '../core/auth.service';
 import { RbacService } from '../core/rbac.service';
+import { customersNavSection } from '../features/customers/customers.logic';
+import { unreadBadgeText } from '../features/notifications/notifications.logic';
+import { NotificationsStore } from '../features/notifications/notifications.store';
 import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohfa-logout-confirm.component';
-
-interface ShellNotification {
-  id: number;
-  title: string;
-  time: string;
-  unread: boolean;
-  route: string;
-  permission: string;
-}
 
 @Component({
   selector: 'tohfa-shell',
@@ -435,15 +429,22 @@ interface ShellNotification {
         border-color: var(--tohfa-amber, #E48932);
       }
 
-      .unread-dot {
+      /* Unread count (mobile SA home bell: the server's unreadCount as text, uncapped). */
+      .unread-badge {
         position: absolute;
-        top: 8px;
-        right: 9px;
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: #E53935;
-        border: 1.5px solid #ffffff;
+        top: calc(-1 * var(--space-4));
+        right: calc(-1 * var(--space-4));
+        min-width: var(--space-18);
+        height: var(--space-18);
+        padding: 0 var(--space-4);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-danger);
+        color: var(--tohfa-neutral-white);
+        border: 1.5px solid var(--tohfa-surface);
+        font-size: var(--fs-badge-s);
+        font-weight: var(--fw-bold);
+        line-height: calc(var(--space-18) - 3px);
+        text-align: center;
       }
 
       /* User Profile Pill */
@@ -523,102 +524,6 @@ interface ShellNotification {
         box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
         z-index: 120;
         overflow: hidden;
-      }
-
-      .notifications-box {
-        width: 320px;
-      }
-
-      .notifications-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 12px 16px;
-        border-bottom: 1px solid var(--tohfa-border, #E4E0D3);
-        font-size: 13px;
-        font-weight: 700;
-        color: var(--tohfa-ink, #1D2420);
-      }
-
-      .mark-read-btn {
-        background: none;
-        border: none;
-        color: var(--tohfa-amber, #E48932);
-        font-size: 11.5px;
-        font-weight: 600;
-        cursor: pointer;
-        padding: 2px 6px;
-        border-radius: 6px;
-      }
-
-      .mark-read-btn:hover {
-        background: #FAF6EE;
-        color: #8A4E15;
-      }
-
-      .notification-list {
-        max-height: 280px;
-        overflow-y: auto;
-      }
-
-      .notification-row {
-        padding: 12px 16px;
-        border-bottom: 1px solid #f2eee3;
-        display: flex;
-        align-items: flex-start;
-        gap: 10px;
-        transition: background 0.15s ease;
-      }
-
-      .notification-row:last-child {
-        border-bottom: none;
-      }
-
-      .notification-row.unread {
-        background: var(--tohfa-amber-tint, #FBEEDE);
-      }
-
-      .notif-dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: var(--tohfa-amber, #E48932);
-        margin-top: 5px;
-        flex-shrink: 0;
-      }
-
-      .notif-text {
-        font-size: 12.5px;
-        color: var(--tohfa-ink, #1D2420);
-        line-height: 1.35;
-      }
-
-      .notif-time {
-        font-size: 10.5px;
-        color: var(--tohfa-slate, #5C6B63);
-        margin-top: 3px;
-      }
-
-      .notifications-footer {
-        padding: 10px 16px;
-        border-top: 1px solid var(--tohfa-border, #E4E0D3);
-        background: var(--tohfa-page, #F7F5EE);
-        text-align: center;
-      }
-
-      .notifications-footer-link {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        font-size: 12px;
-        font-weight: 700;
-        color: var(--tohfa-brown, #8A4E15);
-        text-decoration: none;
-      }
-
-      .notifications-footer-link:hover {
-        color: var(--tohfa-amber-active, #C97420);
-        text-decoration: underline;
       }
 
       .profile-box {
@@ -710,10 +615,9 @@ interface ShellNotification {
       /* ================= MAIN CONTENT CANVAS ================= */
       .content-area {
         margin-left: 244px;
-        margin-top: 72px;
-        min-height: calc(100vh - 72px);
+        min-height: 100vh;
         background: var(--tohfa-page, #F7F5EE);
-        padding: 24px 28px 36px;
+        padding: 96px 28px 28px;
         min-width: 0;
         transition: margin-left 0.2s ease;
       }
@@ -987,7 +891,8 @@ interface ShellNotification {
 
           <!-- Customers Management with Submenu -->
           <ng-container *ngIf="item.path === 'customers'">
-            <div class="nav-group" routerLinkActive="group-active">
+            <!-- Highlight from the URL, not routerLinkActive: the group must stay active while collapsed and on every customer screen. -->
+            <div class="nav-group" [class.group-active]="onCustomersRoute()">
               <button
                 type="button"
                 class="nav-link"
@@ -1007,12 +912,10 @@ interface ShellNotification {
               </button>
 
               <div class="nav-sub-list" *ngIf="customersExpanded()">
-                <a [routerLink]="['/customers']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
-                <a [routerLink]="['/customers']" [queryParams]="{ view: 'customer_list' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Customer List</a>
-                <a [routerLink]="['/customers']" [queryParams]="{ view: 'gst_business' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">GST &amp; Business</a>
-                <a [routerLink]="['/customers']" [queryParams]="{ view: 'gst_detail' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">GST &amp; Business Details</a>
-                <a [routerLink]="['/customers']" [queryParams]="{ view: 'disputes' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Disputes &amp; Mediation</a>
-                <a [routerLink]="['/customers']" [queryParams]="{ view: 'add_customer' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Add Customer</a>
+                <!-- Mirrors the Super Admin mobile flow: hub, directory, add (no GST or disputes screens). -->
+                <a [routerLink]="['/customers']" [queryParams]="{ view: 'dashboard' }" [class.active]="customersSection() === 'dashboard'" class="nav-sub-item">Dashboard</a>
+                <a [routerLink]="['/customers']" [queryParams]="{ view: 'customer_list' }" [class.active]="customersSection() === 'customer_list'" class="nav-sub-item">Customer Directory</a>
+                <a *ngIf="can('customer.record.create')" [routerLink]="['/customers']" [queryParams]="{ view: 'add_customer' }" [class.active]="customersSection() === 'add_customer'" class="nav-sub-item">Add Customer</a>
               </div>
             </div>
           </ng-container>
@@ -1104,22 +1007,11 @@ interface ShellNotification {
               </button>
 
               <div class="nav-sub-list" *ngIf="communityExpanded()">
-                <a [routerLink]="['/community']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'knowledge_library' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Knowledge Library</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'communities' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Communities</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'trainings' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Trainings</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'groups' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Groups</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'community_details' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Community Details</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'article_details' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Article Details</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'content_details' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Content Details</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'content_replies' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Content Replies</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'group_chat' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Group Chat</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'create_content', type: 'Article' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Article</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'create_content', type: 'Announcement' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Content</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'create_content', type: 'Video' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Video</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'create_content', type: 'Training' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Training</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'create_community' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Community</a>
-                <a [routerLink]="['/community']" [queryParams]="{ view: 'create_group' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Group</a>
+                <!-- The four entry screens of the mobile Community & Knowledge flow, same gates (features/community). -->
+                <a [routerLink]="['/community']" class="nav-sub-item" [class.active]="communityViewIn(['home'])">Dashboard</a>
+                <a *ngIf="can('learning.admin.manage')" [routerLink]="['/community']" [queryParams]="{ view: 'knowledge_library' }" class="nav-sub-item" [class.active]="communityViewIn(['knowledge_library', 'content_item_detail', 'content_pending_review', 'article_details', 'create_content', 'add_video'])">Knowledge Library</a>
+                <a *ngIf="can('community.group.moderate')" [routerLink]="['/community']" [queryParams]="{ view: 'all_communities' }" class="nav-sub-item" [class.active]="communityViewIn(['all_communities', 'community_details', 'create_community', 'qa_chat'])">Communities</a>
+                <a *ngIf="can('learning.admin.manage')" [routerLink]="['/community']" [queryParams]="{ view: 'all_groups' }" class="nav-sub-item" [class.active]="communityViewIn(['all_groups', 'create_group'])">Groups</a>
               </div>
             </div>
           </ng-container>
@@ -1144,7 +1036,7 @@ interface ShellNotification {
               </button>
 
               <div class="nav-sub-list" *ngIf="reportsExpanded()">
-                <a *ngIf="can('notification.own.view')" [routerLink]="['/reports']" [class.active]="onReportsSubView('notifications')" class="nav-sub-item">Notifications</a>
+                <a *ngIf="can('notification.own.view')" [routerLink]="['/notifications']" [class.active]="onReportsSubView('notifications')" class="nav-sub-item">Notifications</a>
                 <a *ngIf="can('report.export.file')" [routerLink]="['/reports']" [queryParams]="{ view: 'reports' }" [class.active]="onReportsSubView('reports')" class="nav-sub-item">Reports</a>
               </div>
             </div>
@@ -1170,20 +1062,17 @@ interface ShellNotification {
               </button>
 
               <div class="nav-sub-list" *ngIf="settingsExpanded()">
-                <a [routerLink]="['/settings']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Settings Overview</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'profile' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">My Profile</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'edit-profile' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Edit Profile</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'notifications' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Notification Settings</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'bank-accounts' }" class="nav-sub-item" [class.active]="settingsSectionIn(bankSections)">Bank Accounts</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'security' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Security</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'system-audit' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">System &amp; Audit Log</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'system-configuration' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">System Configuration</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'audit-log' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Audit Log</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'integration-keys' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Integration Keys</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'emergency-export' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Emergency Export</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'roles-access' }" class="nav-sub-item" [class.active]="settingsSectionIn(roleSections)">Roles &amp; Access</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'help-support' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Help &amp; Support</a>
-                <a [routerLink]="['/settings']" [queryParams]="{ section: 'about' }" class="nav-sub-item" [class.active]="settingsSectionIn(aboutSections)">About TOHFA</a>
+                <!-- Mirrors the Settings hub rows (features/settings/settings.logic settingsHubSections), same gates. -->
+                <a [routerLink]="['/settings']" class="nav-sub-item" [class.active]="settingsViewIn(['hub'])">Settings Overview</a>
+                <a *ngIf="can('auth.principal.view_own')" [routerLink]="['/settings']" [queryParams]="{ view: 'profile' }" class="nav-sub-item" [class.active]="settingsViewIn(['profile', 'profile_edit', 'profile_updated', 'profile_security', 'profile_password'])">Profile</a>
+                <a *ngIf="can('notification.own.admin_preferences')" [routerLink]="['/settings']" [queryParams]="{ view: 'notifications' }" class="nav-sub-item" [class.active]="settingsViewIn(['notifications'])">Notification Settings</a>
+                <a *ngIf="can('system.config.manage')" [routerLink]="['/settings']" [queryParams]="{ view: 'bank_accounts' }" class="nav-sub-item" [class.active]="settingsViewIn(['bank_accounts'])">TOHFA Bank Account Management</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ view: 'security' }" class="nav-sub-item" [class.active]="settingsViewIn(['security'])">Security</a>
+                <a *ngIf="can('auth.password.change_own')" [routerLink]="['/settings']" [queryParams]="{ view: 'change_password' }" class="nav-sub-item" [class.active]="settingsViewIn(['change_password'])">Change Password</a>
+                <a *ngIf="can('auth.principal.view_own')" [routerLink]="['/settings']" [queryParams]="{ view: 'sessions' }" class="nav-sub-item" [class.active]="settingsViewIn(['sessions'])">Session &amp; Security</a>
+                <a *ngIf="can('help.article.view')" [routerLink]="['/settings']" [queryParams]="{ view: 'help' }" class="nav-sub-item" [class.active]="settingsViewIn(['help'])">Help &amp; Support</a>
+                <a *ngIf="can('system.config.manage')" [routerLink]="['/settings']" [queryParams]="{ view: 'system' }" class="nav-sub-item" [class.active]="settingsViewIn(['system'])">System Settings &amp; Audit Log</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ view: 'about' }" class="nav-sub-item" [class.active]="settingsViewIn(['about', 'about_privacy', 'about_terms', 'about_licenses'])">About TOHFA</a>
               </div>
             </div>
           </ng-container>
@@ -1210,12 +1099,10 @@ interface ShellNotification {
               <div class="nav-sub-list" *ngIf="zonesExpanded()">
                 <a [routerLink]="['/zones']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone Dashboard</a>
                 <a [routerLink]="['/zones']" [queryParams]="{ view: 'list' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone List</a>
-                <a [routerLink]="['/zones']" [queryParams]="{ view: 'create' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Zone</a>
-                <a [routerLink]="['/zones']" [queryParams]="{ view: 'details', zoneId: 'ZN-001', tab: 'overview' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone Details</a>
-                <a [routerLink]="['/zones']" [queryParams]="{ view: 'locations', zoneId: 'ZN-001' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Location Management</a>
-                <a [routerLink]="['/zones']" [queryParams]="{ view: 'assign', zoneId: 'ZN-001' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Assign Farmers</a>
-                <a [routerLink]="['/zones']" [queryParams]="{ view: 'map', zoneId: 'ZN-001' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone Map &amp; Boundary</a>
-                <a [routerLink]="['/zones']" [queryParams]="{ view: 'reports' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone-wise Reports</a>
+                <a [routerLink]="['/zones']" [queryParams]="{ view: 'add_zone' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Add New Zone</a>
+                <a [routerLink]="['/zones']" [queryParams]="{ view: 'assign_farmers' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Assign Farmers</a>
+                <a [routerLink]="['/zones']" [queryParams]="{ view: 'zone_map' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone Map &amp; Boundary</a>
+                <a [routerLink]="['/zones']" [queryParams]="{ view: 'zone_reports' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone-wise Reports</a>
               </div>
             </div>
           </ng-container>
@@ -1347,7 +1234,7 @@ interface ShellNotification {
     </nav>
 
       <!-- Sidebar User Footer -->
-      <a [routerLink]="['/settings']" [queryParams]="{ section: 'profile' }" class="sidebar-footer">
+      <a [routerLink]="['/settings']" [queryParams]="{ view: 'profile' }" class="sidebar-footer">
         <div class="sidebar-avatar">{{ profileInitials() }}</div>
         <span class="sidebar-user-name">{{ activeRoleDisplay() }}</span>
       </a>
@@ -1390,41 +1277,16 @@ interface ShellNotification {
           </div>
         </div>
 
-        <!-- Notification Bell -->
+        <!-- Notification Bell: as on the mobile Super Admin home, the badge is the server's
+             unread total and the bell opens the Notifications list (no dropdown). -->
         <div class="user-profile-menu" *ngIf="can('notification.own.view')">
-          <button class="bell-btn" type="button" aria-label="Notifications" (click)="toggleNotifications()">
+          <a class="bell-btn" [routerLink]="['/notifications']" [attr.aria-label]="bellLabel()" (click)="closeMenus()">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
               <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
             </svg>
-            <span class="unread-dot" *ngIf="unreadCount() > 0"></span>
-          </button>
-
-          <!-- Notifications Panel -->
-          <div class="dropdown-box notifications-box" *ngIf="notificationsOpen()">
-            <div class="notifications-header">
-              <span>Notifications ({{ unreadCount() }})</span>
-              <button *ngIf="can('notification.own.mark_read')" class="mark-read-btn" type="button" (click)="markAllRead()">Mark all read</button>
-            </div>
-            <div class="notification-list">
-              <div
-                class="notification-row"
-                *ngFor="let n of visibleNotifications()"
-                [class.unread]="n.unread"
-                style="cursor: pointer;"
-                (click)="openShellNotification(n)"
-              >
-                <span class="notif-dot" *ngIf="n.unread"></span>
-                <div>
-                  <div class="notif-text">{{ n.title }}</div>
-                  <div class="notif-time">{{ n.time }}</div>
-                </div>
-              </div>
-            </div>
-            <div class="notifications-footer">
-              <a [routerLink]="['/reports']" class="notifications-footer-link" (click)="closeMenus()">View All Notifications →</a>
-            </div>
-          </div>
+            <span class="unread-badge" *ngIf="unreadBadge() as badge" aria-hidden="true">{{ badge }}</span>
+          </a>
         </div>
 
         <!-- User Profile Pill -->
@@ -1442,7 +1304,7 @@ interface ShellNotification {
 
           <!-- Profile Dropdown -->
           <div class="dropdown-box profile-box" *ngIf="profileOpen()">
-            <a [routerLink]="['/settings']" [queryParams]="{ section: 'profile' }" class="profile-box-item" (click)="closeMenus()">
+            <a [routerLink]="['/settings']" [queryParams]="{ view: 'profile' }" class="profile-box-item" (click)="closeMenus()">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
                 <circle cx="12" cy="7" r="4"></circle>
@@ -1472,7 +1334,7 @@ interface ShellNotification {
       <!-- Backdrop for closing dropdowns -->
       <div
         class="dropdown-backdrop"
-        *ngIf="notificationsOpen() || profileOpen() || roleMenuOpen()"
+        *ngIf="profileOpen() || roleMenuOpen()"
         (click)="closeMenus()"
       ></div>
     </header>
@@ -1503,6 +1365,9 @@ export class ShellComponent {
   private readonly pageTitle = signal(this.activeTitle());
 
   constructor() {
+    // The bell count is read when the shell mounts and after every read write (the Notifications
+    // screens refresh it), as mobile does; there is no interval polling.
+    this.notificationsStore.refreshUnread();
     this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
       if (event instanceof NavigationEnd) {
         this.pageTitle.set(this.activeTitle());
@@ -1513,6 +1378,9 @@ export class ShellComponent {
         if (this.onInventoryRoute()) this.inventoryExpanded.set(true);
         if (this.onFinanceRoute()) this.financeExpanded.set(true);
         if (this.onSettingsRoute()) this.settingsExpanded.set(true);
+        if (this.onCustomersRoute()) this.customersExpanded.set(true);
+        if (this.onReportsRoute()) this.reportsExpanded.set(true);
+        if (this.onCommunityRoute()) this.communityExpanded.set(true);
         // A confirmation belongs to the screen it was asked on; browser Back dismisses it.
         this.logoutPrompt.close();
       }
@@ -1540,7 +1408,7 @@ export class ShellComponent {
   readonly produceExpanded = signal(false);
   readonly purchasesExpanded = signal(false);
   readonly inventoryExpanded = signal(this.isInventoryPath(this.router.url));
-  readonly customersExpanded = signal(false);
+  readonly customersExpanded = signal(this.isCustomersPath(this.router.url));
   readonly financeExpanded = signal(this.isFinancePath(this.router.url));
   readonly workforceExpanded = signal(false);
   readonly communityExpanded = signal(false);
@@ -1549,14 +1417,10 @@ export class ShellComponent {
   readonly settingsExpanded = signal(this.router.url.startsWith('/settings'));
   /**
    * Current URL, tracked so the Settings group stays highlighted while collapsed and so a
-   * sub-item can stay active across its child screens (Roles & Access -> Assign & Access),
+   * sub-item can stay active across its child screens (Profile -> Edit Profile, About -> legal pages),
    * which exact routerLinkActive matching cannot express.
    */
   private readonly currentUrl = signal(this.router.url);
-  readonly bankSections: readonly string[] = ['bank-accounts', 'add-bank-account', 'edit-bank-account', 'bank-details'];
-  readonly roleSections: readonly string[] = ['roles-access', 'assign-access'];
-  // About stays highlighted while a legal dialog is open (?section=about&doc=privacy).
-  readonly aboutSections: readonly string[] = ['about'];
   // Sub-items match on path plus exact query params so each one highlights on its own.
   readonly subActive = { paths: 'exact', queryParams: 'exact', fragment: 'ignored', matrixParams: 'ignored' } as const;
   readonly isAuthenticated = computed(() => this.auth.isAuthenticated());
@@ -1647,28 +1511,16 @@ export class ShellComponent {
     return role.slice(0, 2).toUpperCase();
   });
 
-  readonly notifications = signal<ShellNotification[]>([
-    { id: 1, title: 'Farmer payout of ₹14,200 escalated to Super Admin', time: '10:20 AM', unread: true, route: '/payouts', permission: 'payout.dues.view' },
-    { id: 2, title: 'High-value inter-warehouse transfer pending approval', time: '09:20 AM', unread: true, route: '/transfers', permission: 'transfer.inter_warehouse.view' },
-    { id: 3, title: 'Stock adjustment submitted for Kotagiri Sub (-42 kg)', time: '08:30 AM', unread: true, route: '/inventory/stock', permission: 'inventory.stock_ledger.view_own' },
-    { id: 4, title: 'Dispute escalated to Super Admin', time: '08:05 AM', unread: false, route: '/customers', permission: 'dispute.farmer.mediate' },
-  ]);
-
-  readonly visibleNotifications = computed(() => {
-    this.rbac.activeRoles();
-    return this.notifications().filter((n) => this.rbac.can(n.permission));
+  private readonly notificationsStore = inject(NotificationsStore);
+  /** The bell badge text, or null for no badge (zero, not loaded, failed or not allowed). */
+  readonly unreadBadge = computed(() => (this.can('notification.own.view') ? unreadBadgeText(this.notificationsStore.unreadCount()) : null));
+  readonly bellLabel = computed(() => {
+    const badge = this.unreadBadge();
+    return badge === null ? 'Notifications' : `Notifications (${badge})`;
   });
 
-  readonly unreadCount = computed(() => this.visibleNotifications().filter((n) => n.unread).length);
-
-  readonly notificationsOpen = signal(false);
   readonly profileOpen = signal(false);
   readonly roleMenuOpen = signal(false);
-
-  toggleNotifications(): void {
-    this.closeMenus();
-    this.notificationsOpen.update((open) => !open);
-  }
 
   toggleProfile(): void {
     this.closeMenus();
@@ -1682,7 +1534,6 @@ export class ShellComponent {
   }
 
   closeMenus(): void {
-    this.notificationsOpen.set(false);
     this.profileOpen.set(false);
     this.roleMenuOpen.set(false);
   }
@@ -1703,7 +1554,7 @@ export class ShellComponent {
 
   onReportsRoute(): boolean {
     const path = this.currentUrl().split('?')[0] ?? '';
-    return path === '/reports' || path.startsWith('/reports/');
+    return path === '/reports' || path.startsWith('/reports/') || path === '/notifications' || path.startsWith('/notifications/');
   }
 
   onReportsSubView(kind: 'notifications' | 'reports'): boolean {
@@ -1718,12 +1569,12 @@ export class ShellComponent {
 
   openReportsHub(): void {
     const urlPath = this.router.url.split('?')[0] ?? '';
-    if (urlPath === '/reports') {
+    if (urlPath === '/reports' || urlPath === '/notifications') {
       this.reportsExpanded.update((open) => !open);
       return;
     }
     this.reportsExpanded.set(true);
-    void this.router.navigate(['/reports']);
+    void this.router.navigate(['/notifications']);
   }
 
   private isInventoryPath(url: string): boolean {
@@ -1783,6 +1634,24 @@ export class ShellComponent {
     }
     this.auditsExpanded.set(true);
     void this.router.navigate(['/audits']);
+  }
+
+  onCustomersRoute(): boolean {
+    return this.isCustomersPath(this.currentUrl());
+  }
+
+  private isCustomersPath(url: string): boolean {
+    return (url.split('?')[0] ?? '') === '/customers';
+  }
+
+  /**
+   * The Customers sub-item for the current URL (customers.logic customersNavSection): the hub is
+   * `/customers` with or without `view=dashboard` / `from=dashboard`; the support-mode directory,
+   * GST & Business and the customer screens keep only the group highlighted.
+   */
+  customersSection(): 'dashboard' | 'customer_list' | 'add_customer' | null {
+    if (!this.onCustomersRoute()) return null;
+    return customersNavSection(this.router.parseUrl(this.currentUrl()).queryParams);
   }
 
   onFarmersRoute(): boolean {
@@ -1858,16 +1727,27 @@ export class ShellComponent {
     void this.router.navigate(['/payouts']);
   }
 
-  settingsSectionIn(sections: readonly string[]): boolean {
+  /** True on /settings when `?view=` (absent = the hub) is one of `views`. */
+  onCommunityRoute(): boolean {
+    return this.currentUrl().split('?')[0] === '/community';
+  }
+
+  /** True on /community when its `view` query param (missing = home) is one of `views`. */
+  communityViewIn(views: readonly string[]): boolean {
+    if (!this.onCommunityRoute()) return false;
+    const query = this.currentUrl().split('?')[1] ?? '';
+    return views.includes(new URLSearchParams(query).get('view') ?? 'home');
+  }
+
+  settingsViewIn(views: readonly string[]): boolean {
     if (!this.onSettingsRoute()) return false;
     const query = this.currentUrl().split('?')[1] ?? '';
-    const section = new URLSearchParams(query).get('section');
-    return section !== null && sections.includes(section);
+    return views.includes(new URLSearchParams(query).get('view') ?? 'hub');
   }
 
   openSettingsOverview(): void {
     const urlPath = this.router.url.split('?')[0];
-    const onOverview = urlPath === '/settings' && !this.router.url.includes('section=');
+    const onOverview = urlPath === '/settings' && !this.router.url.includes('view=');
     if (onOverview) {
       this.settingsExpanded.update((open) => !open);
       return;
@@ -1876,29 +1756,10 @@ export class ShellComponent {
     void this.router.navigate(['/settings']);
   }
 
-  markNotificationRead(id: number): void {
-    if (!this.rbac.can('notification.own.mark_read')) return;
-    this.notifications.update((list) => list.map((n) => (n.id === id ? { ...n, unread: false } : n)));
-  }
-
-  openShellNotification(item: ShellNotification): void {
-    this.markNotificationRead(item.id);
-    this.closeMenus();
-    if (this.rbac.can(item.permission)) {
-      void this.router.navigate([item.route]);
-    } else {
-      void this.router.navigate(['/reports']);
-    }
-  }
-
-  markAllRead(): void {
-    if (!this.rbac.can('notification.own.mark_read')) return;
-    this.notifications.update((list) => list.map((n) => ({ ...n, unread: false })));
-  }
-
   selectRole(role: RoleCode): void {
     this.auth.selectRole(role);
     this.closeMenus();
+    this.notificationsStore.refreshUnread();
     const currentPath = this.router.url.split('?')[0]?.replace(/^\//, '') ?? '';
     const matchedNav = NAV.find(
       (item) => currentPath === item.path || currentPath.startsWith(item.path + '/'),

@@ -7,8 +7,9 @@ import { RbacService } from '../../core/rbac.service';
 import { TohfaKpiCardComponent } from '../../shared/tohfa-kpi-card.component';
 import { TohfaSectionCardComponent } from '../../shared/tohfa-section-card.component';
 
-type NrView = 'notifications' | 'reports' | 'export_report' | 'view_report';
-type NotifCategory = 'Orders' | 'Inventory' | 'Receiving' | 'Finance' | 'Returns' | 'Audit' | 'System';
+// The notifications part of this screen moved to features/notifications (the Super Admin mobile
+// NotificationsFlow, wired to the API); a bare /reports now sends the user there.
+type NrView = 'reports' | 'export_report' | 'view_report';
 type ExportFormat = 'Excel' | 'CSV' | 'PDF';
 
 interface InventoryStockRow {
@@ -21,20 +22,6 @@ interface InventoryStockRow {
   stockReceived: string;
   stockIssued: string;
   status: 'In Stock' | 'Low Stock' | 'Out of Stock';
-}
-
-interface NotificationItem {
-  id: string;
-  title: string;
-  description: string;
-  category: NotifCategory;
-  timeLabel: string;
-  dateBucket: 'Today' | 'Yesterday' | 'Older';
-  read: boolean;
-  priority: 'High' | 'Normal';
-  routePath: string;
-  queryParams?: Record<string, string>;
-  requiredPermission: string;
 }
 
 interface ReportRecord {
@@ -74,14 +61,6 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
     this.rbac.activeRoles();
     return this.rbac.can('notification.own.view');
   });
-  readonly canMarkRead = computed(() => {
-    this.rbac.activeRoles();
-    return this.rbac.can('notification.own.mark_read');
-  });
-  readonly canManageNotifPrefs = computed(() => {
-    this.rbac.activeRoles();
-    return this.rbac.can('notification.own.admin_preferences');
-  });
   readonly canViewReports = computed(() => {
     this.rbac.activeRoles();
     return this.rbac.can('report.export.file');
@@ -95,26 +74,9 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
     return this.rbac.canMutate('report.bulk_data_export') || this.rbac.canMutate('report.export.file');
   });
 
-  readonly currentView = signal<NrView>('notifications');
+  readonly currentView = signal<NrView>('reports');
   readonly openMenuId = signal<string | null>(null);
   readonly toastMessage = signal<string | null>(null);
-  readonly notifSettingsOpen = signal(false);
-
-  // Notifications state
-  readonly notifTabs = ['All', 'Orders', 'Inventory', 'Receiving', 'Finance', 'Returns', 'System'];
-  readonly notifTab = signal('All');
-  readonly notifSearch = signal('');
-  readonly notifCatFilter = signal('All');
-  readonly notifStatusFilter = signal('All');
-  readonly notifDateFilter = signal('All');
-  readonly notifPage = signal(1);
-  readonly notifPageSize = 8;
-
-  // Notification preferences
-  prefOrders = true;
-  prefInventory = true;
-  prefAudits = true;
-  prefFinance = true;
 
   // Reports state
   readonly reportTabs = [
@@ -220,131 +182,6 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
     }),
   ];
 
-  // Seeded Notifications (24 total) with verified routes & RBAC permission codes
-  readonly notifications = signal<NotificationItem[]>([
-    {
-      id: 'N-01',
-      title: 'QC Required',
-      description: 'Tomato batch GR-1024 is waiting for quality inspection.',
-      category: 'Inventory',
-      timeLabel: '10 minutes ago',
-      dateBucket: 'Today',
-      read: false,
-      priority: 'High',
-      routePath: '/inventory/stock',
-      requiredPermission: 'inventory.stock_ledger.view_own',
-    },
-    {
-      id: 'N-02',
-      title: 'New Order',
-      description: 'Order #ORD-10245 requires packing.',
-      category: 'Orders',
-      timeLabel: '5 minutes ago',
-      dateBucket: 'Today',
-      read: false,
-      priority: 'Normal',
-      routePath: '/purchases',
-      requiredPermission: 'inventory.goods_receipt.record',
-    },
-    {
-      id: 'N-03',
-      title: 'Low Stock Alert',
-      description: 'Carrot Grade 1 has reached the configured threshold.',
-      category: 'Inventory',
-      timeLabel: '32 minutes ago',
-      dateBucket: 'Today',
-      read: false,
-      priority: 'High',
-      routePath: '/inventory/stock',
-      requiredPermission: 'inventory.stock_ledger.view_own',
-    },
-    {
-      id: 'N-04',
-      title: 'Cash Top-Up Completed',
-      description: '₹2,000 credited to customer wallet.',
-      category: 'Finance',
-      timeLabel: 'Today · 11:42 AM',
-      dateBucket: 'Today',
-      read: true,
-      priority: 'Normal',
-      routePath: '/wallet/cash-topup',
-      requiredPermission: 'wallet.cash_topup.process',
-    },
-    {
-      id: 'N-05',
-      title: 'New Return Request',
-      description: 'Customer reported damaged item on ORD-20260921-006.',
-      category: 'Returns',
-      timeLabel: 'Yesterday, 2:30 PM',
-      dateBucket: 'Yesterday',
-      read: true,
-      priority: 'Normal',
-      routePath: '/finance/returns',
-      requiredPermission: 'rma.request.process',
-    },
-    {
-      id: 'N-06',
-      title: 'System Message',
-      description: 'Warehouse capacity report available for review by MWA.',
-      category: 'System',
-      timeLabel: '2 days ago',
-      dateBucket: 'Older',
-      read: true,
-      priority: 'Normal',
-      routePath: '/reports',
-      queryParams: { view: 'reports' },
-      requiredPermission: 'report.export.file',
-    },
-    {
-      id: 'N-07',
-      title: 'Farmer Audit Scheduled',
-      description: 'Audit for Farmer FMR-00124 is scheduled on 18 Nov 2026.',
-      category: 'Audit',
-      timeLabel: 'Today · 09:30 AM',
-      dateBucket: 'Today',
-      read: false,
-      priority: 'Normal',
-      routePath: '/audits',
-      requiredPermission: 'audit.view',
-    },
-    {
-      id: 'N-08',
-      title: 'Payment Settlement Completed',
-      description: 'Settlement of ₹48,750 for 12 farmer(s) has been completed.',
-      category: 'Finance',
-      timeLabel: 'Yesterday, 4:15 PM',
-      dateBucket: 'Yesterday',
-      read: true,
-      priority: 'Normal',
-      routePath: '/payouts/transactions',
-      requiredPermission: 'payout.view',
-    },
-    ...Array.from({ length: 16 }, (_, idx): NotificationItem => {
-      const n = idx + 9;
-      const defs: Array<{ cat: NotifCategory; route: string; perm: string }> = [
-        { cat: 'Receiving', route: '/goods-receipt', perm: 'inventory.goods_receipt.record' },
-        { cat: 'Orders', route: '/purchases', perm: 'inventory.goods_receipt.record' },
-        { cat: 'Inventory', route: '/inventory', perm: 'inventory.stock_ledger.view_own' },
-        { cat: 'Finance', route: '/payouts', perm: 'payout.dues.view' },
-        { cat: 'Returns', route: '/finance/returns', perm: 'rma.request.process' },
-        { cat: 'System', route: '/settings', perm: 'auth.principal.view_own' },
-      ];
-      const pick = defs[idx % defs.length] ?? { cat: 'System', route: '/settings', perm: 'auth.principal.view_own' };
-      return {
-        id: `N-${String(n).padStart(2, '0')}`,
-        title: `${pick.cat} Activity #${100 + n}`,
-        description: `Operational update logged at Nilgiris hub for ${pick.cat.toLowerCase()} queue.`,
-        category: pick.cat,
-        timeLabel: idx < 3 ? 'Today · 08:15 AM' : idx < 8 ? 'Yesterday · 5:10 PM' : '3 days ago',
-        dateBucket: idx < 3 ? 'Today' : idx < 8 ? 'Yesterday' : 'Older',
-        read: n > 10,
-        priority: 'Normal',
-        routePath: pick.route,
-        requiredPermission: pick.perm,
-      };
-    }),
-  ]);
-
   // Seeded Recent Reports (18 total) with RBAC domain permission codes
   readonly recentReports = signal<ReportRecord[]>([
     {
@@ -426,15 +263,6 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
     }),
   ]);
 
-  readonly accessibleNotifications = computed(() => {
-    this.rbac.activeRoles();
-    return this.notifications().filter((n) => this.rbac.can(n.requiredPermission));
-  });
-
-  readonly visibleNotifTabs = computed(() => {
-    this.rbac.activeRoles();
-    return this.notifTabs.filter((tab) => this.canAccessNotifCategory(tab));
-  });
 
   readonly visibleReportTabs = computed(() => {
     this.rbac.activeRoles();
@@ -446,42 +274,6 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
     return this.recentReports().filter((r) => this.rbac.can(r.requiredPermission));
   });
 
-  // Computed Notifications Metrics & Filtering
-  readonly unreadCount = computed(() => this.accessibleNotifications().filter((n) => !n.read).length);
-  readonly highPriorityCount = computed(() => this.accessibleNotifications().filter((n) => n.priority === 'High').length);
-  readonly todayNotifCount = computed(() => this.accessibleNotifications().filter((n) => n.dateBucket === 'Today').length);
-
-  readonly filteredNotifications = computed(() => {
-    const tab = this.notifTab();
-    const q = this.notifSearch().trim().toLowerCase();
-    const cat = this.notifCatFilter();
-    const status = this.notifStatusFilter();
-    const dateRange = this.notifDateFilter();
-
-    return this.accessibleNotifications().filter((n) => {
-      if (tab !== 'All' && n.category !== tab) return false;
-      if (cat !== 'All' && n.category !== cat) return false;
-      if (status === 'Unread' && n.read) return false;
-      if (status === 'Read' && !n.read) return false;
-      if (dateRange !== 'All' && n.dateBucket !== dateRange) return false;
-      if (q && !`${n.title} ${n.description} ${n.category}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  });
-
-  readonly notifTotalPages = computed(() => Math.max(1, Math.ceil(this.filteredNotifications().length / this.notifPageSize)));
-  readonly notifPageNumbers = computed(() => Array.from({ length: this.notifTotalPages() }, (_, i) => i + 1));
-  readonly pagedNotifications = computed(() => {
-    const page = Math.min(this.notifPage(), this.notifTotalPages());
-    const start = (page - 1) * this.notifPageSize;
-    return this.filteredNotifications().slice(start, start + this.notifPageSize);
-  });
-  readonly notifRangeStart = computed(() =>
-    this.filteredNotifications().length === 0 ? 0 : (Math.min(this.notifPage(), this.notifTotalPages()) - 1) * this.notifPageSize + 1
-  );
-  readonly notifRangeEnd = computed(() =>
-    Math.min(Math.min(this.notifPage(), this.notifTotalPages()) * this.notifPageSize, this.filteredNotifications().length)
-  );
 
   // Computed Reports Filtering
   readonly filteredReports = computed(() => {
@@ -549,7 +341,11 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
       if (view === 'export_report') {
         if (!this.canExportReports()) {
           this.exportFullReviewMode.set(false);
-          this.currentView.set(this.canViewReports() ? 'reports' : 'notifications');
+          if (!this.canViewReports()) {
+            this.openNotifications(true);
+            return;
+          }
+          this.currentView.set('reports');
           this.showToast('You do not have permission to export reports.');
         } else {
           this.exportFullReviewMode.set(params['step'] === 'review');
@@ -557,8 +353,8 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
         }
       } else if (view === 'reports' || view === 'view_report') {
         if (!this.canViewReports()) {
-          this.currentView.set('notifications');
-          this.showToast('You do not have permission to view reports.');
+          this.openNotifications(true);
+          return;
         } else {
           this.exportFullReviewMode.set(false);
           if (view === 'view_report') {
@@ -572,37 +368,17 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
           this.currentView.set(view);
         }
       } else {
-        this.exportFullReviewMode.set(false);
-        this.currentView.set('notifications');
+        // A bare /reports was the old notifications view (shell links, bookmarks).
+        this.openNotifications(true);
+        return;
       }
       this.openMenuId.set(null);
     });
   }
 
-  canAccessNotifCategory(cat: string): boolean {
-    switch (cat) {
-      case 'All':
-        return true;
-      case 'Orders':
-      case 'Receiving':
-        return this.rbac.can('inventory.goods_receipt.record');
-      case 'Inventory':
-        return this.rbac.can('inventory.stock_ledger.view_own');
-      case 'Finance':
-        return (
-          this.rbac.can('payout.dues.view') ||
-          this.rbac.can('payout.view') ||
-          this.rbac.can('wallet.cash_topup.process')
-        );
-      case 'Returns':
-        return this.rbac.can('rma.request.process');
-      case 'Audit':
-        return this.rbac.can('audit.view');
-      case 'System':
-        return this.rbac.can('notification.own.view');
-      default:
-        return true;
-    }
+  /** The notifications screens (features/notifications), wired to GET /notifications. */
+  openNotifications(replaceUrl = false): void {
+    void this.router.navigate(['/notifications'], { replaceUrl });
   }
 
   canAccessReportTab(tab: string): boolean {
@@ -628,10 +404,6 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
     }
   }
 
-  canOpenNotifTarget(item: NotificationItem): boolean {
-    return this.rbac.can(item.requiredPermission);
-  }
-
   ngOnDestroy(): void {
     this.querySub?.unsubscribe();
     if (this.genTimer) {
@@ -641,9 +413,7 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
 
   navigateTo(view: NrView, extras?: Record<string, string>): void {
     this.openMenuId.set(null);
-    if (view === 'notifications') {
-      void this.router.navigate(['/reports']);
-    } else if (view === 'view_report') {
+    if (view === 'view_report') {
       void this.router.navigate(['/reports'], {
         queryParams: {
           view: 'view_report',
@@ -678,24 +448,6 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
     this.openMenuId.set(this.openMenuId() === id ? null : id);
   }
 
-  notifIcon(cat: NotifCategory): string {
-    switch (cat) {
-      case 'Orders':
-        return 'shopping_cart';
-      case 'Inventory':
-        return 'inventory_2';
-      case 'Receiving':
-        return 'local_shipping';
-      case 'Finance':
-        return 'payments';
-      case 'Returns':
-        return 'assignment_return';
-      case 'Audit':
-        return 'verified_user';
-      default:
-        return 'settings';
-    }
-  }
 
   reportCatIcon(cat: string): string {
     if (cat.includes('Farmer')) return 'diversity_3';
@@ -706,50 +458,7 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
     return 'bar_chart';
   }
 
-  markAllRead(): void {
-    if (!this.canMarkRead()) {
-      this.showToast('You do not have permission to mark notifications as read.');
-      return;
-    }
-    this.notifications.update((list) => list.map((n) => ({ ...n, read: true })));
-    this.showToast('All notifications marked as read.');
-  }
 
-  toggleNotifRead(id: string): void {
-    if (!this.canMarkRead()) return;
-    this.openMenuId.set(null);
-    this.notifications.update((list) => list.map((n) => (n.id === id ? { ...n, read: !n.read } : n)));
-  }
-
-  navigateToModuleForNotif(item: NotificationItem): void {
-    this.openMenuId.set(null);
-    if (!item.read && this.canMarkRead()) {
-      this.notifications.update((list) => list.map((n) => (n.id === item.id ? { ...n, read: true } : n)));
-    }
-    if (!this.canOpenNotifTarget(item)) {
-      this.showToast('Your current role does not have access to this module.');
-      return;
-    }
-    if (item.routePath === '/reports' && item.queryParams) {
-      void this.router.navigate([item.routePath], { queryParams: item.queryParams });
-    } else {
-      void this.router.navigate([item.routePath]);
-    }
-  }
-
-  openFullNotifSettings(): void {
-    this.notifSettingsOpen.set(false);
-    void this.router.navigate(['/settings'], { queryParams: { section: 'notifications' } });
-  }
-
-  resetNotifFilters(): void {
-    this.notifTab.set('All');
-    this.notifSearch.set('');
-    this.notifCatFilter.set('All');
-    this.notifStatusFilter.set('All');
-    this.notifDateFilter.set('All');
-    this.notifPage.set(1);
-  }
 
   resetReportFilters(): void {
     this.reportTab.set('Overview');
@@ -760,14 +469,6 @@ export class NotificationsReportsComponent implements OnInit, OnDestroy {
     this.reportPage.set(1);
   }
 
-  saveNotifSettings(): void {
-    if (!this.canManageNotifPrefs()) {
-      this.notifSettingsOpen.set(false);
-      return;
-    }
-    this.notifSettingsOpen.set(false);
-    this.showToast('Notification preferences saved.');
-  }
 
   openExportWizard(): void {
     if (!this.canExportReports()) {

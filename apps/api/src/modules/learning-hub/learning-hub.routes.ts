@@ -7,8 +7,11 @@ import { requirePermission, requireScope } from '../../rbac/requirePermission.js
 import {
   createArticleBody,
   createGroupBody,
+  createGroupPostBody,
+  createGroupPostCommentBody,
   createTrainingBody,
   createVideoBody,
+  groupPostParams,
   learningIdParams,
   learningTypeParams,
   listAdminArticlesQuery,
@@ -16,6 +19,7 @@ import {
   listAdminTrainingsQuery,
   listAdminVideosQuery,
   listArticlesQuery,
+  listGroupPostsQuery,
   listGroupsQuery,
   listTrainingsQuery,
   listVideosQuery,
@@ -162,6 +166,89 @@ farmerLearningRouter.delete(
     const { id } = getValidated(req, 'params', learningIdParams);
     await learningHubService.leaveGroup(scope, id);
     res.status(204).end();
+  }),
+);
+
+// GET /v1/farmers/me/learning/groups/:id/posts
+farmerLearningRouter.get(
+  '/learning/groups/:id/posts',
+  requireAuth,
+  requirePermission('farmer.learning.view'),
+  validate({ params: learningIdParams, query: listGroupPostsQuery }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { id } = getValidated(req, 'params', learningIdParams);
+    const query = getValidated(req, 'query', listGroupPostsQuery);
+    res.json(
+      await learningHubService.listGroupPosts(
+        { farmerId: scope.farmerId, userId: scope.userId },
+        id,
+        query,
+      ),
+    );
+  }),
+);
+
+// POST /v1/farmers/me/learning/groups/:id/posts
+farmerLearningRouter.post(
+  '/learning/groups/:id/posts',
+  requireAuth,
+  requirePermission('farmer.learning.participate_own'),
+  validate({ params: learningIdParams, body: createGroupPostBody }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { id } = getValidated(req, 'params', learningIdParams);
+    const body = getValidated(req, 'body', createGroupPostBody);
+    const created = await learningHubService.createGroupPost(scope, id, body);
+    res.status(201).json(created);
+  }),
+);
+
+// DELETE /v1/farmers/me/learning/groups/:id/posts/:postId
+farmerLearningRouter.delete(
+  '/learning/groups/:id/posts/:postId',
+  requireAuth,
+  requirePermission('farmer.learning.participate_own'),
+  validate({ params: groupPostParams }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { id, postId } = getValidated(req, 'params', groupPostParams);
+    await learningHubService.deleteGroupPost(scope, id, postId);
+    res.status(204).end();
+  }),
+);
+
+// GET /v1/farmers/me/learning/groups/:id/posts/:postId/comments
+farmerLearningRouter.get(
+  '/learning/groups/:id/posts/:postId/comments',
+  requireAuth,
+  requirePermission('farmer.learning.view'),
+  validate({ params: groupPostParams }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { id, postId } = getValidated(req, 'params', groupPostParams);
+    res.json(
+      await learningHubService.listGroupPostComments(
+        { farmerId: scope.farmerId, userId: scope.userId },
+        id,
+        postId,
+      ),
+    );
+  }),
+);
+
+// POST /v1/farmers/me/learning/groups/:id/posts/:postId/comments
+farmerLearningRouter.post(
+  '/learning/groups/:id/posts/:postId/comments',
+  requireAuth,
+  requirePermission('farmer.learning.participate_own'),
+  validate({ params: groupPostParams, body: createGroupPostCommentBody }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { id, postId } = getValidated(req, 'params', groupPostParams);
+    const body = getValidated(req, 'body', createGroupPostCommentBody);
+    const created = await learningHubService.createGroupPostComment(scope, id, postId, body);
+    res.status(201).json(created);
   }),
 );
 
@@ -466,6 +553,77 @@ adminLearningRouter.delete(
     const { id } = getValidated(req, 'params', learningIdParams);
     await learningHubService.deleteGroup(scope, id);
     res.status(204).end();
+  }),
+);
+
+// GET /v1/admin/learning/groups/:id/posts
+adminLearningRouter.get(
+  '/learning/groups/:id/posts',
+  requireAuth,
+  requirePermission('learning.admin.manage'),
+  validate({ params: learningIdParams, query: listGroupPostsQuery }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { id } = getValidated(req, 'params', learningIdParams);
+    const query = getValidated(req, 'query', listGroupPostsQuery);
+    res.json(await learningHubService.listGroupPosts({ userId: scope.userId }, id, query));
+  }),
+);
+
+// POST /v1/admin/learning/groups/:id/posts
+adminLearningRouter.post(
+  '/learning/groups/:id/posts',
+  requireAuth,
+  requirePermission('learning.admin.manage'),
+  validate({ params: learningIdParams, body: createGroupPostBody }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { id } = getValidated(req, 'params', learningIdParams);
+    const body = getValidated(req, 'body', createGroupPostBody);
+    const created = await learningHubService.createAdminGroupPost(scope, id, body);
+    res.status(201).json(created);
+  }),
+);
+
+// DELETE /v1/admin/learning/groups/:id/posts/:postId
+adminLearningRouter.delete(
+  '/learning/groups/:id/posts/:postId',
+  requireAuth,
+  requirePermission('learning.admin.manage'),
+  validate({ params: groupPostParams }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { id, postId } = getValidated(req, 'params', groupPostParams);
+    await learningHubService.deleteAdminGroupPost(scope, id, postId);
+    res.status(204).end();
+  }),
+);
+
+// GET /v1/admin/learning/groups/:id/posts/:postId/comments
+adminLearningRouter.get(
+  '/learning/groups/:id/posts/:postId/comments',
+  requireAuth,
+  requirePermission('learning.admin.manage'),
+  validate({ params: groupPostParams }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { id, postId } = getValidated(req, 'params', groupPostParams);
+    res.json(await learningHubService.listGroupPostComments({ userId: scope.userId }, id, postId));
+  }),
+);
+
+// POST /v1/admin/learning/groups/:id/posts/:postId/comments
+adminLearningRouter.post(
+  '/learning/groups/:id/posts/:postId/comments',
+  requireAuth,
+  requirePermission('learning.admin.manage'),
+  validate({ params: groupPostParams, body: createGroupPostCommentBody }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { id, postId } = getValidated(req, 'params', groupPostParams);
+    const body = getValidated(req, 'body', createGroupPostCommentBody);
+    const created = await learningHubService.createAdminGroupPostComment(scope, id, postId, body);
+    res.status(201).json(created);
   }),
 );
 

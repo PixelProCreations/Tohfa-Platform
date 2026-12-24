@@ -112,6 +112,39 @@ export type ReviewContentBody = z.infer<typeof reviewContentBody>;
 const cropIds = z.array(z.string().uuid()).max(L.cropIds).optional();
 
 /**
+ * BR-269: an article has at most one cover photo plus this many more. The total (7) is a
+ * product decision of the article form (owner request 2026-12-09), kept here beside the other
+ * request-size limits because it is checked on the request body, not a business threshold that
+ * varies by deployment.
+ */
+export const ARTICLE_EXTRA_IMAGES_MAX = 6;
+
+/**
+ * BR-269: the cover photo. `uuid` sets or replaces it, `null` removes it (PATCH) or means "none"
+ * (create), absent leaves it unchanged (PATCH) / none (create).
+ */
+const coverImageUploadId = z.string().uuid().nullable().optional();
+
+/**
+ * BR-269: the extra photos, in display order. Replaces the whole extra set (`[]` clears it);
+ * absent leaves it unchanged. No id twice. Whether an id is also the cover is checked by the
+ * service against the RESULTING set (a PATCH may change only one of the two fields).
+ */
+const imageUploadIds = z
+  .array(z.string().uuid())
+  .max(ARTICLE_EXTRA_IMAGES_MAX, { message: `At most ${ARTICLE_EXTRA_IMAGES_MAX} photos besides the cover` })
+  .refine((ids) => new Set(ids).size === ids.length, { message: 'The same photo is listed twice' })
+  .optional();
+
+/** BR-269: one extra photo as served: `id` is its upload id (send it back to keep the photo). */
+export const learningArticleImage = z.object({
+  id: z.string().uuid(),
+  url: z.string(),
+  sortOrder: z.number().int().min(0),
+}).strict();
+export type LearningArticleImage = z.infer<typeof learningArticleImage>;
+
+/**
  * The chip the mobile app renders. `nameTa` is carried because the app is
  * bilingual and the farmer-facing surfaces switch on the active locale; it is
  * null for a crop whose Tamil name has not been entered yet.
@@ -161,6 +194,8 @@ export const createArticleBody = z.object({
   language: languageEnum.default('en'),
   isPublished: z.boolean().default(true),
   cropIds,
+  coverImageUploadId,
+  imageUploadIds,
 }).strict();
 export type CreateArticleBody = z.infer<typeof createArticleBody>;
 
@@ -174,6 +209,8 @@ export const updateArticleBody = z.object({
   language: languageEnum.optional(),
   isPublished: z.boolean().optional(),
   cropIds,
+  coverImageUploadId,
+  imageUploadIds,
 }).strict();
 export type UpdateArticleBody = z.infer<typeof updateArticleBody>;
 
@@ -193,6 +230,10 @@ export const learningArticleResponse = z.object({
   reviewedAt: z.string().nullable().optional(),
   reviewNote: z.string().nullable().optional(),
   crops: z.array(learningCropRef),
+  /** BR-269: signed read URL of the cover photo (short-lived), or null. Never a storage key. */
+  coverImageUrl: z.string().nullable(),
+  /** BR-269: the extra photos (not the cover), in order, each with a signed read URL. */
+  images: z.array(learningArticleImage),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -392,6 +433,11 @@ export const learningGroupResponse = z.object({
   isArchived: z.boolean().optional(),
   archivedAt: z.string().nullable().optional(),
   communityId: z.string().uuid().nullable().optional(),
+  /**
+   * BR-270: farmer group reads only (list, detail, community detail). The name of the group's
+   * community while that community is active (not archived, not deleted); null otherwise.
+   */
+  communityName: z.string().nullable().optional(),
   reviewStatus: z.enum(LEARNING_REVIEW_STATUSES).optional(),
   submittedForReviewAt: z.string().nullable().optional(),
   reviewedBy: z.string().uuid().nullable().optional(),
@@ -401,3 +447,66 @@ export const learningGroupResponse = z.object({
   updatedAt: z.string(),
 });
 export type LearningGroupResponse = z.infer<typeof learningGroupResponse>;
+
+// ── Group Feed Posts & Comments ──────────────────────────────────────────────
+
+export const groupPostParams = z.object({
+  id: z.string().uuid(),
+  postId: z.string().uuid(),
+}).strict();
+export type GroupPostParams = z.infer<typeof groupPostParams>;
+
+export const listGroupPostsQuery = z.object({
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+}).strict();
+export type ListGroupPostsQuery = z.infer<typeof listGroupPostsQuery>;
+
+export const createGroupPostBody = z.object({
+  body: z.string().trim().max(L.description).default(''),
+  mediaUploadId: z.string().uuid().optional(),
+}).strict().refine(
+  (data) => data.body.length > 0 || data.mediaUploadId !== undefined,
+  { message: 'Post text or media attachment is required' },
+);
+export type CreateGroupPostBody = z.infer<typeof createGroupPostBody>;
+
+export const createGroupPostCommentBody = z.object({
+  body: requiredText(1000),
+}).strict();
+export type CreateGroupPostCommentBody = z.infer<typeof createGroupPostCommentBody>;
+
+export const groupPostMediaResponse = z.object({
+  uploadId: z.string().uuid(),
+  url: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number().int(),
+});
+export type GroupPostMediaResponse = z.infer<typeof groupPostMediaResponse>;
+
+export const groupPostResponse = z.object({
+  id: z.string().uuid(),
+  groupId: z.string().uuid(),
+  authorFarmerId: z.string().uuid().nullable(),
+  authorRole: z.enum(['FARMER', 'ADMIN']),
+  authorName: z.string(),
+  isSelf: z.boolean(),
+  body: z.string(),
+  media: groupPostMediaResponse.nullable(),
+  commentsCount: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type GroupPostResponse = z.infer<typeof groupPostResponse>;
+
+export const groupPostCommentResponse = z.object({
+  id: z.string().uuid(),
+  postId: z.string().uuid(),
+  authorFarmerId: z.string().uuid().nullable(),
+  authorRole: z.enum(['FARMER', 'ADMIN']),
+  authorName: z.string(),
+  isSelf: z.boolean(),
+  body: z.string(),
+  createdAt: z.string(),
+});
+export type GroupPostCommentResponse = z.infer<typeof groupPostCommentResponse>;

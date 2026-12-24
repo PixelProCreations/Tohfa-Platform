@@ -1,0 +1,207 @@
+<div class="stack">
+  <!-- 1 · Group information -->
+  <section class="ck-panel">
+    <div class="ck-panel-head">
+      <h2><span class="material-symbols-outlined" aria-hidden="true">groups</span>{{ g['createGroup.section.info'] }}</h2>
+    </div>
+    <div class="ck-panel-body">
+      <div class="grid-2">
+        <label class="field">
+          <span class="label">{{ g['createGroup.name'] }}<span class="required"> *</span></span>
+          <input class="input" type="text" maxlength="120" [value]="name()" (input)="name.set(text($event))" />
+        </label>
+        <label class="field">
+          <span class="label">{{ g['createGroup.category'] }}<span class="required"> *</span></span>
+          <select class="select" (change)="category.set(text($event))">
+            <option value="Select" [selected]="category() === 'Select'">{{ g['createGroup.select'] }}</option>
+            <option *ngFor="let c of categories" [value]="c" [selected]="category() === c">{{ c }}</option>
+            <!-- A stored category outside mobile's list stays selectable so an edit never loses it. -->
+            <option *ngIf="category() !== 'Select' && !categories.includes($any(category()))" [value]="category()" selected>{{ category() }}</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="field">
+        <span class="label">{{ g['createGroup.description'] }}<span class="required"> *</span></span>
+        <textarea class="input" rows="3" [value]="description()" (input)="description.set(text($event))"></textarea>
+      </label>
+
+      <div class="grid-2">
+        <label class="field">
+          <span class="label">{{ g['createGroup.parent'] }}<span class="required"> *</span></span>
+          <select class="select" [disabled]="!parentAllowed" (change)="onParent(text($event))">
+            <option value="" [selected]="parentCommunityId() === null">{{ parentCommunityId() === null ? g['createGroup.select'] : dash }}</option>
+            <option *ngFor="let o of parentOptions()" [value]="o.id" [selected]="parentCommunityId() === o.id">{{ o.name }}</option>
+            <option *ngIf="orphanParent() as id" [value]="id" selected>{{ dash }}</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="label">{{ g['createGroup.language'] }}<span class="required"> *</span></span>
+          <select class="select" (change)="language.set(text($event))">
+            <option value="Select" [selected]="language() === 'Select'">{{ g['createGroup.select'] }}</option>
+            <option *ngFor="let l of languages" [value]="l" [selected]="language() === l">{{ l }}</option>
+          </select>
+        </label>
+      </div>
+      <tohfa-customer-state
+        *ngIf="parentAllowed && communitiesError() !== null"
+        kind="error"
+        [message]="communitiesErrorText()"
+        (retry)="loadCommunities()"
+      ></tohfa-customer-state>
+
+      <div class="field">
+        <span class="label">{{ g['createGroup.cover'] }}</span>
+        <div class="btn-row start">
+          <button type="button" class="btn" disabled>{{ g['createGroup.coverButton'] }}</button>
+        </div>
+        <p class="ck-note ck-note-unavailable">{{ s['community.gap.group.cover'] }}</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 · Group targeting + 3 · Group settings -->
+  <div class="grid-2">
+    <section class="ck-panel">
+      <div class="ck-panel-head">
+        <h2><span class="material-symbols-outlined" aria-hidden="true">filter_alt</span>{{ g['createGroup.section.targeting'] }}</h2>
+      </div>
+      <div class="ck-panel-body">
+        <label class="field">
+          <span class="label">{{ g['createGroup.farmingType'] }}</span>
+          <select class="select" (change)="farmingType.set(text($event))">
+            <option *ngFor="let o of farmingTypes" [value]="o" [selected]="farmingType() === o">{{ o }}</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="label">{{ g['createGroup.cropInterest'] }}</span>
+          <select class="select" (change)="cropInterest.set(text($event))">
+            <option *ngFor="let o of cropInterests" [value]="o" [selected]="cropInterest() === o">{{ o }}</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="label">{{ g['createGroup.region'] }}</span>
+          <select class="select" (change)="region.set(text($event))">
+            <option *ngFor="let o of regions" [value]="o" [selected]="region() === o">{{ o }}</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <section class="ck-panel">
+      <div class="ck-panel-head">
+        <h2><span class="material-symbols-outlined" aria-hidden="true">tune</span>{{ g['createGroup.section.settings'] }}</h2>
+      </div>
+      <div class="ck-panel-body">
+        <div class="grid-2">
+          <label class="field">
+            <span class="label">{{ g['createGroup.visibility'] }}<span class="required"> *</span></span>
+            <select class="select" (change)="visibility.set(text($event))">
+              <option *ngFor="let o of visibilities" [value]="o" [selected]="visibility() === o">{{ o }}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="label">{{ g['createGroup.membership'] }}<span class="required"> *</span></span>
+            <select class="select" (change)="membership.set(text($event))">
+              <option *ngFor="let o of memberships" [value]="o" [selected]="membership() === o">{{ o }}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="label">{{ g['createGroup.whoCanPost'] }}<span class="required"> *</span></span>
+            <select class="select" (change)="whoCanPost.set(text($event))">
+              <option *ngFor="let o of whoCanPostOptions" [value]="o" [selected]="whoCanPost() === o">{{ o }}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="label">{{ g['createGroup.whoCanComment'] }}<span class="required"> *</span></span>
+            <select class="select" (change)="whoCanComment.set(text($event))">
+              <option *ngFor="let o of whoCanCommentOptions" [value]="o" [selected]="whoCanComment() === o">{{ o }}</option>
+            </select>
+          </label>
+        </div>
+        <label class="row">
+          <input type="checkbox" [checked]="membersCanInvite()" (change)="membersCanInvite.set(checked($event))" />
+          <span class="label">{{ g['createGroup.membersCanInvite'] }}</span>
+        </label>
+      </div>
+    </section>
+  </div>
+
+  <!-- 4 · Add farmers + 5 · Confirmation -->
+  <div class="grid-2">
+    <section class="ck-panel">
+      <div class="ck-panel-head">
+        <h2><span class="material-symbols-outlined" aria-hidden="true">person_add</span>{{ g['createGroup.section.farmers'] }}</h2>
+      </div>
+      <div class="ck-panel-body">
+        <label class="field">
+          <span class="label">{{ g['createGroup.farmerSearch'] }}</span>
+          <input class="input" type="text" readonly />
+        </label>
+        <div class="grid-2">
+          <label class="field">
+            <span class="label">{{ g['createGroup.region'] }}</span>
+            <select class="select" disabled><option>{{ g['createGroup.all'] }}</option></select>
+          </label>
+          <label class="field">
+            <span class="label">{{ g['createGroup.farmingType'] }}</span>
+            <select class="select" disabled><option>{{ g['createGroup.all'] }}</option></select>
+          </label>
+        </div>
+        <p class="ck-note ck-note-info">{{ s['community.gap.group.farmers'] }}</p>
+      </div>
+    </section>
+
+    <section class="ck-panel">
+      <div class="ck-panel-head">
+        <h2><span class="material-symbols-outlined" aria-hidden="true">check_circle</span>{{ g['createGroup.section.confirmation'] }}</h2>
+      </div>
+      <div class="ck-panel-body stack">
+        <div>
+          <div class="kv">
+            <span class="kv-label">{{ g['createGroup.name'] }}</span>
+            <span class="kv-value">{{ name().trim() ? name() : dash }}</span>
+          </div>
+          <div class="kv">
+            <span class="kv-label">{{ g['createGroup.parent'] }}</span>
+            <span class="kv-value">{{ parentName() }}</span>
+          </div>
+          <div class="kv">
+            <span class="kv-label">{{ g['createGroup.membership'] }}</span>
+            <span class="kv-value">{{ membership() !== 'All' ? membership() : dash }}</span>
+          </div>
+        </div>
+        <label class="row">
+          <input type="checkbox" disabled />
+          <span class="label">{{ g['createGroup.notify'] }}</span>
+        </label>
+      </div>
+    </section>
+  </div>
+
+  <p class="hint">{{ g['createGroup.draftUnsupported'] }}</p>
+  <p class="hint">{{ s['community.gap.group.unsent'] }}</p>
+  <p class="hint">{{ s['community.gap.group.language'] }}</p>
+  <p class="hint">{{ s['community.gap.group.members'] }}</p>
+  <p *ngIf="missingEditTarget()" class="error-text">{{ s['community.gap.group.noId'] }}</p>
+  <p *ngIf="!allowed" class="error-text">{{ s['community.denied.subtitle'] }}</p>
+  <p *ngIf="formErrorKey() as key" class="error-text" role="alert">{{ s[key] }}</p>
+  <p *ngIf="saveErrorText() as msg" class="error-text" role="alert">{{ msg }}</p>
+</div>
+
+<div class="ck-form-footer">
+  <button type="button" class="btn" (click)="cancel()">{{ g['createGroup.cancel'] }}</button>
+  <button type="button" class="btn btn-primary" [disabled]="saveDisabled()" [attr.aria-busy]="saving()" (click)="save()">{{ saveLabel() }}</button>
+</div>
+
+<div *ngIf="saved()" class="ck-overlay">
+  <div class="ck-dialog" role="dialog" aria-modal="true" aria-labelledby="gf-saved-title">
+    <div class="ck-dialog-head">
+      <h2 id="gf-saved-title">{{ s['community.publish.success.title'] }}</h2>
+    </div>
+    <p>{{ savedMessage() }}</p>
+    <div class="btn-row">
+      <button type="button" class="btn btn-primary" (click)="done()">{{ s['community.action.ok'] }}</button>
+    </div>
+  </div>
+</div>

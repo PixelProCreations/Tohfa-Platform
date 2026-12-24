@@ -2,7 +2,13 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { type RoleCode, ScopeLevel } from '@tohfa/shared-types';
 import { loadRbac } from '../../rbac/loadRbac.js';
-import { signOAuthLinkToken, signTokenPair, verifyOAuthLinkToken, verifyRefreshToken } from '../../auth/jwt.js';
+import {
+  roleAssignmentSchema,
+  signOAuthLinkToken,
+  signTokenPair,
+  verifyOAuthLinkToken,
+  verifyRefreshToken,
+} from '../../auth/jwt.js';
 import type { Actor } from '../../auth/requireAuth.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { markTokensInvalidBefore } from '../../auth/tokenInvalidation.js';
@@ -10,7 +16,7 @@ import { writeAuditLog } from '../../audit/auditLog.js';
 import { config } from '../../config.js';
 import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
-import { authProfileRepo, authRepo, type AuthRepo, type OAuthIdentityRow } from './auth.repo.js';
+import { authProfileRepo, authRepo, type AuthRepo, type OAuthIdentityRow, type UserRow } from './auth.repo.js';
 import { oauthProviderClient, type OAuthProfile, type OAuthProviderClient } from './oauth.providers.js';
 import { onboardingFieldsByUserId } from './customerOtp.repo.js';
 import { profileCompleteness } from '../customer-profile/customer-profile.completeness.js';
@@ -67,6 +73,90 @@ export interface MySessionResponse {
 
 /** A user has a handful of sessions; this only bounds a pathological account. */
 const MY_SESSIONS_LIMIT = 50;
+
+interface IssuedRole {
+  code: RoleCode;
+  warehouseId?: string | undefined;
+  zoneId?: string | undefined;
+}
+
+/** A role code the access token schema accepts, or undefined for anything else. */
+function asRoleCode(value: string | undefined): RoleCode | undefined {
+  const parsed = roleAssignmentSchema.shape.code.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
+/**
+ * The assignments a session narrowed to `roleCode` may carry, or null when the
+ * account does not hold it. Held means a live `user_roles` row (BR-135); an
+ * account with no role rows at all falls back to its `user_type`, exactly as
+ * it always signed in. A role row set that lacks the role is NOT rescued by
+ * `user_type` any more: that issued a session for a role the account no longer
+ * holds (BR-262).
+ */
+function heldAssignments(user: UserRow, assignments: IssuedRole[], roleCode: string): IssuedRole[] | null {
+  const held = assignments.filter((r) => r.code === roleCode);
+  if (held.length > 0) return held;
+  const legacy = asRoleCode(roleCode);
+  if (assignments.length === 0 && legacy !== undefined && user.user_type === roleCode) {
+    return [{ code: legacy, warehouseId: undefined, zoneId: undefined }];
+  }
+  return null;
+}
+
+/**
+ * BR-262: the role a newly issued session is bound to, carried in the signed
+ * refresh token. A login completed with `roleCode` is bound to it; so is a
+ * login of an account with exactly one role row (there is nothing to choose,
+ * and binding it means a role granted later is not added by a refresh). An
+ * account with no role rows (the `user_type` fall-back) stays unbound and
+ * refreshes exactly as before.
+ */
+function bindingFor(roleCode: string | undefined, assignments: IssuedRole[]): RoleCode | undefined {
+  if (roleCode !== undefined) return asRoleCode(roleCode);
+  const only = assignments[0];
+  return assignments.length === 1 && only !== undefined ? only.code : undefined;
+}
+
+async function liveFarmerId(db: Executor, userId: string): Promise<string | null> {
+  const res = await db.query<{ id: string }>(
+    `SELECT id FROM farmers WHERE user_id = $1 AND deleted_at IS NULL LIMIT 1`,
+    [userId],
+  );
+  return res.rows[0]?.id ?? null;
+}
+
+async function customerIdOf(db: Executor, userId: string): Promise<string | null> {
+  const res = await db.query<{ id: string }>(`SELECT id FROM customers WHERE user_id = $1 LIMIT 1`, [userId]);
+  return res.rows[0]?.id ?? null;
+}
+
+/**
+ * The farmerId / customerId an access token carries. Unchanged for a session
+ * that is not bound to one role. A session bound to a role other than FARMER
+ * never carries a farmerId, and one bound to a role other than CUSTOMER never
+ * carries a customerId (BR-16: the customer side is farm-anonymous; BR-262),
+ * whatever the account's `user_type` says.
+ */
+async function sessionIdentityIds(
+  db: Executor,
+  user: UserRow,
+  roles: IssuedRole[],
+  boundRole: RoleCode | undefined,
+): Promise<{ farmerId: string | null; customerId: string | null }> {
+  const wantsFarmer =
+    boundRole === undefined
+      ? user.user_type === 'FARMER' || roles.some((r) => r.code === 'FARMER')
+      : boundRole === 'FARMER';
+  const wantsCustomer =
+    boundRole === undefined
+      ? user.user_type === 'CUSTOMER' || roles.some((r) => r.code === 'CUSTOMER')
+      : boundRole === 'CUSTOMER';
+  return {
+    farmerId: wantsFarmer ? await liveFarmerId(db, user.id) : null,
+    customerId: wantsCustomer ? await customerIdOf(db, user.id) : null,
+  };
+}
 
 export interface AuthService {
   registerCustomer(input: RegisterCustomerBody): Promise<unknown>;
@@ -597,24 +687,18 @@ export function createAuthService(
         };
       }
 
-      let effectiveRoles = roleAssignments;
+      let effectiveRoles: IssuedRole[] = roleAssignments;
+      // BR-262: a session is bound to the role it is issued for, so a refresh
+      // cannot widen it back to every role the account holds.
+      const boundRole = bindingFor(input.roleCode, roleAssignments);
       if (input.roleCode !== undefined) {
-        const filtered = roleAssignments.filter((r) => r.code === input.roleCode);
-        if (filtered.length > 0) {
-          effectiveRoles = filtered;
-        } else if (user.user_type === input.roleCode) {
-          effectiveRoles = [
-            {
-              code: input.roleCode as RoleCode,
-              warehouseId: undefined,
-              zoneId: undefined,
-            },
-          ];
-        } else {
+        const held = heldAssignments(user, roleAssignments, input.roleCode);
+        if (held === null) {
           throw new AppError('UNAUTHENTICATED', {
             detail: `User does not hold the ${input.roleCode} role.`,
           });
         }
+        effectiveRoles = held;
       } else if (effectiveRoles.length === 0) {
         if (user.user_type === 'FARMER') {
           effectiveRoles = [
@@ -636,22 +720,7 @@ export function createAuthService(
       }
 
 
-      let farmerId: string | null = null;
-      let customerId: string | null = null;
-      if (user.user_type === 'FARMER' || effectiveRoles.some((r) => r.code === 'FARMER')) {
-        const farmerRes = await pool.query<{ id: string }>(
-          `SELECT id FROM farmers WHERE user_id = $1 AND deleted_at IS NULL LIMIT 1`,
-          [user.id],
-        );
-        farmerId = farmerRes.rows[0]?.id ?? null;
-      }
-      if (user.user_type === 'CUSTOMER' || effectiveRoles.some((r) => r.code === 'CUSTOMER')) {
-        const customerRes = await pool.query<{ id: string }>(
-          `SELECT id FROM customers WHERE user_id = $1 LIMIT 1`,
-          [user.id],
-        );
-        customerId = customerRes.rows[0]?.id ?? null;
-      }
+      const { farmerId, customerId } = await sessionIdentityIds(pool, user, effectiveRoles, boundRole);
 
       const sessionExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
       const session = await repo.createSession(pool, {
@@ -673,6 +742,7 @@ export function createAuthService(
         {
           sub: user.id,
           jti: session.id,
+          ...(boundRole === undefined ? {} : { roleCode: boundRole }),
         },
       );
 
@@ -741,33 +811,44 @@ export function createAuthService(
         zoneId: r.zone_id ?? undefined,
       }));
 
-      let farmerId: string | null = null;
-      let customerId: string | null = null;
-      if (user.user_type === 'FARMER' || roleAssignments.some((r) => r.code === 'FARMER')) {
-        const farmerRes = await pool.query<{ id: string }>(
-          `SELECT id FROM farmers WHERE user_id = $1 AND deleted_at IS NULL LIMIT 1`,
-          [user.id],
-        );
-        farmerId = farmerRes.rows[0]?.id ?? null;
+      // BR-262: a session bound to one role (login with roleCode, a single-role
+      // login, the customer OTP sign-in) stays that role. The roles are still
+      // re-read from the database, so a role the account has lost ends the
+      // session here instead of being re-issued, and a role the account has
+      // gained since sign-in is not added.
+      const boundRole = payload.roleCode;
+      let issuedRoles: IssuedRole[] =
+        roleAssignments.length > 0 ? roleAssignments : [{ code: 'CUSTOMER' as RoleCode }];
+      if (boundRole !== undefined) {
+        const held = heldAssignments(user, roleAssignments, boundRole);
+        if (held === null) {
+          throw new AppError('UNAUTHENTICATED', {
+            detail: 'The role this session was issued for is no longer held. Please sign in again.',
+          });
+        }
+        issuedRoles = held;
       }
-      if (user.user_type === 'CUSTOMER' || roleAssignments.some((r) => r.code === 'CUSTOMER')) {
-        const customerRes = await pool.query<{ id: string }>(
-          `SELECT id FROM customers WHERE user_id = $1 LIMIT 1`,
-          [user.id],
-        );
-        customerId = customerRes.rows[0]?.id ?? null;
-      }
+
+      // An unbound session looks its ids up from the role rows, as it always did
+      // (not from the CUSTOMER placeholder above).
+      const { farmerId, customerId } = await sessionIdentityIds(
+        pool,
+        user,
+        boundRole === undefined ? roleAssignments : issuedRoles,
+        boundRole,
+      );
 
       const newPair = signTokenPair(
         {
           sub: user.id,
-          roles: roleAssignments.length > 0 ? roleAssignments : [{ code: 'CUSTOMER' as RoleCode }],
+          roles: issuedRoles,
           farmerId,
           customerId,
         },
         {
           sub: user.id,
           jti: session.id,
+          ...(boundRole === undefined ? {} : { roleCode: boundRole }),
         },
       );
 
@@ -1062,24 +1143,18 @@ export function createAuthService(
         };
       }
 
-      let effectiveRoles = roleAssignments;
+      let effectiveRoles: IssuedRole[] = roleAssignments;
+      // BR-262: a session is bound to the role it is issued for, so a refresh
+      // cannot widen it back to every role the account holds.
+      const boundRole = bindingFor(input.roleCode, roleAssignments);
       if (input.roleCode !== undefined) {
-        const filtered = roleAssignments.filter((r) => r.code === input.roleCode);
-        if (filtered.length > 0) {
-          effectiveRoles = filtered;
-        } else if (user.user_type === input.roleCode) {
-          effectiveRoles = [
-            {
-              code: input.roleCode as RoleCode,
-              warehouseId: undefined,
-              zoneId: undefined,
-            },
-          ];
-        } else {
+        const held = heldAssignments(user, roleAssignments, input.roleCode);
+        if (held === null) {
           throw new AppError('UNAUTHENTICATED', {
             detail: `User does not hold the ${input.roleCode} role.`,
           });
         }
+        effectiveRoles = held;
       } else if (effectiveRoles.length === 0) {
         effectiveRoles = [
           {
@@ -1090,22 +1165,7 @@ export function createAuthService(
         ];
       }
 
-      let farmerId: string | null = null;
-      let customerId: string | null = null;
-      if (user.user_type === 'FARMER' || effectiveRoles.some((r) => r.code === 'FARMER')) {
-        const farmerRes = await pool.query<{ id: string }>(
-          `SELECT id FROM farmers WHERE user_id = $1 AND deleted_at IS NULL LIMIT 1`,
-          [user.id],
-        );
-        farmerId = farmerRes.rows[0]?.id ?? null;
-      }
-      if (user.user_type === 'CUSTOMER' || effectiveRoles.some((r) => r.code === 'CUSTOMER')) {
-        const customerRes = await pool.query<{ id: string }>(
-          `SELECT id FROM customers WHERE user_id = $1 LIMIT 1`,
-          [user.id],
-        );
-        customerId = customerRes.rows[0]?.id ?? null;
-      }
+      const { farmerId, customerId } = await sessionIdentityIds(pool, user, effectiveRoles, boundRole);
 
       const sessionExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
       const session = await repo.createSession(pool, {
@@ -1127,6 +1187,7 @@ export function createAuthService(
         {
           sub: user.id,
           jti: session.id,
+          ...(boundRole === undefined ? {} : { roleCode: boundRole }),
         },
       );
 

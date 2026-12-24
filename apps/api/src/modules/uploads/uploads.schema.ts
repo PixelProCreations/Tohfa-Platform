@@ -20,6 +20,15 @@ export const UploadPurpose = {
   AUDIT_REPORT: 'AUDIT_REPORT',
   /** A warehouse compliance or property document (licence, FSSAI, lease ...) (BR-105). */
   WAREHOUSE_DOCUMENT: 'WAREHOUSE_DOCUMENT',
+  /** Photo or PDF document shared in a learning group post (farmer or admin). */
+  GROUP_POST_MEDIA: 'GROUP_POST_MEDIA',
+  /**
+   * BR-263: the one image of a crop type. Known here only so `uploadPurposeOfStorageKey` reads
+   * the prefix (crops/cropImage.ts is shared with BR-269); it is NOT signable on this branch yet.
+   */
+  CROP_IMAGE: 'CROP_IMAGE',
+  /** BR-269: a photo (cover or extra) of a learning article, uploaded by an admin. */
+  ARTICLE_IMAGE: 'ARTICLE_IMAGE',
 } as const;
 
 export type UploadPurpose = (typeof UploadPurpose)[keyof typeof UploadPurpose];
@@ -47,6 +56,26 @@ export function uploadPurposeOfStorageKey(storageKey: string): UploadPurpose | n
   return null;
 }
 
+/**
+ * Purposes that may only carry an image (JPEG/PNG/WebP), never a PDF. Checked when signing, so a
+ * wrong file type is refused before any bytes move.
+ */
+export const IMAGE_ONLY_PURPOSES: ReadonlySet<UploadPurpose> = new Set([
+  UploadPurpose.CROP_IMAGE,
+  UploadPurpose.ARTICLE_IMAGE,
+]);
+
+/**
+ * BR-263 / BR-269: purposes whose signing needs a permission BEYOND `upload.signed_url.create`
+ * (the route's gate, granted to every role). The extra code guards what the upload will be
+ * attached to and is read from docs/rbac.json (resolveScope), never a role test: an ARTICLE_IMAGE
+ * can only become a learning article's photo, which only `learning.admin.manage` may set.
+ */
+export const PURPOSE_SIGN_PERMISSION: Readonly<Partial<Record<UploadPurpose, string>>> = {
+  [UploadPurpose.CROP_IMAGE]: 'admin.crop_taxonomy.manage',
+  [UploadPurpose.ARTICLE_IMAGE]: 'learning.admin.manage',
+};
+
 export const signUploadBody = z.object({
   purpose: z.enum([
     UploadPurpose.FARMER_DOCUMENT,
@@ -65,6 +94,8 @@ export const signUploadBody = z.object({
     UploadPurpose.WORKER_ID_PROOF,
     UploadPurpose.AUDIT_REPORT,
     UploadPurpose.WAREHOUSE_DOCUMENT,
+    UploadPurpose.GROUP_POST_MEDIA,
+    UploadPurpose.ARTICLE_IMAGE,
   ]),
   contentType: z.enum(ALLOWED_MIME_TYPES, {
     errorMap: () => ({

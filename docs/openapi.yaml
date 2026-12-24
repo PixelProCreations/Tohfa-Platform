@@ -562,9 +562,12 @@ paths:
       description: |
         Rotates the pair: the presented refresh token is invalidated as the new one is issued,
         so a replayed refresh token is treated as theft and revokes the whole session family.
+        BR-262: a session bound to one role at sign-in (login with `roleCode`, a single-role
+        account, the customer OTP sign-in) is re-issued that role only, never every role the
+        account holds; 401 when the account no longer holds it.
       security: []
       x-permission: public
-      x-business-rules: []
+      x-business-rules: [BR-262]
       requestBody:
         required: true
         content:
@@ -5800,8 +5803,16 @@ paths:
         Returns aggregated counts for the 8 overview KPI cards (Total Farmers, Pending Applications,
         Active, Deactivated, Inactive, Expired Certifications, Active Subscriptions, Approval Inbox)
         and distribution of farmers across zones.
+
+        BR-313: `zones` lists EVERY live zone inside the caller's scope, active or not (a zone outside
+        the scope is absent, never a 403), each with `isActive`, `verifiedCount` (kyc VERIFIED) and
+        `pendingCount` (kyc PENDING; REJECTED is in neither). `unassignedFarmers` counts live farmers
+        with no zone inside the scope, so the zone counts plus `unassignedFarmers` equal `totalFarmers`.
+        A FARMER_ADMIN gets only its own zone(s) and 0 unassigned; a scope with no zone dimension gets
+        no zones. (The per-zone `farmingTypes` breakdown of origin/Dev is not served on this branch: it
+        needs migration 0214_farmer_farming_type.)
       x-permission: farmer.profile.view_all
-      x-business-rules: [BR-108]
+      x-business-rules: [BR-108, BR-313]
       responses:
         '200':
           description: Summary KPI metrics and zone breakdown.
@@ -5818,6 +5829,7 @@ paths:
                   - expiredCertifications
                   - activeSubscriptions
                   - approvalInbox
+                  - unassignedFarmers
                   - zones
                 properties:
                   totalFarmers: { type: integer, minimum: 0 }
@@ -5828,17 +5840,21 @@ paths:
                   expiredCertifications: { type: integer, minimum: 0 }
                   activeSubscriptions: { type: integer, minimum: 0 }
                   approvalInbox: { type: integer, minimum: 0 }
+                  unassignedFarmers: { type: integer, minimum: 0, description: 'BR-313: live farmers with no zone, inside the caller''s scope.' }
                   zones:
                     type: array
                     items:
                       type: object
-                      required: [id, code, name, count, ratio]
+                      required: [id, code, name, isActive, count, ratio, verifiedCount, pendingCount]
                       properties:
                         id: { type: string, format: uuid }
                         code: { type: string }
                         name: { type: string }
+                        isActive: { type: boolean, description: 'BR-313: an inactive zone that still holds farmers is listed.' }
                         count: { type: integer, minimum: 0 }
                         ratio: { type: number, minimum: 0, maximum: 1 }
+                        verifiedCount: { type: integer, minimum: 0, description: 'BR-313: farmers with kyc_status VERIFIED.' }
+                        pendingCount: { type: integer, minimum: 0, description: 'BR-313: farmers with kyc_status PENDING (REJECTED is in neither bucket).' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -8125,9 +8141,9 @@ paths:
       tags: [Learning Hub]
       operationId: getLearningArticle
       summary: Get learning article details
-      description: Returns full content of a published learning article (BR-59a).
+      description: Returns full content of a published learning article (BR-59a), with its photos as signed URLs (BR-269). An unpublished article, and so its photos, is 404.
       x-permission: farmer.learning.view
-      x-business-rules: [BR-59]
+      x-business-rules: [BR-59, BR-269]
       parameters:
         - name: id
           in: path
@@ -8351,6 +8367,138 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
+  /farmers/me/learning/groups/{id}/posts:
+    get:
+      tags: [Learning Hub]
+      operationId: listLearningGroupPosts
+      summary: List posts in a group feed
+      description: Returns paginated feed posts (with optional signed media URL and comment count) for a community group.
+      x-permission: farmer.learning.view
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Group feed posts
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Learning Hub]
+      operationId: createLearningGroupPost
+      summary: Create a post in a group feed
+      description: Publishes a post (text and/or GROUP_POST_MEDIA upload) in a community group for members.
+      x-permission: farmer.learning.participate_own
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Post created
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /farmers/me/learning/groups/{id}/posts/{postId}:
+    delete:
+      tags: [Learning Hub]
+      operationId: deleteLearningGroupPost
+      summary: Delete own post from a group feed
+      description: Soft-deletes a post authored by the caller farmer.
+      x-permission: farmer.learning.participate_own
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Post deleted
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /farmers/me/learning/groups/{id}/posts/{postId}/comments:
+    get:
+      tags: [Learning Hub]
+      operationId: listLearningGroupPostComments
+      summary: List comments on a group post
+      description: Returns comments on a group feed post in chronological order.
+      x-permission: farmer.learning.view
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Post comments
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Learning Hub]
+      operationId: createLearningGroupPostComment
+      summary: Comment on a group post
+      description: Adds a comment on a group feed post for group members.
+      x-permission: farmer.learning.participate_own
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Comment created
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/learning-hub:
     get:
@@ -8440,9 +8588,9 @@ paths:
       tags: [Learning Hub]
       operationId: createLearningArticle
       summary: Create a learning article
-      description: Publishes an educational blog article (BR-59d).
+      description: Publishes an educational blog article (BR-59d). Optional cover and up to 6 extra photos (`coverImageUploadId`, `imageUploadIds`; BR-269).
       x-permission: learning.admin.manage
-      x-business-rules: [BR-59, BR-35]
+      x-business-rules: [BR-59, BR-35, BR-269]
       requestBody:
         required: true
         content:
@@ -8489,9 +8637,9 @@ paths:
       tags: [Learning Hub]
       operationId: updateLearningArticle
       summary: Update a learning article
-      description: Updates article title, content, or publication status (BR-59d).
+      description: Updates article title, content, or publication status (BR-59d). `coverImageUploadId` / `imageUploadIds` set, replace or clear the photos; absent leaves them (BR-269).
       x-permission: learning.admin.manage
-      x-business-rules: [BR-59, BR-35]
+      x-business-rules: [BR-59, BR-35, BR-269]
       parameters:
         - name: id
           in: path
@@ -8976,6 +9124,138 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /admin/learning/groups/{id}/posts:
+    get:
+      tags: [Learning Hub]
+      operationId: listAdminLearningGroupPosts
+      summary: List posts in a group feed (admin)
+      description: Returns paginated farmer and admin posts in a learning group.
+      x-permission: learning.admin.manage
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Group feed posts
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Learning Hub]
+      operationId: createAdminLearningGroupPost
+      summary: Create a post in a group feed (admin)
+      description: Publishes an admin post (text and/or GROUP_POST_MEDIA upload) in a community group.
+      x-permission: learning.admin.manage
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Post created
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /admin/learning/groups/{id}/posts/{postId}:
+    delete:
+      tags: [Learning Hub]
+      operationId: deleteAdminLearningGroupPost
+      summary: Delete a post from a group feed (admin)
+      description: Soft-deletes a group post for moderation.
+      x-permission: learning.admin.manage
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Post deleted
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /admin/learning/groups/{id}/posts/{postId}/comments:
+    get:
+      tags: [Learning Hub]
+      operationId: listAdminLearningGroupPostComments
+      summary: List comments on a group post (admin)
+      description: Returns comments on a group feed post.
+      x-permission: learning.admin.manage
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Post comments
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Learning Hub]
+      operationId: createAdminLearningGroupPostComment
+      summary: Reply to a group post (admin)
+      description: Adds an admin comment on a group feed post.
+      x-permission: learning.admin.manage
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Comment created
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/learning/{type}/{id}/submit-review:
@@ -17950,6 +18230,83 @@ paths:
                 items: { $ref: '#/components/schemas/PublicZoneListItem' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /admin/platform-accounts:
+    get:
+      tags: [Platform]
+      operationId: listPlatformBankAccounts
+      summary: List TOHFA platform bank accounts (BR-331)
+      description: |
+        Every platform bank account, inactive (removed) ones included, primary first, then active,
+        then newest. The account number is only ever returned masked (`****<last4>`). Super Admin only.
+      x-permission: system.config.manage
+      x-business-rules: [BR-331]
+      responses:
+        '200':
+          description: Platform bank accounts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformBankAccountList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Platform]
+      operationId: createPlatformBankAccount
+      summary: Add a platform bank account (BR-331)
+      description: |
+        Stores only the last 4 digits and a SHA-256 hash of `accountNumber`; the response carries
+        `accountNumberMasked`. `isPrimary: true` demotes every other primary account in the same
+        transaction (at most one primary). Writes `system.config.manage` / `platform_bank_account`
+        to `audit_log` in the same transaction. Moves no money, so no `Idempotency-Key`.
+      x-permission: system.config.manage
+      x-business-rules: [BR-331]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformBankAccountCreateRequest' }
+      responses:
+        '201':
+          description: Platform bank account added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformBankAccount' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/platform-accounts/{id}:
+    patch:
+      tags: [Platform]
+      operationId: updatePlatformBankAccount
+      summary: Make primary, change purpose or remove a platform bank account (BR-331)
+      description: |
+        Only `isActive`, `isPrimary` and `purpose` change; bank details are immutable. Remove is
+        `isActive: false` (the row stays, listed as inactive). `isPrimary: true` demotes every other
+        primary in the same transaction. Writes an `audit_log` row with before/after in the same
+        transaction. Unknown id is 404.
+      x-permission: system.config.manage
+      x-business-rules: [BR-331]
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformBankAccountUpdateRequest' }
+      responses:
+        '200':
+          description: Updated platform bank account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformBankAccount' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /admin/zones:
     get:
       tags: [Platform]
@@ -17961,7 +18318,7 @@ paths:
         Requires `zone.view`, granted to SUPER_ADMIN, TOHFA_ADMIN, MAIN_WH_ADMIN, and
         SUB_WH_ADMIN at `all`, and FARMER_ADMIN at `own` (confined to assigned zone).
       x-permission: zone.view
-      x-business-rules: [BR-161]
+      x-business-rules: [BR-161, BR-313]
       parameters:
         - name: status
           in: query
@@ -17989,6 +18346,32 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Platform]
+      operationId: createAdminZone
+      summary: Create an agricultural zone (BR-240)
+      description: |
+        Creates a new agricultural zone with taluk/code uniqueness enforcement (409 on conflict)
+        and active `warehouseId` validation (422 if inactive or missing). The code is stored
+        upper-cased. Writes `zone.create` to `audit_log` in the same transaction.
+      x-permission: zone.manage
+      x-business-rules: [BR-161, BR-240]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminZoneCreateRequest' }
+      responses:
+        '201':
+          description: Zone created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminZoneDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/zones/{id}:
     get:
@@ -18000,7 +18383,7 @@ paths:
         zone manager (BR-161). Manager mobile is masked per BR-92.
         FARMER_ADMIN requesting an out-of-scope zone receives 404 NOT FOUND.
       x-permission: zone.view
-      x-business-rules: [BR-161, BR-92]
+      x-business-rules: [BR-161, BR-92, BR-313]
       parameters:
         - $ref: '#/components/parameters/IdParam'
       responses:
@@ -18012,6 +18395,67 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    patch:
+      tags: [Platform]
+      operationId: updateAdminZone
+      summary: Edit or deactivate an agricultural zone (BR-240)
+      description: |
+        Updates zone metadata, mapped warehouse, or taluks (taluks are replaced as a set). Setting
+        `isActive: false` is refused with 409 (`CONFLICT` with `meta.farmerCount`) while live
+        farmers remain assigned. Writes `zone.update` to `audit_log` in the same transaction;
+        the derived `updatedAt` and `farmAreaAcres` are left out of the audit image (BR-313).
+      x-permission: zone.manage
+      x-business-rules: [BR-161, BR-240, BR-313]
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminZoneUpdateRequest' }
+      responses:
+        '200':
+          description: Updated zone detail.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminZoneDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/zones/{id}/transfer-farmers:
+    post:
+      tags: [Platform]
+      operationId: transferZoneFarmers
+      summary: Transfer farmers to another active zone (BR-240)
+      description: |
+        Moves the live farmers of zone `{id}` (all of them, or only `farmerIds`) to the active
+        `targetZoneId` in one statement inside one transaction, with one `zone.transfer_farmers`
+        audit row (carrying `reason`) in the same transaction. A target equal to the source, or
+        an inactive target, is 422; an unknown source or target is 404.
+      x-permission: zone.manage
+      x-business-rules: [BR-240]
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ZoneTransferFarmersRequest' }
+      responses:
+        '200':
+          description: Farmers transferred.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ZoneTransferFarmersResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/promotions:
@@ -18602,8 +19046,10 @@ paths:
         Clients upload documents, certificates, produce photos and pod photos directly to
         blob storage using the returned pre-signed URL, then send the resulting `fileUrl`
         to the relevant endpoint. Large files may be uploaded in resumable chunks.
+        Purpose `ARTICLE_IMAGE` (BR-269) additionally requires `learning.admin.manage` (403
+        `FORBIDDEN` otherwise) and accepts images only.
       x-permission: upload.signed_url.create
-      x-business-rules: []
+      x-business-rules: [BR-269]
       requestBody:
         required: true
         content:
@@ -18617,6 +19063,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SignedUploadTarget' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -20339,8 +20786,14 @@ paths:
         change `summary`. `sort` picks the order; the cursor carries the sort value and the id, so
         a cursor minted for another `sort` is 422 `VALIDATION_FAILED`. Every item also carries
         `issueCount` and `ticketCount`.
+
+        GST & business record (BR-323): every item carries `gstRecordStatus` (`RECORDED` /
+        `INCOMPLETE` for B2B and HORECA, `null` for RETAIL) and `missingRequired`. `segment` keeps
+        only individual or only business customers; `gstRecord` keeps only business customers whose
+        record has that status. Like the other filters they narrow the visible set and do not change
+        `summary`; `summary.businessIncomplete` counts the whole visible set.
       x-permission: customer.list.view
-      x-business-rules: [BR-91, BR-92, BR-98, BR-115]
+      x-business-rules: [BR-91, BR-92, BR-98, BR-115, BR-323]
       parameters:
         - name: q
           in: query
@@ -20370,6 +20823,14 @@ paths:
             type: string
             enum: [name, -name, createdAt, -createdAt, lifetimeValue, -lifetimeValue, totalOrders, -totalOrders]
             default: name
+        - name: segment
+          in: query
+          description: '`INDIVIDUAL` = RETAIL customers only, `BUSINESS` = B2B and HORECA only (BR-323).'
+          schema: { type: string, enum: [INDIVIDUAL, BUSINESS] }
+        - name: gstRecord
+          in: query
+          description: 'Only business customers whose GST & business record has this status (BR-323). Implies business customers.'
+          schema: { $ref: '#/components/schemas/GstRecordStatus' }
         - { $ref: '#/components/parameters/CursorParam' }
         - { $ref: '#/components/parameters/LimitParam' }
       responses:
@@ -20392,6 +20853,8 @@ paths:
         (logs in via mobile OTP). Automatically creates a wallet with zero balance and customer addresses if provided.
         Reuses live farmer/farmer admin users by attaching the CUSTOMER role (returns `linkedToExistingUser: true`).
         Rejects existing active customer mobile or administrative user mobile with 409 CONFLICT.
+        A supplied `email` already held by another live user (case-insensitive) is 409 CONFLICT
+        (BR-160g); the linked user's own email is not a conflict and is never overwritten.
       x-permission: customer.record.create
       x-business-rules: [BR-160, BR-135, BR-34]
       requestBody:
@@ -20408,7 +20871,105 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409':
+          description: |
+            `CONFLICT`, nothing written. The mobile belongs to an administrative account (BR-135), or
+            `detail` names the identifier: "A customer with this mobile number already exists" (a live
+            customer holds the mobile), "A customer with this email already exists" (the email belongs to another live
+            user, BR-160g) or "A customer with this GSTIN already exists" (BR-160d). A concurrent
+            request that wins the unique index gets the same 409, never a 500 (BR-160g).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/customers/dashboard:
+    get:
+      tags: [Customers]
+      operationId: getAdminCustomerDashboard
+      summary: Customer management dashboard metrics and registration trend
+      description: |
+        Returns total and type counts across the caller's visible customer set (BR-91), plus
+        period-filtered new registrations, recent non-cancelled orders, and registration trend
+        buckets in Asia/Kolkata (IST).
+      x-permission: customer.list.view
+      x-business-rules: [BR-91, BR-98]
+      parameters:
+        - in: query
+          name: period
+          required: false
+          schema:
+            type: string
+            enum: [thisWeek, lastWeek, thisMonth, last30Days, allTime]
+            default: thisWeek
+      responses:
+        '200':
+          description: Dashboard metrics and registration trend for the selected period.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCustomerDashboardResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/customers/support-tickets:
+    get:
+      tags: [Customers]
+      operationId: listAdminCustomerSupportInbox
+      summary: Central customer support inbox (every visible customer's tickets)
+      description: |
+        Every support ticket raised by a customer the caller can see, newest first
+        (`created_at` DESC, id DESC), in one list, so an admin does not have to open each customer
+        (BR-328). Scope `all` (SUPER_ADMIN, TOHFA_ADMIN) lists every customer's tickets; scope `own`
+        (MAIN_WH_ADMIN, SUB_WH_ADMIN) lists only the tickets of customers visible under BR-91 (an
+        order or a top-up at the actor's warehouse, or `preferred_warehouse_id` equal to it), applied
+        in SQL. Out-of-scope tickets are simply absent: the page is empty, never 403. Farmer tickets
+        (`support_tickets.customer_id` NULL, and `/admin/support-tickets`) are never listed here.
+        Each row is the `AdminCustomerSupportTicket` shape with the same BR-97 redaction (per
+        customer, for an `own` actor) plus the customer's id, name and code; no contact field (BR-92).
+        Open a row with `GET /admin/customers/{customerId}/support-tickets/{ticketId}`; replies go to
+        `POST .../replies` (double-gated, BR-97d).
+        Each row carries `assignedTo` (BR-329), and `assignee` narrows the list by it, always
+        inside the BR-91 visibility (it never widens it).
+      x-permission: customer.support_history.view
+      x-business-rules: [BR-328, BR-329, BR-91, BR-97, BR-92]
+      parameters:
+        - { $ref: '#/components/parameters/CursorParam' }
+        - { $ref: '#/components/parameters/LimitParam' }
+        - in: query
+          name: status
+          required: false
+          description: 'Only tickets in this status (API vocabulary; `IN_PROGRESS` matches the stored `INVESTIGATING`).'
+          schema:
+            type: string
+            enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED, CANCELLED]
+        - in: query
+          name: assignee
+          required: false
+          description: |
+            BR-329: `me` = tickets assigned to the caller (resolved from the access token, never
+            from a parameter); `unassigned` = tickets with no assignee; a user id = tickets assigned
+            to that admin. Any other value is 422.
+          schema:
+            oneOf:
+              - { type: string, enum: [me, unassigned] }
+              - { type: string, format: uuid }
+      responses:
+        '200':
+          description: A page of tickets across the visible customers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AdminCustomerSupportInboxItem' } }
+                  page: { $ref: '#/components/schemas/PageMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -20420,10 +20981,12 @@ paths:
       description: |
         404, not 403, when the customer does not exist or is outside the caller's scope (BR-91), with
         the same body in both cases. For an `own` actor the response is masked (BR-92): name, masked
-        mobile, customer code and non-personal aggregates only; `mobile`, `email` and `addresses` are
-        absent.
+        mobile, customer code and non-personal aggregates only; `mobile`, `email`, `addresses`,
+        `businessPhone`, `businessEmail` and `businessAddress` are absent. The GST & business record
+        (`gstRecordStatus`, `missingRequired`), `invoicesIssued` and `updatedAt` are always present
+        (BR-323).
       x-permission: customer.detail.view
-      x-business-rules: [BR-91, BR-92]
+      x-business-rules: [BR-91, BR-92, BR-323]
       parameters:
         - { $ref: '#/components/parameters/CustomerIdPathParam' }
       responses:
@@ -20446,8 +21009,19 @@ paths:
         Authorized by `customer.profile.edit` (BR-160). Allows updating customer name, email, business name, business type,
         customer type, preferred warehouse, and address. `mobile` is locked per BR-33 and cannot be modified.
         Editing `gstin` requires `customer.gst_details.manage` permission and resets `gstVerified` to false.
+        An `email` held by another live user (case-insensitive) is 409 CONFLICT "A customer with this
+        email already exists" (BR-160g); keeping or re-casing the customer's own email is allowed. A
+        duplicate GSTIN is 409 CONFLICT; a lost unique-index race is the same 409, never a 500.
+
+        BR-323: also edits `contactPerson`, `businessPhone`, `businessEmail` and the billing address
+        (`businessAddress`, a `customer_addresses` row that is never the default; `null` clears it).
+        `registeredBusinessName`, `gstRegisteredAddress` and `gstin` need a non-`view`
+        `customer.gst_details.manage` scope (403 `FORBIDDEN` otherwise). A malformed field is 422
+        `VALIDATION_FAILED` keyed `body.<field>`. `gstVerified` is response-only on this endpoint: no
+        GST verification service is integrated and it does not affect `gstRecordStatus`. The audit row
+        names the changed fields and never carries contact or address values. Returns the detail.
       x-permission: customer.profile.edit
-      x-business-rules: [BR-160, BR-33]
+      x-business-rules: [BR-160, BR-33, BR-323]
       parameters:
         - { $ref: '#/components/parameters/CustomerIdPathParam' }
       requestBody:
@@ -20757,6 +21331,55 @@ paths:
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
           description: '`VALIDATION_FAILED`: invalid body, or the reply names a farmer identity (BR-97c).'
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/customers/{customerId}/support-tickets/{ticketId}/assign:
+    patch:
+      tags: [Customers]
+      operationId: assignAdminCustomerSupportTicket
+      summary: Assign a customer support ticket to an admin (or un-assign it)
+      description: |
+        Sets `support_tickets.assigned_to` (BR-329), the customer-ticket counterpart of
+        `PATCH /admin/support-tickets/{id}/assign` (farmer help-desk). Only
+        `support.ticket.manage_any` may assign (SUPER_ADMIN and TOHFA_ADMIN, both scope `all`);
+        every other role is 403. The resolved scope also decides customer visibility (BR-91).
+
+        `assignedToUserId` is required: a user id assigns, `null` un-assigns. A user id must be an
+        ACTIVE, not deleted user holding a current role that grants `support.ticket.manage_any`
+        (422 `VALIDATION_FAILED` with `errors["body.assignedToUserId"]` otherwise). The ticket row is
+        locked for the change; a `CLOSED` ticket cannot be (re)assigned (409
+        `INVALID_STATE_TRANSITION`). `updated_at` is set, and one audit row
+        `customer_support_ticket.assign` (entity `support_ticket`, before / after assignee id and
+        the customer id, no names) is written in the same transaction. Sending the current assignee
+        again changes nothing: no write and no audit row, the same detail is returned (a safe replay).
+
+        Errors: 404 `NOT_FOUND` when the customer is outside the scope or the ticket is not this
+        customer's (never 403, BR-91). Returns the ticket detail after the change.
+      x-permission: support.ticket.manage_any
+      x-business-rules: [BR-329, BR-91, BR-35]
+      parameters:
+        - { $ref: '#/components/parameters/CustomerIdPathParam' }
+        - { name: ticketId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminCustomerSupportAssignRequest' }
+      responses:
+        '200':
+          description: The ticket after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCustomerSupportTicketDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: '`INVALID_STATE_TRANSITION`: the ticket is CLOSED.'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+          description: '`VALIDATION_FAILED`: invalid body, or the assignee is not an active admin holding `support.ticket.manage_any`.'
         '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/sales/summary:
@@ -22539,7 +23162,14 @@ components:
       properties:
         purpose:
           type: string
-          enum: [FARMER_DOCUMENT, CERTIFICATE, LISTING_PHOTO, GRN_PHOTO, QC_PHOTO, POD_PHOTO, PROFILE_PHOTO, ISSUE_PHOTO, DIARY_PHOTO, DIARY_VOICE_NOTE, SOIL_TEST_REPORT, PEST_PHOTO, WORKER_PHOTO, WORKER_ID_PROOF, AUDIT_REPORT, WAREHOUSE_DOCUMENT]
+          enum: [FARMER_DOCUMENT, CERTIFICATE, LISTING_PHOTO, GRN_PHOTO, QC_PHOTO, POD_PHOTO, PROFILE_PHOTO, ISSUE_PHOTO, DIARY_PHOTO, DIARY_VOICE_NOTE, SOIL_TEST_REPORT, PEST_PHOTO, WORKER_PHOTO, WORKER_ID_PROOF, AUDIT_REPORT, WAREHOUSE_DOCUMENT, GROUP_POST_MEDIA, ARTICLE_IMAGE]
+          description: |
+            `GROUP_POST_MEDIA` is a photo or PDF shared in a learning group post (farmer or admin),
+            attached by `mediaUploadId` on the group post endpoints.
+            `ARTICLE_IMAGE` (BR-269) is a learning article's cover or extra photo: only `image/jpeg`,
+            `image/png` or `image/webp` (else 422 naming `body.contentType`), and signing it also
+            needs `learning.admin.manage` (else 403). Keys are `article_image/<uuid><ext>`. Never a
+            public upload.
         contentType: { type: string, examples: [image/jpeg, application/pdf] }
         sizeBytes: { type: integer, minimum: 1, maximum: 26214400 }
         fileName: { type: string, maxLength: 200 }
@@ -24087,7 +24717,7 @@ components:
     AdminFarmerListItem:
       type: object
       description: One farmer in the admin directory (BR-108). Admin-only; never served to a customer (BR-16).
-      required: [id, tohfaFarmerId, fullName, mobile, accountStatus, applicationStatus, kycStatus, zone, overallRating, ratingTier, landLocationCount, isMarketBlocked, createdAt]
+      required: [id, tohfaFarmerId, fullName, mobile, accountStatus, applicationStatus, kycStatus, zone, overallRating, ratingTier, landLocationCount, isMarketBlocked, createdAt, village, areaAcres]
       properties:
         id: { type: string, format: uuid }
         tohfaFarmerId: { type: string }
@@ -24108,6 +24738,11 @@ components:
         landLocationCount: { type: integer, minimum: 0, description: Live land locations (`farms` rows). }
         isMarketBlocked: { type: boolean }
         createdAt: { type: string, format: date-time }
+        village: { type: [string, 'null'], description: 'BR-313: `farmers.village`.' }
+        areaAcres:
+          type: [string, 'null']
+          pattern: '^\d+\.\d{2}$'
+          description: 'BR-313: SQL `ROUND(SUM(farms.area_acres), 2)::text` over the farmer''s live farms, e.g. "3.75"; null when none records an area. A string, never a float.'
 
     AdminFarmerListResponse:
       type: object
@@ -29759,7 +30394,7 @@ components:
 
     LearningArticle:
       type: object
-      required: [id, title, content, readTime, author, tag, language, isPublished, crops, createdAt, updatedAt]
+      required: [id, title, content, readTime, author, tag, language, isPublished, crops, coverImageUrl, images, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
         title: { type: string }
@@ -29782,13 +30417,27 @@ components:
           type: array
           description: BR-59r. Ordered by crop name. Empty when the article is not tagged.
           items: { $ref: '#/components/schemas/LearningCropRef' }
+        coverImageUrl:
+          type: [string, 'null']
+          format: uri
+          description: |
+            BR-269. Short-lived (15-minute) signed read URL of the cover photo, or null when the
+            article has no cover. Never a storage key.
+        images:
+          type: array
+          maxItems: 6
+          description: BR-269. The extra photos (NOT the cover), in display order. Empty when none.
+          items: { $ref: '#/components/schemas/LearningArticleImage' }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
 
     LearningArticleSummary:
       type: object
-      description: A list row. Carries the snippet only; the full body is returned by the detail endpoint.
-      required: [id, title, readTime, author, tag, language, isPublished, crops, createdAt, updatedAt]
+      description: |
+        A list row. Carries the snippet only; the full body is returned by the detail endpoint.
+        BR-269: the photos (cover + extras, signed) ARE carried, so a reader opens without a second
+        call; they are read in the same query as the page.
+      required: [id, title, readTime, author, tag, language, isPublished, crops, coverImageUrl, images, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
         title: { type: string }
@@ -29810,8 +30459,58 @@ components:
           type: array
           description: BR-59r. Ordered by crop name. Empty when the article is not tagged.
           items: { $ref: '#/components/schemas/LearningCropRef' }
+        coverImageUrl:
+          type: [string, 'null']
+          format: uri
+          description: |
+            BR-269. Short-lived (15-minute) signed read URL of the cover photo, or null when the
+            article has no cover. Never a storage key.
+        images:
+          type: array
+          maxItems: 6
+          description: BR-269. The extra photos (NOT the cover), in display order. Empty when none.
+          items: { $ref: '#/components/schemas/LearningArticleImage' }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    LearningArticleImage:
+      type: object
+      description: BR-269. One extra photo of a learning article.
+      additionalProperties: false
+      required: [id, url, sortOrder]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The photo's UPLOAD id (`SignedUploadTarget.id`). Send it back in `imageUploadIds` to keep the photo.
+        url:
+          type: string
+          format: uri
+          description: Short-lived (15-minute) signed read URL. Never a storage key.
+        sortOrder:
+          type: integer
+          minimum: 0
+          description: 0-based position among the extra photos.
+    LearningArticleCoverImageUploadId:
+      type: [string, 'null']
+      format: uuid
+      description: |
+        BR-269. The cover photo: an `ARTICLE_IMAGE` upload id (`SignedUploadTarget.id`). On update:
+        a uuid sets or replaces the cover, `null` removes it, absent leaves it. A photo already on
+        the article may be kept by any admin; a NEW one must be the caller's own, completed upload
+        signed for `ARTICLE_IMAGE` (an image whose bytes are in storage), else 422
+        `VALIDATION_FAILED` with `errors["body.coverImageUploadId"]` and nothing is written. May not
+        also be in `imageUploadIds` (422).
+    LearningArticleImageUploadIds:
+      type: array
+      maxItems: 6
+      uniqueItems: true
+      items: { type: string, format: uuid }
+      description: |
+        BR-269. The extra photos (besides the cover), in display order, as `ARTICLE_IMAGE` upload
+        ids. On update the array REPLACES the whole extra set (`[]` clears it); absent leaves it.
+        At most 6, no repeats, none equal to the (resulting) cover; a new id passes the same checks
+        as `coverImageUploadId`. Any refusal is 422 `VALIDATION_FAILED` with
+        `errors["body.imageUploadIds"]` and nothing is written.
 
     LearningArticlesListResponse:
       type: object
@@ -29835,6 +30534,8 @@ components:
         language: { type: string, enum: [en, ta] }
         isPublished: { type: boolean }
         cropIds: { $ref: '#/components/schemas/LearningCropIds' }
+        coverImageUploadId: { $ref: '#/components/schemas/LearningArticleCoverImageUploadId' }
+        imageUploadIds: { $ref: '#/components/schemas/LearningArticleImageUploadIds' }
 
     UpdateLearningArticleRequest:
       type: object
@@ -29848,6 +30549,8 @@ components:
         language: { type: string, enum: [en, ta] }
         isPublished: { type: boolean }
         cropIds: { $ref: '#/components/schemas/LearningCropIds' }
+        coverImageUploadId: { $ref: '#/components/schemas/LearningArticleCoverImageUploadId' }
+        imageUploadIds: { $ref: '#/components/schemas/LearningArticleImageUploadIds' }
 
     LearningVideo:
       type: object
@@ -30016,7 +30719,15 @@ components:
         isJoined: { type: boolean }
         isArchived: { type: boolean }
         archivedAt: { type: [string, 'null'], format: date-time }
-        communityId: { type: [string, 'null'], format: uuid }
+        communityId:
+          type: [string, 'null']
+          format: uuid
+          description: The group's community, null for a standalone group. Always present on farmer group reads (BR-270).
+        communityName:
+          type: [string, 'null']
+          description: >-
+            BR-270. Farmer group reads only (list, detail; always present there).
+            The community's name while it is active (not archived, not deleted); null otherwise.
         reviewStatus:
           type: string
           enum: [NOT_SUBMITTED, PENDING_REVIEW, APPROVED, REJECTED]
@@ -31355,7 +32066,7 @@ components:
         `mobile` and `email` are ABSENT (not null) — only `name`, `mobileMasked` and `customerCode`
         identify the customer (BR-92). Scope `all` actors also receive `mobile` and `email`.
         No farm field ever appears (BR-16).
-      required: [id, customerCode, name, mobileMasked, customerType, businessName, status, isNew, preferredWarehouseId, totalOrders, lastActivityAt, piiMasked, createdAt, issueCount, ticketCount]
+      required: [id, customerCode, name, mobileMasked, customerType, businessName, businessType, gstin, gstVerified, status, isNew, preferredWarehouseId, totalOrders, lastActivityAt, piiMasked, createdAt, issueCount, ticketCount, contactPerson, registeredBusinessName, gstRegisteredAddress, gstRecordStatus, missingRequired, updatedAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -31366,6 +32077,9 @@ components:
         email: { type: [string, 'null'], format: email, description: Present only when `piiMasked` is false (scope `all`). }
         customerType: { type: string, enum: [RETAIL, B2B, HORECA] }
         businessName: { type: [string, 'null'], description: B2B/Horeca account business name (not a person). }
+        businessType: { type: [string, 'null'], description: Business category or subtype. }
+        gstin: { type: [string, 'null'], description: 15-character GSTIN when provided. }
+        gstVerified: { type: boolean, description: Whether GSTIN has been verified. }
         status: { type: string, enum: [ACTIVE, INACTIVE], description: 'Derived from `system_config.active_customer_window_days` (BR-98).' }
         isNew: { type: boolean, description: Created within the active-customer window (BR-98). }
         preferredWarehouseId: { type: [string, 'null'], format: uuid }
@@ -31381,6 +32095,26 @@ components:
           type: integer
           minimum: 0
           description: 'Support tickets of this customer, counted exactly as `GET /admin/customers/{customerId}/support-tickets` lists them (BR-115).'
+        contactPerson: { type: [string, 'null'], description: 'BR-323: the business contact person.' }
+        businessPhone: { type: [string, 'null'], description: 'BR-323: business phone. Personal data: present only when `piiMasked` is false.' }
+        businessEmail: { type: [string, 'null'], description: 'BR-323: business e-mail. Personal data: present only when `piiMasked` is false.' }
+        registeredBusinessName: { type: [string, 'null'], description: 'BR-323: name on the GST registration.' }
+        gstRegisteredAddress: { type: [string, 'null'], description: 'BR-323: address on the GST registration, free text.' }
+        businessAddress:
+          description: 'BR-323: the billing address, or null when none is recorded. Present only when `piiMasked` is false.'
+          oneOf:
+            - { $ref: '#/components/schemas/AdminCustomerAddress' }
+            - { type: 'null' }
+        gstRecordStatus:
+          description: 'BR-323: RECORDED when business name, business type, a format-valid GSTIN and a billing address are all present, else INCOMPLETE; null for a RETAIL customer.'
+          oneOf:
+            - { $ref: '#/components/schemas/GstRecordStatus' }
+            - { type: 'null' }
+        missingRequired:
+          type: array
+          description: 'BR-323: the missing required items, in this order; empty exactly when RECORDED (and for RETAIL).'
+          items: { $ref: '#/components/schemas/GstMissingItem' }
+        updatedAt: { type: string, format: date-time, description: 'BR-323: last change to the customer record (`createdAt` when never changed).' }
 
     AdminCustomerListResponse:
       type: object
@@ -31391,13 +32125,34 @@ components:
         page: { $ref: '#/components/schemas/PageMeta' }
         summary:
           type: object
-          description: Counts over the whole visible set (all pages), never beyond the caller's scope (BR-91e).
-          required: [total, active, new]
+          description: |
+            Counts over the whole visible set (all pages), never beyond the caller's scope (BR-91e).
+            Every figure ignores the cursor, `limit`, `sort` and the list filters (`q`, `status`, `crop`,
+            `grade`, `from`, `to`, `segment`, `gstRecord`). `byType` was added 2026-12-23 (BR-91j);
+            `individual`, `business` and `businessIncomplete` were ported from origin/Dev (BR-323).
+          required: [total, active, new, individual, business, businessIncomplete, byType]
           additionalProperties: false
           properties:
             total: { type: integer, minimum: 0 }
             active: { type: integer, minimum: 0 }
             new: { type: integer, minimum: 0 }
+            individual: { type: integer, minimum: 0, description: 'RETAIL customers in the visible set. Always equals `byType.individual`.' }
+            business: { type: integer, minimum: 0, description: 'B2B and HORECA customers in the visible set. Always equals `byType.business`.' }
+            businessIncomplete: { type: integer, minimum: 0, description: 'BR-323: business customers in the visible set whose GST & business record is INCOMPLETE.' }
+            byType:
+              type: object
+              description: |
+                Visible customers per `customer_type` (BR-91j). `retail + b2b + horeca = total`.
+                `individual` equals `retail` (the "Individual" label) and `business` equals
+                `b2b + horeca` (the "Business (B2B/HORECA)" label).
+              required: [retail, b2b, horeca, individual, business]
+              additionalProperties: false
+              properties:
+                retail: { type: integer, minimum: 0 }
+                b2b: { type: integer, minimum: 0 }
+                horeca: { type: integer, minimum: 0 }
+                individual: { type: integer, minimum: 0, description: Equals `retail`. }
+                business: { type: integer, minimum: 0, description: Equals `b2b + horeca`. }
 
     AdminCustomerDetail:
       type: object
@@ -31405,7 +32160,7 @@ components:
         Allow-list. For scope `own` (`piiMasked: true`) `mobile`, `email` and `addresses` are ABSENT;
         only `name`, `mobileMasked`, `customerCode` and non-personal aggregates are returned (BR-92).
         No farm field ever appears (BR-16).
-      required: [id, customerCode, name, mobileMasked, customerType, businessName, businessType, gstin, gstVerified, status, isNew, preferredWarehouseId, totalOrders, lifetimeValue, walletBalance, lastOrderAt, lastActivityAt, piiMasked, createdAt]
+      required: [id, customerCode, name, mobileMasked, customerType, businessName, businessType, gstin, gstVerified, status, isNew, preferredWarehouseId, totalOrders, lifetimeValue, walletBalance, lastOrderAt, lastActivityAt, piiMasked, createdAt, contactPerson, registeredBusinessName, gstRegisteredAddress, gstRecordStatus, missingRequired, updatedAt, invoicesIssued]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -31445,6 +32200,27 @@ components:
         lastActivityAt: { type: [string, 'null'], format: date-time }
         piiMasked: { type: boolean }
         createdAt: { type: string, format: date-time }
+        contactPerson: { type: [string, 'null'], description: 'BR-323: the business contact person.' }
+        businessPhone: { type: [string, 'null'], description: 'BR-323: business phone. Personal data: present only when `piiMasked` is false.' }
+        businessEmail: { type: [string, 'null'], description: 'BR-323: business e-mail. Personal data: present only when `piiMasked` is false.' }
+        registeredBusinessName: { type: [string, 'null'], description: 'BR-323: name on the GST registration.' }
+        gstRegisteredAddress: { type: [string, 'null'], description: 'BR-323: address on the GST registration, free text.' }
+        businessAddress:
+          description: 'BR-323: the billing address, or null when none is recorded. Present only when `piiMasked` is false.'
+          oneOf:
+            - { $ref: '#/components/schemas/AdminCustomerAddress' }
+            - { type: 'null' }
+        gstRecordStatus:
+          description: 'BR-323: RECORDED when business name, business type, a format-valid GSTIN and a billing address are all present, else INCOMPLETE; null for a RETAIL customer.'
+          oneOf:
+            - { $ref: '#/components/schemas/GstRecordStatus' }
+            - { type: 'null' }
+        missingRequired:
+          type: array
+          description: 'BR-323: the missing required items, in this order; empty exactly when RECORDED (and for RETAIL).'
+          items: { $ref: '#/components/schemas/GstMissingItem' }
+        updatedAt: { type: string, format: date-time, description: 'BR-323: last change to the customer record (`createdAt` when never changed).' }
+        invoicesIssued: { type: integer, minimum: 0, description: 'BR-323: the customer''s ISSUED or CREDIT_NOTED invoices, credit notes excluded.' }
 
     CustomerAddressInput:
       type: object
@@ -31508,6 +32284,16 @@ components:
         gstin: { type: [string, 'null'], pattern: '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$' }
         preferredWarehouseId: { type: [string, 'null'], format: uuid }
         address: { $ref: '#/components/schemas/CustomerAddressInput' }
+        contactPerson: { type: [string, 'null'], minLength: 1, maxLength: 100, description: 'BR-323.' }
+        businessPhone: { type: [string, 'null'], pattern: '^\+?[0-9]{10,15}$', description: 'BR-323 (the BR-180 contact-phone pattern).' }
+        businessEmail: { type: [string, 'null'], format: email, maxLength: 254, description: 'BR-323.' }
+        registeredBusinessName: { type: [string, 'null'], minLength: 1, maxLength: 200, description: 'BR-323. Needs customer.gst_details.manage.' }
+        gstRegisteredAddress: { type: [string, 'null'], minLength: 1, maxLength: 500, description: 'BR-323. Needs customer.gst_details.manage.' }
+        businessAddress:
+          description: 'BR-323: the billing address (stored as a non-default customer_addresses row); null clears it.'
+          oneOf:
+            - { $ref: '#/components/schemas/CustomerAddressInput' }
+            - { type: 'null' }
 
     AdminCustomerPurchase:
       type: object
@@ -31602,7 +32388,7 @@ components:
       description: |
         A customer's support ticket (`support_tickets`, migration 0008). Allow-list with no farmer
         field (BR-97, BR-16). There is no `closedAt`: the table records no close time.
-      required: [id, ticketNumber, categoryCode, subject, status, priority, messageCount, resolvedAt, createdAt, updatedAt]
+      required: [id, ticketNumber, categoryCode, subject, status, priority, assignedTo, messageCount, resolvedAt, createdAt, updatedAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -31617,6 +32403,11 @@ components:
             `INVESTIGATING` for the second state; it is returned as `IN_PROGRESS`. The other values
             are returned as stored.
         priority: { type: string, enum: [LOW, NORMAL, HIGH, URGENT] }
+        assignedTo:
+          oneOf:
+            - { $ref: '#/components/schemas/SupportTicketAssignee' }
+            - { type: 'null' }
+          description: 'BR-329: the admin the ticket is assigned to, or null. Shown to every reader of the ticket.'
         messageCount: { type: integer, minimum: 0, description: 'Messages the caller can see: for an `own` actor, internal notes removed under BR-97 are not counted.' }
         resolvedAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
@@ -31656,7 +32447,7 @@ components:
       description: |
         `AdminCustomerSupportTicket` plus `description` and the thread (oldest first). Same
         allow-list rules (BR-97, BR-16).
-      required: [id, ticketNumber, categoryCode, subject, status, priority, messageCount, resolvedAt, createdAt, updatedAt, description, messages]
+      required: [id, ticketNumber, categoryCode, subject, status, priority, assignedTo, messageCount, resolvedAt, createdAt, updatedAt, description, messages]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -31665,12 +32456,119 @@ components:
         subject: { type: string }
         status: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED], description: 'DB `INVESTIGATING` is returned as `IN_PROGRESS` (see `AdminCustomerSupportTicket.status`).' }
         priority: { type: string, enum: [LOW, NORMAL, HIGH, URGENT] }
+        assignedTo:
+          oneOf:
+            - { $ref: '#/components/schemas/SupportTicketAssignee' }
+            - { type: 'null' }
+          description: 'BR-329: the admin the ticket is assigned to, or null. Shown to every reader of the ticket.'
         messageCount: { type: integer, minimum: 0 }
         resolvedAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         description: { type: string, description: '`support_tickets.description`, or an empty string when it is NULL; redacted like `subject` for an `own` actor.' }
         messages: { type: array, items: { $ref: '#/components/schemas/AdminCustomerSupportMessage' } }
+
+    GstRecordStatus:
+      type: string
+      enum: [RECORDED, INCOMPLETE]
+      description: 'BR-323: a business customer''s GST & business record. Recorded, never "verified": no GST verification service is integrated.'
+
+    GstMissingItem:
+      type: string
+      enum: [BUSINESS_NAME, BUSINESS_TYPE, GSTIN, BILLING_ADDRESS]
+      description: 'BR-323: a required item of the GST & business record that is missing (GSTIN = absent or not format-valid; BILLING_ADDRESS = no address with line 1, city, state and pincode).'
+
+    AdminCustomerAddress:
+      type: object
+      required: [id, label, line1, line2, city, state, pincode, isDefault]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: [string, 'null'] }
+        line1: { type: string }
+        line2: { type: [string, 'null'] }
+        city: { type: string }
+        state: { type: [string, 'null'] }
+        pincode: { type: string }
+        isDefault: { type: boolean }
+
+    CustomerRegistrationTrendBucket:
+      type: object
+      required: [label, startDate, endDate, count]
+      additionalProperties: false
+      properties:
+        label: { type: string }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        count: { type: integer, minimum: 0 }
+
+    AdminCustomerDashboardResponse:
+      type: object
+      required: [period, total, individual, business, detailsPending, newRegistrations, recentOrders, registrationsTrend]
+      additionalProperties: false
+      properties:
+        period:
+          type: string
+          enum: [thisWeek, lastWeek, thisMonth, last30Days, allTime]
+        total: { type: integer, minimum: 0 }
+        individual: { type: integer, minimum: 0 }
+        business: { type: integer, minimum: 0 }
+        detailsPending: { type: integer, minimum: 0 }
+        newRegistrations: { type: integer, minimum: 0 }
+        recentOrders: { type: integer, minimum: 0 }
+        registrationsTrend:
+          type: array
+          items: { $ref: '#/components/schemas/CustomerRegistrationTrendBucket' }
+
+    AdminCustomerSupportInboxItem:
+      type: object
+      description: |
+        One row of the central support inbox (BR-328): every `AdminCustomerSupportTicket` field, with
+        the same BR-97 redaction and `messageCount` rule, plus the customer the ticket belongs to.
+        Only what BR-92 lets a masked actor see of the customer (id, name, code); no mobile, e-mail
+        or address, and no farmer field (BR-16).
+      required: [id, ticketNumber, categoryCode, subject, status, priority, assignedTo, messageCount, resolvedAt, createdAt, updatedAt, customerId, customerName, customerCode]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        ticketNumber: { type: string }
+        categoryCode: { type: string, enum: [QUALITY, QUANTITY, MISSING, WRONG_ITEM, DAMAGED, LATE, PAYMENT, OTHER] }
+        subject: { type: string, description: 'For an `own` actor, farmer-identifying text and the customer''s own contact details are replaced by `[redacted]` (BR-97, BR-92a).' }
+        status: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED, CANCELLED], description: 'As `AdminCustomerSupportTicket.status`.' }
+        priority: { type: string, enum: [LOW, NORMAL, HIGH, URGENT] }
+        assignedTo:
+          oneOf:
+            - { $ref: '#/components/schemas/SupportTicketAssignee' }
+            - { type: 'null' }
+          description: 'BR-329: the admin the ticket is assigned to, or null. Shown to every reader of the ticket.'
+        messageCount: { type: integer, minimum: 0, description: 'As `AdminCustomerSupportTicket.messageCount`.' }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        customerId: { type: string, format: uuid }
+        customerName: { type: string, description: '`users.full_name` of the customer.' }
+        customerCode: { type: string, description: '`customers.customer_code` (e.g. `CUS-…`), a display code, never a key.' }
+
+    SupportTicketAssignee:
+      type: object
+      description: |
+        BR-329: the admin a customer support ticket is assigned to. The user id and display name
+        (`users.full_name`) only: no mobile, e-mail, role or any farmer field.
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+
+    AdminCustomerSupportAssignRequest:
+      type: object
+      description: |
+        Body of `PATCH /admin/customers/{customerId}/support-tickets/{ticketId}/assign` (BR-329).
+        `assignedToUserId` is required so an empty body is 422, never an accidental un-assignment.
+      required: [assignedToUserId]
+      additionalProperties: false
+      properties:
+        assignedToUserId: { type: [string, 'null'], format: uuid, description: 'An admin holding `support.ticket.manage_any`, or null to un-assign.' }
 
     AdminCustomerSupportReplyRequest:
       type: object
@@ -32521,7 +33419,7 @@ components:
     AdminZoneListItem:
       type: object
       description: Agricultural zone summary for list and picker surfaces (BR-161).
-      required: [id, code, shortCode, name, warehouseId, warehouseName, description, taluks, isActive, createdAt]
+      required: [id, code, shortCode, name, warehouseId, warehouseName, description, taluks, isActive, createdAt, district, updatedAt, farmAreaAcres]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -32537,6 +33435,9 @@ components:
           example: [Ooty, Udhagamandalam]
         isActive: { type: boolean }
         createdAt: { type: string, format: date-time }
+        district: { type: [string, 'null'], example: The Nilgiris, description: 'BR-313: `zone_taluks.district` of the zone''s taluks; null when the zone has no taluks.' }
+        updatedAt: { type: string, format: date-time, description: 'BR-313: `zones.updated_at`, or `createdAt` when the zone was never edited.' }
+        farmAreaAcres: { type: [string, 'null'], pattern: '^\d+\.\d{2}$', example: '3.75', description: 'BR-313: SQL SUM of `farms.area_acres` over the live farms of the zone''s live farmers, 2 decimals. Null when no farm records an area.' }
 
     ZoneManager:
       type: object
@@ -32548,10 +33449,60 @@ components:
         fullName: { type: string }
         mobile: { $ref: '#/components/schemas/MaskedMobile' }
 
+    PlatformBankAccount:
+      type: object
+      description: A TOHFA platform bank account (BR-331). The full account number is never returned.
+      required: [id, accountName, bankName, accountNumberMasked, ifscCode, branch, accountType, purpose, isPrimary, isActive, createdBy, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        accountName: { type: string }
+        bankName: { type: string }
+        accountNumberMasked: { type: string, pattern: '^\*{4}[0-9]{4}$', example: '****5678' }
+        ifscCode: { type: string }
+        branch: { type: [string, 'null'] }
+        accountType: { type: string, enum: [CURRENT, ESCROW, SAVINGS] }
+        purpose: { type: string, enum: [COLLECTIONS, PAYOUTS, GENERAL] }
+        isPrimary: { type: boolean }
+        isActive: { type: boolean }
+        createdBy: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: [string, 'null'], format: date-time }
+    PlatformBankAccountList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PlatformBankAccount' }
+    PlatformBankAccountCreateRequest:
+      type: object
+      description: Strict body (BR-331). `ifscCode` is trimmed and upper-cased before the pattern check.
+      required: [accountName, bankName, accountNumber, ifscCode]
+      additionalProperties: false
+      properties:
+        accountName: { type: string, minLength: 2, maxLength: 160 }
+        bankName: { type: string, minLength: 2, maxLength: 160 }
+        accountNumber: { type: string, pattern: '^[0-9]{6,22}$' }
+        ifscCode: { type: string, pattern: '^[A-Za-z]{4}0[A-Za-z0-9]{6}$' }
+        branch: { type: string, minLength: 1, maxLength: 160 }
+        accountType: { type: string, enum: [CURRENT, ESCROW, SAVINGS], default: CURRENT }
+        purpose: { type: string, enum: [COLLECTIONS, PAYOUTS, GENERAL], default: GENERAL }
+        isPrimary: { type: boolean, default: false }
+    PlatformBankAccountUpdateRequest:
+      type: object
+      description: Strict body (BR-331); at least one property is required.
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        isActive: { type: boolean }
+        isPrimary: { type: boolean }
+        purpose: { type: string, enum: [COLLECTIONS, PAYOUTS, GENERAL] }
     AdminZoneDetail:
       type: object
       description: Comprehensive agricultural zone detail (BR-161).
-      required: [id, code, shortCode, name, warehouseId, warehouseName, description, taluks, manager, isActive, createdAt]
+      required: [id, code, shortCode, name, warehouseId, warehouseName, description, taluks, manager, isActive, createdAt, district, updatedAt, farmAreaAcres]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -32571,6 +33522,55 @@ components:
             - { type: 'null' }
         isActive: { type: boolean }
         createdAt: { type: string, format: date-time }
+        district: { type: [string, 'null'], example: The Nilgiris, description: 'BR-313: as on the list item.' }
+        updatedAt: { type: string, format: date-time }
+        farmAreaAcres: { type: [string, 'null'], pattern: '^\d+\.\d{2}$', example: '3.75', description: 'BR-313: as on the list item.' }
+
+    AdminZoneCreateRequest:
+      type: object
+      description: BR-240. The code is stored upper-cased.
+      additionalProperties: false
+      required: [code, name]
+      properties:
+        code: { type: string, minLength: 2, maxLength: 40 }
+        name: { type: string, minLength: 2, maxLength: 120 }
+        warehouseId: { type: string, format: uuid }
+        description: { type: string, maxLength: 1000 }
+        taluks: { type: array, maxItems: 50, items: { type: string, minLength: 1, maxLength: 100 } }
+        isActive: { type: boolean, default: true }
+
+    AdminZoneUpdateRequest:
+      type: object
+      description: BR-240. At least one property must be supplied; `null` clears warehouse or description; `taluks` replaces the set.
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 2, maxLength: 120 }
+        warehouseId: { type: [string, 'null'], format: uuid }
+        description: { type: [string, 'null'], maxLength: 1000 }
+        taluks: { type: array, maxItems: 50, items: { type: string, minLength: 1, maxLength: 100 } }
+        isActive: { type: boolean }
+
+    ZoneTransferFarmersRequest:
+      type: object
+      description: BR-240. Without `farmerIds` every live farmer of the source zone moves.
+      additionalProperties: false
+      required: [targetZoneId, reason]
+      properties:
+        targetZoneId: { type: string, format: uuid }
+        farmerIds: { type: array, minItems: 1, maxItems: 500, items: { type: string, format: uuid } }
+        reason: { type: string, minLength: 3, maxLength: 500 }
+
+    ZoneTransferFarmersResponse:
+      type: object
+      description: BR-240. The ids of the farmers actually moved (live farmers of the source zone only).
+      additionalProperties: false
+      required: [sourceZoneId, targetZoneId, transferredCount, transferredFarmerIds]
+      properties:
+        sourceZoneId: { type: string, format: uuid }
+        targetZoneId: { type: string, format: uuid }
+        transferredCount: { type: integer, minimum: 0 }
+        transferredFarmerIds: { type: array, items: { type: string, format: uuid } }
 
     StaffBankAccount:
       type: object

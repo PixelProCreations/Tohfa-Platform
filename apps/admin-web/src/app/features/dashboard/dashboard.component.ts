@@ -379,10 +379,11 @@ interface CalendarDayCell {
         color: var(--tohfa-muted, #9AA294);
       }
 
-      /* 6-Column KPI Grid */
+      /* 5-Column KPI Grid ("Open Disputes" was removed with the disputes screen, which the
+         Super Admin mobile app does not have) */
       .kpi-row {
         display: grid;
-        grid-template-columns: repeat(6, 1fr);
+        grid-template-columns: repeat(5, 1fr);
         gap: 12px;
         margin-bottom: 14px;
       }
@@ -1482,7 +1483,7 @@ interface CalendarDayCell {
       </div>
     </div>
 
-    <!-- 6 KPI CARDS -->
+    <!-- 5 KPI CARDS -->
     <div class="kpi-row">
       <a class="kpi-card" *ngFor="let kpi of kpis" [routerLink]="kpi.link" [queryParams]="kpi.queryParams ?? null">
         <div class="kpi-top">
@@ -1511,12 +1512,6 @@ interface CalendarDayCell {
             <svg *ngIf="kpi.icon === 'revenue'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" x2="12" y1="2" y2="22"></line>
               <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
-            </svg>
-            <svg *ngIf="kpi.icon === 'dispute'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="m14 13-7.5 7.5"></path>
-              <path d="m16 9 3 3"></path>
-              <path d="m19 6 2 2"></path>
-              <path d="m8.5 7.5 5 5"></path>
             </svg>
           </div>
         </div>
@@ -1700,7 +1695,7 @@ interface CalendarDayCell {
                 <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
               </svg>
             </div>
-            <div class="inbox-title">{{ item.title }}</div>
+            <div class="inbox-title">{{ item.source }} · {{ item.title }}</div>
             <span class="waiting-chip" [ngClass]="item.waitType">{{ item.wait }}</span>
             <svg class="inbox-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="9 18 15 12 9 6"></polyline>
@@ -1713,7 +1708,7 @@ interface CalendarDayCell {
       <div class="dash-card">
         <div class="card-head">
           <h3 class="card-title">Zone & Warehouse Health</h3>
-          <a class="card-action-link" [routerLink]="['/zones']" [queryParams]="{ view: 'map', from: 'dashboard' }">Open Map</a>
+          <a class="card-action-link" [routerLink]="['/zones']" [queryParams]="{ view: 'zone_map', from: 'home' }">Open Map</a>
         </div>
 
         <table class="health-table">
@@ -2609,47 +2604,48 @@ export class DashboardComponent implements OnInit {
     { label: 'Approvals Pending', value: '7', sub: 'Needs Super Admin', subType: 'warn', iconType: 'neutral', icon: 'inbox', link: '/approvals', queryParams: { from: 'dashboard' } },
     { label: 'Active Warehouses', value: '4', sub: 'of 5 zones', subType: 'neutral', iconType: 'info', icon: 'warehouse', link: '/warehouses', queryParams: { from: 'dashboard' } },
     { label: 'Platform Revenue', value: '₹18.4L', sub: '+9% MoM', subType: 'ok', iconType: 'neutral', icon: 'revenue', link: '/finance/revenue', queryParams: { from: 'dashboard' } },
-    { label: 'Open Disputes', value: '5', sub: '2 escalated', subType: 'err', iconType: 'err', icon: 'dispute', link: '/customers', queryParams: { view: 'disputes', from: 'dashboard' } },
   ];
 
+  // First rows of the Approvals Inbox static data (same category labels and titles,
+  // same order), so the card and the inbox page tell the same story until the API is wired.
   readonly approvals: readonly ApprovalItem[] = [
     {
       id: '1',
-      title: 'Farmer payout > ₹10,000 · escalated by TOHFA Admin',
-      source: 'Finance',
-      wait: '6h waiting',
-      waitType: 'amber',
-      icon: 'payout',
-    },
-    {
-      id: '2',
-      title: 'High-value inter-warehouse transfer · Ooty → Coonoor',
-      source: 'Warehouse',
-      wait: '2h waiting',
+      title: 'TRF-2026-00342 · Ooty WH → Coonoor WH · ₹1,85,000',
+      source: 'Inter-Warehouse Transfer',
+      wait: 'Waiting 3 days',
       waitType: 'blue',
       icon: 'transfer',
     },
     {
-      id: '3',
-      title: 'Warehouse admin promotion · Priya Nair → Main Admin',
-      source: 'Staff',
-      wait: '1d waiting',
-      waitType: 'tint',
+      id: '2',
+      title: '— → Main Warehouse Admin',
+      source: 'Warehouse Admin Promotion',
+      wait: 'Waiting 1 day',
+      waitType: 'amber',
       icon: 'promo',
     },
     {
-      id: '4',
-      title: 'Stock adjustment · Kotagiri Sub, -42 kg Carrot',
-      source: 'Inventory',
-      wait: '11h waiting',
-      waitType: 'red',
+      id: '3',
+      title: 'BATCH-CAR-0412 · -42 kg (Ooty WH)',
+      source: 'Stock Adjustment',
+      wait: 'Waiting 6 hours',
+      waitType: 'amber',
       icon: 'stock',
     },
     {
+      id: '4',
+      title: 'Ramesh Babu',
+      source: 'Farmer Application',
+      wait: 'Waiting 2 days',
+      waitType: 'amber',
+      icon: 'farmer',
+    },
+    {
       id: '5',
-      title: 'Farmer application · 3 awaiting final review',
-      source: 'Farmers',
-      wait: '4h waiting',
+      title: 'Meena Devi',
+      source: 'Farmer Application',
+      wait: 'Waiting 2 days',
       waitType: 'amber',
       icon: 'farmer',
     },

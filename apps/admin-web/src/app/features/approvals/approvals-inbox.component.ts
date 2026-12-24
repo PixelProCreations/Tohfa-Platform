@@ -1,19 +1,88 @@
+/**
+ * Approvals Inbox (SA-M2-S04), aligned with the Super Admin mobile screen
+ * (Dev: apps/mobile/src/roles/admin/screens/dashboard/ApprovalsInboxScreen.tsx),
+ * which is the source of truth for this module.
+ *
+ * One list over every kind of item a Super Admin decides: high-value transfers,
+ * admin promotions, stock adjustments, farmer applications and produce listings.
+ * There is deliberately no payout kind: the API has no payout list endpoint (only
+ * create and approve), so mobile cannot show escalated payouts here and neither do we.
+ *
+ * Rows come from five live list endpoints (see approvals.service.ts); the mapping,
+ * gating and failure isolation are in approvals.logic.ts, copied from mobile.
+ *
+ * Presentation is web-specific (apps/admin-web/CLAUDE.md "do not simply scale up the
+ * mobile layout"): the mobile count pill that cycles kinds is shown here as a visible
+ * row of filter chips driving the same `selectedFilter` state, and rows sit in a
+ * responsive card grid. Data, text and behaviour are unchanged from mobile.
+ */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, type OnInit, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import type { Subscription } from 'rxjs';
+import { ApprovalsService } from './approvals.service';
+import { TYPE_LABEL, matchesSearch, type ApprovalItem, type ApprovalType } from './approvals.logic';
 
-export interface ApprovalRowItem {
-  id: string;
-  type: string;
-  typeIcon: 'payout' | 'transfer' | 'admin' | 'stock' | 'farmer';
-  title: string;
-  requestedBy: string;
-  submitted: string;
-  waiting: string;
-  priority: 'High' | 'Medium' | 'Low';
-  status: 'Escalated' | 'Pending' | 'Awaiting Review' | 'Approved';
-  statusType: 'red' | 'amber' | 'blue' | 'green';
+export type { ApprovalItem, ApprovalTone, ApprovalType } from './approvals.logic';
+export { matchesSearch } from './approvals.logic';
+
+type FilterKey = 'All' | ApprovalType;
+
+/** Visual age band of the "Waiting …" text. Presentation only; it decides nothing. */
+type AgeTone = 'fresh' | 'aging' | 'stale';
+
+interface FilterChip {
+  key: FilterKey;
+  label: string;
+  count: number;
+}
+
+interface ApprovalRow {
+  item: ApprovalItem;
+  /** The meta line before " · Waiting …" (e.g. "Submitted 27 Aug 2026"), or the whole meta. */
+  lead: string;
+  /** "Waiting 3 days" exactly as the logic produced it, or null when the meta has none. */
+  waiting: string | null;
+  ageTone: AgeTone;
+  routed: boolean;
+}
+
+const WAITING_SEP = ' · Waiting ';
+/**
+ * Age bands for colouring the waiting chip. These are a visual emphasis, not a business
+ * threshold (nothing is escalated or blocked by them), so they live with the view rather
+ * than in system_config. Values in hours.
+ */
+const AGING_FROM_HOURS = 3 * 24;
+const STALE_FROM_HOURS = 7 * 24;
+const WAITING_RE = /^(\d+)\s+(hour|hours|day|days)$/;
+
+/** Parses the logic's own "N days" / "N hours" / "under 1 hour" text; neutral when unreadable. */
+function ageToneOf(waitingValue: string): AgeTone {
+  const match = WAITING_RE.exec(waitingValue.trim());
+  if (match === null) return 'fresh';
+  const n = Number(match[1]);
+  const hours = match[2]!.startsWith('day') ? n * 24 : n;
+  if (!Number.isFinite(hours)) return 'fresh';
+  if (hours >= STALE_FROM_HOURS) return 'stale';
+  if (hours >= AGING_FROM_HOURS) return 'aging';
+  return 'fresh';
+}
+
+function toRow(item: ApprovalItem): ApprovalRow {
+  const at = item.meta.lastIndexOf(WAITING_SEP);
+  const routed = item.type === 'listing' && item.statusText.startsWith('Routed');
+  if (at < 0) return { item, lead: item.meta, waiting: null, ageTone: 'fresh', routed };
+  const value = item.meta.slice(at + WAITING_SEP.length);
+  return {
+    item,
+    lead: item.meta.slice(0, at),
+    waiting: `Waiting ${value}`,
+    ageTone: ageToneOf(value),
+    routed,
+  };
 }
 
 @Component({
@@ -25,37 +94,53 @@ export interface ApprovalRowItem {
     `
       :host {
         display: block;
+        width: 100%;
+        max-width: none;
         font-family: var(--font, 'Poppins', sans-serif);
-        color: var(--tohfa-ink, #1D2420);
-        padding-bottom: 40px;
+        color: var(--tohfa-ink);
+        padding-bottom: var(--space-24);
       }
 
       * {
         box-sizing: border-box;
       }
 
-      /* Page Header */
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      /* ── Header ─────────────────────────────────────────────── */
+
       .page-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 20px;
-        gap: 16px;
+        flex-wrap: wrap;
+        margin-bottom: var(--space-16);
+        gap: var(--space-14);
       }
 
       .page-title-wrap {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: var(--space-12);
       }
 
       .page-title-chip {
-        width: 40px;
-        height: 40px;
-        border-radius: 11px;
-        background: var(--tohfa-amber-tint, #FBEEDE);
-        border: 1px solid #F2DEC0;
-        color: var(--tohfa-amber, #E48932);
+        width: 44px;
+        height: 44px;
+        border-radius: var(--r-md);
+        background: var(--tohfa-amber-tint);
+        border: 1px solid var(--tohfa-amber-border);
+        color: var(--tohfa-amber);
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -63,426 +148,847 @@ export interface ApprovalRowItem {
       }
 
       .page-title {
-        font-size: 21px;
+        font-size: var(--fs-title);
         font-weight: var(--fw-xbold, 800);
-        color: var(--tohfa-ink, #1D2420);
+        color: var(--tohfa-ink);
         margin: 0;
         line-height: 1.2;
       }
 
-      .header-right-actions {
+      .page-subtitle {
+        margin: 2px 0 0;
+        font-size: var(--fs-dense);
+        color: var(--tohfa-slate);
+      }
+
+      .header-actions {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: var(--space-10);
         flex-wrap: wrap;
       }
 
+      .view-switch {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px;
+        background: var(--tohfa-surface);
+        border: var(--border-card);
+        border-radius: var(--r-tab);
+        gap: 2px;
+      }
+
+      .view-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 30px;
+        padding: 0 11px;
+        border: none;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--tohfa-slate);
+        font-family: var(--font, 'Poppins', sans-serif);
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-semi);
+        cursor: pointer;
+        transition: background 0.15s ease, color 0.15s ease;
+      }
+
+      .view-btn:hover {
+        background: var(--tohfa-page);
+        color: var(--tohfa-ink);
+      }
+
+      .view-btn.active {
+        background: var(--tohfa-amber);
+        color: #ffffff;
+      }
+
+      .refresh-btn,
       .back-dash-btn {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: var(--space-6);
         height: 36px;
-        padding: 0 14px;
-        border-radius: 9px;
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        background: var(--tohfa-surface, #FFFFFF);
-        color: var(--tohfa-ink, #1D2420);
-        font-size: 12px;
-        font-weight: 600;
+        padding: 0 var(--space-14);
+        border-radius: var(--r-tab);
+        border: var(--border-card);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        font-family: var(--font, 'Poppins', sans-serif);
+        font-size: var(--fs-cell);
+        font-weight: var(--fw-semi);
         text-decoration: none;
         white-space: nowrap;
+        cursor: pointer;
         transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
       }
 
+      .refresh-btn:hover,
       .back-dash-btn:hover {
-        background: #FAF6EE;
-        border-color: var(--tohfa-amber, #E48932);
-        color: var(--tohfa-brown, #8A4E15);
+        background: var(--tohfa-page);
+        border-color: var(--tohfa-amber);
+        color: var(--tohfa-brown);
+        text-decoration: none;
       }
 
-      /* 4 Stat Cards Row */
-      .kpi-row {
+      /* ── Pastel KPI Strip ──────────────────────────────────── */
+
+      .kpi-grid {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 14px;
-        margin-bottom: 18px;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: var(--space-12);
+        margin-bottom: var(--space-16);
       }
 
-      .stat-card {
-        background: var(--tohfa-surface, #FFFFFF);
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: 13px;
-        padding: 15px 18px;
+      .kpi-card {
         display: flex;
         align-items: center;
-        gap: 14px;
-        box-shadow: 0 1px 3px rgba(29, 36, 32, 0.03);
+        gap: var(--space-12);
+        padding: 15px 16px;
+        border-radius: var(--r-card);
+        border: 1px solid transparent;
+        text-align: left;
+        font-family: var(--font, 'Poppins', sans-serif);
+        cursor: pointer;
+        transition: transform 0.12s ease, box-shadow 0.15s ease, border-color 0.15s ease;
       }
 
-      .stat-icon-wrap {
-        width: 42px;
-        height: 42px;
-        border-radius: 11px;
-        display: flex;
+      .kpi-card:hover {
+        transform: translateY(-1px);
+      }
+
+      .kpi-card.static {
+        cursor: default;
+      }
+
+      .kpi-card.static:hover {
+        transform: none;
+      }
+
+      .kpi-card.tone-amber {
+        background: #fdf6e9;
+        border-color: #f3dfb8;
+      }
+
+      .kpi-card.tone-green {
+        background: #e9f8ef;
+        border-color: #c5ebd4;
+      }
+
+      .kpi-card.tone-blue {
+        background: #eaf3fd;
+        border-color: #c5defa;
+      }
+
+      .kpi-card.tone-rose {
+        background: #fdeeee;
+        border-color: #f6cbcb;
+      }
+
+      .kpi-card.active {
+        box-shadow: 0 0 0 2px rgba(228, 137, 50, 0.35);
+      }
+
+      .kpi-icon-wrap {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.72);
+        display: inline-flex;
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
       }
 
-      .stat-icon-wrap.tint {
-        background: var(--tohfa-amber-tint, #FBEEDE);
-        color: var(--tohfa-amber, #E48932);
+      .tone-amber .kpi-icon-wrap,
+      .tone-amber .kpi-val {
+        color: #c97420;
       }
 
-      .stat-icon-wrap.pink {
-        background: #FDF2F2;
-        color: #B3261E;
+      .tone-green .kpi-icon-wrap,
+      .tone-green .kpi-val {
+        color: #167a4b;
       }
 
-      .stat-icon-wrap.yellow {
-        background: #FEF8E8;
-        color: #C98A02;
+      .tone-blue .kpi-icon-wrap,
+      .tone-blue .kpi-val {
+        color: #1d5fb8;
       }
 
-      .stat-val {
-        font-size: 22px;
-        font-weight: var(--fw-xbold, 800);
-        color: var(--tohfa-ink, #1D2420);
-        line-height: 1.1;
+      .tone-rose .kpi-icon-wrap,
+      .tone-rose .kpi-val {
+        color: #b3261e;
       }
 
-      .stat-label {
-        font-size: 11.5px;
-        font-weight: var(--fw-semi, 600);
-        color: var(--tohfa-slate, #5C6B63);
+      .kpi-label {
+        display: block;
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-semi);
+        color: var(--tohfa-ink);
         margin-bottom: 2px;
       }
 
-      /* Filter Bar */
-      .filter-bar {
-        background: var(--tohfa-surface, #FFFFFF);
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: 13px;
-        padding: 12px 14px;
+      .kpi-val {
+        display: block;
+        font-size: 22px;
+        font-weight: var(--fw-xbold, 800);
+        line-height: 1.15;
+      }
+
+      /* ── Toolbar: filter chips + search on one bar ─────────── */
+
+      .toolbar {
         display: flex;
         align-items: center;
-        gap: 10px;
-        margin-bottom: 16px;
+        justify-content: space-between;
         flex-wrap: wrap;
-        box-shadow: 0 1px 3px rgba(29, 36, 32, 0.03);
+        gap: var(--space-12);
+        padding: var(--space-12) var(--space-14);
+        margin-bottom: var(--space-14);
+        background: var(--tohfa-surface);
+        border: var(--border-card);
+        border-radius: var(--r-card);
+      }
+
+      .search-group {
+        display: flex;
+        align-items: center;
+        gap: var(--space-8);
+        flex: 0 1 340px;
+        min-width: 240px;
       }
 
       .search-box {
-        flex: 1;
-        min-width: 220px;
         position: relative;
         display: flex;
         align-items: center;
+        flex: 1 1 auto;
       }
 
       .search-icon {
         position: absolute;
-        left: 12px;
+        left: var(--space-12);
         pointer-events: none;
+        color: var(--tohfa-muted);
       }
 
       .search-input {
         width: 100%;
         height: 38px;
-        background: var(--tohfa-page, #F7F5EE);
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: 9px;
-        padding: 0 12px 0 38px;
+        background: var(--tohfa-page);
+        border: var(--border-input);
+        border-radius: var(--r-tab);
+        padding: 0 var(--space-12) 0 36px;
         font-family: var(--font, 'Poppins', sans-serif);
-        font-size: 12px;
-        color: var(--tohfa-ink, #1D2420);
+        font-size: var(--fs-body);
+        color: var(--tohfa-ink);
         outline: none;
-        transition: border-color 0.15s ease, background 0.15s ease;
+        transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+      }
+
+      .search-input::placeholder {
+        color: var(--tohfa-muted);
       }
 
       .search-input:focus {
-        border-color: var(--tohfa-amber, #E48932);
-        background: #FFFFFF;
+        background: var(--tohfa-surface);
+        border-color: var(--tohfa-amber);
       }
 
-      .filter-select {
+      .search-input:focus-visible {
+        box-shadow: var(--tohfa-focus-ring);
+      }
+
+      .reset-btn {
         height: 38px;
-        background: var(--tohfa-surface, #FFFFFF);
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: 9px;
         padding: 0 12px;
+        border-radius: var(--r-tab);
+        border: var(--border-card);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-slate);
         font-family: var(--font, 'Poppins', sans-serif);
-        font-size: 11.5px;
-        font-weight: var(--fw-semi, 600);
-        color: var(--tohfa-ink, #1D2420);
-        outline: none;
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-semi);
         cursor: pointer;
-      }
-
-      .filter-select:focus {
-        border-color: var(--tohfa-amber, #E48932);
-      }
-
-      .btn-reset {
-        height: 38px;
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        background: var(--tohfa-surface, #FFFFFF);
-        border: 1px solid var(--tohfa-amber, #E48932);
-        border-radius: 9px;
-        padding: 0 14px;
-        font-family: var(--font, 'Poppins', sans-serif);
-        font-size: 11.5px;
-        font-weight: var(--fw-bold, 700);
-        color: var(--tohfa-brown, #8A4E15);
-        cursor: pointer;
-        transition: background 0.15s ease;
-      }
-
-      .btn-reset:hover {
-        background: var(--tohfa-amber-tint, #FBEEDE);
-      }
-
-      /* Table */
-      .table-card {
-        background: var(--tohfa-surface, #FFFFFF);
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: 13px;
-        overflow: hidden;
-        box-shadow: 0 1px 3px rgba(29, 36, 32, 0.03);
-      }
-
-      .inbox-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 12px;
-        text-align: left;
-      }
-
-      .inbox-table thead th {
-        background: #FAF6EE;
-        padding: 13px 16px;
-        font-size: 10.5px;
-        font-weight: var(--fw-xbold, 800);
-        letter-spacing: 0.45px;
-        text-transform: uppercase;
-        color: var(--tohfa-brown-deep, #5C3410);
-        border-bottom: 1px solid var(--tohfa-border, #E4E0D3);
         white-space: nowrap;
       }
 
-      .inbox-table tbody tr {
-        border-bottom: 1px solid #F2EEE3;
-        transition: background 0.12s ease;
+      .reset-btn:hover {
+        background: var(--tohfa-page);
+        border-color: var(--tohfa-amber);
+        color: var(--tohfa-brown);
       }
 
-      .inbox-table tbody tr:hover {
-        background: #FFFBF4;
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-8);
+        flex: 1 1 auto;
+        margin: 0;
+        padding: 0;
+        list-style: none;
       }
 
-      .inbox-table tbody tr:last-child {
-        border-bottom: none;
-      }
-
-      .inbox-table tbody td {
-        padding: 13px 16px;
-        vertical-align: middle;
-        color: var(--tohfa-ink, #1D2420);
-      }
-
-      .type-chip {
+      .chip {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        font-weight: var(--fw-bold, 700);
-        font-size: 12px;
+        gap: var(--space-6);
+        height: 36px;
+        padding: 0 var(--space-10) 0 var(--space-12);
+        border-radius: var(--r-tab);
+        border: var(--border-card);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-slate);
+        font-family: var(--font, 'Poppins', sans-serif);
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-semi);
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
       }
 
-      .type-icon-box {
-        width: 28px;
-        height: 28px;
-        border-radius: 7px;
-        background: #FAF6EE;
-        border: 1px solid #EFE6D5;
+      .chip:hover {
+        background: var(--tohfa-page);
+        border-color: var(--tohfa-amber-border-alt2);
+        color: var(--tohfa-brown);
+      }
+
+      .chip:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
+      }
+
+      .chip-count {
+        min-width: 22px;
+        height: 20px;
+        padding: 0 var(--space-6);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-divider);
+        color: var(--tohfa-slate);
+        font-size: var(--fs-badge);
+        font-weight: var(--fw-bold);
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        flex-shrink: 0;
+      }
+
+      .chip[aria-pressed='true'] {
+        background: var(--tohfa-amber);
+        border-color: var(--tohfa-amber);
+        color: #ffffff;
+        font-weight: var(--fw-semi);
+      }
+
+      .chip[aria-pressed='true'] .chip-count {
+        background: rgba(255, 255, 255, 0.25);
+        color: #ffffff;
+      }
+
+      /* ── Banner (partial failure) ───────────────────────────── */
+
+      .banner {
+        display: flex;
+        align-items: center;
+        gap: var(--space-10);
+        padding: var(--space-10) var(--space-12) var(--space-10) var(--space-14);
+        margin-bottom: var(--space-14);
+        border-radius: var(--r-md);
+        border: 1px solid var(--err-bd);
+        background: var(--tohfa-error-light);
+        color: var(--tohfa-error);
+        font-size: var(--fs-body);
+        font-weight: var(--fw-medium);
+      }
+
+      .banner-text {
+        flex: 1 1 auto;
+      }
+
+      .retry-btn {
+        height: 30px;
+        padding: 0 var(--space-14);
+        border-radius: var(--r-sm);
+        border: 1px solid var(--err-bd);
+        background: var(--tohfa-surface);
+        font-family: var(--font, 'Poppins', sans-serif);
+        font-size: var(--fs-cell);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-error);
+        cursor: pointer;
+        transition: border-color 0.15s ease;
+      }
+
+      .retry-btn:hover {
+        border-color: var(--tohfa-error);
+      }
+
+      .retry-btn:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
+      }
+
+      /* ── Structured Table View ──────────────────────────────── */
+
+      .table-card {
+        background: var(--tohfa-surface);
+        border: var(--border-card);
+        border-radius: var(--r-card);
+        overflow: hidden;
+      }
+
+      .table-scroll {
+        width: 100%;
+        overflow-x: auto;
+      }
+
+      .approvals-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: var(--fs-cell);
+      }
+
+      .approvals-table thead th {
+        background: #faf6ef;
+        color: var(--tohfa-brown);
+        font-size: 11px;
+        font-weight: var(--fw-bold);
+        letter-spacing: 0.4px;
+        text-transform: uppercase;
+        text-align: left;
+        padding: 12px 16px;
+        border-bottom: var(--border-divider);
+        white-space: nowrap;
+      }
+
+      .approvals-table tbody td {
+        padding: 13px 16px;
+        border-bottom: var(--border-divider);
+        vertical-align: middle;
+        color: var(--tohfa-ink);
+      }
+
+      .approvals-table tbody tr:last-child td {
+        border-bottom: none;
+      }
+
+      .approvals-table tbody tr:hover td {
+        background: #fdfaf5;
+      }
+
+      .row-num {
+        color: var(--tohfa-slate);
+        font-weight: var(--fw-semi);
+        width: 44px;
+      }
+
+      .type-cell {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        white-space: nowrap;
+      }
+
+      .type-chip.sm {
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+      }
+
+      .type-label {
+        font-weight: var(--fw-semi);
+        color: var(--tohfa-ink);
+        font-size: var(--fs-dense);
       }
 
       .req-title {
-        font-weight: var(--fw-semi, 600);
-        color: var(--tohfa-ink, #1D2420);
-        max-width: 380px;
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
         line-height: 1.35;
       }
 
-      .req-by {
-        color: var(--tohfa-slate, #5C6B63);
-        font-size: 11.5px;
-      }
-
-      .req-submitted {
-        color: var(--tohfa-slate, #5C6B63);
-        font-size: 11px;
-        line-height: 1.3;
-      }
-
-      .req-waiting {
-        font-size: 11.5px;
-        font-weight: var(--fw-bold, 700);
-        color: #C98A02;
-        white-space: nowrap;
-      }
-
-      .req-waiting.urgent {
-        color: #B3261E;
-      }
-
-      .priority-indicator {
+      .meta-date {
         display: inline-flex;
         align-items: center;
-        gap: 4px;
-        font-weight: var(--fw-bold, 700);
-        font-size: 11.5px;
+        gap: 6px;
+        color: var(--tohfa-slate);
+        font-size: var(--fs-dense);
         white-space: nowrap;
       }
 
-      .priority-indicator.high {
-        color: var(--err, #B3261E);
-      }
-
-      .priority-indicator.medium {
-        color: #C98A02;
-      }
-
-      .priority-indicator.low {
-        color: var(--ok, #1E8E5A);
-      }
-
-      .status-pill {
-        display: inline-block;
-        padding: 3px 10px;
-        border-radius: 999px;
-        font-size: 10.5px;
-        font-weight: var(--fw-bold, 700);
-        white-space: nowrap;
-      }
-
-      .status-pill.red {
-        background: #FDF2F2;
-        color: #B3261E;
-      }
-
-      .status-pill.amber {
-        background: var(--tohfa-amber-tint, #FBEEDE);
-        color: var(--tohfa-amber, #E48932);
-      }
-
-      .status-pill.blue {
-        background: #E8F0FE;
-        color: #2C6FB0;
-      }
-
-      .status-pill.green {
-        background: var(--ok-bg, #E6F5ED);
-        color: var(--ok, #1E8E5A);
-      }
-
-      .actions-cell {
-        display: flex;
+      .review-link {
+        display: inline-flex;
         align-items: center;
-        gap: 8px;
-      }
-
-      .btn-view-details {
-        background: var(--tohfa-surface, #FFFFFF);
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: 7px;
-        padding: 6px 12px;
+        gap: 5px;
         height: 32px;
-        font-family: var(--font, 'Poppins', sans-serif);
-        font-size: 11.5px;
-        font-weight: var(--fw-bold, 700);
-        color: var(--tohfa-ink, #1D2420);
-        cursor: pointer;
+        padding: 0 12px;
+        border-radius: 8px;
+        border: 1px solid var(--tohfa-amber);
+        background: #ffffff;
+        color: var(--tohfa-brown);
+        font-size: 12px;
+        font-weight: var(--fw-semi);
+        text-decoration: none;
         white-space: nowrap;
-        transition: background 0.15s ease, border-color 0.15s ease;
+        transition: background 0.15s ease, color 0.15s ease;
       }
 
-      .btn-view-details:hover {
-        background: #FAF6EE;
-        border-color: var(--tohfa-amber, #E48932);
+      .review-link:hover {
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-brown);
+        text-decoration: none;
       }
 
-      .btn-review {
-        background: var(--tohfa-amber, #E48932);
-        color: #ffffff;
-        border: none;
-        border-radius: 7px;
-        padding: 6px 15px;
-        height: 32px;
-        font-family: var(--font, 'Poppins', sans-serif);
-        font-size: 11.5px;
-        font-weight: var(--fw-bold, 700);
-        cursor: pointer;
-        white-space: nowrap;
-        transition: background 0.15s ease;
-      }
-
-      .btn-review:hover {
-        background: var(--tohfa-amber-hover, #C97420);
-      }
-
-      /* Table Footer */
       .table-footer {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 14px 20px;
-        border-top: 1px solid var(--tohfa-border, #E4E0D3);
-        background: var(--tohfa-surface, #FFFFFF);
+        gap: 12px;
+        padding: 12px 16px;
+        border-top: var(--border-divider);
+        background: var(--tohfa-surface);
+        flex-wrap: wrap;
       }
 
-      .footer-info {
-        font-size: 11.5px;
-        font-weight: var(--fw-semi, 600);
-        color: var(--tohfa-slate, #5C6B63);
+      .table-count {
+        font-size: var(--fs-dense);
+        color: var(--tohfa-slate);
+        font-weight: var(--fw-semi);
       }
 
-      .pagination-row {
-        display: flex;
+      .pager {
+        display: inline-flex;
         align-items: center;
         gap: 6px;
       }
 
       .page-btn {
-        min-width: 28px;
-        height: 28px;
-        padding: 0 6px;
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        background: var(--tohfa-surface, #FFFFFF);
-        border-radius: 6px;
+        min-width: 30px;
+        height: 30px;
+        padding: 0 8px;
+        border-radius: 8px;
+        border: var(--border-card);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
         font-family: var(--font, 'Poppins', sans-serif);
-        font-size: 11.5px;
-        font-weight: var(--fw-bold, 700);
-        color: var(--tohfa-slate, #5C6B63);
-        display: flex;
-        align-items: center;
-        justify-content: center;
+        font-size: 12px;
+        font-weight: var(--fw-semi);
         cursor: pointer;
       }
 
+      .page-btn:hover:not(:disabled) {
+        background: var(--tohfa-page);
+        border-color: var(--tohfa-amber);
+      }
+
       .page-btn.active {
-        background: #FBEEDE;
-        border-color: var(--tohfa-amber, #E48932);
-        color: var(--tohfa-amber, #E48932);
+        background: var(--tohfa-amber);
+        border-color: var(--tohfa-amber);
+        color: #ffffff;
+      }
+
+      .page-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      /* ── Card grid ──────────────────────────────────────────── */
+
+      .approvals-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+        gap: var(--space-14);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      /* Cards are intentionally static (no hover lift, no pointer): they are not
+         clickable, matching mobile where these five kinds have no detail screen. */
+      .approval-card {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-10);
+        min-width: 0;
+        background: var(--tohfa-surface);
+        border: var(--border-card);
+        border-radius: var(--r-card);
+        padding: var(--space-16);
+        box-shadow: var(--shadow-card);
+      }
+
+      .card-head {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--space-12);
+      }
+
+      .type-chip {
+        width: 38px;
+        height: 38px;
+        border-radius: var(--r-md);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        border: 1px solid transparent;
+      }
+
+      /* One hue per kind, all from the status families in theme.css. */
+      .type-chip.t-transfer {
+        background: var(--info-bg);
+        border-color: var(--info-bd);
+        color: var(--info);
+      }
+
+      .type-chip.t-promotion {
+        background: var(--purple-bg);
+        border-color: var(--purple-bd);
+        color: var(--purple);
+      }
+
+      .type-chip.t-stock {
+        background: var(--neutral-status-bg);
+        border-color: var(--neutral-status-bd);
+        color: var(--tohfa-brown);
+      }
+
+      .type-chip.t-farmer_application {
+        background: var(--ok-bg);
+        border-color: var(--ok-bd);
+        color: var(--ok);
+      }
+
+      .type-chip.t-listing {
+        background: var(--tohfa-amber-tint);
+        border-color: var(--tohfa-amber-border);
+        color: var(--tohfa-amber-active);
+      }
+
+      .card-heading {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+
+      .card-eyebrow {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: var(--space-6) var(--space-8);
+        margin-bottom: var(--space-4);
+      }
+
+      .card-category {
+        font-size: var(--fs-label);
+        font-weight: var(--fw-semi, 600);
+        color: var(--tohfa-slate);
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+      }
+
+      .card-title {
+        font-size: var(--fs-card);
+        font-weight: var(--fw-semi, 600);
+        color: var(--tohfa-ink);
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+      }
+
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-4);
+        padding: 2px var(--space-8);
+        border-radius: var(--r-pill);
+        border: 1px solid transparent;
+        font-size: var(--fs-badge);
+        font-weight: var(--fw-bold, 700);
+        line-height: 1.5;
+        white-space: nowrap;
+      }
+
+      .status-pill.warning {
+        background: var(--warn-bg);
+        border-color: var(--warn-bd);
+        color: var(--tohfa-brown);
+      }
+
+      .status-pill.info {
+        background: var(--info-bg);
+        border-color: var(--info-bd);
+        color: var(--info);
+      }
+
+      .status-pill.danger {
+        background: var(--err-bg);
+        border-color: var(--err-bd);
+        color: var(--err);
+      }
+
+      .status-pill.success {
+        background: var(--ok-bg);
+        border-color: var(--ok-bd);
+        color: var(--ok);
+      }
+
+      /* Routed listings are a different situation from "pending" (the owner cannot
+         approve their own listing), so they get a dashed outline and an arrow. */
+      .status-pill.routed {
+        background: var(--tohfa-surface);
+        border: 1px dashed var(--tohfa-strong-border);
+        color: var(--tohfa-slate);
+      }
+
+      .card-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: var(--space-8);
+        padding-top: var(--space-10);
+        margin-top: auto;
+        border-top: var(--border-divider);
+      }
+
+      .card-meta {
+        min-width: 0;
+        font-size: var(--fs-dense);
+        color: var(--tohfa-slate);
+        overflow-wrap: anywhere;
+      }
+
+      .waiting {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-4);
+        padding: 2px var(--space-8);
+        border-radius: var(--r-pill);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-semi);
+        white-space: nowrap;
+        background: var(--neutral-status-bg);
+        color: var(--neutral-status);
+      }
+
+      .waiting.aging {
+        background: var(--warn-bg);
+        color: var(--tohfa-amber-active);
+      }
+
+      .waiting.stale {
+        background: var(--err-bg);
+        color: var(--err);
+      }
+
+      /* ── Loading / empty ────────────────────────────────────── */
+
+      .status-line {
+        display: flex;
+        align-items: center;
+        gap: var(--space-8);
+        margin-bottom: var(--space-12);
+        font-size: var(--fs-body);
+        color: var(--tohfa-slate);
+      }
+
+      .spinner {
+        width: 14px;
+        height: 14px;
+        border-radius: var(--r-circle);
+        border: 2px solid var(--tohfa-amber-border);
+        border-top-color: var(--tohfa-amber);
+        animation: spin 0.8s linear infinite;
+      }
+
+      .skeleton-card {
+        height: 132px;
+        border-radius: var(--r-card);
+        border: var(--border-card);
+        background: linear-gradient(
+          90deg,
+          var(--tohfa-surface) 0%,
+          var(--tohfa-divider) 50%,
+          var(--tohfa-surface) 100%
+        );
+        background-size: 200% 100%;
+        animation: shimmer 1.4s ease-in-out infinite;
+      }
+
+      .empty-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-12);
+        padding: var(--space-32) var(--space-24);
+        background: var(--tohfa-surface);
+        border: 1px dashed var(--tohfa-strong-border);
+        border-radius: var(--r-card);
+        font-size: var(--fs-body);
+        color: var(--tohfa-slate);
+        text-align: center;
+      }
+
+      .empty-icon {
+        width: 52px;
+        height: 52px;
+        border-radius: var(--r-circle);
+        background: var(--ok-bg);
+        color: var(--ok);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @keyframes shimmer {
+        from {
+          background-position: 100% 0;
+        }
+        to {
+          background-position: -100% 0;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .spinner,
+        .skeleton-card {
+          animation: none;
+        }
+        .chip,
+        .search-input,
+        .back-dash-btn,
+        .retry-btn {
+          transition: none;
+        }
+      }
+
+      @media (max-width: 1100px) {
+        .kpi-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .search-group {
+          flex: 1 1 100%;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .kpi-grid {
+          grid-template-columns: 1fr;
+        }
+        .approvals-grid {
+          grid-template-columns: 1fr;
+        }
       }
     `,
   ],
   template: `
-    <!-- Page Header -->
     <div class="page-header">
       <div class="page-title-wrap">
         <span class="page-title-chip" aria-hidden="true">
@@ -491,396 +997,495 @@ export interface ApprovalRowItem {
             <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>
           </svg>
         </span>
-        <h1 class="page-title">Approvals Inbox</h1>
+        <div>
+          <h1 class="page-title">Approvals Inbox</h1>
+          <p class="page-subtitle" aria-live="polite">
+            Review pending approvals across farmers, listings, stock &amp; transfers · {{ countLabel() }}
+          </p>
+        </div>
       </div>
 
-      <div class="header-right-actions">
+      <div class="header-actions">
         <a *ngIf="fromDashboard()" routerLink="/dashboard" class="back-dash-btn">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m15 18-6-6 6-6"></path>
           </svg>
           <span>Back to Dashboard</span>
         </a>
+
+        <div class="view-switch" role="group" aria-label="Layout view">
+          <button
+            type="button"
+            class="view-btn"
+            [class.active]="viewMode() === 'table'"
+            (click)="viewMode.set('table')"
+          >
+            <span class="material-symbols-outlined" style="font-size: 16px;" aria-hidden="true">table_rows</span>
+            <span>Table</span>
+          </button>
+          <button
+            type="button"
+            class="view-btn"
+            [class.active]="viewMode() === 'cards'"
+            (click)="viewMode.set('cards')"
+          >
+            <span class="material-symbols-outlined" style="font-size: 16px;" aria-hidden="true">grid_view</span>
+            <span>Cards</span>
+          </button>
+        </div>
+
+        <button type="button" class="refresh-btn" (click)="reload()">
+          <span class="material-symbols-outlined" style="font-size: 17px;" aria-hidden="true">refresh</span>
+          <span>Refresh</span>
+        </button>
       </div>
     </div>
 
-    <!-- 4 Stat Cards Row (from Screenshot 1) -->
-    <div class="kpi-row">
-      <div class="stat-card">
-        <div class="stat-icon-wrap tint">
-          <!-- Document Icon -->
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-            <polyline points="14 2 14 8 20 8"></polyline>
-          </svg>
-        </div>
-        <div>
-          <div class="stat-label">Total Pending</div>
-          <div class="stat-val">7</div>
-        </div>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-icon-wrap pink">
-          <!-- High Priority Triangle Alert -->
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
-            <line x1="12" y1="9" x2="12" y2="13"></line>
-            <line x1="12" y1="17" x2="12.01" y2="17"></line>
-          </svg>
-        </div>
-        <div>
-          <div class="stat-label">High Priority</div>
-          <div class="stat-val">2</div>
-        </div>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-icon-wrap yellow">
-          <!-- Clock Icon -->
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10"></circle>
-            <polyline points="12 6 12 12 16 14"></polyline>
-          </svg>
-        </div>
-        <div>
-          <div class="stat-label">Waiting Over 24h</div>
-          <div class="stat-val">1</div>
-        </div>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-icon-wrap tint">
-          <!-- Calendar Icon -->
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
-            <line x1="16" x2="16" y1="2" y2="6"></line>
-            <line x1="8" x2="8" y1="2" y2="6"></line>
-            <line x1="3" x2="21" y1="10" y2="10"></line>
-          </svg>
-        </div>
-        <div>
-          <div class="stat-label">Due Today</div>
-          <div class="stat-val">4</div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Filter Bar -->
-    <div class="filter-bar">
-      <div class="search-box">
-        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9AA294" stroke-width="2">
-          <circle cx="11" cy="11" r="8"></circle>
-          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-        </svg>
-        <input
-          type="text"
-          class="search-input"
-          placeholder="Search approvals..."
-          [ngModel]="tableSearchQuery()"
-          (ngModelChange)="tableSearchQuery.set($event)"
-        />
-      </div>
-
-      <select class="filter-select" [ngModel]="selectedType()" (ngModelChange)="selectedType.set($event)">
-        <option value="All">Approval Type</option>
-        <option value="Payout">Payout</option>
-        <option value="Transfer">Transfer</option>
-        <option value="Admin">Admin</option>
-        <option value="Stock">Stock</option>
-        <option value="Farmer">Farmer</option>
-      </select>
-
-      <select class="filter-select" [ngModel]="selectedPriority()" (ngModelChange)="selectedPriority.set($event)">
-        <option value="All">Priority</option>
-        <option value="High">High</option>
-        <option value="Medium">Medium</option>
-        <option value="Low">Low</option>
-      </select>
-
-      <select class="filter-select" [ngModel]="selectedStatus()" (ngModelChange)="selectedStatus.set($event)">
-        <option value="All">Status</option>
-        <option value="Escalated">Escalated</option>
-        <option value="Pending">Pending</option>
-        <option value="Awaiting Review">Awaiting Review</option>
-      </select>
-
-      <select class="filter-select" [ngModel]="selectedDateRange()" (ngModelChange)="selectedDateRange.set($event)">
-        <option value="All">Select date range</option>
-        <option value="14 Oct 2026">14 Oct 2026</option>
-        <option value="13 Oct 2026">13 Oct 2026</option>
-      </select>
-
-      <button type="button" class="btn-reset" (click)="resetFilters()">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
-          <path d="M3 3v5h5"></path>
-        </svg>
-        <span>Reset Filters</span>
+    <!-- 4 Pastel KPI Summary Cards -->
+    <div class="kpi-grid">
+      <button
+        type="button"
+        class="kpi-card tone-amber"
+        [class.active]="selectedFilter() === 'All'"
+        (click)="selectFilter('All')"
+      >
+        <span class="kpi-icon-wrap" aria-hidden="true">
+          <span class="material-symbols-outlined">inbox</span>
+        </span>
+        <span>
+          <span class="kpi-label">Total Pending</span>
+          <span class="kpi-val">{{ items().length }}</span>
+        </span>
       </button>
+
+      <button
+        type="button"
+        class="kpi-card tone-green"
+        [class.active]="selectedFilter() === 'farmer_application'"
+        (click)="selectFilter('farmer_application')"
+      >
+        <span class="kpi-icon-wrap" aria-hidden="true">
+          <span class="material-symbols-outlined">assignment_ind</span>
+        </span>
+        <span>
+          <span class="kpi-label">Farmer Applications</span>
+          <span class="kpi-val">{{ countByType('farmer_application') }}</span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        class="kpi-card tone-blue"
+        [class.active]="selectedFilter() === 'listing'"
+        (click)="selectFilter('listing')"
+      >
+        <span class="kpi-icon-wrap" aria-hidden="true">
+          <span class="material-symbols-outlined">eco</span>
+        </span>
+        <span>
+          <span class="kpi-label">Produce Listings</span>
+          <span class="kpi-val">{{ countByType('listing') }}</span>
+        </span>
+      </button>
+
+      <div class="kpi-card tone-rose static">
+        <span class="kpi-icon-wrap" aria-hidden="true">
+          <span class="material-symbols-outlined">schedule</span>
+        </span>
+        <span>
+          <span class="kpi-label">Waiting 7+ Days</span>
+          <span class="kpi-val">{{ overdueCount() }}</span>
+        </span>
+      </div>
     </div>
 
-    <!-- Table Card -->
-    <div class="table-card">
-      <table class="inbox-table">
-        <thead>
-          <tr>
-            <th>Type</th>
-            <th>Request Details</th>
-            <th>Requested By</th>
-            <th>Submitted</th>
-            <th>Waiting</th>
-            <th>Priority</th>
-            <th>Status</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr *ngFor="let row of filteredApprovals()">
-            <!-- Type -->
-            <td>
-              <span class="type-chip">
-                <span class="type-icon-box" aria-hidden="true">
-                  <!-- Payout icon -->
-                  <svg *ngIf="row.typeIcon === 'payout'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2">
-                    <rect width="20" height="12" x="2" y="6" rx="2"></rect>
-                    <circle cx="12" cy="12" r="2"></circle>
-                  </svg>
-                  <!-- Transfer icon -->
-                  <svg *ngIf="row.typeIcon === 'transfer'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2C6FB0" stroke-width="2">
-                    <path d="m17 2 4 4-4 4"></path>
-                    <path d="M3 11v-1a4 4 0 0 1 4-4h14"></path>
-                    <path d="m7 22-4-4 4-4"></path>
-                    <path d="M21 13v1a4 4 0 0 1-4 4H3"></path>
-                  </svg>
-                  <!-- Admin icon -->
-                  <svg *ngIf="row.typeIcon === 'admin'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#5C3410" stroke-width="2">
-                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-                    <circle cx="9" cy="7" r="4"></circle>
-                  </svg>
-                  <!-- Stock icon -->
-                  <svg *ngIf="row.typeIcon === 'stock'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#B3261E" stroke-width="2">
-                    <path d="m7.5 4.27 9 5.15"></path>
-                    <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path>
-                  </svg>
-                  <!-- Farmer icon -->
-                  <svg *ngIf="row.typeIcon === 'farmer'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1E8E5A" stroke-width="2">
-                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-                    <circle cx="9" cy="7" r="4"></circle>
-                    <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-                    <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-                  </svg>
-                </span>
-                <span>{{ row.type }}</span>
-              </span>
-            </td>
-
-            <!-- Request Details -->
-            <td>
-              <div class="req-title">{{ row.title }}</div>
-            </td>
-
-            <!-- Requested By -->
-            <td class="req-by">{{ row.requestedBy }}</td>
-
-            <!-- Submitted -->
-            <td class="req-submitted">{{ row.submitted }}</td>
-
-            <!-- Waiting -->
-            <td>
-              <span class="req-waiting" [class.urgent]="row.waiting.startsWith('11h') || row.waiting.startsWith('1d 2h')">
-                {{ row.waiting }}
-              </span>
-            </td>
-
-            <!-- Priority -->
-            <td>
-              <span
-                class="priority-indicator"
-                [class.high]="row.priority === 'High'"
-                [class.medium]="row.priority === 'Medium'"
-                [class.low]="row.priority === 'Low'"
-              >
-                • {{ row.priority }}
-              </span>
-            </td>
-
-            <!-- Status -->
-            <td>
-              <span class="status-pill" [ngClass]="row.statusType">{{ row.status }}</span>
-            </td>
-
-            <!-- Actions -->
-            <td>
-              <div class="actions-cell">
-                <button type="button" class="btn-view-details" (click)="viewDetails(row)">View Details</button>
-                <button type="button" class="btn-review" (click)="review(row)">Review</button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      <!-- Table Footer -->
-      <div class="table-footer">
-        <span class="footer-info">Showing 1 – {{ filteredApprovals().length }} of {{ approvals().length }}</span>
-        <div class="pagination-row">
-          <button type="button" class="page-btn">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="15 18 9 12 15 6"></polyline>
-            </svg>
+    <div class="toolbar">
+      <ul class="chips" aria-label="Filter by type">
+        <li *ngFor="let chip of filterChips(); trackBy: trackChip">
+          <button
+            type="button"
+            class="chip"
+            [attr.aria-pressed]="selectedFilter() === chip.key"
+            [attr.aria-label]="chip.label + ' (' + chip.count + ')'"
+            (click)="selectFilter(chip.key)"
+          >
+            <span>{{ chip.label }}</span>
+            <span class="chip-count" aria-hidden="true">{{ chip.count }}</span>
           </button>
-          <button type="button" class="page-btn active">1</button>
-          <button type="button" class="page-btn">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="9 18 15 12 9 6"></polyline>
-            </svg>
+        </li>
+      </ul>
+
+      <div class="search-group">
+        <div class="search-box">
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            type="search"
+            class="search-input"
+            placeholder="Search approvals..."
+            aria-label="Search approvals"
+            [ngModel]="searchQuery()"
+            (ngModelChange)="onSearchChange($event)"
+          />
+        </div>
+
+        <button
+          *ngIf="selectedFilter() !== 'All' || searchQuery().trim().length > 0"
+          type="button"
+          class="reset-btn"
+          (click)="resetFilters()"
+        >
+          Reset
+        </button>
+      </div>
+    </div>
+
+    <!-- Same three states as mobile: the error banner sits above whatever rows the
+         other sources returned, so one failing kind never hides the rest. -->
+    <div class="banner" role="alert" *ngIf="hasError()">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10"></circle>
+        <line x1="12" y1="8" x2="12" y2="12"></line>
+        <line x1="12" y1="16" x2="12.01" y2="16"></line>
+      </svg>
+      <span class="banner-text">Some approvals could not be loaded.</span>
+      <button type="button" class="retry-btn" (click)="reload()">Retry</button>
+    </div>
+
+    <ng-container *ngIf="loading() && items().length === 0">
+      <div class="status-line" role="status">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>Loading approvals...</span>
+      </div>
+      <div class="approvals-grid" aria-hidden="true">
+        <div class="skeleton-card" *ngFor="let s of skeletons"></div>
+      </div>
+    </ng-container>
+
+    <div class="empty-state" role="status" *ngIf="!loading() && filteredItems().length === 0">
+      <span class="empty-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+          <polyline points="22 4 12 14.01 9 11.01"></polyline>
+        </svg>
+      </span>
+      <span>Nothing is waiting for your approval.</span>
+    </div>
+
+    <!-- Structured Table View (default) -->
+    <div class="table-card" *ngIf="rows().length > 0 && viewMode() === 'table'">
+      <div class="table-scroll">
+        <table class="approvals-table" aria-label="Approvals">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Type</th>
+              <th>Request / Subject</th>
+              <th>Submitted</th>
+              <th>Waiting</th>
+              <th>Status</th>
+              <th style="text-align: right;">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let row of paginatedRows(); let idx = index; trackBy: trackRow">
+              <td class="row-num">{{ (currentPage() - 1) * pageSize + idx + 1 }}</td>
+              <td>
+                <div class="type-cell">
+                  <span class="type-chip sm" [ngClass]="'t-' + row.item.type" aria-hidden="true" [ngSwitch]="row.item.type">
+                    <svg *ngSwitchCase="'transfer'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M8 3 4 7l4 4"></path><path d="M4 7h16"></path><path d="m16 21 4-4-4-4"></path><path d="M20 17H4"></path>
+                    </svg>
+                    <svg *ngSwitchCase="'promotion'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle>
+                      <line x1="19" y1="8" x2="19" y2="14"></line><line x1="22" y1="11" x2="16" y2="11"></line>
+                    </svg>
+                    <svg *ngSwitchCase="'stock'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                      <polyline points="3.29 7 12 12 20.71 7"></polyline><line x1="12" y1="22" x2="12" y2="12"></line>
+                    </svg>
+                    <svg *ngSwitchCase="'farmer_application'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="8" y="2" width="8" height="4" rx="1"></rect>
+                      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+                      <path d="m9 14 2 2 4-4"></path>
+                    </svg>
+                    <svg *ngSwitchCase="'listing'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M7 20h10"></path><path d="M10 20c5.5-2.5.8-6.4 3-10"></path>
+                      <path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path>
+                      <path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"></path>
+                    </svg>
+                  </span>
+                  <span class="type-label">{{ TYPE_LABEL[row.item.type] }}</span>
+                </div>
+              </td>
+              <td>
+                <span class="req-title">{{ row.item.title }}</span>
+              </td>
+              <td>
+                <span class="meta-date">
+                  <span class="material-symbols-outlined" style="font-size: 15px;" aria-hidden="true">calendar_today</span>
+                  <span>{{ row.lead }}</span>
+                </span>
+              </td>
+              <td>
+                <span class="waiting" *ngIf="row.waiting" [ngClass]="row.ageTone">{{ row.waiting }}</span>
+                <span *ngIf="!row.waiting" style="color: var(--tohfa-muted);">—</span>
+              </td>
+              <td>
+                <span class="status-pill" [ngClass]="row.routed ? 'routed' : (row.item.statusTone ?? 'warning')">
+                  {{ row.item.statusText }}
+                </span>
+              </td>
+              <td style="text-align: right;">
+                <a class="review-link" [routerLink]="reviewRoute(row.item)">
+                  <span>Review</span>
+                  <span class="material-symbols-outlined" style="font-size: 15px;" aria-hidden="true">arrow_forward</span>
+                </a>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="table-footer">
+        <span class="table-count">
+          Showing {{ (currentPage() - 1) * pageSize + 1 }}–{{ Math.min(currentPage() * pageSize, rows().length) }} of {{ rows().length }} approvals
+        </span>
+        <div class="pager" *ngIf="totalPages() > 1">
+          <button
+            type="button"
+            class="page-btn"
+            [disabled]="currentPage() <= 1"
+            (click)="currentPage.set(currentPage() - 1)"
+          >
+            &lt;
+          </button>
+          <button
+            type="button"
+            class="page-btn"
+            *ngFor="let p of pageNumbers()"
+            [class.active]="p === currentPage()"
+            (click)="currentPage.set(p)"
+          >
+            {{ p }}
+          </button>
+          <button
+            type="button"
+            class="page-btn"
+            [disabled]="currentPage() >= totalPages()"
+            (click)="currentPage.set(currentPage() + 1)"
+          >
+            &gt;
           </button>
         </div>
       </div>
     </div>
+
+    <!-- Card Grid View -->
+    <ul class="approvals-grid" *ngIf="rows().length > 0 && viewMode() === 'cards'" aria-label="Approvals">
+      <li class="approval-card" *ngFor="let row of rows(); trackBy: trackRow">
+        <div class="card-head">
+          <span class="type-chip" [ngClass]="'t-' + row.item.type" aria-hidden="true" [ngSwitch]="row.item.type">
+            <svg *ngSwitchCase="'transfer'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 3 4 7l4 4"></path><path d="M4 7h16"></path><path d="m16 21 4-4-4-4"></path><path d="M20 17H4"></path>
+            </svg>
+            <svg *ngSwitchCase="'promotion'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle>
+              <line x1="19" y1="8" x2="19" y2="14"></line><line x1="22" y1="11" x2="16" y2="11"></line>
+            </svg>
+            <svg *ngSwitchCase="'stock'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+              <polyline points="3.29 7 12 12 20.71 7"></polyline><line x1="12" y1="22" x2="12" y2="12"></line>
+            </svg>
+            <svg *ngSwitchCase="'farmer_application'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="8" y="2" width="8" height="4" rx="1"></rect>
+              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+              <path d="m9 14 2 2 4-4"></path>
+            </svg>
+            <svg *ngSwitchCase="'listing'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 20h10"></path><path d="M10 20c5.5-2.5.8-6.4 3-10"></path>
+              <path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path>
+              <path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"></path>
+            </svg>
+          </span>
+
+          <div class="card-heading">
+            <div class="card-eyebrow">
+              <span class="card-category">{{ row.item.category }}</span>
+              <span class="status-pill" [ngClass]="row.routed ? 'routed' : (row.item.statusTone ?? 'warning')">
+                <svg *ngIf="row.routed" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="15 10 20 15 15 20"></polyline><path d="M4 4v7a4 4 0 0 0 4 4h12"></path>
+                </svg>
+                {{ row.item.statusText }}
+              </span>
+            </div>
+            <div class="card-title">{{ row.item.title }}</div>
+          </div>
+        </div>
+
+        <div class="card-foot">
+          <span class="card-meta">{{ row.lead }}</span>
+          <div style="display: inline-flex; align-items: center; gap: 8px;">
+            <span class="waiting" *ngIf="row.waiting" [ngClass]="row.ageTone">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline>
+              </svg>
+              {{ row.waiting }}
+            </span>
+            <a class="review-link" [routerLink]="reviewRoute(row.item)">Review</a>
+          </div>
+        </div>
+      </li>
+    </ul>
   `,
 })
 export class ApprovalsInboxComponent implements OnInit {
-  private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  private readonly approvals = inject(ApprovalsService);
+  private readonly destroyRef = inject(DestroyRef);
+  private request: Subscription | null = null;
+
+  readonly Math = Math;
+  readonly TYPE_LABEL = TYPE_LABEL;
+  readonly pageSize = 10;
 
   readonly fromDashboard = signal(false);
+  readonly viewMode = signal<'table' | 'cards'>('table');
+  readonly currentPage = signal(1);
+
+  /** True while the reads are in flight (mobile `isLoading`). */
+  readonly loading = signal(true);
+  /** True when any permitted kind failed to load (mobile `hasError`). */
+  readonly hasError = signal(false);
+  readonly items = signal<readonly ApprovalItem[]>([]);
+
+  readonly searchQuery = signal('');
+  readonly selectedFilter = signal<FilterKey>('All');
+
+  /** Placeholder cards drawn while the first load is in flight. */
+  readonly skeletons = [0, 1, 2, 3, 4, 5];
+
+  readonly filteredItems = computed(() => {
+    const filter = this.selectedFilter();
+    const query = this.searchQuery();
+    return this.items().filter((item) => (filter === 'All' || item.type === filter) && matchesSearch(item, query));
+  });
+
+  /** View model for the cards and table rows: the meta split into its lead and its "Waiting …" part. */
+  readonly rows = computed(() => this.filteredItems().map(toRow));
+  readonly totalPages = computed(() => Math.max(1, Math.ceil(this.rows().length / this.pageSize)));
+  readonly paginatedRows = computed(() => {
+    const page = Math.min(this.currentPage(), this.totalPages());
+    const start = (page - 1) * this.pageSize;
+    return this.rows().slice(start, start + this.pageSize);
+  });
+  readonly pageNumbers = computed(() => Array.from({ length: this.totalPages() }, (_, i) => i + 1));
+
+  readonly overdueCount = computed(() =>
+    this.items().filter((i) => toRow(i).ageTone === 'stale').length,
+  );
+
+  countByType(type: ApprovalType): number {
+    return this.items().filter((i) => i.type === type).length;
+  }
+
+  reviewRoute(item: ApprovalItem): string[] {
+    switch (item.type) {
+      case 'farmer_application':
+        return ['/farmer-applications', item.id];
+      case 'listing':
+        return ['/listings'];
+      case 'transfer':
+        return ['/transfers'];
+      case 'stock':
+        return ['/inventory/stock'];
+      case 'promotion':
+        return ['/workforce'];
+    }
+  }
+
+  readonly countLabel = computed(() => {
+    const filter = this.selectedFilter();
+    const count = this.filteredItems().length;
+    return filter === 'All' ? `All (${count})` : `${TYPE_LABEL[filter]} (${count})`;
+  });
+
+  /**
+   * The same set of choices the mobile pill cycles through ("All" plus each kind that
+   * currently has rows), shown at once. Counts honour the search so the active chip's
+   * number always equals countLabel. A selected kind stays listed even if a reload
+   * emptied it, so the active filter is never invisible.
+   */
+  readonly filterChips = computed<FilterChip[]>(() => {
+    const query = this.searchQuery();
+    const all = this.items();
+    const kinds = Array.from(new Set(all.map((i) => i.type)));
+    const selected = this.selectedFilter();
+    if (selected !== 'All' && !kinds.includes(selected)) kinds.push(selected);
+    const searched = all.filter((i) => matchesSearch(i, query));
+    return [
+      { key: 'All', label: 'All', count: searched.length },
+      ...kinds.map((k) => ({ key: k, label: TYPE_LABEL[k], count: searched.filter((i) => i.type === k).length })),
+    ];
+  });
 
   ngOnInit(): void {
-    this.route.queryParamMap.subscribe((params) => {
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       this.fromDashboard.set(params.get('from') === 'dashboard');
     });
+    this.reload();
   }
 
-  readonly tableSearchQuery = signal('');
-  readonly selectedType = signal('All');
-  readonly selectedPriority = signal('All');
-  readonly selectedStatus = signal('All');
-  readonly selectedDateRange = signal('All');
-
-  readonly approvals = signal<readonly ApprovalRowItem[]>([
-    {
-      id: 'PAY-2026-00128',
-      type: 'Payout',
-      typeIcon: 'payout',
-      title: 'Farmer payout > ₹10,000 · escalated by TOHFA Admin',
-      requestedBy: 'TOHFA Admin',
-      submitted: '14 Oct 2026, 12:30 PM',
-      waiting: '6h waiting',
-      priority: 'High',
-      status: 'Escalated',
-      statusType: 'red',
-    },
-    {
-      id: 'TRF-2026-00342',
-      type: 'Transfer',
-      typeIcon: 'transfer',
-      title: 'High-value inter-warehouse transfer · Ooty → Coonoor',
-      requestedBy: 'Warehouse Admin',
-      submitted: '14 Oct 2026, 04:30 PM',
-      waiting: '2h waiting',
-      priority: 'High',
-      status: 'Pending',
-      statusType: 'amber',
-    },
-    {
-      id: 'ADM-2026-00089',
-      type: 'Admin',
-      typeIcon: 'admin',
-      title: 'Warehouse admin promotion · Priya Nair → Main Admin',
-      requestedBy: 'HR Admin',
-      submitted: '13 Oct 2026, 10:15 AM',
-      waiting: '1d waiting',
-      priority: 'Medium',
-      status: 'Pending',
-      statusType: 'amber',
-    },
-    {
-      id: 'STK-2026-00512',
-      type: 'Stock',
-      typeIcon: 'stock',
-      title: 'Stock adjustment · Kotagiri Sub, -42 kg Carrot',
-      requestedBy: 'Warehouse Admin',
-      submitted: '14 Oct 2026, 07:20 AM',
-      waiting: '11h waiting',
-      priority: 'High',
-      status: 'Pending',
-      statusType: 'amber',
-    },
-    {
-      id: 'APP-2026-00194',
-      type: 'Farmer',
-      typeIcon: 'farmer',
-      title: 'Farmer application · 3 awaiting final review',
-      requestedBy: 'Field Coordinator',
-      submitted: '14 Oct 2026, 02:45 PM',
-      waiting: '4h waiting',
-      priority: 'Medium',
-      status: 'Awaiting Review',
-      statusType: 'blue',
-    },
-    {
-      id: 'APP-2026-00195',
-      type: 'Farmer',
-      typeIcon: 'farmer',
-      title: 'Farmer application · Ramesh Babu (Zone: Gudalur)',
-      requestedBy: 'Field Coordinator',
-      submitted: '14 Oct 2026, 11:10 AM',
-      waiting: '7h waiting',
-      priority: 'Medium',
-      status: 'Awaiting Review',
-      statusType: 'blue',
-    },
-    {
-      id: 'APP-2026-00196',
-      type: 'Farmer',
-      typeIcon: 'farmer',
-      title: 'Farmer application · Meena Devi (Zone: Coonoor)',
-      requestedBy: 'Field Coordinator',
-      submitted: '13 Oct 2026, 05:40 PM',
-      waiting: '1d 2h waiting',
-      priority: 'High',
-      status: 'Pending',
-      statusType: 'amber',
-    },
-  ]);
-
-  filteredApprovals(): readonly ApprovalRowItem[] {
-    const q = this.tableSearchQuery().toLowerCase().trim();
-    const type = this.selectedType();
-    const priority = this.selectedPriority();
-    const status = this.selectedStatus();
-    const dateRange = this.selectedDateRange();
-
-    return this.approvals().filter((item) => {
-      if (type !== 'All' && item.type !== type) return false;
-      if (priority !== 'All' && item.priority !== priority) return false;
-      if (status !== 'All' && item.status !== status) return false;
-      if (dateRange !== 'All' && !item.submitted.includes(dateRange)) return false;
-      if (q) {
-        const matchTitle = item.title.toLowerCase().includes(q);
-        const matchReq = item.requestedBy.toLowerCase().includes(q);
-        const matchType = item.type.toLowerCase().includes(q);
-        return matchTitle || matchReq || matchType;
-      }
-      return true;
-    });
+  /** Chip click: sets the same filter state the mobile pill steps through. */
+  selectFilter(key: FilterKey): void {
+    this.selectedFilter.set(key);
+    this.currentPage.set(1);
   }
 
-  viewDetails(row: ApprovalRowItem): void {
-    this.router.navigate(['/approvals', row.id], { queryParams: { mode: 'details' } });
-  }
-
-  review(row: ApprovalRowItem): void {
-    this.router.navigate(['/approvals', row.id], { queryParams: { mode: 'review' } });
+  onSearchChange(value: string): void {
+    this.searchQuery.set(value);
+    this.currentPage.set(1);
   }
 
   resetFilters(): void {
-    this.tableSearchQuery.set('');
-    this.selectedType.set('All');
-    this.selectedPriority.set('All');
-    this.selectedStatus.set('All');
-    this.selectedDateRange.set('All');
+    this.selectedFilter.set('All');
+    this.searchQuery.set('');
+    this.currentPage.set(1);
+  }
+
+  /** Mobile behaviour: the pill steps through "All" and each kind that currently has rows. */
+  cycleFilter(): void {
+    const kinds = Array.from(new Set(this.items().map((i) => i.type)));
+    const order: FilterKey[] = ['All', ...kinds];
+    const at = order.indexOf(this.selectedFilter());
+    this.selectedFilter.set(order[(at + 1) % order.length] ?? 'All');
+  }
+
+  /** Loads (or, from Retry, re-loads) every permitted kind. A newer call cancels an older one. */
+  reload(): void {
+    this.request?.unsubscribe();
+    this.loading.set(true);
+    this.request = this.approvals
+      .loadInbox()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result) => {
+        this.items.set(result.items);
+        this.hasError.set(result.hasError);
+        this.loading.set(false);
+      });
+  }
+
+  trackItem(_index: number, item: ApprovalItem): string {
+    return `${item.type}:${item.id}`;
+  }
+
+  trackRow(_index: number, row: ApprovalRow): string {
+    return `${row.item.type}:${row.item.id}`;
+  }
+
+  trackChip(_index: number, chip: FilterChip): string {
+    return chip.key;
   }
 }

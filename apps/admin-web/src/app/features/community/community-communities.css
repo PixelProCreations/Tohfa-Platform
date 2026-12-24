@@ -1,0 +1,325 @@
+/*
+ * Communities / Q&A views only (list, details, create/edit, chat). Everything else comes from
+ * community-shared.css. Design tokens only: no hex, no rgb.
+ */
+
+/* ── Toolbar above a view (actions the mobile header carried) ── */
+.cc-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-10);
+  margin-bottom: var(--space-14);
+  flex-wrap: wrap;
+}
+
+.cc-toolbar .spacer {
+  flex: 1;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tohfa-min-touch-target);
+  height: var(--tohfa-min-touch-target);
+  border-radius: var(--tohfa-radius-button);
+  border: var(--border-card);
+  background: var(--tohfa-surface);
+  color: var(--tohfa-ink);
+  cursor: pointer;
+}
+
+.icon-btn:hover {
+  border-color: var(--tohfa-amber);
+}
+
+.icon-btn.active {
+  background: var(--tohfa-amber-tint);
+  border-color: var(--tohfa-amber);
+  color: var(--tohfa-brown);
+}
+
+.icon-btn:focus-visible,
+.cc-menu-item:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--tohfa-focus-ring);
+}
+
+/* ── Search bar ── */
+.cc-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex: 1;
+  min-width: 240px;
+  padding: 0 var(--space-12);
+  border: var(--border-input);
+  border-radius: var(--r-pill);
+  background: var(--tohfa-surface);
+}
+
+.cc-search .material-symbols-outlined {
+  color: var(--tohfa-slate);
+}
+
+.cc-search input {
+  flex: 1;
+  min-height: var(--tohfa-min-touch-target);
+  border: 0;
+  background: transparent;
+  font-family: var(--font);
+  font-size: var(--fs-input);
+  color: var(--tohfa-ink);
+  outline: none;
+}
+
+/* ── Popup menu ── */
+.cc-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.cc-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+}
+
+.cc-menu {
+  position: absolute;
+  top: calc(100% + var(--space-4));
+  right: 0;
+  z-index: 901;
+  min-width: 240px;
+  max-width: 320px;
+  padding: var(--space-4) 0;
+  background: var(--tohfa-surface);
+  border: var(--border-card);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-dialog);
+}
+
+.cc-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  width: 100%;
+  padding: var(--space-10) var(--space-16);
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: var(--fs-cell);
+  font-weight: var(--fw-semi);
+  color: var(--tohfa-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cc-menu-item:hover:not(:disabled) {
+  background: var(--tohfa-page);
+}
+
+.cc-menu-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cc-menu-item.danger {
+  color: var(--err);
+}
+
+.cc-menu-item.warn {
+  color: var(--warn);
+}
+
+.cc-menu-item.brand {
+  color: var(--tohfa-amber);
+}
+
+.cc-menu-item + .cc-menu-item {
+  border-top: 1px solid var(--tohfa-divider);
+}
+
+.cc-menu-note {
+  margin: 0;
+  padding: var(--space-8) var(--space-16) var(--space-10);
+  border-top: 1px solid var(--tohfa-divider);
+  font-size: var(--fs-cap);
+  color: var(--tohfa-slate);
+  line-height: 1.4;
+}
+
+/* ── Community cards ── */
+.cc-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-14) var(--space-16);
+  background: var(--tohfa-surface);
+  border: var(--border-card);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.15s ease;
+}
+
+.cc-card:hover {
+  border-color: var(--tohfa-amber);
+}
+
+.cc-card-open {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cc-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--r-md);
+  border: var(--border-card);
+  flex-shrink: 0;
+}
+
+.cc-thumb-ochre {
+  background: var(--warn-bg);
+}
+
+.cc-thumb-info {
+  background: var(--info-bg);
+}
+
+.cc-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: var(--space-12);
+}
+
+@media (max-width: 720px) {
+  .cc-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── Filter chips ── */
+.cc-filter-title {
+  margin: var(--space-12) 0 var(--space-8);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-bold);
+}
+
+.chip.unavailable {
+  opacity: 0.5;
+}
+
+/* ── Details ── */
+.cc-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-14);
+}
+
+.cc-banner-thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-md);
+  background: var(--ok-bg);
+  color: var(--ok);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cc-section {
+  scroll-margin-top: var(--space-16);
+  margin-top: var(--space-20);
+}
+
+.cc-row-card {
+  padding: var(--space-10) var(--space-14);
+  border: var(--border-card);
+  border-radius: var(--r-md);
+  background: var(--tohfa-surface);
+}
+
+button.cc-row-card {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.cc-row-card:hover {
+  border-color: var(--tohfa-amber);
+}
+
+.cc-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--space-10);
+}
+
+.cc-readonly {
+  display: flex;
+  align-items: center;
+  min-height: var(--tohfa-min-touch-target);
+  padding: 0 var(--space-12);
+  border: var(--border-input);
+  border-radius: var(--tohfa-radius-input);
+  background: var(--tohfa-page);
+  color: var(--tohfa-slate);
+  font-size: var(--fs-input);
+}
+
+.cc-label-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.cc-label-icon .material-symbols-outlined {
+  font-size: 16px;
+  color: var(--tohfa-slate);
+}
+
+/* ── Chat ── */
+.cc-chat-subtitle {
+  margin: 0 0 var(--space-12);
+  color: var(--tohfa-slate);
+  font-size: var(--fs-dense);
+}
+
+.cc-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-10);
+  margin-top: var(--space-14);
+}
+
+.cc-composer textarea {
+  flex: 1;
+  min-height: var(--tohfa-min-touch-target);
+}
+
+.cc-awaiting {
+  text-align: center;
+  color: var(--tohfa-slate);
+  font-size: var(--fs-dense);
+  margin: var(--space-8) 0 0;
+}
+
+.cc-card-open .name,
+.cc-card-open .meta {
+  display: block;
+}

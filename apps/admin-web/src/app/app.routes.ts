@@ -27,11 +27,11 @@ export const NAV: readonly NavRoute[] = [
   { path: 'pricing', label: 'Market & Pricing', permission: 'pricing.fair_price.view', icon: 'currency_rupee' },
   { path: 'purchases', label: 'Purchase & Sales Management', permission: 'inventory.goods_receipt.record', icon: 'shopping_cart' },
   { path: 'inventory', label: 'Inventory & Warehouse', permission: 'inventory.stock_ledger.view_own', icon: 'warehouse' },
-  { path: 'customers', label: 'Customers Management', permission: 'auth.principal.view_own', icon: 'groups' },
+  { path: 'customers', label: 'Customers Management', permission: 'customer.list.view', icon: 'groups' },
   { path: 'payouts', label: 'Accounts & Finance', permission: 'payout.dues.view', icon: 'account_balance_wallet' },
   { path: 'workforce', label: 'Workforce & Staff', permission: 'wallet.cash_topup.process', icon: 'badge' },
-  { path: 'community', label: 'Community & Knowledge Management', permission: 'auth.principal.view_own', icon: 'menu_book' },
-  { path: 'zones', label: 'Zone Management', permission: 'auth.principal.view_own', icon: 'location_on' },
+  { path: 'community', label: 'Community & Knowledge Management', permission: 'farmer.learning.view', icon: 'menu_book' },
+  { path: 'zones', label: 'Zone Management', permission: 'zone.view', icon: 'location_on' },
   { path: 'reports', label: 'Notifications & Reports', permission: 'notification.own.view', icon: 'notifications' },
   { path: 'settings', label: 'Settings', permission: 'auth.principal.view_own', icon: 'settings' },
 ];
@@ -821,14 +821,14 @@ export const routes: Routes = [
 
       {
         path: 'customers',
-        canActivate: [permissionGuard('auth.principal.view_own')],
+        canActivate: [permissionGuard('customer.list.view')],
         data: { title: 'Customers Management' },
         loadComponent: async () =>
           (await import('./features/customers/customers-management.component')).CustomersManagementComponent,
       },
       {
         path: 'community',
-        canActivate: [permissionGuard('auth.principal.view_own')],
+        canActivate: [permissionGuard('farmer.learning.view')],
         data: { title: 'Community & Knowledge Management' },
         loadComponent: async () =>
           (await import('./features/community/community-knowledge.component')).CommunityKnowledgeComponent,
@@ -836,11 +836,46 @@ export const routes: Routes = [
 
       {
         path: 'zones',
-        canActivate: [permissionGuard('auth.principal.view_own')],
+        canActivate: [permissionGuard('zone.view')],
         data: { title: 'Zone Management' },
         loadComponent: async () =>
           (await import('./features/zones/zone-management.component')).ZoneManagementComponent,
       },
+
+  // Notifications (Super Admin mobile NotificationsFlow): list -> detail, list -> system messages.
+  // 'system-messages' must stay before ':id' so it is not captured as an id.
+  {
+    path: 'notifications',
+    canActivate: [permissionGuard('notification.own.view')],
+    data: { title: 'Notifications' },
+    loadComponent: async () => (await import('./features/notifications/notifications.component')).NotificationsComponent,
+  },
+  {
+    path: 'notifications/system-messages',
+    canActivate: [permissionGuard('notification.own.view')],
+    data: { title: 'System Messages' },
+    loadComponent: async () => (await import('./features/notifications/system-messages.component')).SystemMessagesComponent,
+  },
+  // Assigned Tasks (the phone's row under System Messages; mobile TaskActionCenter / TaskDetail).
+  // Declared before ':id' so 'tasks' is not captured as a notification id.
+  {
+    path: 'notifications/tasks',
+    canActivate: [permissionGuard('task.own.view')],
+    data: { title: 'Assigned Tasks' },
+    loadComponent: async () => (await import('./features/notifications/tasks-list.component')).TasksListComponent,
+  },
+  {
+    path: 'notifications/tasks/:itemKey',
+    canActivate: [permissionGuard('task.own.view')],
+    data: { title: 'Task Details' },
+    loadComponent: async () => (await import('./features/notifications/task-detail.component')).TaskDetailComponent,
+  },
+  {
+    path: 'notifications/:id',
+    canActivate: [permissionGuard('notification.own.view')],
+    data: { title: 'Notification Detail' },
+    loadComponent: async () => (await import('./features/notifications/notification-detail.component')).NotificationDetailComponent,
+  },
 
   {
     path: 'reports',
@@ -852,10 +887,11 @@ export const routes: Routes = [
 
   {
     path: 'settings',
+    // GET /auth/me is the floor every Settings screen stands on; each inner view is gated again by
+    // the permission its own endpoint needs (features/settings/settings.logic canOpenSettingsView).
     canActivate: [permissionGuard('auth.principal.view_own')],
     data: { title: 'Settings & Profile' },
-    loadComponent: async () =>
-      (await import('./features/settings/settings-profile.component')).SettingsProfileComponent,
+    loadComponent: async () => (await import('./features/settings/settings.component')).SettingsComponent,
   },
 
   {

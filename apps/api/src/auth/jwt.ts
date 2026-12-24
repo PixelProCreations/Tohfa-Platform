@@ -5,7 +5,8 @@
  * `requirePermission` can resolve scope without a DB round-trip on every
  * request. Refresh tokens carry nothing but the subject and a token id — the
  * roles are re-read from the database at refresh time, so a revoked role stops
- * working within one access-token lifetime (default 15 minutes).
+ * working within one access-token lifetime (default 15 minutes). A refresh
+ * token may also carry the one role its session was bound to (BR-262).
  */
 import { randomUUID } from 'node:crypto';
 import jwt, { type JwtPayload, type SignOptions } from 'jsonwebtoken';
@@ -63,6 +64,16 @@ const refreshPayloadSchema = z.object({
    * existed stay valid until they expire. See `signRefreshToken`.
    */
   nonce: z.string().min(1).optional(),
+  /**
+   * BR-262: the one role this session was issued for, when it was narrowed to
+   * one (a login completed with `roleCode`, a login of a single-role account,
+   * the customer OTP sign-in). Refresh re-reads the roles from the database as
+   * before, then keeps only this one, so a session never widens back to every
+   * role the account holds. Signed, so the client cannot change it; absent on
+   * sessions that were never narrowed (and on tokens minted before it existed),
+   * which refresh as they always did.
+   */
+  roleCode: roleAssignmentSchema.shape.code.optional(),
 });
 export type RefreshPayload = z.infer<typeof refreshPayloadSchema>;
 
@@ -91,7 +102,12 @@ export function signRefreshToken(payload: Omit<RefreshPayload, 'typ' | 'nonce'>)
   // in the same second as login (or as the previous refresh) would be byte-identical
   // to the token it replaces and collide on `refresh_tokens.token_hash` (UNIQUE).
   // The nonce makes every issued token, and therefore every stored hash, unique.
-  return sign({ ...payload, typ: 'refresh', nonce: randomUUID() }, config.JWT_REFRESH_TTL);
+  // `roleCode: undefined` is dropped rather than signed as an explicit null.
+  const { roleCode, ...rest } = payload;
+  return sign(
+    { ...rest, ...(roleCode === undefined ? {} : { roleCode }), typ: 'refresh', nonce: randomUUID() },
+    config.JWT_REFRESH_TTL,
+  );
 }
 
 export function signTokenPair(
