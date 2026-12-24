@@ -11,6 +11,7 @@ import {
   type NotificationTemplateAdminRow,
   type NotificationsRepo,
 } from './notifications.repo.js';
+import { eventDedupeKey } from './notificationDedupe.js';
 import type {
   ListNotificationTemplatesQuery,
   ListNotificationsQuery,
@@ -37,6 +38,7 @@ export const EVENT_TEMPLATE_MAP: Record<DomainEventName, string> = {
   'payout.released': 'PAYOUT_RELEASED',
   'payout.rejected': 'PAYOUT_REJECTED',
   'payout.intimated': 'PAYOUT_INTIMATED',
+  'payout.paid': 'PAYOUT_PAID',
   'order.confirmed': 'ORDER_CONFIRMED',
   'order.dispatched': 'ORDER_DISPATCHED',
   'order.delivered': 'ORDER_DELIVERED',
@@ -58,6 +60,7 @@ export const EVENT_CATEGORY_MAP: Partial<Record<DomainEventName, NotificationCat
   'payout.released': 'PAYROLL',
   'payout.rejected': 'PAYROLL',
   'payout.intimated': 'PAYROLL',
+  'payout.paid': 'PAYROLL',
   'wallet.credited': 'PAYROLL',
   'wallet.debited': 'PAYROLL',
 };
@@ -71,18 +74,38 @@ export const EVENT_EMAIL_MAP: Partial<Record<DomainEventName, { transactional: b
   'order.confirmed': { transactional: true },
   'order.dispatched': { transactional: true },
   'order.delivered': { transactional: true },
+  'order.cancelled': { transactional: true },
   'wallet.credited': { transactional: true },
   'wallet.debited': { transactional: true },
   'counter_offer.received': { transactional: false },
   'counter_offer.expiring': { transactional: false },
   'payout.released': { transactional: false },
   'payout.intimated': { transactional: false },
+  'payout.paid': { transactional: false },
   'farmer.application.approved': { transactional: false },
   'farmer.application.rejected': { transactional: false },
   'farmer.application.info_requested': { transactional: false },
 };
 
+/**
+ * BR-321: payload fields that carry a machine code and are shown through a localised label
+ * (table notification_labels). The label is added to the template data as `target`; an unknown
+ * code is shown as the code itself rather than as an empty gap.
+ */
+export const EVENT_LABEL_FIELDS: Partial<Record<DomainEventName, ReadonlyArray<{ field: string; labelSet: string; target: string }>>> = {
+  'goods.receipt.short': [{ field: 'reasonCode', labelSet: 'SHORTFALL_REASON', target: 'reasonLabel' }],
+  'order.cancelled': [{ field: 'cancelledBy', labelSet: 'ORDER_CANCEL_SOURCE', target: 'cancelledByLabel' }],
+};
+
 export type CategoryPreferenceLookup = Pick<NotificationPreferencesRepo, 'isCategoryEnabled'>;
+
+export interface NotificationsServiceOptions {
+  /**
+   * BR-322: whether a real push provider is configured. False with the mock transport (no FCM
+   * credentials): a push row is then SKIPPED `provider_not_configured`, never reported DELIVERED.
+   */
+  pushProviderConfigured?: () => boolean;
+}
 
 export function interpolateTemplate(template: string, data: Record<string, unknown>): string {
   return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key) => {
@@ -106,19 +129,21 @@ function mapNotificationResponse(row: NotificationRow) {
 }
 
 export const KNOWN_TEMPLATE_PLACEHOLDERS: Record<string, readonly string[]> = {
-  FARMER_APP_APPROVED: ['applicationId', 'tohfaFarmerId'],
-  FARMER_APP_REJECTED: ['applicationId', 'reason'],
-  FARMER_APP_INFO_REQUESTED: ['applicationId', 'message'],
-  COUNTER_OFFER_RECEIVED: ['listingId', 'offerPrice', 'originalPrice'],
-  COUNTER_OFFER_EXPIRING: ['listingId', 'hoursRemaining'],
+  FARMER_APP_APPROVED: ['applicationCode', 'applicationId', 'tohfaFarmerId'],
+  FARMER_APP_REJECTED: ['applicationCode', 'applicationId', 'reason'],
+  FARMER_APP_INFO_REQUESTED: ['applicationCode', 'applicationId', 'message'],
+  COUNTER_OFFER_RECEIVED: ['listingNumber', 'listingId', 'offerPrice', 'originalPrice'],
+  COUNTER_OFFER_EXPIRING: ['listingNumber', 'listingId', 'hoursRemaining'],
   GOODS_RECEIVED: ['grnNumber', 'quantityKg', 'produceName'],
-  GOODS_RECEIPT_SHORT: ['grnNumber', 'produceName', 'shortfallKg', 'reasonCode'],
+  GOODS_RECEIPT_SHORT: ['grnNumber', 'produceName', 'shortfallKg', 'reasonLabel', 'reasonCode'],
   PAYOUT_RELEASED: ['amount', 'reference'],
+  PAYOUT_PAID: ['amount', 'reference'],
   PAYOUT_REJECTED: ['amount', 'reference', 'reason'],
   PAYOUT_INTIMATED: ['amount', 'reference', 'note'],
   ORDER_CONFIRMED: ['orderNumber', 'totalAmount'],
   ORDER_DISPATCHED: ['orderNumber'],
   ORDER_DELIVERED: ['orderNumber'],
+  ORDER_CANCELLED: ['orderNumber', 'cancelledByLabel'],
   WALLET_CREDITED: ['amount', 'reference', 'balance'],
   WALLET_DEBITED: ['amount', 'reference', 'balance'],
 };
@@ -194,6 +219,7 @@ function mapTemplateResponse(row: NotificationTemplateAdminRow): NotificationTem
 }
 
 import { enqueue } from '../../jobs/queue.js';
+import { isPushProviderConfigured, PUSH_SKIP_REASON } from './push/index.js';
 
 export interface NotificationsService {
   listMyNotifications(actor: Actor, query: ListNotificationsQuery): Promise<unknown>;
@@ -218,7 +244,34 @@ export interface NotificationsService {
 export function createNotificationsService(
   repo: NotificationsRepo = notificationsRepo,
   preferences: CategoryPreferenceLookup = notificationPreferencesRepo,
+  options: NotificationsServiceOptions = {},
 ): NotificationsService {
+  const pushProviderConfigured = options.pushProviderConfigured ?? isPushProviderConfigured;
+
+  /** BR-321: payload + the localised label of every coded field of this event. */
+  async function withLabels(
+    eventName: DomainEventName,
+    payload: Record<string, unknown>,
+    locale: 'en' | 'ta',
+  ): Promise<Record<string, unknown>> {
+    const fields = EVENT_LABEL_FIELDS[eventName];
+    if (fields === undefined) return payload;
+    const data: Record<string, unknown> = { ...payload };
+    for (const { field, labelSet, target } of fields) {
+      const code = payload[field];
+      if (code === undefined || code === null) continue;
+      data[target] = (await repo.findLabel(pool, labelSet, String(code), locale)) ?? String(code);
+    }
+    return data;
+  }
+
+  /** BR-322: SKIPPED reason when a push cannot be sent now; null when it can be queued. */
+  async function pushSkipReason(userId: string): Promise<string | null> {
+    if (!pushProviderConfigured()) return PUSH_SKIP_REASON.providerNotConfigured;
+    const tokens = await repo.findActiveDeviceTokens(pool, userId);
+    return tokens.length === 0 ? PUSH_SKIP_REASON.noDeviceToken : null;
+  }
+
   return {
     async listMyNotifications(actor, query) {
       const { items, nextCursor, hasMore, unreadCount } = await repo.listByUserId(
@@ -309,22 +362,13 @@ export function createNotificationsService(
         return null;
       }
 
-      const rawData = payload as unknown as Record<string, unknown>;
+      const rawData = await withLabels(eventName, payload as unknown as Record<string, unknown>, template.locale);
       const title = template.subject ? interpolateTemplate(template.subject, rawData) : null;
       const body = interpolateTemplate(template.body_template, rawData);
 
-      // Construct deduplication key for idempotent delivery
-      const dedupeEntityId =
-        rawData['intimationId'] ??
-        rawData['applicationId'] ??
-        rawData['orderId'] ??
-        rawData['listingId'] ??
-        rawData['payoutId'] ??
-        rawData['grnNumber'] ??
-        rawData['reference'] ??
-        '';
-
-      const dedupeKey = `${eventName}:${userId}:${dedupeEntityId}`;
+      // BR-319: one key per occurrence (a new offer, a new info request), so a replay is
+      // deduplicated while a distinct occurrence on the same entity still notifies.
+      const dedupeKey = eventDedupeKey(eventName, userId, rawData);
 
       // 1. Create In-App Notification
       const inAppRow = await repo.createNotification(pool, {
@@ -350,6 +394,9 @@ export function createNotificationsService(
           const pushTemplate = (await repo.findTemplate(pool, templateCode, 'PUSH', locale)) ?? template;
           const pushTitle = pushTemplate.subject ? interpolateTemplate(pushTemplate.subject, rawData) : title;
           const pushBody = interpolateTemplate(pushTemplate.body_template, rawData);
+          // BR-322: the row records what will really happen. No provider or no device: SKIPPED
+          // with the reason and no dispatch job; otherwise QUEUED until the dispatcher reports.
+          const skipReason = await pushSkipReason(userId);
 
           const pushRow = await repo.createNotification(pool, {
             userId,
@@ -360,9 +407,10 @@ export function createNotificationsService(
             locale: pushTemplate.locale,
             data: rawData,
             dedupeKey: `push:${dedupeKey}`,
+            ...(skipReason === null ? {} : { status: 'SKIPPED' as const, error: skipReason }),
           });
 
-          if (pushRow) {
+          if (pushRow && skipReason === null) {
             await enqueue('notification-dispatch', {
               notificationId: pushRow.id,
               channel: 'PUSH',

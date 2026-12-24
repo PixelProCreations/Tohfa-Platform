@@ -148,6 +148,8 @@ export interface InsertCounterOfferData {
 /** The listing a receipt's quality counter-offer negotiates on, locked for the transaction. */
 export interface QualityNegotiationTarget {
   listingId: string;
+  /** BR-321: the listing number shown in the farmer's notification. */
+  listingNumber: string;
   listingStatus: string;
   listingVersion: number;
   /** users.id of the farmer who owns the listing: the notification recipient. */
@@ -846,6 +848,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
   ): Promise<QualityNegotiationTarget | null> {
     const result = await tx.query<QualityNegotiationTarget>(
       `SELECT l.id AS "listingId",
+              l.listing_number AS "listingNumber",
               l.status AS "listingStatus",
               l.version AS "listingVersion",
               f.user_id AS "ownerUserId",

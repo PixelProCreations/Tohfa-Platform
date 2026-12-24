@@ -1,6 +1,7 @@
 /**
  * Farmer payouts (docs/openapi.yaml tag "Payouts & Invoices"):
  *   GET  /admin/payouts               payout.view                (BR-72; cursor paged)
+ *   GET  /admin/payouts/{id}          payout.view                (BR-63; detail, approvals, BR-31 flag)
  *   POST /admin/payouts/{id}/approve  payout.approve_above_10k   (BR-31, BR-72; Idempotency-Key)
  *   POST /admin/payouts/{id}/reject   payout.reject              (BR-228; reason 5-500 chars; Idempotency-Key)
  *   POST /admin/payouts/{id}/intimate payout.farmer.initiate     (BR-229; no key; APPROVED/PROCESSING/PAID only)
@@ -84,6 +85,72 @@ export interface ListPayoutsParams {
   cursor?: string | undefined;
   /** 1-100. */
   limit?: number | undefined;
+}
+
+/** One recorded approval (openapi PayoutDetail.approvals). */
+export interface PayoutApprovalEntryDto {
+  approverId: string;
+  approverName?: string | null | undefined;
+  approverRoleCode: string;
+  approvedAt: string;
+}
+
+/** One goods receipt the payout pays (openapi PayoutDetail.items). */
+export interface PayoutLinkedItemDto {
+  id: string;
+  purchaseOrderNumber?: string | null | undefined;
+  goodsReceiptNumber?: string | null | undefined;
+  produce?: string | null | undefined;
+  acceptedQuantity?: string | null | undefined;
+  acceptedGrade?: string | null | undefined;
+  unitPrice?: string | null | undefined;
+  purchaseValue?: string | null | undefined;
+  amount: Money;
+}
+
+/**
+ * openapi `PayoutDetail` (GET /admin/payouts/{id}, payout.view). Every member
+ * the spec marks optional is optional here, so an older server renders dashes
+ * instead of crashing. `requiresDualApproval` is the server's BR-31 decision:
+ * a screen never re-derives it from the amount.
+ */
+export interface PayoutDetailDto {
+  id: string;
+  payoutNumber: string;
+  farmerId: string;
+  farmerName: string;
+  amount: Money;
+  status: string;
+  requestedAt: string;
+  requestedBy: string;
+  requiresDualApproval?: boolean | undefined;
+  initiatedBy?: string | null | undefined;
+  approvals?: PayoutApprovalEntryDto[] | undefined;
+  mode?: string | null | undefined;
+  gatewayPayoutId?: string | null | undefined;
+  paidAt?: string | null | undefined;
+  bankReference?: string | null | undefined;
+  farmerContact?: string | null | undefined;
+  farmerCode?: string | null | undefined;
+  verifiedPayoutAccount?: string | null | undefined;
+  purchaseOrderNumber?: string | null | undefined;
+  goodsReceiptNumber?: string | null | undefined;
+  produce?: string | null | undefined;
+  acceptedQuantity?: string | null | undefined;
+  acceptedGrade?: string | null | undefined;
+  unitPrice?: string | null | undefined;
+  purchaseValue?: string | null | undefined;
+  items?: PayoutLinkedItemDto[] | undefined;
+  netPayableAmount?: string | undefined;
+  approvedAdjustments?: string | undefined;
+  calculationReference?: string | undefined;
+  approver?: string | null | undefined;
+  rejectionReason?: string | null | undefined;
+}
+
+/** GET /admin/payouts/{id}. 404 for an unknown payout. */
+export function getPayoutDetail(payoutId: string, signal?: AbortSignal): Promise<PayoutDetailDto> {
+  return adminGet<PayoutDetailDto>(`/admin/payouts/${encodeURIComponent(payoutId)}`, undefined, signal);
 }
 
 /** POST .../approve body (all optional; `note` max 500 characters). */

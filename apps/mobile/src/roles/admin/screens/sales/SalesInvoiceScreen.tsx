@@ -9,6 +9,7 @@ import {
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Path } from 'react-native-svg';
 import { getInvoiceDownloadUrl } from '../../api/invoices';
+import { getAdminOrder } from '../../api/orders';
 import { t } from '../../i18n';
 import {
   BackChevronIcon,
@@ -46,6 +47,13 @@ export interface InvoiceItem {
 
 export interface SalesInvoiceScreenProps {
   invoiceId?: string;
+  /**
+   * The customer order this invoice belongs to, when the caller has no invoice
+   * id (the orders list, GET /admin/orders, carries none). Each tap reads the
+   * order (GET /admin/orders/{id}) for its `invoice.id`, then that invoice's
+   * signed link; an order with no invoice yet shows "no document".
+   */
+  orderId?: string;
   orderNumber?: string;
   customerName?: string;
   warehouse?: string;
@@ -58,6 +66,7 @@ export interface SalesInvoiceScreenProps {
 
 export function SalesInvoiceScreen({
   invoiceId,
+  orderId,
   orderNumber = ADMIN_NO_VALUE,
   customerName = ADMIN_NO_VALUE,
   warehouse = ADMIN_NO_VALUE,
@@ -70,9 +79,24 @@ export function SalesInvoiceScreen({
   // A fresh signed PDF URL on every tap (it expires), shown in the in-app viewer.
   const preview = useAdminDocumentPreview();
 
+  const previewKey = invoiceId || orderId || undefined;
   const handlePreviewPdf = () => {
-    if (!invoiceId) return;
-    preview.open({ key: invoiceId, contentType: 'application/pdf', source: { getUrl: () => getInvoiceDownloadUrl(invoiceId) }, title: invoiceNumber });
+    if (invoiceId) {
+      preview.open({ key: invoiceId, contentType: 'application/pdf', source: { getUrl: () => getInvoiceDownloadUrl(invoiceId) }, title: invoiceNumber });
+      return;
+    }
+    if (!orderId) return;
+    preview.open({
+      key: orderId,
+      contentType: 'application/pdf',
+      source: {
+        getUrl: async (signal) => {
+          const order = await getAdminOrder(orderId, signal);
+          return order.invoice === null ? null : getInvoiceDownloadUrl(order.invoice.id);
+        },
+      },
+      title: invoiceNumber,
+    });
   };
 
   return (
@@ -147,19 +171,19 @@ export function SalesInvoiceScreen({
         {/* Action Buttons */}
         <View style={styles.actionButtonsContainer}>
           <TouchableOpacity
-            style={[styles.generatePdfBtn, (!invoiceId || preview.openingKey === invoiceId) && { opacity: 0.45 }]}
-            onPress={invoiceId ? handlePreviewPdf : undefined}
-            disabled={!invoiceId || preview.openingKey === invoiceId}
+            style={[styles.generatePdfBtn, (!previewKey || preview.openingKey === previewKey) && { opacity: 0.45 }]}
+            onPress={previewKey ? handlePreviewPdf : undefined}
+            disabled={!previewKey || preview.openingKey === previewKey}
             accessibilityState={{
-              disabled: !invoiceId || preview.openingKey === invoiceId,
-              busy: invoiceId !== undefined && preview.openingKey === invoiceId,
+              disabled: !previewKey || preview.openingKey === previewKey,
+              busy: previewKey !== undefined && preview.openingKey === previewKey,
             }}
             activeOpacity={0.85}
           >
             <DocPdfIcon color="#FFFFFF" size={16} />
             <Text style={styles.generatePdfBtnText}>{t('wiringSales.invoice.downloadPdf')}</Text>
           </TouchableOpacity>
-          {!invoiceId ? (
+          {!previewKey ? (
             <Text style={styles.itemDescMuted}>{t('wiringSales.invoice.downloadUnavailable')}</Text>
           ) : null}
 

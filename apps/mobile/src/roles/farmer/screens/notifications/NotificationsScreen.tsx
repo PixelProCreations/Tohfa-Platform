@@ -12,12 +12,23 @@ import {
 import { ScreenStatusBar, SafeAreaView, EmptyState } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { t } from '../../../../i18n/farmer';
-import { authPalette as P, colors, typography } from '../../theme';
+import { authPalette as P, colors, spacing, typography } from '../../theme';
 import {
   listNotifications,
+  markAllNotificationsAsRead,
   markNotificationAsRead,
   type NotificationItem as ApiNotificationItem,
 } from '../../api/notifications';
+import {
+  farmerNotificationEvent,
+  farmerNotificationHasOfferAction,
+  farmerNotificationIcon,
+  farmerNotificationTab,
+  farmerNotificationTarget,
+  type FarmerNotificationIcon,
+  type FarmerNotificationTab,
+  type FarmerNotificationTarget,
+} from './notificationRouting';
 
 // --- SVG Icons for Notifications ---
 
@@ -83,15 +94,6 @@ function ClipboardCheckIcon({ color = P.sky600, size = 22 }: { color?: string; s
   );
 }
 
-function DeviceTutorialIcon({ color = P.twPurple600, size = 22 }: { color?: string; size?: number }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Rect x="6" y="3" width="12" height="18" rx="2.5" stroke={color} strokeWidth="2" />
-      <Line x1="10.5" y1="18" x2="13.5" y2="18" stroke={color} strokeWidth="2" strokeLinecap="round" />
-    </Svg>
-  );
-}
-
 // --- Types ---
 
 export type NotificationCategory = 'all' | 'reminders' | 'approvals' | 'alerts' | 'success';
@@ -99,7 +101,8 @@ export type NotificationCategory = 'all' | 'reminders' | 'approvals' | 'alerts' 
 interface UINotificationItem {
   id: string;
   section: 'TODAY' | 'YESTERDAY' | 'EARLIER';
-  category: 'reminders' | 'approvals' | 'alerts' | 'success';
+  /** null = shown under All only (an event this screen does not know). */
+  category: FarmerNotificationTab | null;
   title: string;
   message: string;
   time: string;
@@ -108,13 +111,16 @@ interface UINotificationItem {
   isUnread: boolean;
   iconBg: string;
   iconColor: string;
-  iconType: 'cart' | 'warning' | 'check' | 'calendar' | 'clipboard' | 'tutorial';
-  data?: Record<string, unknown> | undefined;
+  iconType: FarmerNotificationIcon;
+  target: FarmerNotificationTarget | null;
 }
 
 interface NotificationsScreenProps {
   onBack: () => void;
-  onNavigateToCounterOffer?: (listingId?: string) => void;
+  /** Opens the screen a notification is about (see notificationRouting.ts). */
+  onOpenTarget?: (target: FarmerNotificationTarget) => void;
+  /** Opens the read-only system announcements list. */
+  onOpenAnnouncements?: () => void;
 }
 
 // --- Helpers ---
@@ -152,96 +158,25 @@ function formatRelativeTime(createdAt: string): string {
   const diffHours = Math.floor(diffMin / 60);
   const diffDays = Math.floor(diffHours / 24);
 
-  if (diffMin < 1) return 'Just now';
-  if (diffMin < 60) return `${diffMin} min ago`;
-  if (diffHours < 24) return `${diffHours} hour${diffHours > 1 ? 's' : ''} ago`;
-  if (diffDays === 1) {
-    const timeStr = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    return `Yesterday, ${timeStr}`;
-  }
+  if (diffMin < 1) return t('farmer.notifications.time.justNow');
+  if (diffMin < 60) return t('farmer.notifications.time.minAgo', { count: String(diffMin) });
+  if (diffHours < 24) return t('farmer.notifications.time.hoursAgo', { count: String(diffHours) });
+  if (diffDays === 1) return t('farmer.notifications.section.yesterday');
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
-function categorizeNotification(item: ApiNotificationItem): 'reminders' | 'approvals' | 'alerts' | 'success' {
-  const rawCat = typeof item.data?.category === 'string' ? item.data.category.toLowerCase() : '';
-  if (rawCat === 'reminders' || rawCat === 'approvals' || rawCat === 'alerts' || rawCat === 'success') {
-    return rawCat;
-  }
-
-  const event = typeof item.data?.eventName === 'string' ? item.data.eventName.toLowerCase() : '';
-  if (
-    event.includes('counter_offer') ||
-    event.includes('approved') ||
-    event.includes('order.confirmed')
-  ) {
-    return 'approvals';
-  }
-  if (
-    event.includes('rejected') ||
-    event.includes('expiring') ||
-    event.includes('warning') ||
-    event.includes('alert')
-  ) {
-    return 'alerts';
-  }
-  if (
-    event.includes('payout') ||
-    event.includes('paid') ||
-    event.includes('credited') ||
-    event.includes('delivered') ||
-    event.includes('goods.received')
-  ) {
-    return 'success';
-  }
-  if (event.includes('info_requested') || event.includes('dispatched') || event.includes('due')) {
-    return 'reminders';
-  }
-
-  const text = `${item.title ?? ''} ${item.body}`.toLowerCase();
-  if (text.includes('counter') || text.includes('offer') || text.includes('approved') || text.includes('approval')) {
-    return 'approvals';
-  }
-  if (text.includes('warn') || text.includes('alert') || text.includes('danger') || text.includes('expir') || text.includes('reject')) {
-    return 'alerts';
-  }
-  if (text.includes('credit') || text.includes('paid') || text.includes('payout') || text.includes('payment') || text.includes('success')) {
-    return 'success';
-  }
-
-  return 'reminders';
-}
-
-function getIconMeta(
-  category: 'reminders' | 'approvals' | 'alerts' | 'success',
-  title: string,
-  body: string,
-): {
-  iconType: 'cart' | 'warning' | 'check' | 'calendar' | 'clipboard' | 'tutorial';
-  iconBg: string;
-  iconColor: string;
-} {
-  const text = `${title} ${body}`.toLowerCase();
-  if (category === 'approvals') {
-    if (text.includes('listing') || text.includes('certif') || text.includes('doc')) {
-      return { iconType: 'clipboard', iconBg: P.sky100, iconColor: P.sky600 };
-    }
-    return { iconType: 'cart', iconBg: P.twAmber100, iconColor: P.twAmber600 };
-  }
-  if (category === 'alerts') {
-    return { iconType: 'warning', iconBg: P.twRed100, iconColor: P.twRed600 };
-  }
-  if (category === 'success') {
-    return { iconType: 'check', iconBg: P.twGreen100, iconColor: P.twGreen600 };
-  }
-  if (text.includes('tutorial') || text.includes('video') || text.includes('learn')) {
-    return { iconType: 'tutorial', iconBg: P.twPurple100, iconColor: P.twPurple600 };
-  }
-  return { iconType: 'calendar', iconBg: P.twOrange100, iconColor: P.twOrange600 };
-}
+const ICON_COLOURS: Record<FarmerNotificationIcon, { iconBg: string; iconColor: string }> = {
+  cart: { iconBg: P.twAmber100, iconColor: P.twAmber600 },
+  clipboard: { iconBg: P.sky100, iconColor: P.sky600 },
+  warning: { iconBg: P.twRed100, iconColor: P.twRed600 },
+  check: { iconBg: P.twGreen100, iconColor: P.twGreen600 },
+  calendar: { iconBg: P.twOrange100, iconColor: P.twOrange600 },
+};
 
 export function NotificationsScreen({
   onBack,
-  onNavigateToCounterOffer,
+  onOpenTarget,
+  onOpenAnnouncements,
 }: NotificationsScreenProps): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<NotificationCategory>('all');
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
@@ -265,7 +200,7 @@ export function NotificationsScreen({
       setUnreadCount(res.unreadCount);
     } catch (err) {
       console.warn('Failed to load notifications:', err);
-      setError('Unable to load notifications. Please check your connection.');
+      setError(t('farmer.notifications.error.message'));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -281,21 +216,15 @@ export function NotificationsScreen({
     return rawItems.map((item) => {
       const title = item.title?.trim() || t('farmer.notifications.title');
       const message = item.body;
-      const category = categorizeNotification(item);
+      const event = farmerNotificationEvent(item.data);
+      const category = farmerNotificationTab(event);
       const section = getSection(item.createdAt);
       const time = formatRelativeTime(item.createdAt);
       const isUnread = item.readAt === null && !readIds.has(item.id);
-      const isCounterOffer =
-        item.data?.listingId !== undefined ||
-        (typeof item.data?.eventName === 'string' &&
-          item.data.eventName.toLowerCase().includes('counter_offer')) ||
-        `${title} ${message}`.toLowerCase().includes('counter') ||
-        `${title} ${message}`.toLowerCase().includes('offer') ||
-        `${title} ${message}`.includes('சலுகை') ||
-        `${title} ${message}`.includes('மறு விலை');
-      const hasAction = isCounterOffer;
+      const hasAction = farmerNotificationHasOfferAction(event);
       const actionLabel = hasAction ? t('farmer.notifications.reviewOffer') : undefined;
-      const { iconType, iconBg, iconColor } = getIconMeta(category, title, message);
+      const iconType = farmerNotificationIcon(event);
+      const { iconBg, iconColor } = ICON_COLOURS[iconType];
 
       return {
         id: item.id,
@@ -310,7 +239,7 @@ export function NotificationsScreen({
         iconBg,
         iconColor,
         iconType,
-        data: item.data,
+        target: farmerNotificationTarget(event, item.data),
       };
     });
   }, [rawItems, readIds]);
@@ -352,8 +281,13 @@ export function NotificationsScreen({
     });
     setUnreadCount(0);
 
-    // Call backend API for all unread items
-    await Promise.allSettled(unreadItems.map((n) => markNotificationAsRead(n.id)));
+    // One POST /notifications/read-all instead of one call per item (live check D-09).
+    try {
+      await markAllNotificationsAsRead();
+    } catch (err) {
+      console.warn('Failed to mark all notifications as read:', err);
+      void fetchNotifications(true);
+    }
   };
 
   const toggleItemRead = (item: UINotificationItem) => {
@@ -365,9 +299,8 @@ export function NotificationsScreen({
       });
     }
 
-    if (item.hasAction && onNavigateToCounterOffer) {
-      const listingId = typeof item.data?.listingId === 'string' ? item.data.listingId : undefined;
-      onNavigateToCounterOffer(listingId);
+    if (item.target !== null && onOpenTarget) {
+      onOpenTarget(item.target);
     }
   };
 
@@ -395,8 +328,6 @@ export function NotificationsScreen({
         return <CalendarIcon color={color} />;
       case 'clipboard':
         return <ClipboardCheckIcon color={color} />;
-      case 'tutorial':
-        return <DeviceTutorialIcon color={color} />;
       default:
         return <CheckmarkIcon color={color} />;
     }
@@ -417,15 +348,22 @@ export function NotificationsScreen({
           <ChevronLeftIcon />
         </TouchableOpacity>
 
-        <Text style={styles.headerTitle}>{t('farmer.notifications.title')}</Text>
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          {t('farmer.notifications.title')}
+        </Text>
 
         <TouchableOpacity
+          style={styles.markAllReadButton}
           onPress={markAllAsRead}
           disabled={totalUnread === 0}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           accessibilityRole="button"
+          accessibilityLabel={t('farmer.notifications.markAllRead')}
         >
-          <Text style={[styles.markAllReadText, totalUnread === 0 && styles.markAllReadDisabled]}>
+          <Text
+            style={[styles.markAllReadText, totalUnread === 0 && styles.markAllReadDisabled]}
+            numberOfLines={2}
+          >
             {t('farmer.notifications.markAllRead')}
           </Text>
         </TouchableOpacity>
@@ -492,10 +430,10 @@ export function NotificationsScreen({
         </View>
       ) : error ? (
         <View style={styles.centerContainer}>
-          <Text style={styles.errorTitle}>Notice</Text>
+          <Text style={styles.errorTitle}>{t('farmer.notifications.error.title')}</Text>
           <Text style={styles.errorText}>{error}</Text>
           <TouchableOpacity style={styles.retryButton} onPress={() => fetchNotifications()} activeOpacity={0.8}>
-            <Text style={styles.retryButtonText}>Retry</Text>
+            <Text style={styles.retryButtonText}>{t('farmer.common.retry')}</Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -511,6 +449,18 @@ export function NotificationsScreen({
             />
           }
         >
+          {onOpenAnnouncements !== undefined && (
+            <TouchableOpacity
+              style={styles.announcementsRow}
+              onPress={onOpenAnnouncements}
+              accessibilityRole="button"
+              accessibilityLabel={t('farmer.announcements.title')}
+            >
+              <Text style={styles.announcementsText}>{t('farmer.announcements.title')}</Text>
+              <Text style={styles.announcementsChevron}>{t('farmer.announcements.open')}</Text>
+            </TouchableOpacity>
+          )}
+
           {sections.map((sectionName) => {
             const sectionItems = filteredNotifications.filter((n) => n.section === sectionName);
             if (sectionItems.length === 0) return null;
@@ -597,15 +547,49 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // The title takes the free width and the action wraps to two lines, so a long
+  // Tamil label never overlaps or clips the title (live check D-05).
   headerTitle: {
+    flex: 1,
     fontSize: typography.title,
     fontWeight: '700',
     color: P.twGray900,
+    marginHorizontal: spacing.md,
+  },
+  markAllReadButton: {
+    flexShrink: 1,
+    maxWidth: '40%',
   },
   markAllReadText: {
     fontSize: typography.body,
     fontWeight: '600',
     color: P.twGreen700,
+    textAlign: 'right',
+  },
+  announcementsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: P.white,
+    borderRadius: spacing.lg,
+    borderWidth: 1,
+    borderColor: P.twGray200,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.lg,
+  },
+  announcementsText: {
+    flex: 1,
+    fontSize: typography.body,
+    fontWeight: '600',
+    color: P.twGray900,
+  },
+  announcementsChevron: {
+    fontSize: typography.bodyLarge,
+    fontWeight: '700',
+    color: P.twGreen700,
+    marginLeft: spacing.sm,
   },
   markAllReadDisabled: {
     color: P.twGray400,

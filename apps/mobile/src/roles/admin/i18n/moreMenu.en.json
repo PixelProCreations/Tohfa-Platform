@@ -10,10 +10,10 @@
   "moreMenu.row.disputes": "Disputes",
   "moreMenu.row.allocation": "Stock Allocation",
   "moreMenu.row.sales_orders": "Sales & Orders",
-  "moreMenu.row.customers": "Customers",
+  "moreMenu.row.customers": "Customers Management",
   "moreMenu.row.reports": "Reports",
   "moreMenu.row.workforce": "Workforce & Staff",
-  "moreMenu.row.staff": "Staff & Admin Accounts",
+  "moreMenu.row.staff": "Staff Management",
   "moreMenu.row.admin_accounts": "Admin accounts",
   "moreMenu.row.community": "Community & Knowledge Management",
   "moreMenu.row.switch_role": "Switch Role",
@@ -23,5 +23,9 @@
   "moreMenu.logout.confirmTitle": "Logout",
   "moreMenu.logout.confirmMessage": "Are you sure you want to sign out?",
   "moreMenu.logout.cancel": "Cancel",
-  "moreMenu.logout.confirm": "Logout"
+  "moreMenu.logout.confirm": "Logout",
+  "moreMenu.group.farmProduce": "FARM & PRODUCE",
+  "moreMenu.group.salesMoney": "SALES & MONEY",
+  "moreMenu.group.people": "PEOPLE",
+  "moreMenu.group.system": "SYSTEM"
 }

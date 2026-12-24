@@ -11,6 +11,7 @@ import {
   COUNTER_MESSAGE_MAX,
   REJECT_REASON_MAX,
   REJECT_REASON_MIN,
+  type AdminListingDto,
   type ApproveListingBody,
   type CounterOfferBody,
   type ListingGrade,
@@ -20,6 +21,8 @@ import {
 } from '../../api/listings';
 import { formatPaise, parseRupeesToPaise } from '../../money/paise';
 import type { Can } from '../../permissions/can';
+import { hasKey, t, type TranslationKey } from '../../i18n';
+import { formatAdminDate } from '../../utils/datetime';
 
 export const LISTING_CODES = {
   view: 'listing.queue.view_pending',
@@ -55,6 +58,36 @@ export type GradeTab = (typeof GRADE_TABS)[number];
  */
 export function filterByGrade(rows: readonly ListingQueueRow[], tab: GradeTab): ListingQueueRow[] {
   return tab === 'ALL' ? [...rows] : rows.filter((r) => r.grade === tab);
+}
+
+/** Rows per grade tab over the rows loaded so far ("ALL" is every row), for the tab counts. */
+export function countByGrade(rows: readonly ListingQueueRow[]): Record<GradeTab, number> {
+  const counts: Record<GradeTab, number> = { ALL: rows.length, GRADE_1: 0, GRADE_2: 0, GRADE_3: 0 };
+  for (const r of rows) {
+    if (r.grade === 'GRADE_1' || r.grade === 'GRADE_2' || r.grade === 'GRADE_3') counts[r.grade] += 1;
+  }
+  return counts;
+}
+
+export type ListingStatusTone = 'success' | 'warning' | 'info' | 'danger' | 'neutral';
+
+/** The badge tone of a listing status: decided-good green, waiting amber, countered blue, ended red, else neutral. */
+export function listingStatusTone(status: string): ListingStatusTone {
+  switch (status) {
+    case 'ACCEPTED':
+    case 'FULFILLED':
+      return 'success';
+    case 'PENDING_APPROVAL':
+      return 'warning';
+    case 'COUNTER_OFFERED':
+      return 'info';
+    case 'REJECTED':
+    case 'WITHDRAWN':
+    case 'EXPIRED':
+      return 'danger';
+    default:
+      return 'neutral';
+  }
 }
 
 /** "80.000" -> "80", "12.500" -> "12.5": trims zeros as text. */
@@ -116,6 +149,40 @@ export function validateCounterDraft(draft: CounterDraft): CounterCheck {
   const body: CounterOfferBody = { pricePerKg: fromPaise(paise), quantityKg: quantity };
   if (message !== '') body.message = message;
   return { ok: true, body };
+}
+
+export interface ListingDetailLine {
+  id: 'status' | 'submitted' | 'counterRounds' | 'rejection';
+  label: TranslationKey;
+  value: string;
+}
+
+/** The listing's status as words; a status the app does not know is shown as sent. */
+export function listingStatusText(status: string): string {
+  const key = `listingsAdmin.detail.status.${status}`;
+  return hasKey(key) ? t(key) : status;
+}
+
+/**
+ * The single-listing view's lines under the card (opened by id from the Super
+ * Admin Approvals Inbox): status, submitted date, counter rounds used, and the
+ * rejection reason when there is one. A value the API did not send is the dash.
+ */
+export function listingDetailLines(dto: AdminListingDto, now: Date): ListingDetailLine[] {
+  const dash = t('listingsAdmin.noValue');
+  const submitted = formatAdminDate(dto.createdAt, now);
+  const lines: ListingDetailLine[] = [
+    { id: 'status', label: 'listingsAdmin.detail.statusLabel', value: dto.status === '' ? dash : listingStatusText(dto.status) },
+    { id: 'submitted', label: 'listingsAdmin.detail.submitted', value: submitted === '' ? dash : submitted },
+    {
+      id: 'counterRounds',
+      label: 'listingsAdmin.detail.counterRounds',
+      value: typeof dto.counterRoundsUsed === 'number' ? String(dto.counterRoundsUsed) : dash,
+    },
+  ];
+  const reason = typeof dto.rejectionReason === 'string' ? dto.rejectionReason.trim() : '';
+  if (reason !== '') lines.push({ id: 'rejection', label: 'listingsAdmin.detail.rejection', value: reason });
+  return lines;
 }
 
 export type { ListingGrade };

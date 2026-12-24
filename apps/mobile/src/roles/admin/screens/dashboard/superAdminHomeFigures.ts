@@ -397,6 +397,8 @@ export interface SaHomeActivityItem {
   id: string;
   title: string;
   meta: string;
+  /** The row itself: a tap opens its detail in the Audit Log without another read. */
+  entry: AuditLogEntryDto;
 }
 
 function humanizeAuditAction(action: string, outcome: AuditLogEntryDto['outcome']): string {
@@ -414,6 +416,7 @@ export function saHomeActivityItems(items: readonly AuditLogEntryDto[] | undefin
       id: row.id,
       title: humanizeAuditAction(dto.action, dto.outcome),
       meta: t('homeDashboards.sa.activity.meta', { subtitle: row.subtitle, time: row.timestamp }),
+      entry: dto,
     };
   });
 }

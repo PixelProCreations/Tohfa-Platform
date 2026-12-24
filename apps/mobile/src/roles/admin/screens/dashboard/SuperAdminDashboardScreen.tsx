@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ScrollView,
   StyleSheet,
@@ -58,7 +59,11 @@ import { countActiveStaff } from '../../api/staff';
 import { listNotifications } from '../../api/notifications';
 import { useListingQueue } from '../../api/listingsHooks';
 import { listApprovals } from '../../api/approvals';
-import { listAuditLog } from '../../api/auditLog';
+import { listAuditLog, type AuditLogEntryDto } from '../../api/auditLog';
+import { SystemSettingsFlow } from './SystemSettingsFlow';
+import { DashboardSwitcherScreen } from './dashboard-switch/DashboardSwitcherScreen';
+import { DashboardViewAsHost } from './dashboard-switch/DashboardViewAsHost';
+import type { ViewAsTarget } from './dashboard-switch/dashboardSwitchModel';
 import { listTasks } from '../../api/tasks';
 import { exactCount } from './audit-schedule/scheduleFormat';
 import { tohfaDateStamp } from '../tohfa-home/tohfaHomeLogic';
@@ -108,8 +113,9 @@ import { InputsPestManagementFlow } from '../inputs';
 import { CommunityKnowledgeFlow } from '../community';
 import { AdminZoneManagementScreen } from '../zones';
 import { AdminAccountsFlow } from './admin-accounts/AdminAccountsFlow';
-import { ApprovalsInboxScreen } from './ApprovalsInboxScreen';
+import { ApprovalsInboxScreen, type ApprovalItem } from './ApprovalsInboxScreen';
 import { ApprovalDetailPayoutScreen } from './ApprovalDetailPayoutScreen';
+import { ApprovalDetailHost } from './ApprovalDetailHost';
 import { WorkQueueScreen } from '../work-queue/WorkQueueScreen';
 import { AlertThresholdsScreen } from './AlertThresholdsScreen';
 import { ComplianceTierThresholdsScreen, type AlertThresholdData } from './ComplianceTierThresholdsScreen';
@@ -138,6 +144,9 @@ import { ProfileFlow } from '../warehouse/profile-settings/ProfileFlow';
 import type { ProfileRoute } from '../warehouse/profile-settings/types';
 import { AdminOperationsOverviewScreen } from './AdminOperationsOverviewScreen';
 import { AddWarehouseProfileScreen } from './AddWarehouseProfileScreen';
+
+/** ApprovalsInboxScreen's query module: refreshed when a detail opened from it returns. */
+const SA_APPROVALS_MODULE = 'saApprovals';
 
 const SUPER_ADMIN_WAREHOUSE_OPTIONS: readonly WarehouseScope[] = [
   { warehouseId: 'WH-MAIN', warehouseName: 'Ooty (WH-MAIN)' },
@@ -178,6 +187,9 @@ export function SuperAdminDashboardScreen({
   // /auth/me is retried and, if it still fails, said out loud with a Retry (never a silent deny-all).
   const { user, status: meStatus, retry: retryMe } = useAdminMe<UserMe>(fetchMe);
   const [selectedPayoutId, setSelectedPayoutId] = useState<string | undefined>(undefined);
+  // The Approvals Inbox row whose detail is open (sub-screen 'approval_detail').
+  const [selectedApproval, setSelectedApproval] = useState<Pick<ApprovalItem, 'id' | 'type'> | null>(null);
+  const queryClient = useQueryClient();
   // Set when the Market Control card opens the schedule screen to edit a grouped row.
   const [scheduleEdit, setScheduleEdit] = useState<UpcomingScheduleGroup | undefined>(undefined);
 
@@ -187,6 +199,7 @@ export function SuperAdminDashboardScreen({
     | 'fair_price_ceiling'
     | 'retail_pricing'
     | 'approval_inbox'
+    | 'approval_detail'
     | 'approval_payout_detail'
     | 'transfers_flow'
     | 'work_queue'
@@ -196,6 +209,8 @@ export function SuperAdminDashboardScreen({
     | 'manage_admins'
     | 'create_admin'
     | 'admin_activity'
+    | 'audit_log'
+    | 'switch_dashboard'
     | 'alert_thresholds'
     | 'schedule_market'
     | 'audit_management'
@@ -245,6 +260,14 @@ export function SuperAdminDashboardScreen({
   >(null);
   const [_selectedIntegrationId, _setSelectedIntegrationId] = useState<string>('razorpay');
   const [farmerInitialTab, setFarmerInitialTab] = useState<'farmers' | 'applications'>('farmers');
+  // Home's Recent Activity: the system Audit Log (GET /admin/audit-log), at one entry when a row was tapped.
+  const [auditEntry, setAuditEntry] = useState<AuditLogEntryDto | null>(null);
+  // "Switch dashboard" (More): another admin dashboard in view-as mode, under a banner leading back here.
+  const [viewAs, setViewAs] = useState<ViewAsTarget | null>(null);
+  const openAuditLog = (entry: AuditLogEntryDto | null = null) => {
+    setAuditEntry(entry);
+    setActiveSubScreen('audit_log');
+  };
   const [farmerSubView, setFarmerSubView] = useState<FarmerManagementSubView>('overview');
   const farmerUserScope = useMemo(
     () => ({ warehouseId: undefined }),
@@ -305,7 +328,7 @@ export function SuperAdminDashboardScreen({
       { id: 'customers', title: 'Customers', open: () => setActiveSubScreen('customers') },
       { id: 'payouts', title: 'Payouts', open: () => setActiveSubScreen('payout_processing') },
       { id: 'reports', title: 'Reports & Analytics', open: () => setActiveSubScreen('reports_main') },
-      { id: 'recent-activity', title: 'Recent Activity', open: () => setActiveSubScreen('admin_activity') },
+      { id: 'recent-activity', title: 'Recent Activity', open: () => openAuditLog() },
       {
         id: 'farmers-tab',
         title: 'Farmers',
@@ -371,7 +394,7 @@ export function SuperAdminDashboardScreen({
           subtitle: `${t('homeDashboards.sa.search.activity')} · ${actItem.meta}`,
           onPress: () => {
             setHeaderSearchQuery('');
-            setActiveSubScreen('admin_activity');
+            openAuditLog(actItem.entry);
           },
         });
       }
@@ -380,6 +403,34 @@ export function SuperAdminDashboardScreen({
   }, [headerSearchQuery, home.workQueue, home.approvals, home.recentActivity]);
 
   // ─── Active Sub-Screens Rendering ───────────────────────────────────────────
+
+  if (viewAs !== null) {
+    return (
+      <DashboardViewAsHost
+        target={viewAs}
+        can={activeCan}
+        onSignOut={onSignOut}
+        onExit={() => {
+          setViewAs(null);
+          setActiveSubScreen(null);
+          setActiveTab('Menu');
+        }}
+      />
+    );
+  }
+
+  if (activeSubScreen === 'switch_dashboard') {
+    return (
+      <DashboardSwitcherScreen
+        can={activeCan}
+        onBack={() => setActiveSubScreen(null)}
+        onSelect={(target) => {
+          setActiveSubScreen(null);
+          setViewAs(target);
+        }}
+      />
+    );
+  }
 
   if (activeSubScreen === 'notifications') {
     return (
@@ -563,6 +614,23 @@ export function SuperAdminDashboardScreen({
   }
 
   // Staff & Admin Accounts module (directory, detail, create/edit, matrix, security logs, requests).
+  // Recent Activity is the system audit log (the same GET /admin/audit-log rows Home previews), not
+  // the Staff & Admin Accounts activity screen it used to open: a row opens its own detail there.
+  if (activeSubScreen === 'audit_log') {
+    return (
+      <SystemSettingsFlow
+        can={activeCan}
+        role="SUPER_ADMIN"
+        initialScreen="audit_logs"
+        initialLog={auditEntry ?? undefined}
+        onBack={() => {
+          setAuditEntry(null);
+          setActiveSubScreen(null);
+        }}
+      />
+    );
+  }
+
   if (activeSubScreen === 'manage_admins' || activeSubScreen === 'create_admin' || activeSubScreen === 'admin_activity') {
     return (
       <AdminAccountsFlow
@@ -579,10 +647,25 @@ export function SuperAdminDashboardScreen({
         can={adminCan}
         onBack={() => setActiveSubScreen(null)}
         onSelectApproval={(item) => {
-          if (item.type === 'payout') {
-            setSelectedPayoutId(item.id);
-            setActiveSubScreen('approval_payout_detail');
-          }
+          // Every row type opens its entity's detail (ApprovalDetailHost), not only payouts.
+          setSelectedApproval({ id: item.id, type: item.type });
+          setActiveSubScreen('approval_detail');
+        }}
+      />
+    );
+  }
+
+  if (activeSubScreen === 'approval_detail' && selectedApproval !== null) {
+    return (
+      <ApprovalDetailHost
+        item={selectedApproval}
+        can={adminCan}
+        scope={allWarehouses}
+        onBack={() => {
+          // A decision there changes what is pending; the inbox's own reads are cached for minutes.
+          void queryClient.invalidateQueries({ queryKey: adminKeys.module(SA_APPROVALS_MODULE) });
+          setSelectedApproval(null);
+          setActiveSubScreen('approval_inbox');
         }}
       />
     );
@@ -593,8 +676,8 @@ export function SuperAdminDashboardScreen({
       <ApprovalDetailPayoutScreen
         payoutId={selectedPayoutId ?? undefined}
         can={adminCan}
-        onBack={() => setActiveSubScreen('approval_inbox')}
-        onApprove={() => setActiveSubScreen('approval_inbox')}
+        onBack={() => setActiveSubScreen('finance_business_overview')}
+        onDecided={() => setActiveSubScreen('finance_business_overview')}
       />
     );
   }
@@ -963,6 +1046,7 @@ export function SuperAdminDashboardScreen({
               setActiveSubScreen('settings');
             }}
             onLogout={onSignOut}
+            onSwitchDashboard={() => setActiveSubScreen('switch_dashboard')}
           />
         </View>
         {renderBottomTabBar(activeTab, handleSelectTab)}
@@ -1228,18 +1312,19 @@ export function SuperAdminDashboardScreen({
           <OverviewSectionHeader
             title={t('superAdminDashboard.section.recentActivity')}
             actionLabel="View All"
-            onAction={() => setActiveSubScreen('admin_activity')}
+            onAction={() => openAuditLog()}
           />
           {home.recentActivity.length > 0 ? (
-            <TouchableOpacity
-              style={styles.activityCard}
-              onPress={() => setActiveSubScreen('admin_activity')}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              testID="superAdminDashboard.recentActivityList"
-            >
+            <View style={styles.activityCard} testID="superAdminDashboard.recentActivityList">
               {home.recentActivity.map((item) => (
-                <View key={item.id} style={styles.activityItemRow} testID={`superAdminDashboard.activityRow.${item.id}`}>
+                <TouchableOpacity
+                  key={item.id}
+                  style={styles.activityItemRow}
+                  onPress={() => openAuditLog(item.entry)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  testID={`superAdminDashboard.activityRow.${item.id}`}
+                >
                   <View style={styles.activityDot} />
                   <View style={styles.activityTextCol}>
                     <Text style={styles.activityTitle} numberOfLines={1}>
@@ -1249,13 +1334,13 @@ export function SuperAdminDashboardScreen({
                       {item.meta}
                     </Text>
                   </View>
-                </View>
+                </TouchableOpacity>
               ))}
-            </TouchableOpacity>
+            </View>
           ) : (
             <TouchableOpacity
               style={styles.fullActionBoxCard}
-              onPress={() => setActiveSubScreen('admin_activity')}
+              onPress={() => openAuditLog()}
               activeOpacity={0.75}
               accessibilityRole="button"
               testID="superAdminDashboard.recentActivityCard"

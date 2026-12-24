@@ -44,6 +44,8 @@ export const UploadPurpose = {
   STAFF_DOCUMENT: 'STAFF_DOCUMENT',
   /** BR-269: a photo (cover or extra) of a learning article, uploaded by an admin. */
   ARTICLE_IMAGE: 'ARTICLE_IMAGE',
+  /** BR-332: the one photo of a Tip of the Day card, uploaded by an admin. */
+  DAILY_TIP_IMAGE: 'DAILY_TIP_IMAGE',
 } as const;
 
 export type UploadPurpose = (typeof UploadPurpose)[keyof typeof UploadPurpose];
@@ -78,6 +80,7 @@ export function uploadPurposeOfStorageKey(storageKey: string): UploadPurpose | n
 export const IMAGE_ONLY_PURPOSES: ReadonlySet<UploadPurpose> = new Set([
   UploadPurpose.CROP_IMAGE,
   UploadPurpose.ARTICLE_IMAGE,
+  UploadPurpose.DAILY_TIP_IMAGE,
   // BR-314: a quality check photo is attached only if it is a JPEG/PNG/WebP, so a PDF is refused
   // at signing rather than after its bytes were sent.
   UploadPurpose.QC_PHOTO,
@@ -108,6 +111,8 @@ export const AUDIO_ONLY_PURPOSES: ReadonlySet<UploadPurpose> = new Set([
 export const PURPOSE_SIGN_PERMISSION: Readonly<Partial<Record<UploadPurpose, string>>> = {
   [UploadPurpose.CROP_IMAGE]: 'admin.crop_taxonomy.manage',
   [UploadPurpose.ARTICLE_IMAGE]: 'learning.admin.manage',
+  // BR-332: a DAILY_TIP_IMAGE can only become a Tip of the Day photo, which only `daily_tips.manage` may set.
+  [UploadPurpose.DAILY_TIP_IMAGE]: 'daily_tips.manage',
   [UploadPurpose.DIARY_VOICE_NOTE]: 'farmer.diary.create_own',
   [UploadPurpose.QC_PHOTO]: 'inventory.quality_check.perform',
   [UploadPurpose.GRN_PHOTO]: 'inventory.goods_receipt.record',
@@ -139,6 +144,7 @@ export const signUploadBody = z.object({
     UploadPurpose.STAFF_PHOTO,
     UploadPurpose.STAFF_DOCUMENT,
     UploadPurpose.ARTICLE_IMAGE,
+    UploadPurpose.DAILY_TIP_IMAGE,
   ]),
   contentType: z.enum(SIGN_UPLOAD_MIME_TYPES, {
     errorMap: () => ({

@@ -51,37 +51,57 @@ export type MoreRowGate =
   | { kind: 'switchRole' }
   | { kind: 'always' };
 
+/**
+ * The Super Admin More screen's sections (dashboard/SuperAdminMoreScreen.tsx):
+ * a host that asks for the grouped layout draws the rows under these headers,
+ * in this order. Grouping never changes which rows are visible.
+ */
+export type MoreGroupId = 'farmProduce' | 'salesMoney' | 'people' | 'system';
+
+export interface MoreGroupDef {
+  id: MoreGroupId;
+  titleKey: TranslationKey;
+}
+
+export const MORE_GROUPS: readonly MoreGroupDef[] = [
+  { id: 'farmProduce', titleKey: 'moreMenu.group.farmProduce' },
+  { id: 'salesMoney', titleKey: 'moreMenu.group.salesMoney' },
+  { id: 'people', titleKey: 'moreMenu.group.people' },
+  { id: 'system', titleKey: 'moreMenu.group.system' },
+];
+
 export interface MoreRowDef {
   id: MoreRowId;
   labelKey: TranslationKey;
   gate: MoreRowGate;
+  group: MoreGroupId;
 }
 
 const code = (c: string): MoreRowGate => ({ kind: 'code', code: c });
 
 /** Display order: the design's Tohfa list, with its Farmer-Admin-only rows (Disputes, Switch Role) inserted. */
 export const MORE_ROWS: readonly MoreRowDef[] = [
-  { id: 'farmers', labelKey: 'moreMenu.row.farmers', gate: code('farmer.profile.view_all') },
-  { id: 'produce', labelKey: 'moreMenu.row.produce', gate: code('produce.calendar.view_consolidated') },
-  { id: 'purchase_sales', labelKey: 'moreMenu.row.purchase_sales', gate: code('purchase.order.view') },
-  { id: 'audit', labelKey: 'moreMenu.row.audit', gate: code('audit.view') },
-  { id: 'inputs', labelKey: 'moreMenu.row.inputs', gate: code('inputs.catalog.manage') },
-  { id: 'pricing', labelKey: 'moreMenu.row.pricing', gate: code('pricing.fair_price.view') },
-  { id: 'disputes', labelKey: 'moreMenu.row.disputes', gate: code('dispute.farmer.mediate') },
-  { id: 'allocation', labelKey: 'moreMenu.row.allocation', gate: code('allocation.dashboard.view') },
-  { id: 'sales_orders', labelKey: 'moreMenu.row.sales_orders', gate: code('order.list.view_all') },
-  { id: 'customers', labelKey: 'moreMenu.row.customers', gate: code('customer.list.view') },
-  { id: 'reports', labelKey: 'moreMenu.row.reports', gate: code('report.export.file') },
-  { id: 'workforce', labelKey: 'moreMenu.row.workforce', gate: { kind: 'noCode' } },
-  { id: 'staff', labelKey: 'moreMenu.row.staff', gate: code('admin.staff.list_view') },
+  { id: 'farmers', labelKey: 'moreMenu.row.farmers', gate: code('farmer.profile.view_all'), group: 'farmProduce' },
+  { id: 'produce', labelKey: 'moreMenu.row.produce', gate: code('produce.calendar.view_consolidated'), group: 'farmProduce' },
+  { id: 'purchase_sales', labelKey: 'moreMenu.row.purchase_sales', gate: code('purchase.order.view'), group: 'farmProduce' },
+  { id: 'audit', labelKey: 'moreMenu.row.audit', gate: code('audit.view'), group: 'farmProduce' },
+  { id: 'inputs', labelKey: 'moreMenu.row.inputs', gate: code('inputs.catalog.manage'), group: 'farmProduce' },
+  { id: 'pricing', labelKey: 'moreMenu.row.pricing', gate: code('pricing.fair_price.view'), group: 'farmProduce' },
+  { id: 'disputes', labelKey: 'moreMenu.row.disputes', gate: code('dispute.farmer.mediate'), group: 'farmProduce' },
+  { id: 'allocation', labelKey: 'moreMenu.row.allocation', gate: code('allocation.dashboard.view'), group: 'salesMoney' },
+  { id: 'sales_orders', labelKey: 'moreMenu.row.sales_orders', gate: code('order.list.view_all'), group: 'salesMoney' },
+  { id: 'customers', labelKey: 'moreMenu.row.customers', gate: code('customer.list.view'), group: 'salesMoney' },
+  { id: 'reports', labelKey: 'moreMenu.row.reports', gate: code('report.export.file'), group: 'system' },
+  { id: 'workforce', labelKey: 'moreMenu.row.workforce', gate: { kind: 'noCode' }, group: 'people' },
+  { id: 'staff', labelKey: 'moreMenu.row.staff', gate: code('admin.staff.list_view'), group: 'people' },
   // Admin accounts directory (dashboard/admin-accounts). role.definition.view is held by every
   // admin role; GET /admin/accounts accepts it (any-of with admin.staff.list_view).
-  { id: 'admin_accounts', labelKey: 'moreMenu.row.admin_accounts', gate: code('role.definition.view') },
-  { id: 'community', labelKey: 'moreMenu.row.community', gate: code('farmer.learning.view') },
-  { id: 'switch_role', labelKey: 'moreMenu.row.switch_role', gate: { kind: 'switchRole' } },
-  { id: 'notifications', labelKey: 'moreMenu.row.notifications', gate: code('notification.own.view') },
-  { id: 'settings', labelKey: 'moreMenu.row.settings', gate: { kind: 'always' } },
-  { id: 'logout', labelKey: 'moreMenu.row.logout', gate: { kind: 'always' } },
+  { id: 'admin_accounts', labelKey: 'moreMenu.row.admin_accounts', gate: code('role.definition.view'), group: 'people' },
+  { id: 'community', labelKey: 'moreMenu.row.community', gate: code('farmer.learning.view'), group: 'people' },
+  { id: 'switch_role', labelKey: 'moreMenu.row.switch_role', gate: { kind: 'switchRole' }, group: 'system' },
+  { id: 'notifications', labelKey: 'moreMenu.row.notifications', gate: code('notification.own.view'), group: 'system' },
+  { id: 'settings', labelKey: 'moreMenu.row.settings', gate: { kind: 'always' }, group: 'system' },
+  { id: 'logout', labelKey: 'moreMenu.row.logout', gate: { kind: 'always' }, group: 'system' },
 ];
 
 export type MoreRowHandlers = Partial<Record<MoreRowId, () => void>>;
@@ -135,6 +155,19 @@ export function visibleMoreRows(input: MoreRowVisibilityInput): MoreRowId[] {
 /** True when the host supplied a real opener for this row. */
 export function moreRowHasOpener(id: MoreRowId, input: MoreRowVisibilityInput): boolean {
   return hasOpener(id, input);
+}
+
+export interface MoreRowGroup {
+  group: MoreGroupId;
+  rows: MoreRowId[];
+}
+
+/** Visible rows split into MORE_GROUPS order, keeping each row's display order; empty groups are dropped. */
+export function groupMoreRows(rows: readonly MoreRowId[]): MoreRowGroup[] {
+  return MORE_GROUPS.map((g) => ({
+    group: g.id,
+    rows: rows.filter((id) => moreRowDef(id).group === g.id),
+  })).filter((g) => g.rows.length > 0);
 }
 
 export function moreRowDef(id: MoreRowId): MoreRowDef {

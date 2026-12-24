@@ -11,6 +11,7 @@ import { StyleSheet, Text, TouchableOpacity, View, type StyleProp, type ViewStyl
 import Svg, { Path } from 'react-native-svg';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useUnreadCount } from '../api/notifications';
+import { useRefetchOnForeground } from '../hooks/useRefetchOnForeground';
 import { t } from '../../../i18n/customer';
 import { customerColors } from '../theme';
 
@@ -68,7 +69,9 @@ export function NotificationBellView({ onPress, color = customerColors.heading, 
 }
 
 function ConnectedBell(props: NotificationBellProps) {
-  const { data } = useUnreadCount();
+  const { data, refetch } = useUnreadCount();
+  // The badge must not lag after the app was in the background (live check D-14).
+  useRefetchOnForeground(refetch);
   return <NotificationBellView {...props} count={data ?? 0} />;
 }
 

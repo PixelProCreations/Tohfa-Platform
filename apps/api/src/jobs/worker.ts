@@ -270,7 +270,7 @@ export const cartLockReaper: Handler<'cart-lock-reaper'> = async (payload) => {
 
 import { notificationsRepo } from '../modules/notifications/notifications.repo.js';
 import { smsTransport } from '../modules/notifications/sms/index.js';
-import { pushTransport, resolveDeepLink } from '../modules/notifications/push/index.js';
+import { isPushProviderConfigured, PUSH_SKIP_REASON, pushTransport, resolveDeepLink } from '../modules/notifications/push/index.js';
 import { dispatchEmailNotification } from '../modules/notifications/email/email.dispatch.js';
 import { emailSender } from '../email/index.js';
 import { enqueue } from './queue.js';
@@ -333,6 +333,18 @@ export const notificationDispatch: Handler<'notification-dispatch'> = async (pay
         throw error;
       }
     } else if (payload.channel === 'PUSH') {
+      // BR-322: the mock transport reaches no phone; a push "sent" through it is SKIPPED, not DELIVERED.
+      if (!isPushProviderConfigured()) {
+        logger.info(
+          { userId: payload.userId, notificationId: payload.notificationId },
+          'notification-dispatch: no push provider configured; push skipped',
+        );
+        await notificationsRepo.updateNotificationDelivery(pool, payload.notificationId, {
+          status: 'SKIPPED',
+          error: PUSH_SKIP_REASON.providerNotConfigured,
+        });
+        return;
+      }
       const tokens = await notificationsRepo.findActiveDeviceTokens(pool, payload.userId);
       if (tokens.length === 0) {
         logger.info(
@@ -341,7 +353,7 @@ export const notificationDispatch: Handler<'notification-dispatch'> = async (pay
         );
         await notificationsRepo.updateNotificationDelivery(pool, payload.notificationId, {
           status: 'SKIPPED',
-          error: 'No registered device tokens for user.',
+          error: PUSH_SKIP_REASON.noDeviceToken,
         });
         return;
       }

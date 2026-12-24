@@ -113,6 +113,15 @@ export interface ExpiredPendingOffer {
   expiresAt: Date;
 }
 
+export interface OfferDueExpiryReminder {
+  offerId: string;
+  listingId: string;
+  /** BR-321: produce_listings.listing_number, shown in the reminder text. */
+  listingNumber: string;
+  ownerUserId: string;
+  expiresAt: Date;
+}
+
 export interface FairPriceCeilingLookup {
   id: string;
   ceilingPrice: string;
@@ -145,6 +154,19 @@ export const counterOffersRepo = {
    * Returns NaN when the key is missing/unparsable — the service turns that
    * into an INTERNAL error rather than silently negotiating on a guess.
    */
+  /**
+   * BR-319 rule 4: how close to expiry (hours) a PENDING admin offer gets its one reminder.
+   * NaN when the key is missing or not a number; the caller decides what that means.
+   */
+  async getExpiryReminderHours(db: Executor): Promise<number> {
+    const res = await db.query<{ value: unknown }>(
+      `SELECT value FROM system_config WHERE key = 'counter_offer_expiry_reminder_hours' LIMIT 1`,
+    );
+    const raw = res.rows[0]?.value;
+    const parsed = typeof raw === 'number' ? raw : Number(raw);
+    return Number.isFinite(parsed) ? parsed : Number.NaN;
+  },
+
   async getCounterOfferWindowHours(db: Executor): Promise<number> {
     const res = await db.query<{ value: unknown }>(
       `SELECT value FROM system_config WHERE key = 'counter_offer_window_hours' LIMIT 1`,
@@ -358,6 +380,42 @@ export const counterOffersRepo = {
        WHERE status = 'PENDING' AND expires_at <= now()
        ORDER BY expires_at
        LIMIT ${Math.max(1, Math.trunc(limit))}`,
+    );
+    return res.rows;
+  },
+
+  /**
+   * BR-319 / counter_offer.expiring: PENDING ADMIN offers expiring within `withinHours` whose
+   * owner has not had the reminder yet. "Had the reminder" = the in-app row carrying the BR-319
+   * key `<inAppKeyPrefix><ownerUserId>:<offerId>` exists, the same key the notifications service
+   * writes, so a sweep that runs every few minutes never re-selects a reminded offer and the batch
+   * is not filled with offers that would only be deduplicated. (The column is `actor`; the earlier
+   * inline query named `offered_by`, which does not exist, so it always failed silently.)
+   */
+  async findOffersDueExpiryReminder(
+    db: Executor,
+    params: { withinHours: number; inAppKeyPrefix: string; limit: number },
+  ): Promise<OfferDueExpiryReminder[]> {
+    const res = await db.query<OfferDueExpiryReminder>(
+      `SELECT co.id AS "offerId", co.listing_id AS "listingId", pl.listing_number AS "listingNumber",
+              f.user_id AS "ownerUserId",
+              co.expires_at AS "expiresAt"
+         FROM counter_offers co
+         JOIN produce_listings pl ON pl.id = co.listing_id
+         JOIN farmers f ON f.id = pl.farmer_id
+        WHERE co.status = 'PENDING'
+          AND co.actor = 'ADMIN'
+          AND co.expires_at > now()
+          AND co.expires_at <= now() + make_interval(secs => $1::double precision * 3600)
+          AND f.user_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM notifications n
+             WHERE n.user_id = f.user_id
+               AND n.provider_message_id = $2 || f.user_id::text || ':' || co.id::text
+          )
+        ORDER BY co.expires_at
+        LIMIT $3`,
+      [params.withinHours, params.inAppKeyPrefix, Math.max(1, Math.trunc(params.limit))],
     );
     return res.rows;
   },

@@ -39,12 +39,17 @@ describe('notifications createNotification (real SQL) — BR-185', () => {
     }, 30_000);
   };
 
-  it_('inserts IN_APP and PUSH rows as DELIVERED with sent_at set', async () => {
-    for (const channel of ['IN_APP', 'PUSH'] as const) {
-      const row = await notificationsRepo.createNotification(pool, { userId, channel, title: 't', body: `b-${channel}` });
-      expect(row).toMatchObject({ channel, status: 'DELIVERED' });
-      expect(row?.sent_at).not.toBeNull();
-    }
+  it_('inserts an IN_APP row as DELIVERED with sent_at set (writing it is the delivery)', async () => {
+    const row = await notificationsRepo.createNotification(pool, { userId, channel: 'IN_APP', title: 't', body: 'b-IN_APP' });
+    expect(row).toMatchObject({ channel: 'IN_APP', status: 'DELIVERED' });
+    expect(row?.sent_at).not.toBeNull();
+  });
+
+  // BR-322 (2026-12-22): this used to assert PUSH = DELIVERED at insert, which was the defect
+  // (D-18: nothing had been sent). A PUSH row is QUEUED until the dispatcher reports an outcome.
+  it_('BR-322: inserts a PUSH row as QUEUED with no sent_at (nothing has been sent yet)', async () => {
+    const row = await notificationsRepo.createNotification(pool, { userId, channel: 'PUSH', title: 't', body: 'b-PUSH' });
+    expect(row).toMatchObject({ channel: 'PUSH', status: 'QUEUED', sent_at: null });
   });
 
   it_('inserts an EMAIL row as QUEUED with no sent_at (the case the mocks missed)', async () => {

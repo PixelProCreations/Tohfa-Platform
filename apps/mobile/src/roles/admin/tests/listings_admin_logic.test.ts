@@ -37,12 +37,14 @@ import { hasKey } from '../i18n';
 import { makeCan } from '../permissions/can';
 import {
   approveBody,
+  countByGrade,
   filterByGrade,
   formatPerKg,
   formatQuantityKg,
   GRADE_TABS,
   LISTING_CODES,
   listingAccess,
+  listingStatusTone,
   validateCounterDraft,
   validateRejectDraft,
 } from '../screens/listings/listingsLogic';
@@ -208,6 +210,27 @@ describe('grade tabs and display', () => {
     expect(GRADE_TABS).toEqual(['ALL', 'GRADE_1', 'GRADE_2', 'GRADE_3']);
     expect(filterByGrade(rows, 'ALL').map((r) => r.id)).toEqual(['a', 'b']);
     expect(filterByGrade(rows, 'GRADE_3').map((r) => r.id)).toEqual(['b']);
+  });
+
+  it('counts the loaded rows per grade tab (ALL is every row; REJECT grade has no tab)', () => {
+    const rows = [
+      toListingQueueRow(dto({ id: 'a', grade: 'GRADE_1' })),
+      toListingQueueRow(dto({ id: 'b', grade: 'GRADE_3' })),
+      toListingQueueRow(dto({ id: 'c', grade: 'GRADE_3' })),
+      toListingQueueRow(dto({ id: 'd', grade: 'REJECT' })),
+    ];
+    expect(countByGrade(rows)).toEqual({ ALL: 4, GRADE_1: 1, GRADE_2: 0, GRADE_3: 2 });
+    expect(countByGrade([])).toEqual({ ALL: 0, GRADE_1: 0, GRADE_2: 0, GRADE_3: 0 });
+  });
+
+  it('status badge tone: approved green, waiting amber, countered blue, ended red, unknown neutral', () => {
+    expect(listingStatusTone('ACCEPTED')).toBe('success');
+    expect(listingStatusTone('FULFILLED')).toBe('success');
+    expect(listingStatusTone('PENDING_APPROVAL')).toBe('warning');
+    expect(listingStatusTone('COUNTER_OFFERED')).toBe('info');
+    for (const s of ['REJECTED', 'WITHDRAWN', 'EXPIRED']) expect(listingStatusTone(s)).toBe('danger');
+    expect(listingStatusTone('DRAFT')).toBe('neutral');
+    expect(listingStatusTone('SOMETHING_NEW')).toBe('neutral');
   });
 
   it('quantity trims trailing zeros as text, never through a float', () => {

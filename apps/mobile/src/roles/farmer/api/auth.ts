@@ -268,7 +268,13 @@ export interface FarmerStatusStep {
 export interface ApplicationStatusResponse {
   id?: string;
   applicationId?: string;
+  /**
+   * `DRAFT` (BR-214g) means nothing has been submitted yet: the client resumes registration
+   * instead of showing a review timeline. A draft's stored status is SUBMITTED server-side, so
+   * before BR-214g this endpoint reported drafts as SUBMITTED.
+   */
   status:
+    | 'DRAFT'
     | 'SUBMITTED'
     | 'DOCS_REVIEW'
     | 'INFO_REQUESTED'
@@ -278,7 +284,7 @@ export interface ApplicationStatusResponse {
     | 'REJECTED';
   step?: number;
   submittedAt: string | null;
-  expectedDecisionBy?: string;
+  expectedDecisionBy?: string | null;
   infoRequest?: FarmerInfoRequestDetail | null;
   steps?: FarmerStatusStep[];
   notes?: string;

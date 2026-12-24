@@ -24,6 +24,7 @@ import { walletService, type WalletService } from '../wallet/wallet.service.js';
 import { cartService, type CartService } from '../cart/cart.service.js';
 import { gramsToKg, kgToGrams } from '../sales/sales.math.js';
 import { createOrderEventPublisher, type OrderEventPublisher } from './orders.events.js';
+import { createWalletCreditedPublisher, type WalletCredit, type WalletCreditedPublisher } from '../topup/topup.events.js';
 import { marketClosedError } from '../warehouses/market-control.js';
 import { cancelCreditNoteKey, invoicesService, type InvoicesService } from '../invoices/invoices.service.js';
 import {
@@ -190,6 +191,8 @@ export function createOrdersService(opts: {
   walletSvc?: WalletService;
   db?: Executor;
   events?: OrderEventPublisher;
+  /** BR-163: wallet.credited for a cancel's wallet refund, after commit (tests inject a fake). */
+  walletCredited?: WalletCreditedPublisher;
   cartSvc?: CartService;
   slotsSvc?: DeliverySlotsService;
   /** BR-251: issues the checkout invoice on the order transaction. */
@@ -210,6 +213,7 @@ export function createOrdersService(opts: {
   const db = opts.db ?? pool;
   // BR-163: order.confirmed after commit, best-effort, never on an idempotent replay.
   const events = opts.events ?? createOrderEventPublisher({ db });
+  const walletCredited = opts.walletCredited ?? createWalletCreditedPublisher({ db });
   const cartSvc = opts.cartSvc ?? cartService;
   const slotsSvc = opts.slotsSvc ?? deliverySlotsService;
   const invoices = opts.invoices ?? invoicesService;
@@ -846,8 +850,12 @@ export function createOrdersService(opts: {
         throw new AppError('FORBIDDEN', { detail: 'Only customers can cancel their own orders.' });
       }
       const cleanReason = reason.trim() || 'Cancelled by customer';
+      // BR-163: the wallet refund this cancel committed, announced after commit (set inside the
+      // transaction, reset on every attempt so a retried transaction never announces a rolled-back credit).
+      let refundCredit: WalletCredit | null = null;
 
       const outcome = await runTx(async (tx) => {
+        refundCredit = null;
         const orderRes = await tx.query<{
           id: string;
           order_number: string;
@@ -947,6 +955,13 @@ export function createOrdersService(opts: {
               ],
             );
             refundTxnId = refundRes.rows[0]?.id ?? null;
+            refundCredit = {
+              walletId: walletRes.rows[0].id,
+              amount: refundMoney,
+              balanceAfter,
+              // The order number: what the customer recognises, and unique per refunded cancel.
+              reference: order.order_number,
+            };
           }
         }
 
@@ -982,7 +997,10 @@ export function createOrdersService(opts: {
         return { id: order.id, orderNumber: order.order_number, status: 'CANCELLED' };
       });
 
-      await events.publish('order.cancelled', outcome.id);
+      await events.publish('order.cancelled', outcome.id, { cancelledBy: 'CUSTOMER' });
+      // `as`: the assignment happens inside the transaction callback, which narrowing cannot see.
+      const committedRefund = refundCredit as WalletCredit | null;
+      if (committedRefund !== null) await walletCredited(committedRefund);
 
       if ('pendingPayment' in outcome) {
         // BR-317: the app expects the Order back (it reads `status` to decide what to show).

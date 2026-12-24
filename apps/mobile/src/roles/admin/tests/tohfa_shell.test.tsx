@@ -88,6 +88,14 @@ vi.mock('../screens/warehouse/billing-invoices/BillingFlow', () => ({ BillingFlo
 vi.mock('../screens/warehouse/orders/OrdersFlow', () => ({ OrdersFlow: h.stub('OrdersFlow') }));
 vi.mock('../screens/produce', () => ({ ProduceControlFlow: h.stub('ProduceControlFlow') }));
 vi.mock('../screens/audits/AuditManagementFlow', () => ({ AuditManagementFlow: h.stub('AuditManagementFlow') }));
+vi.mock('../screens/warehouse/profile-settings/ProfileFlow', () => ({ ProfileFlow: h.stub('ProfileFlow') }));
+vi.mock('../screens/tohfa-home/TohfaOperationsOverviewScreen', () => ({
+  TohfaOperationsOverviewScreen: h.stub('TohfaOperationsOverviewScreen'),
+}));
+vi.mock('../screens/produce-listings', () => ({ ProduceListingsScreen: h.stub('ProduceListingsScreen') }));
+vi.mock('../screens/listings/ListingsFlow', () => ({ ListingsFlow: h.stub('ListingsFlow') }));
+vi.mock('../screens/community/CommunityKnowledgeFlow', () => ({ CommunityKnowledgeFlow: h.stub('CommunityKnowledgeFlow') }));
+vi.mock('../screens/disputes', () => ({ DisputesFlow: h.stub('DisputesFlow') }));
 
 import {
   TohfaAdminDashboardScreen,
@@ -115,6 +123,13 @@ import { BillingFlow } from '../screens/warehouse/billing-invoices/BillingFlow';
 import { OrdersFlow } from '../screens/warehouse/orders/OrdersFlow';
 import { ProduceControlFlow } from '../screens/produce';
 import { AuditManagementFlow } from '../screens/audits/AuditManagementFlow';
+import { ProfileFlow } from '../screens/warehouse/profile-settings/ProfileFlow';
+import { TohfaOperationsOverviewScreen } from '../screens/tohfa-home/TohfaOperationsOverviewScreen';
+import { ProduceListingsScreen } from '../screens/produce-listings';
+import { ListingsFlow } from '../screens/listings/ListingsFlow';
+import { CommunityKnowledgeFlow } from '../screens/community/CommunityKnowledgeFlow';
+import { DisputesFlow } from '../screens/disputes';
+import { TOHFA_QUICK_ACTIONS } from '../screens/tohfa-home/tohfaHomeLogic';
 import { en, t } from '../i18n';
 
 const ADMIN = path.join(__dirname, '..');
@@ -280,6 +295,9 @@ describe('Home tab wiring', () => {
     'onOpenPayouts',
     'onCreateChannelOrder',
     'onOpenSalesFinanceOverview',
+    'onOpenProduceListings',
+    'onOpenOperationsOverview',
+    'onOpenWarehouse',
   ];
   const UNWIRED = [
     'onOpenSupport',
@@ -294,7 +312,8 @@ describe('Home tab wiring', () => {
 
   it.each([
     ['onOpenNotifications', NotificationsFlow, { scope: ALL_WAREHOUSES }],
-    ['onOpenProfile', TohfaAdminSettingsScreen, {}],
+    // Bug sheet #16: the header Profile button opens the admin's own profile, not the Settings hub.
+    ['onOpenProfile', ProfileFlow, { scope: ALL_WAREHOUSES, initialScreen: 'UserProfile', role: 'ROLE_A' }],
     ['onOpenPendingApplications', FarmerManagementFlow, { role: 'TOHFA_ADMIN', initialTab: 'applications' }],
     ['onOpenFarmers', FarmerManagementFlow, { role: 'TOHFA_ADMIN', initialTab: 'farmers' }],
     ['onOpenPricing', PricingFlow, {}],
@@ -306,7 +325,14 @@ describe('Home tab wiring', () => {
     ['onOpenInvoices', BillingFlow, { scope: ALL_WAREHOUSES }],
     ['onOpenAudits', AuditManagementFlow, {}],
     ['onOpenProduceCalendar', ProduceControlFlow, {}],
-    ['onCreateChannelOrder', SalesFlow, { scope: ALL_WAREHOUSES }],
+    // Bug sheet #18: Create HORECA opens the HORECA channel screen (creation is 501 per BR-13), not the Sales hub.
+    ['onCreateChannelOrder', SalesFlow, { scope: ALL_WAREHOUSES, initialScreen: 'ChannelSales', initialParams: { channel: 'HORECA' } }],
+    // Bug sheet #14: Operations summary opens the Operations overview, not the Inventory tab.
+    ['onOpenOperationsOverview', TohfaOperationsOverviewScreen, {}],
+    // Bug sheet #17: Produce list opens the produce listings (all statuses), not the approval queue.
+    ['onOpenProduceListings', ProduceListingsScreen, {}],
+    // Bug sheet #13: Purchases and payouts opens the dues & payouts screen of the Finance hub.
+    ['onOpenPayouts', FinanceManagementFlow, { initialSubScreen: 'duesPayouts' }],
     ['onOpenSalesFinanceOverview', SalesFlow, { scope: ALL_WAREHOUSES }],
   ] as const)('%s opens its flow with the admin can; back returns to Home', async (cb, Flow, expected) => {
     const tree = await mount();
@@ -320,16 +346,72 @@ describe('Home tab wiring', () => {
     only(tree, TohfaHomeScreen);
   });
 
-  it('onOpenInventory / onOpenFinance / onOpenPayouts switch tabs', async () => {
+  it('onOpenInventory / onOpenFinance switch tabs', async () => {
     const tree = await mount();
     call(only(tree, TohfaHomeScreen).onOpenInventory);
     only(tree, WarehouseOverviewScreen);
     pressTab(tree, 'Home');
     call(only(tree, TohfaHomeScreen).onOpenFinance);
     only(tree, FinanceManagementFlow);
-    pressTab(tree, 'Home');
-    call(only(tree, TohfaHomeScreen).onOpenPayouts);
-    only(tree, FinanceManagementFlow);
+  });
+
+  it('bug sheet #13: every quick action the Home draws has a real destination (no "Not available yet")', async () => {
+    const tree = await mount();
+    const home = only(tree, TohfaHomeScreen);
+    for (const action of TOHFA_QUICK_ACTIONS) {
+      expect(typeof home[action.gate.callback], action.id).toBe('function');
+    }
+  });
+
+  it('bug sheet #15: a warehouse in the Warehouse summary opens that warehouse\'s stock; back returns Home', async () => {
+    const tree = await mount();
+    call(only(tree, TohfaHomeScreen).onOpenWarehouse, 'wh-uuid-9');
+    const flow = only(tree, InventoryFlow);
+    expect(flow.initialScreen).toBe('M3S02');
+    expect((flow.scope as { warehouseId?: string }).warehouseId).toBe('wh-uuid-9');
+    expectAdminCan(flow.can);
+    call(flow.onBack);
+    only(tree, TohfaHomeScreen);
+  });
+
+  it('bug sheet #17: a produce listing opens its review; back returns to the produce listings', async () => {
+    const tree = await mount();
+    call(only(tree, TohfaHomeScreen).onOpenProduceListings);
+    call(only(tree, ProduceListingsScreen).onOpenListing, 'listing-1');
+    none(tree, ProduceListingsScreen);
+    const review = only(tree, ListingsFlow);
+    expect(review.listingId).toBe('listing-1');
+    expectAdminCan(review.can);
+    call(review.onBack);
+    only(tree, ProduceListingsScreen);
+  });
+
+  it.each([
+    ['onOpenFarmers', FarmerManagementFlow, { initialTab: 'farmers' }],
+    ['onOpenPendingApplications', FarmerManagementFlow, { initialTab: 'applications' }],
+    ['onOpenProduceListings', ProduceListingsScreen, {}],
+    ['onOpenAudits', AuditManagementFlow, {}],
+  ] as const)('bug sheet #14: the Operations overview link %s opens its module; back returns to the overview', async (cb, Dest, expected) => {
+    const tree = await mount();
+    call(only(tree, TohfaHomeScreen).onOpenOperationsOverview);
+    const ops = only(tree, TohfaOperationsOverviewScreen);
+    expectAdminCan(ops.can);
+    call(ops[cb]);
+    none(tree, TohfaOperationsOverviewScreen);
+    const props = only(tree, Dest);
+    expect(props).toMatchObject(expected);
+    call(props.onBack);
+    only(tree, TohfaOperationsOverviewScreen);
+  });
+
+  it('bug sheet #14: the Operations overview warehouses link opens the Inventory tab, purchases opens purchase orders', async () => {
+    const tree = await mount();
+    call(only(tree, TohfaHomeScreen).onOpenOperationsOverview);
+    expect(typeof only(tree, TohfaOperationsOverviewScreen).onOpenPurchaseOrders).toBe('function');
+    call(only(tree, TohfaOperationsOverviewScreen).onOpenWarehouses);
+    only(tree, WarehouseOverviewScreen);
+    call(only(tree, WarehouseOverviewScreen).onBack);
+    only(tree, TohfaHomeScreen);
   });
 });
 
@@ -434,7 +516,9 @@ describe('More tab wiring', () => {
       'admin_accounts',
       'allocation',
       'audit',
+      'community',
       'customers',
+      'disputes',
       'farmers',
       'inputs',
       'notifications',
@@ -461,6 +545,10 @@ describe('More tab wiring', () => {
     ['settings', TohfaAdminSettingsScreen, {}],
     ['produce', ProduceControlFlow, {}],
     ['audit', AuditManagementFlow, {}],
+    // Bug sheet #20: Community & Knowledge Management opens its flow.
+    ['community', CommunityKnowledgeFlow, { role: 'ROLE_A' }],
+    // Bug sheet #23: Disputes opens the disputes list.
+    ['disputes', DisputesFlow, {}],
   ] as const)('%s opens its destination and back returns to More', async (row, Dest, expected) => {
     const tree = await mount();
     pressTab(tree, 'More');
@@ -470,6 +558,12 @@ describe('More tab wiring', () => {
     if (Dest !== TohfaReportsFlow) expectAdminCan(props.can);
     call(props.onBack);
     only(tree, AdminMoreMenuScreen);
+  });
+
+  it('bug sheet #19: the More tab uses the grouped (Super Admin style) layout', async () => {
+    const tree = await mount();
+    pressTab(tree, 'More');
+    expect(only(tree, AdminMoreMenuScreen).grouped).toBe(true);
   });
 
   it('settings signs out through the host prop', async () => {

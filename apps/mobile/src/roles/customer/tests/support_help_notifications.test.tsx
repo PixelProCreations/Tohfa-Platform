@@ -2,9 +2,18 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 
+const appStateListeners: Array<(s: string) => void> = [];
+(globalThis as any).__appStateListeners = appStateListeners;
 vi.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
   Alert: { alert: vi.fn() },
+  AppState: {
+    currentState: 'active',
+    addEventListener: (_type: string, fn: (s: string) => void) => {
+      appStateListeners.push(fn);
+      return { remove: () => undefined };
+    },
+  },
   Image: 'Image',
   Platform: { OS: 'android', select: (o: Record<string, unknown>) => o['android'] ?? o['default'] },
   RefreshControl: 'RefreshControl',
@@ -99,7 +108,15 @@ import {
 } from '../api/support';
 import { api } from '../../../shell/api/client';
 import { groupHelpArticles, searchHelpGroups } from '../api/help';
-import { groupByIstDay, notificationTarget, markOneRead, markAllRead } from '../api/notifications';
+import {
+  groupByIstDay,
+  notificationTarget,
+  markOneRead,
+  markAllRead,
+  toggleExpanded,
+  shouldRefetchOnForeground,
+  NOTIFICATION_LIST_FRESHNESS,
+} from '../api/notifications';
 
 const problem = (status: number, code: string, extra: Record<string, unknown> = {}) =>
   new ApiError({ type: 'x', title: code, status, code, ...extra } as any);
@@ -467,5 +484,58 @@ describe('Notifications', () => {
       tree.root.findByProps({ testID: 'notifications-retry' }).props.onPress();
     });
     expect(h.notif.refetch).toHaveBeenCalled();
+  });
+
+  it('D-14: the list is always refetched when the screen opens (no 5-minute stale cache)', () => {
+    expect(NOTIFICATION_LIST_FRESHNESS).toEqual({ staleTime: 0, refetchOnMount: 'always' });
+  });
+  it('D-14: refetch only when the app comes back to the foreground', () => {
+    expect(shouldRefetchOnForeground('background', 'active')).toBe(true);
+    expect(shouldRefetchOnForeground('inactive', 'active')).toBe(true);
+    expect(shouldRefetchOnForeground('active', 'active')).toBe(false);
+    expect(shouldRefetchOnForeground('active', 'background')).toBe(false);
+  });
+  it('D-13: expand state toggles per row', () => {
+    const one = toggleExpanded(new Set<string>(), 'a');
+    expect([...one]).toEqual(['a']);
+    expect([...toggleExpanded(one, 'a')]).toEqual([]);
+    expect([...toggleExpanded(one, 'b')].sort()).toEqual(['a', 'b']);
+  });
+  it('D-13: a long row with no deep link expands on tap (and is marked read), collapses on a second tap', async () => {
+    h.notif.isError = false;
+    h.notif.isSuccess = true;
+    h.notif.items = [n('7', new Date().toISOString(), null, { applicationId: 'app-1', reason: 'long reason' })];
+    const nav = vi.fn();
+    const tree = await mount(<CustomerNotificationsScreen onNavigate={nav} />);
+    const body = () => tree.root.findByProps({ testID: 'notification-body-7' });
+    expect(body().props.numberOfLines).toBe(2);
+    await act(async () => {
+      tree.root.findByProps({ testID: 'notification-row-7' }).props.onPress();
+    });
+    expect(h.markRead.mutate).toHaveBeenCalledWith('7');
+    expect(nav).not.toHaveBeenCalled();
+    expect(body().props.numberOfLines).toBeUndefined();
+    await act(async () => {
+      tree.root.findByProps({ testID: 'notification-row-7' }).props.onPress();
+    });
+    expect(body().props.numberOfLines).toBe(2);
+  });
+  it('D-14: returning to the foreground refetches the open list', async () => {
+    h.notif.refetch.mockClear();
+    await mount(<CustomerNotificationsScreen />);
+    const listeners = (globalThis as any).__appStateListeners as Array<(s: string) => void>;
+    await act(async () => {
+      listeners.forEach((fn) => fn('background'));
+      listeners.forEach((fn) => fn('active'));
+    });
+    expect(h.notif.refetch).toHaveBeenCalled();
+  });
+  it('D-15: links to the announcements screen', async () => {
+    const nav = vi.fn();
+    const tree = await mount(<CustomerNotificationsScreen onNavigate={nav} />);
+    await act(async () => {
+      tree.root.findByProps({ testID: 'notifications-announcements' }).props.onPress();
+    });
+    expect(nav).toHaveBeenCalledWith('CustomerAnnouncements', undefined);
   });
 });

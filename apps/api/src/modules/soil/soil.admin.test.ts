@@ -11,7 +11,8 @@
  *  2. Service tests on the same fake: signed lab-report URL and never the storage key
  *     (BR-248b), labels identical to the farmer-side endpoint (BR-40b), a plot with no test
  *     (BR-248c), and no write at all (read-only, so no audit row).
- *  3. One integration test against a real pool, wrapped in a transaction that rolls back.
+ *  3. Integration tests against a real pool, each wrapped in a transaction that rolls back
+ *     (BR-248 end to end; BR-248d which upload may be signed).
  */
 import express from 'express';
 import request from 'supertest';
@@ -457,6 +458,110 @@ describeIfDatabase('adminSoilService (integration against PostgreSQL)', () => {
       await expect(svc.listFarmerSoilTests(farmerAdminScope(newId()), farmerId)).rejects.toMatchObject({
         code: 'NOT_FOUND',
       });
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
+  // Added 2026-12-22 (spec-gap addition, not yet owner-reviewed): the admin link signs only the
+  // file the farmer attached to THAT plot's latest test, mirroring the farmer-side BR-260d check.
+  it('BR-248d: signs only the upload of the same latest test, owned by the same farmer, never a fallback', async () => {
+    const ready = await Promise.all(['plots', 'soil_test_records', 'uploads', 'zones'].map(databaseReady));
+    if (ready.some((r) => !r)) {
+      console.warn('[skip] soil/admin tables not reachable — run `pnpm db:migrate` against the _test database');
+      return;
+    }
+    const { pool } = await import('../../db/pool.js');
+    const { createAdminSoilService } = await import('./soil.service.js');
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const mobile = () => `+9195${Math.floor(10000000 + Math.random() * 89999999)}`;
+      const [userA, userB] = [newId(), newId()];
+      await client.query(
+        `INSERT INTO users (id, mobile, full_name, user_type, status)
+         VALUES ($1, $2, 'Soil Farmer A', 'FARMER', 'ACTIVE'), ($3, $4, 'Soil Farmer B', 'FARMER', 'ACTIVE')`,
+        [userA, mobile(), userB, mobile()],
+      );
+      const [farmerA, farmerB] = [newId(), newId()];
+      await client.query(
+        `INSERT INTO farmers (id, user_id, tohfa_farmer_id) VALUES ($1, $2, $3), ($4, $5, $6)`,
+        [farmerA, userA, `TOHFA-AA-${farmerA.slice(0, 8)}`, farmerB, userB, `TOHFA-AB-${farmerB.slice(0, 8)}`],
+      );
+      const [farmA, farmB] = [newId(), newId()];
+      await client.query(
+        `INSERT INTO farms (id, farmer_id, name, district, created_at)
+         VALUES ($1, $3, 'Farm A', 'The Nilgiris', now() - interval '1 day'), ($2, $4, 'Farm B', 'The Nilgiris', now())`,
+        [farmA, farmB, farmerA, farmerB],
+      );
+      // Same plot name on both farmers, so only the id can tell them apart.
+      const [own, foreign, noReport, deleted, plotB] = [newId(), newId(), newId(), newId(), newId()];
+      await client.query(
+        `INSERT INTO plots (id, farm_id, name, created_at)
+         VALUES ($1, $6, 'Zone 1', now() - interval '4 hours'), ($2, $6, 'Foreign', now() - interval '3 hours'),
+                ($3, $6, 'No report', now() - interval '2 hours'), ($4, $6, 'Deleted', now() - interval '1 hour'),
+                ($5, $7, 'Zone 1', now())`,
+        [own, foreign, noReport, deleted, plotB, farmA, farmB],
+      );
+      const upload = async (owner: string, gone = false) => {
+        const id = newId();
+        const key = `soil_test_report/${id}.pdf`;
+        await client.query(
+          `INSERT INTO uploads (id, storage_key, bucket, mime_type, size_bytes, uploaded_by, deleted_at)
+           VALUES ($1, $2, 'test', 'application/pdf', 10, $3, ${gone ? 'now()' : 'NULL'})`,
+          [id, key, owner],
+        );
+        return { id, key };
+      };
+      const [ownOld, ownNew, ofB, olderOnNoReport, gone] = [
+        await upload(userA),
+        await upload(userA),
+        await upload(userB),
+        await upload(userA),
+        await upload(userA, true),
+      ];
+      await client.query(
+        `INSERT INTO soil_test_records (plot_id, test_date, next_due_date, organic_carbon_pct, ph, ec_ds_per_m, lab_report_upload_id)
+         VALUES ($1, '2026-01-10', '2026-07-10', 0.6, 6.8, 0.5, $6),
+                ($1, '2026-04-01', '2026-10-01', 0.6, 6.8, 0.5, $7),
+                ($2, '2026-04-01', '2026-10-01', 0.6, 6.8, 0.5, $8),
+                ($3, '2026-01-10', '2026-07-10', 0.6, 6.8, 0.5, $9),
+                ($3, '2026-04-01', '2026-10-01', 0.6, 6.8, 0.5, NULL),
+                ($4, '2026-04-01', '2026-10-01', 0.6, 6.8, 0.5, $10),
+                ($5, '2026-05-01', '2026-11-01', 0.6, 6.8, 0.5, $8)`,
+        [own, foreign, noReport, deleted, plotB, ownOld.id, ownNew.id, ofB.id, olderOnNoReport.id, gone.id],
+      );
+      for (const key of Object.values(SOIL_CLASSIFICATION_CONFIG_KEYS)) {
+        await client.query(
+          `INSERT INTO system_config (key, value, data_type, description)
+           VALUES ($1, $2::jsonb, 'json', 'test fixture only (BR-40), rolled back')
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+          [key, JSON.stringify({ low: 6, high: 7.5, belowLabel: 'B', insideLabel: 'I', aboveLabel: 'A' })],
+        );
+      }
+
+      const svc = createAdminSoilService({
+        db: client,
+        storage: { generateReadUrl: async (key: string) => `https://blob.test/${key}` },
+      });
+      const result = await svc.listFarmerSoilTests(adminScope(), farmerA);
+      const urlOf = (plotId: string) => result.items.find((item) => item.plotId === plotId)?.labReport?.readUrl ?? null;
+
+      expect(result.items.map((item) => item.plotId)).toEqual([own, foreign, noReport, deleted]);
+      // The latest test's own file, not the older test's.
+      expect(urlOf(own)).toBe(`https://blob.test/${ownNew.key}`);
+      // A row pointing at another farmer's upload is never signed for this farmer.
+      expect(urlOf(foreign)).toBeNull();
+      // The latest test has no report: no fallback to an older test's report.
+      expect(urlOf(noReport)).toBeNull();
+      // A deleted upload is never signed.
+      expect(urlOf(deleted)).toBeNull();
+      expect(result.items.find((item) => item.plotId === foreign)?.latestTest).not.toBeNull();
+
+      // Farmer B sees B's own upload on B's own plot.
+      const forB = await svc.listFarmerSoilTests(adminScope(), farmerB);
+      expect(forB.items.map((item) => item.labReport?.readUrl ?? null)).toEqual([`https://blob.test/${ofB.key}`]);
     } finally {
       await client.query('ROLLBACK');
       client.release();

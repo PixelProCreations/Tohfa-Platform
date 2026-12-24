@@ -58,6 +58,7 @@ export type TohfaHomeCallback =
   | 'onCreateStaff'
   | 'onOpenReceiving'
   | 'onOpenListingApproval'
+  | 'onOpenProduceListings'
   | 'onOpenTransfers'
   | 'onOpenPricing'
   | 'onOpenCashTopUp'
@@ -245,19 +246,26 @@ export interface TohfaActionDef {
   gate: TohfaHomeGate;
 }
 
-/** Design order. "Add Warehouse" is left out: the owner does not want it (BR-23b). */
+/**
+ * Design order. "Add Warehouse" is left out: the owner does not want it (BR-23b).
+ * "Produce list" opens the produce listings (every status), not the approval
+ * queue; approval items in "Needs your attention" still open the queue.
+ * "Create HORECA & B2B Order" opens the HORECA channel screen: creating HORECA
+ * or B2B orders is not implemented server-side (BR-13, 501), so the tile is
+ * gated on the code that screen needs (sales.horeca.view).
+ */
 export const TOHFA_QUICK_ACTIONS: readonly TohfaActionDef[] = [
   { id: 'reviewApplications', labelKey: 'tohfaHome.action.reviewApplications', icon: 'userSearch', gate: gate('onOpenPendingApplications', 'farmer.application.view') },
   { id: 'auditCalendar', labelKey: 'tohfaHome.action.auditCalendar', icon: 'calendar', gate: gate('onOpenAudits', 'audit.view') },
   { id: 'createStaff', labelKey: 'tohfaHome.action.createStaff', icon: 'groupUsers', gate: gate('onCreateStaff', 'admin.staff.manage') },
   { id: 'receiveGoods', labelKey: 'tohfaHome.action.receiveGoods', icon: 'receiveGoods', gate: gate('onOpenReceiving', 'inventory.goods_receipt.record') },
-  { id: 'produceList', labelKey: 'tohfaHome.action.produceList', icon: 'produceList', gate: gate('onOpenListingApproval', 'listing.queue.view_pending') },
+  { id: 'produceList', labelKey: 'tohfaHome.action.produceList', icon: 'produceList', gate: gate('onOpenProduceListings', 'listing.queue.view_pending') },
   { id: 'transferStock', labelKey: 'tohfaHome.action.transferStock', icon: 'transfer', gate: gate('onOpenTransfers', 'transfer.inter_warehouse.view') },
   { id: 'retailPrices', labelKey: 'tohfaHome.action.retailPrices', icon: 'tag', gate: gate('onOpenPricing', 'pricing.retail_price.view') },
   { id: 'cashTopUp', labelKey: 'tohfaHome.action.cashTopUp', icon: 'cashTopUp', gate: gate('onOpenCashTopUp', 'wallet.cash_topup.process') },
   { id: 'purchasesPayouts', labelKey: 'tohfaHome.action.purchasesPayouts', icon: 'receipt', gate: gate('onOpenPayouts', 'payout.dues.view') },
   { id: 'salesInvoices', labelKey: 'tohfaHome.action.salesInvoices', icon: 'bag', gate: gate('onOpenInvoices', 'invoice.generate') },
-  { id: 'channelOrder', labelKey: 'tohfaHome.action.channelOrder', icon: 'cutlery', gate: gate('onCreateChannelOrder', 'sales.sale.create') },
+  { id: 'channelOrder', labelKey: 'tohfaHome.action.channelOrder', icon: 'cutlery', gate: gate('onCreateChannelOrder', 'sales.horeca.view') },
 ];
 
 export interface TohfaActionView {

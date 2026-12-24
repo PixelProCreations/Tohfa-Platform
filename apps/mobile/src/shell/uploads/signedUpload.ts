@@ -37,7 +37,9 @@ export type UploadPurpose =
   | 'STAFF_PHOTO'
   | 'STAFF_DOCUMENT'
   /** BR-269: a learning article's cover or extra photo (learning.admin.manage). */
-  | 'ARTICLE_IMAGE';
+  | 'ARTICLE_IMAGE'
+  /** A Tip of the Day's picture (daily_tips.manage). */
+  | 'DAILY_TIP_IMAGE';
 
 export interface SignUploadRequest {
   purpose: UploadPurpose;

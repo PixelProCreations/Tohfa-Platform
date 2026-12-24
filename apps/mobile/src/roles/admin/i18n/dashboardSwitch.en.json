@@ -1,0 +1,21 @@
+{
+  "dashboardSwitch.menuRow": "Switch dashboard",
+  "dashboardSwitch.title": "Switch dashboard",
+  "dashboardSwitch.back": "Back",
+  "dashboardSwitch.intro": "Open another admin dashboard in view-as mode. Everything you do there uses your own Super Admin access.",
+  "dashboardSwitch.option.TOHFA.title": "TOHFA Admin dashboard",
+  "dashboardSwitch.option.TOHFA.subtitle": "Farmers, pricing, finance and operations across the platform",
+  "dashboardSwitch.option.FARMER_ADMIN.title": "Farmer Admin dashboard",
+  "dashboardSwitch.option.FARMER_ADMIN.subtitle": "Farmer applications, profiles and listings",
+  "dashboardSwitch.option.MAIN_WH.title": "Main Warehouse dashboard",
+  "dashboardSwitch.option.MAIN_WH.subtitle": "Receiving, inventory and dispatch across warehouses",
+  "dashboardSwitch.option.SUB_WH.title": "Sub Warehouse dashboard",
+  "dashboardSwitch.option.SUB_WH.subtitle": "Pick a sub warehouse to open its dashboard",
+  "dashboardSwitch.pickWarehouse": "Choose a sub warehouse",
+  "dashboardSwitch.noWarehouses": "No active sub warehouses",
+  "dashboardSwitch.noneAvailable": "No other dashboard is available for your account",
+  "dashboardSwitch.banner": "Viewing: {{name}}",
+  "dashboardSwitch.bannerWarehouse": "Viewing: {{name}} · {{warehouse}}",
+  "dashboardSwitch.exit": "Back to Super Admin",
+  "dashboardSwitch.exitA11y": "Leave this dashboard and return to the Super Admin dashboard"
+}

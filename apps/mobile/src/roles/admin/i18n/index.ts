@@ -45,6 +45,9 @@ import pricingOverviewEn from './pricingOverview.en.json';
 // Shared admin "More" menu catalogue.
 import moreMenuEn from './moreMenu.en.json';
 import moreMenuTa from './moreMenu.ta.json';
+// Super Admin "Switch dashboard" (view-as) picker and banner.
+import dashboardSwitchEn from './dashboardSwitch.en.json';
+import dashboardSwitchTa from './dashboardSwitch.ta.json';
 // Inventory & Warehouse overview (M10-S01) catalogue.
 import warehouseOverviewEn from './warehouseOverview.en.json';
 import warehouseOverviewTa from './warehouseOverview.ta.json';
@@ -86,6 +89,8 @@ import ordersLiveEn from './ordersLive.en.json';
 import ordersLiveTa from './ordersLive.ta.json';
 // Community & Knowledge (Learning Hub) screens catalogue.
 import communityEn from './community.en.json';
+import dailyTipsEn from './dailyTips.en.json';
+import dailyTipsTa from './dailyTips.ta.json';
 // Zone Management screens catalogue.
 import zonesEn from './zones.en.json';
 import zonesTa from './zones.ta.json';
@@ -144,6 +149,15 @@ import customerSupportInboxTa from './customerSupportInbox.ta.json';
 // Customer support ticket assignment: assignee row, assign control, inbox chips (BR-329).
 import customerSupportAssignEn from './customerSupportAssign.en.json';
 import customerSupportAssignTa from './customerSupportAssign.ta.json';
+// Super Admin Approvals Inbox: the detail opened from each row (payout detail states, BR-31 line).
+import approvalDetailEn from './approvalDetail.en.json';
+import approvalDetailTa from './approvalDetail.ta.json';
+// Disputes (More menu): list, detail and mediation actions.
+import disputesEn from './disputes.en.json';
+import disputesTa from './disputes.ta.json';
+// Produce listings (TOHFA Home "Produce list"): every listing, any status, read-only.
+import produceListingsEn from './produceListings.en.json';
+import produceListingsTa from './produceListings.ta.json';
 
 export const en = {
   ...errorsEn,
@@ -160,6 +174,7 @@ export const en = {
   ...pricingOverviewEn,
   ...pricingEntryEn,
   ...moreMenuEn,
+  ...dashboardSwitchEn,
   ...warehouseOverviewEn,
   ...tohfaHomeEn,
   ...tohfaShellEn,
@@ -180,6 +195,7 @@ export const en = {
   ...ordersWorkflowEn,
   ...ordersLiveEn,
   ...communityEn,
+  ...dailyTipsEn,
   ...zonesEn,
   ...wiringFinanceEn,
   ...wiringPayoutsEn,
@@ -205,6 +221,9 @@ export const en = {
   ...gstBusinessEn,
   ...customerSupportInboxEn,
   ...customerSupportAssignEn,
+  ...approvalDetailEn,
+  ...disputesEn,
+  ...produceListingsEn,
 };
 const ta: Record<string, string> = {
   ...errorsTa,
@@ -219,6 +238,7 @@ const ta: Record<string, string> = {
   ...pricingRetailTa,
   ...pricingEntryTa,
   ...moreMenuTa,
+  ...dashboardSwitchTa,
   ...warehouseOverviewTa,
   ...tohfaHomeTa,
   ...tohfaShellTa,
@@ -246,6 +266,10 @@ const ta: Record<string, string> = {
   ...gstBusinessTa,
   ...customerSupportInboxTa,
   ...customerSupportAssignTa,
+  ...approvalDetailTa,
+  ...disputesTa,
+  ...produceListingsTa,
+  ...dailyTipsTa,
 };
 
 export type TranslationKey = keyof typeof en;

@@ -39,6 +39,18 @@ import type {
   VerifyOtpBody,
 } from './auth.schema.js';
 
+/**
+ * BR-142.3 (no enumeration): login for an unknown mobile, or for an account without a password,
+ * must cost the same bcrypt work as a wrong password. Without this, those 401s answered ~250 ms
+ * faster, which reveals which numbers hold a password-bearing account despite the identical body.
+ * Hashed once, lazily, at the same cost as real passwords so the compare takes the same time.
+ */
+let timingEqualizerHash: Promise<string> | undefined;
+function timingEqualizer(): Promise<string> {
+  timingEqualizerHash ??= bcrypt.hash(crypto.randomUUID(), 12);
+  return timingEqualizerHash;
+}
+
 function hashValue(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
@@ -682,6 +694,7 @@ export function createAuthService(
     async login(input, ip, userAgent) {
       const user = await repo.findUserByMobile(pool, input.mobile);
       if (user === null || user.password_hash === null) {
+        await bcrypt.compare(input.password, await timingEqualizer());
         throw new AppError('UNAUTHENTICATED', { detail: 'Invalid mobile or password. An account without a password signs in with OTP.' });
       }
 
@@ -991,6 +1004,14 @@ export function createAuthService(
     },
 
     async logout(actor) {
+      // openapi /auth/logout: "Revoke the current session". Signing out on one device must not
+      // end the user's other sessions; all-session revocation belongs to password change/reset.
+      // A token without a session id predates session-bound JWTs, so fall back to the old
+      // all-sessions behaviour rather than leaving that token's session alive.
+      if (actor.sessionId) {
+        await repo.revokeSession(pool, actor.sessionId, actor.userId, 'USER_LOGOUT');
+        return;
+      }
       await repo.revokeAllUserSessions(pool, actor.userId, actor.userId, 'USER_LOGOUT');
     },
 

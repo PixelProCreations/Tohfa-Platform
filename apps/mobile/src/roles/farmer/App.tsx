@@ -19,6 +19,7 @@ import {
   shouldLoadWarehousePermissions,
 } from './utils/navigationSession';
 import { adminShellForRole } from './utils/adminShell';
+import { isPostLoginLoader, postLoginTargetFor } from './utils/postLogin';
 import { endSession } from './utils/signOut';
 import { DialogHost, Icon, NavigationBarInset, StatusBarInset } from '@tohfa/mobile-ui';
 import { t } from '../../i18n/farmer';
@@ -674,8 +675,14 @@ export default function App(): React.JSX.Element {
   }, [params]);
 
   const navigate = useCallback<Navigate>(
-    <S extends ScreenName>(nextScreen: S, routeParams?: ParamsFor<S>) => {
-      const nextParams = toNavParams(routeParams ?? {});
+    <S extends ScreenName>(requestedScreen: S, routeParams?: ParamsFor<S>) => {
+      // A completed sign-in landing on a dashboard opens its post-login loader
+      // first (farmer: seedling-to-tree, customer: products); the loader then
+      // continues to the dashboard. Keyed on the screen being left, so a Splash
+      // session restore never shows it. See utils/postLogin.ts.
+      const loader = postLoginTargetFor(screen, requestedScreen);
+      const nextScreen = (loader?.screen ?? requestedScreen) as ScreenName;
+      const nextParams = loader ? loader.params : toNavParams(routeParams ?? {});
       const area = warehouseAreaForScreen(nextScreen);
       if (area !== undefined && !isAreaAvailable(area, warehouseCan)) return;
       if (nextScreen === screen) {
@@ -900,6 +907,10 @@ export default function App(): React.JSX.Element {
     const onBackPress = () => {
       if (screen === 'Splash' || screen === 'Welcome') {
         return false;
+      }
+      // A post-login loader continues on its own; back never returns to Login from it.
+      if (isPostLoginLoader(screen)) {
+        return true;
       }
       if (screen === 'MainTabs') {
         if (currentTab !== 'Home') {

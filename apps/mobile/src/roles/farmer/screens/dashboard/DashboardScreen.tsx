@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
+  Image,
   Modal,
   Platform,
   RefreshControl,
@@ -11,7 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import {
   evalMarketBlock,
   getMyFarmerProfile,
@@ -23,14 +24,16 @@ import {
 import { getFarmWeather, type FarmWeather } from '../../api/weather';
 import { getFairPriceCeilings, getMyListings, type Listing } from '../../api/listings';
 import { listNotifications } from '../../api/notifications';
-import { formatMoneyAmount, getMyWallet, type Wallet } from '../../api/wallet';
+import { listDailyTips } from '../../api/dailyTips';
+import { getMyWallet, type Wallet } from '../../api/wallet';
+import { useMyEarnings } from '../../api/earnings';
 import type { Money } from '@tohfa/shared-types';
 import { listAllActiveFarmCrops, type ActiveFarmCropsResult, type PlotFarmCrop } from '../../api/crops';
 import { listArticles, listGroups, listTrainings, listVideos } from '../../api/learning';
 import { EmptyState, ErrorState, Icon, ModalSafeArea, ScreenStatusBar, Skeleton, SafeAreaView } from '@tohfa/mobile-ui';
 import { getLocale, t, type TranslationKey } from '../../../../i18n/farmer';
 
-import { authPalette as P, colors, radius, spacing, typography } from '../../theme';
+import { authPalette as P, colors, lineHeights, MIN_TOUCH_TARGET, radius, spacing, typography, weights } from '../../theme';
 import { FarmerInitialsAvatar } from '../profile/profileSections/FarmerInitialsAvatar';
 import { getGreetingKey } from '../../utils/greeting';
 import type { CropItem } from '../farm/crops/ProduceCalendarScreen';
@@ -45,6 +48,8 @@ import {
   counterOfferAlert,
   cropCardView,
   DASHBOARD_CROP_PREVIEW_LIMIT,
+  earningsView,
+  headerAmount,
   marketStatusCard,
   selectCropPreview,
   selectNextHarvest,
@@ -53,15 +58,20 @@ import {
   walletBalance,
   type CertSummary,
   type CropCardView,
+  type EarningsView,
   type NextHarvest,
   type WidgetState,
 } from './dashboardWidgets';
 import { marketCardText } from './marketStatusText';
 import { formatDayMonth, plantingStatusLabel } from './tohfaCalendarText';
 import { useMarketStatus } from './useMarketStatus';
+import { clampTipIndex, tipPagesFor, type TipsState } from './dailyTipsLogic';
 
 /** SPEC GAP: the dashboard search filters on-device (no API schema); a generic ceiling on the query length. */
 const SEARCH_MAX_LENGTH = 100;
+
+/** Header card label line height: the caption size at the token body ratio (11 -> 16). */
+const MINI_LABEL_LINE = Math.round(typography.caption * lineHeights.body);
 
 /** Header "Next harvest" tile value: crop name plus a short IST day countdown. */
 function nextHarvestValue(next: NextHarvest | null): string {
@@ -72,6 +82,74 @@ function nextHarvestValue(next: NextHarvest | null): string {
   if (days === 0) return t('farmer.dashboard.header.nextHarvestToday', { crop });
   if (days === 1) return t('farmer.dashboard.header.nextHarvestTomorrow', { crop });
   return t('farmer.dashboard.header.nextHarvestInDays', { crop, days });
+}
+
+/** Header "Next harvest" chip: the countdown alone, shown under the crop name. */
+function nextHarvestChip(next: NextHarvest): string {
+  const days = next.daysToHarvest;
+  if (days < 0) return t('farmer.dashboard.header.harvestChipOverdue', { days: Math.abs(days) });
+  if (days === 0) return t('farmer.dashboard.header.harvestChipToday');
+  if (days === 1) return t('farmer.dashboard.header.harvestChipTomorrow');
+  return t('farmer.dashboard.header.harvestChipInDays', { days });
+}
+
+/** "↑ +12.5%" chip text for the Earned card (the arrow is an icon beside it). */
+function earnedChangeText(change: NonNullable<EarningsView['change']>): string {
+  const percent = change.percent;
+  if (change.direction === 'up') return t('farmer.dashboard.header.earnedChangeUp', { percent });
+  if (change.direction === 'down') return t('farmer.dashboard.header.earnedChangeDown', { percent });
+  return t('farmer.dashboard.header.earnedChangeFlat', { percent });
+}
+
+/**
+ * One header card (design 2026-12-23: Upcoming Harvest / Earned This Month / Wallet Balance). Each
+ * card is icon + one-line label, a one-line value, then an optional chip and caption.
+ */
+interface HeaderTile {
+  key: 'harvest' | 'earned' | 'wallet';
+  icon: React.ReactNode;
+  label: string;
+  /** Big one-line value, or the neutral dash. */
+  value: string;
+  /** What a screen reader says after the label (may be fuller than `value`). */
+  a11yValue: string;
+  chip: { text: string; icon: string; tone: 'positive' | 'negative' | 'neutral' } | null;
+  caption: string | null;
+  onPress: (() => void) | undefined;
+}
+
+/** Sprout mark for the Upcoming Harvest card (the icon font subset has no sprout glyph). */
+function HeaderSproutIcon({ size, color }: { size: number; color: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M12 21V11" stroke={color} strokeWidth="2" strokeLinecap="round" />
+      <Path d="M12 13C12 9 9.5 6.5 5 6.5C5 10.5 7.5 13 12 13Z" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+      <Path d="M12 11C12 7 14.5 4 19 4C19 8 16.5 11 12 11Z" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+/** Coin-stack mark for the Earned This Month card (no such glyph in the icon font subset). */
+function HeaderCoinsIcon({ size, color }: { size: number; color: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M5 6C5 4.9 8.1 4 12 4C15.9 4 19 4.9 19 6C19 7.1 15.9 8 12 8C8.1 8 5 7.1 5 6Z" stroke={color} strokeWidth="2" />
+      <Path d="M5 6V10C5 11.1 8.1 12 12 12C15.9 12 19 11.1 19 10V6" stroke={color} strokeWidth="2" />
+      <Path d="M5 10V14C5 15.1 8.1 16 12 16C15.9 16 19 15.1 19 14V10" stroke={color} strokeWidth="2" />
+      <Path d="M5 14V18C5 19.1 8.1 20 12 20C15.9 20 19 19.1 19 18V14" stroke={color} strokeWidth="2" />
+    </Svg>
+  );
+}
+
+/** Outlined wallet mark for the Wallet Balance card (matches the outlined sprout & coin icons). */
+function HeaderWalletIcon({ size, color }: { size: number; color: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="3" y="6" width="18" height="13" rx="2.5" stroke={color} strokeWidth="2" />
+      <Path d="M15 11H21V14H15C14.17 14 13.5 13.33 13.5 12.5C13.5 11.67 14.17 11 15 11Z" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+      <Circle cx="15.5" cy="12.5" r="0.9" fill={color} />
+    </Svg>
+  );
 }
 
 function certGridSubtitle(summary: CertSummary): string {
@@ -243,6 +321,15 @@ export function DashboardScreen({
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [showSearch, setShowSearch] = useState<boolean>(false);
+  // Tip of the Day pager: container width (each page is exactly that wide) and the page showing.
+  const [tipWidth, setTipWidth] = useState<number>(0);
+  const [tipIndex, setTipIndex] = useState<number>(0);
+  // Tips an admin wrote (GET /farmers/me/daily-tips). Loading and error both show the built-in tips.
+  const [tipsState, setTipsState] = useState<TipsState>({ kind: 'loading' });
+  // Tips whose picture failed to load: they show text only.
+  const [failedTipImages, setFailedTipImages] = useState<ReadonlySet<string>>(new Set());
+  const tipPages = tipPagesFor(tipsState, getLocale());
+  const activeTipIndex = clampTipIndex(tipIndex, tipPages.length);
   const [searchQuery, setSearchQuery] = useState<string>('');
   // Crop Milestones tile with several active crops (owner 2026-12-14): the 'Choose a crop' sheet.
   const [showMilestonesPicker, setShowMilestonesPicker] = useState<boolean>(false);
@@ -596,6 +683,18 @@ export function DashboardScreen({
 
   useEffect(() => {
     const controller = new AbortController();
+    listDailyTips(controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setTipsState({ kind: 'ready', items: res.items });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTipsState({ kind: 'error' });
+      });
+    return () => controller.abort();
+  }, [widgetReloadKey]);
+
+  useEffect(() => {
+    const controller = new AbortController();
     listAllMyCertifications(controller.signal)
       .then((items) => {
         if (!controller.signal.aborted) setCertState({ kind: 'ready', data: items });
@@ -618,11 +717,15 @@ export function DashboardScreen({
     return () => controller.abort();
   }, [widgetReloadKey]);
 
-  // Header "Next harvest" + "Today's max price" tiles: the GROWING crop harvested
-  // soonest (same crop load as Active Crops), and its BR-07 fair-price ceiling
-  // (GET /fair-prices?cropId=, keyed by crop_master id). Fetched once per crop;
-  // the tile shows "—" until it answers, and a failure stays "—" silently.
+  // Header "Upcoming Harvest" card: the GROWING crop harvested soonest (same crop load as Active Crops).
   const nextHarvest = cropsState.kind === 'ready' ? selectNextHarvest(cropsState.data, new Date()) : null;
+  // Header "Earned This Month" card (BR-331): its own load; a failure leaves the dash, never a guess.
+  const earningsState = useMyEarnings(widgetReloadKey);
+
+  // "Today's max price" row (BR-07): the fair-price ceiling of that same next-harvest crop (GET
+  // /fair-prices?cropId=, keyed by crop_master id). It left the header when the design gave that slot
+  // to Earned This Month (2026-12-23) and now sits as a small row under the weather card. Fetched once
+  // per crop and on pull-to-refresh; the row is simply absent until there is a ceiling to show.
   const nextHarvestCropMasterId = nextHarvest?.entry.crop.cropMasterId ?? null;
   const [ceilingState, setCeilingState] = useState<{ cropMasterId: string; price: Money | null } | null>(null);
 
@@ -753,12 +856,83 @@ export function DashboardScreen({
   const certSummary = certs !== undefined ? summarizeCertifications(certs, warningThreshold) : null;
   const marketBlockState = evalMarketBlock(profile ?? {}, certs);
 
-  const harvestTileValue = nextHarvestValue(nextHarvest);
   const tileCeiling =
     ceilingState !== null && ceilingState.cropMasterId === nextHarvestCropMasterId ? ceilingState.price : null;
-  const priceTileValue = tileCeiling !== null ? pricePerKgLabel(tileCeiling) : '—';
   const balance = walletState.kind === 'ready' ? walletBalance(walletState.data) : null;
-  const walletTileValue = balance !== null ? formatMoneyAmount(balance) : '—';
+  const walletTileValue = balance !== null ? headerAmount(balance) : '—';
+  const earned = earningsState.kind === 'ready' ? earningsView(earningsState.data) : null;
+  const earnedValue = earned !== null ? headerAmount(earned.amount) : '—';
+  const earnedChange = earned?.change ?? null;
+  // BR-331d (user decision 2026-12-23): when earnings loaded with null percentChange (lastMonth = 0),
+  // show a neutral 0.0% fallback pill + "vs last month" caption; hide both when the load failed.
+  const earnedDisplayChange: NonNullable<EarningsView['change']> | null =
+    earned !== null ? (earnedChange ?? { direction: 'flat', percent: '0.0' }) : null;
+  const headerIconSize = typography.bodySmall;
+  const harvestIconColor = P.twGreen400;
+  const financeIconColor = P.gold;
+  const headerTiles: HeaderTile[] = [
+    {
+      key: 'harvest',
+      icon: <HeaderSproutIcon size={headerIconSize} color={harvestIconColor} />,
+      label: t('farmer.dashboard.header.nextHarvestLabel'),
+      value: nextHarvest !== null ? nextHarvest.entry.crop.cropName : '—',
+      a11yValue: nextHarvestValue(nextHarvest),
+      chip: nextHarvest !== null ? { text: nextHarvestChip(nextHarvest), icon: 'calendar_today', tone: 'positive' } : null,
+      caption: null,
+      onPress: () =>
+        nextHarvest !== null && onNavigateToCropDetail
+          ? onNavigateToCropDetail(toActiveCropData(nextHarvest.entry.crop, nextHarvest.entry.plot))
+          : (onNavigateToActiveCrops ?? onNavigateToProduceCalendar)?.(),
+    },
+    {
+      key: 'earned',
+      icon: <HeaderCoinsIcon size={headerIconSize} color={financeIconColor} />,
+      label: t('farmer.dashboard.header.earnedLabel'),
+      value: earnedValue,
+      a11yValue:
+        earnedDisplayChange !== null
+          ? t('farmer.dashboard.header.earnedA11yValue', { amount: earnedValue, change: earnedChangeText(earnedDisplayChange) })
+          : earnedValue,
+      chip:
+        earnedDisplayChange !== null
+          ? {
+              text: earnedChangeText(earnedDisplayChange),
+              icon: earnedDisplayChange.direction === 'down' ? 'arrow_downward' : 'arrow_upward',
+              tone:
+                earnedDisplayChange.direction === 'up'
+                  ? 'positive'
+                  : earnedDisplayChange.direction === 'down'
+                    ? 'negative'
+                    : 'neutral',
+            }
+          : null,
+      caption: earnedDisplayChange !== null ? t('farmer.dashboard.header.earnedVsLastMonth') : null,
+      onPress: onNavigateToWallet,
+    },
+    {
+      key: 'wallet',
+      icon: <HeaderWalletIcon size={headerIconSize} color={financeIconColor} />,
+      label: t('farmer.dashboard.header.walletLabel'),
+      value: walletTileValue,
+      a11yValue: walletTileValue,
+      chip:
+        balance !== null && walletState.kind === 'ready'
+          ? walletState.data.status === 'FROZEN'
+            ? {
+                text: t('farmer.dashboard.header.walletChipFrozen'),
+                icon: 'block',
+                tone: 'negative',
+              }
+            : {
+                text: t('farmer.dashboard.header.walletChipAvailable'),
+                icon: 'verified',
+                tone: 'positive',
+              }
+          : null,
+      caption: null,
+      onPress: onNavigateToWallet,
+    },
+  ];
 
   const cropPreview =
     cropsState.kind === 'ready' ? selectCropPreview(cropsState.data, DASHBOARD_CROP_PREVIEW_LIMIT) : null;
@@ -880,44 +1054,26 @@ export function DashboardScreen({
             </View>
           </View>
 
-          {/* Header Stats Bar: unified 3-column summary (next harvest, BR-07 max price, wallet). */}
-          <View style={styles.headerCardsRow}>
-            {[
-              {
-                key: 'harvest',
-                label: t('farmer.dashboard.header.nextHarvestLabel'),
-                value: harvestTileValue,
-                onPress: () =>
-                  nextHarvest !== null && onNavigateToCropDetail
-                    ? onNavigateToCropDetail(toActiveCropData(nextHarvest.entry.crop, nextHarvest.entry.plot))
-                    : (onNavigateToActiveCrops ?? onNavigateToProduceCalendar)?.(),
-              },
-              {
-                key: 'price',
-                label: t('farmer.dashboard.header.maxPriceLabel'),
-                value: priceTileValue,
-                onPress: onNavigateToCreateListing,
-              },
-              {
-                key: 'wallet',
-                label: t('farmer.dashboard.header.walletLabel'),
-                value: walletTileValue,
-                onPress: onNavigateToWallet,
-              },
-            ].map((tile, index) => (
-              <React.Fragment key={tile.key}>
-                {index > 0 ? <View style={styles.headerStatDivider} /> : null}
-                <TouchableOpacity
-                  style={styles.headerMiniCard}
-                  onPress={tile.onPress}
-                  activeOpacity={0.75}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('farmer.dashboard.header.tileA11y', {
-                    label: tile.label,
-                    value: tile.value,
-                  })}
-                >
+          {/* Header Mini Cards (design 2026-12-23): the next harvest, this month's earnings (BR-331), the wallet. */}
+          <View style={styles.headerCardsRow} testID="farmer-dashboard-header-cards">
+            {headerTiles.map((tile) => (
+              <TouchableOpacity
+                key={tile.key}
+                testID={`farmer-dashboard-tile-${tile.key}`}
+                style={[styles.headerMiniCard, tile.key === 'harvest' ? styles.headerMiniCardWide : null]}
+                onPress={tile.onPress}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.dashboard.header.tileA11y', {
+                  label: tile.label,
+                  value: tile.a11yValue,
+                })}
+              >
+                <View style={styles.miniCardLabelRow}>
+                  {tile.icon}
+                  {/* One line as designed; a longer (Tamil) label shrinks a little rather than wrapping. */}
                   <Text
+                    testID={`farmer-dashboard-tile-${tile.key}-label`}
                     style={styles.miniCardTitle}
                     numberOfLines={1}
                     adjustsFontSizeToFit
@@ -925,16 +1081,61 @@ export function DashboardScreen({
                   >
                     {tile.label}
                   </Text>
-                  <Text
-                    style={styles.miniCardValue}
-                    numberOfLines={2}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.85}
+                </View>
+                {/* One line that shrinks to fit (₹ 12,34,567.89 on a 360dp phone), so the value never wraps.
+                    All three cards align their label row, value row, and bottom chip cleanly. */}
+                <Text
+                  testID={`farmer-dashboard-tile-${tile.key}-value`}
+                  style={[styles.miniCardValue, tile.key === 'harvest' ? styles.miniCardValueName : null]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.6}
+                >
+                  {tile.value}
+                </Text>
+                {tile.chip !== null ? (
+                  <View
+                    style={[
+                      styles.miniCardChip,
+                      tile.caption === null ? styles.miniCardChipBottom : null,
+                      tile.chip.tone === 'negative'
+                        ? styles.miniCardChipNegative
+                        : tile.chip.tone === 'neutral'
+                          ? styles.miniCardChipNeutral
+                          : null,
+                    ]}
+                    testID={`farmer-dashboard-tile-${tile.key}-chip`}
                   >
-                    {tile.value}
+                    {tile.chip.tone !== 'neutral' || tile.key === 'harvest' ? (
+                      <Icon
+                        name={tile.chip.icon}
+                        size={typography.bodySmall}
+                        color={tile.chip.tone === 'negative' ? colors.danger : P.deepGreen}
+                      />
+                    ) : null}
+                    <Text
+                      testID={`farmer-dashboard-tile-${tile.key}-meta`}
+                      style={[styles.miniCardChipText, tile.chip.tone === 'negative' ? styles.miniCardChipTextNegative : null]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.8}
+                    >
+                      {tile.chip.text}
+                    </Text>
+                  </View>
+                ) : null}
+                {tile.caption !== null ? (
+                  <Text
+                    testID={`farmer-dashboard-tile-${tile.key}-caption`}
+                    style={styles.miniCardCaption}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
+                  >
+                    {tile.caption}
                   </Text>
-                </TouchableOpacity>
-              </React.Fragment>
+                ) : null}
+              </TouchableOpacity>
             ))}
           </View>
         </View>
@@ -943,6 +1144,36 @@ export function DashboardScreen({
         <View style={styles.mainContent}>
           {/* Animated Google-style Day/Night Weather Card */}
           <FarmerHomeWeatherCard weather={weather} onNavigateToWeather={onNavigateToWeather} />
+
+          {/* BR-07: today's fair-price ceiling for the next-harvest crop; tap opens Create listing. */}
+          {nextHarvest !== null && tileCeiling !== null ? (
+            <TouchableOpacity
+              style={styles.maxPriceRow}
+              onPress={onNavigateToCreateListing}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={t('farmer.dashboard.header.tileA11y', {
+                label: t('farmer.dashboard.header.maxPriceLabel'),
+                value: `${nextHarvest.entry.crop.cropName} ${pricePerKgLabel(tileCeiling)}`,
+              })}
+              testID="farmer-dashboard-max-price"
+            >
+              <View style={[styles.gridIconCircle, styles.maxPriceIcon]}>
+                <Icon name="shopping_cart" size={typography.bodyLarge} color={colors.brandGreen} />
+              </View>
+              <View style={styles.maxPriceText}>
+                <Text style={styles.maxPriceLabel} numberOfLines={1}>
+                  {t('farmer.dashboard.header.maxPriceLabel')}
+                </Text>
+                <Text style={styles.maxPriceCrop} numberOfLines={1}>
+                  {nextHarvest.entry.crop.cropName}
+                </Text>
+              </View>
+              <Text style={styles.maxPriceValue} numberOfLines={1} testID="farmer-dashboard-max-price-value">
+                {pricePerKgLabel(tileCeiling)}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
 
           {/* BR-296: market closed / scheduled close, set by the Super Admin's Market Control. */}
           {marketModel !== null && marketText !== null ? (
@@ -1181,7 +1412,7 @@ export function DashboardScreen({
           >
             {cropsState.kind === 'loading' ? (
               Array.from({ length: DASHBOARD_CROP_PREVIEW_LIMIT }, (_, i) => (
-                <Skeleton key={i} width={172} height={190} borderRadius={18} style={styles.cropSkeleton} />
+                <Skeleton key={i} width={176} height={210} borderRadius={radius.xl} style={styles.cropSkeleton} />
               ))
             ) : cropsState.kind === 'error' ? (
               <Text style={styles.cropsStatusText}>{t('farmer.dashboard.crops.loadError')}</Text>
@@ -1218,7 +1449,7 @@ export function DashboardScreen({
                     <View style={styles.cropInfo}>
                       {view.status === 'PLANNED' ? (
                         <View style={styles.cropNameLine}>
-                          <Text style={[styles.cropName, styles.cropNameBesidePill]}>{view.name}</Text>
+                          <Text style={[styles.cropName, styles.cropNameBesidePill]} numberOfLines={1}>{view.name}</Text>
                           <View style={styles.cropStatusPill}>
                             <Text style={styles.cropStatusPillText} numberOfLines={1}>
                               {plantingStatusLabel(view.status)}
@@ -1226,16 +1457,16 @@ export function DashboardScreen({
                           </View>
                         </View>
                       ) : (
-                        <Text style={styles.cropName}>{view.name}</Text>
+                        <Text style={styles.cropName} numberOfLines={1}>{view.name}</Text>
                       )}
-                      <Text style={styles.cropDetail}>
+                      <Text style={styles.cropDetail} numberOfLines={1}>
                         {view.status === 'PLANNED'
                           ? pickerPlotLine(view, entry.crop.plantedOn)
                           : view.daysOld === null
                             ? view.plotName
                             : t('farmer.dashboard.crops.plotLine', { plot: view.plotName, days: view.daysOld })}
                       </Text>
-                      <Text style={[styles.cropHarvest, { color: accent }]}>
+                      <Text style={[styles.cropHarvest, { color: accent }]} numberOfLines={1}>
                         {view.status === 'PLANNED' ? t('farmer.dashboard.crops.plannedNotStarted') : cropHarvestText(view)}
                       </Text>
                       <View style={styles.progressBarBg}>
@@ -1263,13 +1494,55 @@ export function DashboardScreen({
             </TouchableOpacity>
           </View>
 
-          {/* Tip of the Day: static design copy -- no tips/content endpoint exists in apps/api or docs/openapi.yaml. */}
-          <View style={styles.tipCard}>
-            <View style={styles.tipBadge}>
-              <Text style={styles.tipBadgeText}>{t('farmer.dashboard.tip.badge')}</Text>
+          {/* Tip of the Day: a swipeable pager of the admin's tips (GET /farmers/me/daily-tips), or the three
+              built-in tips while loading, on error or when there are none. Each page is exactly the container's
+              width so pagingEnabled snaps one tip at a time. */}
+          <View
+            testID="farmer-dashboard-tip-pager"
+            onLayout={(e) => setTipWidth(e.nativeEvent.layout.width)}
+          >
+            {tipWidth > 0 ? (
+              <ScrollView
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={false}
+                onMomentumScrollEnd={(e) =>
+                  setTipIndex(Math.round(e.nativeEvent.contentOffset.x / tipWidth))
+                }
+              >
+                {tipPages.map((k) => (
+                  <View key={k.key} style={[styles.tipPage, { width: tipWidth }]}>
+                    <View style={styles.tipCard}>
+                      {/* The tip's own uploaded picture only. No picture (or one that failed to load) means no image
+                          tile at all -- never a placeholder glyph, and BR-324 allows no bundled stock pictures. */}
+                      {k.kind === 'server' && k.imageUrl !== null && !failedTipImages.has(k.key) ? (
+                        <Image
+                          testID="farmer-dashboard-tip-image"
+                          source={{ uri: k.imageUrl }}
+                          style={styles.tipPicture}
+                          resizeMode="cover"
+                          accessibilityElementsHidden
+                          importantForAccessibility="no"
+                          onError={() => setFailedTipImages((prev) => new Set(prev).add(k.key))}
+                        />
+                      ) : null}
+                      <View style={styles.tipBody}>
+                        <View style={styles.tipBadge}>
+                          <Text style={styles.tipBadgeText}>{t('farmer.dashboard.tip.badge')}</Text>
+                        </View>
+                        <Text style={styles.tipTitle}>{k.kind === 'static' ? t(k.titleKey as TranslationKey) : k.title}</Text>
+                        <Text style={styles.tipText}>{k.kind === 'static' ? t(k.bodyKey as TranslationKey) : k.body}</Text>
+                      </View>
+                    </View>
+                  </View>
+                ))}
+              </ScrollView>
+            ) : null}
+            <View style={styles.tipDots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              {tipPages.map((k, n) => (
+                <View key={k.key} style={[styles.tipDot, n === activeTipIndex ? styles.tipDotActive : null]} />
+              ))}
             </View>
-            <Text style={styles.tipTitle}>{t('farmer.dashboard.tip.title')}</Text>
-            <Text style={styles.tipText}>{t('farmer.dashboard.tip.body')}</Text>
           </View>
         </View>
       </ScrollView>
@@ -1403,6 +1676,10 @@ export function DashboardScreen({
   );
 }
 
+/** The crop thumbnail in the Upcoming Harvest header card. */
+
+const TIP_ICON_SIZE = spacing.xl + spacing.md;
+
 /** Height of the picture area on a home Active Crops card, and the room kept above and below the cut-out. */
 const CROP_CARD_IMAGE_HEIGHT = 104;
 const CROP_PICTURE_INSET = 8;
@@ -1418,7 +1695,7 @@ const styles = StyleSheet.create({
     backgroundColor: P.deepGreen,
     paddingTop: 20,
     paddingHorizontal: 20,
-    paddingBottom: 40,
+    paddingBottom: 36,
   },
   headerTopRow: {
     flexDirection: 'row',
@@ -1502,41 +1779,127 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: P.deepGreen,
   },
+  // Design 2026-12-23: three cards in a row, the harvest card a little wider (5 : 4 : 4) because it carries the
+  // crop picture. flexBasis 0 makes the split exact whatever the text inside, and 'stretch' makes them one
+  // height. Negative horizontal margin gives the three cards slightly more width so "Earned This Month" stays readable.
   headerCardsRow: {
     flexDirection: 'row',
     alignItems: 'stretch',
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.2)',
-    borderRadius: 16,
-    overflow: 'hidden',
-  },
-  headerStatDivider: {
-    width: 1,
-    marginVertical: 10,
-    backgroundColor: 'rgba(255,255,255,0.18)',
+    gap: 8,
   },
   headerMiniCard: {
-    flex: 1,
-    paddingVertical: 12,
-    paddingHorizontal: 10,
+    flex: 4,
+    minHeight: 96,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.20)',
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.xsSm,
+    borderRadius: radius.xl,
     alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 5,
+    justifyContent: 'flex-start',
+    overflow: 'hidden',
+  },
+  headerMiniCardWide: {
+    flex: 5,
+  },
+  miniCardLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs - 1,
+    width: '100%',
   },
   miniCardTitle: {
-    width: '100%',
-    color: P.green100,
+    flex: 1,
+    flexShrink: 1,
+    color: colors.white,
     fontSize: typography.caption,
-    fontWeight: '600',
-    textAlign: 'left',
+    lineHeight: MINI_LABEL_LINE,
+    letterSpacing: -0.2,
+    fontWeight: weights.medium,
   },
   miniCardValue: {
     width: '100%',
+    marginTop: spacing.xsSm,
     color: colors.white,
+    fontSize: typography.title,
+    lineHeight: typography.title + spacing.xs,
+    fontWeight: weights.bold,
+  },
+  // The crop name is one step below currency numerals.
+  miniCardValueName: {
+    fontSize: typography.title - 2,
+  },
+  miniCardChip: {
+    marginTop: spacing.xs,
+    maxWidth: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    backgroundColor: P.greenPaleBg,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.xsSm,
+    paddingVertical: spacing.xs / 2,
+  },
+  // Cards without a sub-caption anchor their pill along the bottom edge so every card finishes cleanly.
+  miniCardChipBottom: {
+    marginTop: 'auto',
+  },
+  miniCardChipNegative: {
+    backgroundColor: P.palePinkBg,
+  },
+  miniCardChipNeutral: {
+    backgroundColor: P.lightGreen50,
+  },
+  miniCardChipText: {
+    flexShrink: 1,
+    color: P.deepGreen,
+    fontSize: typography.caption,
+    lineHeight: MINI_LABEL_LINE,
+    fontWeight: weights.bold,
+  },
+  miniCardChipTextNegative: {
+    color: colors.danger,
+  },
+  miniCardCaption: {
+    marginTop: spacing.xs / 2,
+    color: colors.white,
+    opacity: 0.85,
+    fontSize: typography.caption,
+    lineHeight: typography.caption + spacing.xs / 2,
+  },
+  // BR-07 "Today's max price" row: one white line under the weather card, same card language as the grid.
+  maxPriceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: MIN_TOUCH_TARGET + spacing.lg,
+    backgroundColor: colors.white,
+    borderRadius: radius.xl,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+  },
+  maxPriceIcon: {
+    backgroundColor: P.paleMintBg,
+    marginBottom: 0,
+  },
+  maxPriceText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  maxPriceLabel: {
+    fontSize: typography.bodySmall,
+    color: P.grey600,
+  },
+  maxPriceCrop: {
     fontSize: typography.body,
-    fontWeight: '800',
-    textAlign: 'left',
+    fontWeight: weights.bold,
+    color: P.grey900,
+  },
+  maxPriceValue: {
+    fontSize: typography.bodyLarge,
+    fontWeight: weights.bold,
+    color: colors.brandGreen,
   },
 
   mainContent: {
@@ -1666,31 +2029,36 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   cropCard: {
-    width: 172,
+    width: 176,
     backgroundColor: P.white,
-    borderRadius: 18,
-    marginRight: 14,
+    borderRadius: radius.xl,
+    marginRight: spacing.md,
+    padding: spacing.sm,
     borderWidth: 1,
     borderColor: P.twGray100,
     shadowColor: P.black,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 3,
-    overflow: 'hidden',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
   },
+  // The picture sits on its own softly tinted, rounded tile inset in the card, so the card reads as
+  // picture / text / progress rather than a photo bleeding to the edge.
   cropImagePlaceholder: {
     height: CROP_CARD_IMAGE_HEIGHT,
     width: '100%',
-    backgroundColor: P.twGray100,
+    borderRadius: radius.lg,
+    backgroundColor: P.lightGreen50,
+    overflow: 'hidden',
   },
   // The crop picture is a transparent cut-out: shown whole (contain) with a little room above and below it.
   cropPictureContain: {
     height: CROP_CARD_IMAGE_HEIGHT - CROP_PICTURE_INSET * 2,
     marginVertical: CROP_PICTURE_INSET,
+    borderRadius: radius.lg,
   },
   cropSkeleton: {
-    marginRight: 14,
+    marginRight: spacing.md,
   },
   cropsStatusText: {
     fontSize: typography.body,
@@ -1698,13 +2066,15 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   cropInfo: {
-    padding: 13,
+    paddingHorizontal: spacing.xs,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xs,
   },
   cropName: {
     fontSize: typography.bodyLarge,
     fontWeight: '700',
     color: P.twGray900,
-    marginBottom: 2,
+    marginBottom: spacing.xs / 2,
     letterSpacing: -0.2,
   },
   // Owner 2026-12-14: a planned card's name line carries the Crop Milestones picker's "Planned" pill.
@@ -1732,23 +2102,23 @@ const styles = StyleSheet.create({
   cropDetail: {
     fontSize: typography.bodySmall,
     color: P.twGray500,
-    marginBottom: 10,
+    marginBottom: spacing.sm,
   },
   cropHarvest: {
     fontSize: typography.bodySmall,
     fontWeight: '700',
-    marginBottom: 6,
+    marginBottom: spacing.sm,
   },
   progressBarBg: {
-    height: 5,
+    height: spacing.xs + 2,
     backgroundColor: P.twGray100,
-    borderRadius: 3,
+    borderRadius: radius.pill,
     width: '100%',
     overflow: 'hidden',
   },
   progressBarFill: {
-    height: 5,
-    borderRadius: 3,
+    height: spacing.xs + 2,
+    borderRadius: radius.pill,
   },
 
   actionButtonsRow: {
@@ -1778,11 +2148,42 @@ const styles = StyleSheet.create({
     color: P.grey900,
   },
 
+  tipPage: {
+    justifyContent: 'flex-start',
+  },
   tipCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
     backgroundColor: colors.brandGreenLight,
     borderRadius: 16,
     padding: 20,
     marginBottom: 0,
+  },
+  tipDots: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+  },
+  tipDot: {
+    width: spacing.xs + 2,
+    height: spacing.xs + 2,
+    borderRadius: (spacing.xs + 2) / 2,
+    backgroundColor: P.grey300,
+  },
+  tipDotActive: {
+    backgroundColor: colors.brandGreen,
+  },
+  tipBody: {
+    flex: 1,
+  },
+  tipPicture: {
+    width: TIP_ICON_SIZE + spacing.xl,
+    height: TIP_ICON_SIZE + spacing.xl,
+    borderRadius: radius.lg,
+    backgroundColor: colors.white,
   },
   tipBadge: {
     backgroundColor: colors.brandGreen,

@@ -44,6 +44,9 @@ export interface SuperAdminFarmRecordsListScreenProps {
   isLoading?: boolean | undefined;
   error?: unknown;
   onRetry?: (() => void) | undefined;
+  /** More farmers exist than are loaded: a Load more button fetches the next page. */
+  hasMore?: boolean | undefined;
+  onLoadMore?: (() => void) | undefined;
 }
 
 /**
@@ -61,6 +64,8 @@ export function SuperAdminFarmRecordsListScreen({
   isLoading = false,
   error,
   onRetry,
+  hasMore = false,
+  onLoadMore,
 }: SuperAdminFarmRecordsListScreenProps): React.JSX.Element {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedZone, setSelectedZone] = useState<string>(ALL_ZONES);
@@ -201,6 +206,18 @@ export function SuperAdminFarmRecordsListScreen({
             </View>
           </>
         )}
+
+        {viewState === 'ready' && hasMore && onLoadMore !== undefined && (
+          <TouchableOpacity
+            style={styles.loadMoreBtn}
+            onPress={onLoadMore}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            testID="superAdmin.farmRecords.loadMore"
+          >
+            <Text style={styles.loadMoreText}>{t('superAdmin.farmersManagement.loadMore')}</Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
 
       <Modal
@@ -239,6 +256,19 @@ export function SuperAdminFarmRecordsListScreen({
 }
 
 const styles = StyleSheet.create({
+  loadMoreBtn: {
+    alignSelf: 'center',
+    paddingVertical: adminSpacing.sm,
+    paddingHorizontal: adminSpacing.lg,
+    marginTop: adminSpacing.md,
+    borderRadius: adminRadius.md,
+    borderWidth: 1,
+    borderColor: adminColors.brand,
+  },
+  loadMoreText: {
+    ...adminType.body,
+    color: adminColors.brand,
+  },
   safeArea: {
     flex: 1,
     backgroundColor: adminColors.canvas,

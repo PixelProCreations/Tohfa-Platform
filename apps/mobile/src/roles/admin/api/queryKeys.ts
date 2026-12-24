@@ -380,3 +380,10 @@ export const SUPPORT_TICKETS_MODULE = 'supportTickets';
 export const supportTicketKeys = {
   list: () => adminKeys.scoped(SUPPORT_TICKETS_MODULE, undefined, { resource: 'list' }),
 };
+
+/** Tip of the Day (api/dailyTips.ts): platform-wide, so no warehouse part. */
+export const DAILY_TIPS_MODULE = 'dailyTips';
+
+export const dailyTipKeys = {
+  list: () => adminKeys.scoped(DAILY_TIPS_MODULE, undefined, { resource: 'list' }),
+};

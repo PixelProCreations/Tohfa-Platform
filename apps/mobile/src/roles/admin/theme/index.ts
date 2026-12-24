@@ -310,6 +310,9 @@ export const adminShadow = {
 /** Full-width primary action height (PDF "Buttons & Inputs": 48px tall). */
 export const ADMIN_BUTTON_HEIGHT = tokens.size.adminButtonHeight;
 
+/** Smallest tappable box (44dp, the platform accessibility minimum) for icon buttons, chips and row actions. */
+export const ADMIN_MIN_TOUCH = tokens.size.minTouchTarget;
+
 export const adminTheme = {
   colors: adminColors,
   type: adminType,

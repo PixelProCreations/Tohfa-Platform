@@ -77,8 +77,24 @@ describe('BR-163: order event publisher', () => {
     ]);
   });
 
+  it('BR-163: order.cancelled carries who or what cancelled it as a code, never free text', async () => {
+    const { bus, published } = fakeBus();
+    const pub = createOrderEventPublisher({
+      db,
+      bus,
+      lookup: async () => ({ userId: USER, orderNumber: 'TOH-2026-000010', totalAmount: '76.00' }),
+    });
+    await pub.publish('order.cancelled', 'o-1', { cancelledBy: 'ADMIN' });
+    expect(published).toEqual([
+      {
+        name: 'order.cancelled',
+        payload: { userId: USER, orderId: 'o-1', orderNumber: 'TOH-2026-000010', cancelledBy: 'ADMIN' },
+      },
+    ]);
+  });
+
   it('BR-163: every published customer event maps to a notification template', () => {
-    for (const name of ['order.confirmed', 'order.dispatched', 'order.delivered', 'wallet.credited'] as const) {
+    for (const name of ['order.confirmed', 'order.dispatched', 'order.delivered', 'order.cancelled', 'wallet.credited'] as const) {
       expect(EVENT_TEMPLATE_MAP[name]).toBeTruthy();
     }
   });

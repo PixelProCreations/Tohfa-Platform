@@ -22,12 +22,15 @@ import {
   type SystemMessageDto,
 } from '../../../api/notifications';
 import { adminKeys } from '../../../api/queryKeys';
+import { getTaskSummary } from '../../../api/tasks';
 import { toApprovalAlertItem, toNotificationItem, toSystemMessageRow } from './mappers';
 import type { ApprovalAlertItem, NotificationItem, SystemMessageRow, WarehouseScope } from './types';
 
 const NOTIFICATIONS = 'notifications';
 const ALERTS = 'alerts';
 const SYSTEM_MESSAGES = 'systemMessages';
+/** Same module prefix as the Home task screens (dashboard-home-more/useDashboardHomeData.ts). */
+const TASKS = 'tasks';
 
 /** The own notifications list; `unreadOnly` is the server filter behind the Unread tab. */
 export function useNotificationList(unreadOnly: boolean): CursorList<NotificationItem> {
@@ -103,6 +106,21 @@ export function useAlertList(scope: WarehouseScope, state: AlertListState): Curs
     (cursor, signal) => listAlerts({ warehouseId, state, cursor }, signal),
     map,
   );
+}
+
+/**
+ * The open-task count for the Assigned Tasks entry (GET /admin/tasks/summary,
+ * BR-77), in the same scope and under the same key as the Home task screens,
+ * so marking a task done there or here refetches it. Nothing is requested
+ * without task.own.view (`enabled`). Undefined until known or when it failed.
+ */
+export function useOpenTaskCount(scope: WarehouseScope, enabled: boolean): number | undefined {
+  const query = useAdminQuery(
+    adminKeys.scoped(TASKS, scope.warehouseId, { resource: 'summary' }),
+    (signal) => getTaskSummary({ warehouseId: scope.warehouseId }, signal),
+    { enabled },
+  );
+  return query.data?.open;
 }
 
 /** Dismiss one alert in the viewer's own list (BR-78). */

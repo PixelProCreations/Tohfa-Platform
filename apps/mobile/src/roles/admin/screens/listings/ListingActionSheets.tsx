@@ -22,7 +22,7 @@
  * no ceiling is ever looked up elsewhere or guessed.
  */
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { COUNTER_MESSAGE_MAX, REJECT_REASON_CODES, REJECT_REASON_MAX, REJECT_REASON_MIN, type ListingQueueRow, type RejectReasonCode } from '../../api/listings';
 import type { CounterOfferBody, RejectListingBody } from '../../api/listings';
 import { t } from '../../i18n';
@@ -40,25 +40,32 @@ interface SheetFrameProps {
   sendingLabel: string;
   cancelLabel: string;
   testPrefix: string;
+  /** The confirm button's weight: brand for a counter offer, danger for a rejection. */
+  tone: 'brand' | 'danger';
   onCancel: () => void;
   onConfirm: () => void;
   children: React.ReactNode;
 }
 
 function SheetFrame(props: SheetFrameProps) {
-  const { title, subtitle, errorText, isPending, confirmLabel, sendingLabel, cancelLabel, testPrefix, onCancel, onConfirm, children } = props;
+  const { title, subtitle, errorText, isPending, confirmLabel, sendingLabel, cancelLabel, testPrefix, tone, onCancel, onConfirm, children } = props;
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onCancel}>
       <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.sheet}>
+          <View style={styles.sheetHandle} />
           <ScrollView contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled">
             <View style={styles.sheetCard}>
-              <Text style={styles.sheetTitle}>{title}</Text>
-              <Text style={styles.sheetSubtitle}>{subtitle}</Text>
+              <Text style={styles.sheetTitle} accessibilityRole="header">
+                {title}
+              </Text>
+              <Text style={styles.sheetSubtitle} numberOfLines={2}>
+                {subtitle}
+              </Text>
               {children}
             </View>
             {errorText === null ? null : (
-              <View style={[styles.errorBanner, styles.sheetError]} testID={`${testPrefix}.error`}>
+              <View style={[styles.errorBanner, styles.sheetError]} testID={`${testPrefix}.error`} accessibilityRole="alert">
                 <Text style={styles.errorText}>{errorText}</Text>
               </View>
             )}
@@ -75,7 +82,7 @@ function SheetFrame(props: SheetFrameProps) {
               <Text style={styles.cancelBtnText}>{cancelLabel}</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.confirmBtn, isPending && styles.disabled]}
+              style={[styles.confirmBtn, tone === 'danger' && styles.confirmBtnDanger, isPending && styles.disabled]}
               onPress={onConfirm}
               disabled={isPending}
               activeOpacity={0.8}
@@ -83,7 +90,10 @@ function SheetFrame(props: SheetFrameProps) {
               accessibilityState={{ disabled: isPending, busy: isPending }}
               testID={`${testPrefix}.confirm`}
             >
-              <Text style={styles.confirmBtnText}>{isPending ? sendingLabel : confirmLabel}</Text>
+              {isPending ? <ActivityIndicator size="small" color={adminColors.onBrand} /> : null}
+              <Text style={styles.confirmBtnText} numberOfLines={2}>
+                {isPending ? sendingLabel : confirmLabel}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -129,6 +139,7 @@ export function RejectSheet({ row, isPending, errorText, onCancel, onConfirm }: 
       sendingLabel={t('listingsAdmin.reject.sending')}
       cancelLabel={t('listingsAdmin.reject.cancel')}
       testPrefix="listingsAdmin.rejectSheet"
+      tone="danger"
       onCancel={onCancel}
       onConfirm={confirm}
     >
@@ -202,6 +213,7 @@ export function CounterSheet({ row, isPending, errorText, onCancel, onConfirm }:
       sendingLabel={t('listingsAdmin.counter.sending')}
       cancelLabel={t('listingsAdmin.counter.cancel')}
       testPrefix="listingsAdmin.counterSheet"
+      tone="brand"
       onCancel={onCancel}
       onConfirm={confirm}
     >
@@ -222,7 +234,7 @@ export function CounterSheet({ row, isPending, errorText, onCancel, onConfirm }:
         admin types rather than only in the 422. Nothing here blocks the input
         or the Confirm button.
       */}
-      <Text style={styles.ceilingText}>
+      <Text style={styles.sheetCeiling}>
         {t('listingsAdmin.counter.ceiling', { price: formatPerKg(row.ceilingPrice) ?? t('listingsAdmin.noValue') })}
       </Text>
       {errors.price ? <Text style={styles.fieldError}>{t('listingsAdmin.counter.priceInvalid')}</Text> : null}

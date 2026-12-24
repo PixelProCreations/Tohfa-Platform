@@ -23,6 +23,7 @@ import {
   type AdminFarmerDetail,
   type AdminFarmerDocument,
   type AdminFarmerDocumentListResponse,
+  type AdminFarmerLandLocation,
   type AdminFarmerListResponse,
   type AdminFarmerPayoutDestinationListResponse,
   type AdminFarmerSubscription,
@@ -176,6 +177,39 @@ async function loadSubscriptionSummary(
   return { farmerId, current, freeTierLimits: { enforced, listingLimit } };
 }
 
+/**
+ * BR-108c / BR-108i. A land location copied member by member (an allow-list), so a column added to
+ * the repo row (a storage key, a raw geometry, the farmer id) cannot reach the response by accident.
+ */
+function toLandLocation(loc: AdminFarmerLandLocation): AdminFarmerLandLocation {
+  return {
+    id: loc.id,
+    name: loc.name,
+    surveyNumber: loc.surveyNumber,
+    areaAcres: loc.areaAcres,
+    address: loc.address,
+    village: loc.village,
+    taluk: loc.taluk,
+    district: loc.district,
+    centroid: loc.centroid === null ? null : { lat: loc.centroid.lat, lng: loc.centroid.lng },
+    hasBoundary: loc.hasBoundary,
+    boundary: loc.boundary,
+    isPrimary: loc.isPrimary,
+    createdAt: loc.createdAt,
+    waterSources: [...loc.waterSources],
+    notes: loc.notes,
+    boundaryAreaAcres: loc.boundaryAreaAcres,
+    plots: loc.plots.map((p) => ({
+      id: p.id,
+      name: p.name,
+      areaAcres: p.areaAcres,
+      soilType: p.soilType,
+      irrigationType: p.irrigationType,
+      sunExposure: p.sunExposure,
+    })),
+  };
+}
+
 export function createAdminFarmersService(deps: Partial<AdminFarmersServiceDeps> = {}): AdminFarmersService {
   const repo = deps.repo ?? adminFarmersRepo;
   const db = deps.db ?? pool;
@@ -185,6 +219,7 @@ export function createAdminFarmersService(deps: Partial<AdminFarmersServiceDeps>
   async function assemble(executor: Executor, profile: FarmerProfileRow): Promise<AdminFarmerDetail> {
     // Sequential on purpose: `executor` may be a single transaction client.
     const landLocations = await repo.findLandLocations(executor, profile.id);
+    const farm = await repo.findFarmProfile(executor, profile.id);
     const certificationSummary = await repo.findCertificationSummary(executor, profile.id);
     return {
       id: profile.id,
@@ -211,7 +246,14 @@ export function createAdminFarmersService(deps: Partial<AdminFarmersServiceDeps>
       },
       isMarketBlocked: profile.isMarketBlocked,
       marketBlockReason: profile.marketBlockReason,
-      landLocations,
+      landLocations: landLocations.map(toLandLocation),
+      // BR-108h: copied member by member so nothing else the repo returns can reach the response.
+      farmProfile: {
+        farmCount: farm.farmCount,
+        totalAreaAcres: farm.totalAreaAcres,
+        cropNames: farm.cropNames,
+        waterSources: farm.waterSources,
+      },
       certificationSummary,
       rating: {
         overallRating: profile.overallRating,

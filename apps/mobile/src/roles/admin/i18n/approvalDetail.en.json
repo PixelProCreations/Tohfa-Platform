@@ -1,0 +1,36 @@
+{
+  "approvalDetail.ok": "OK",
+  "approvalDetail.retry": "Retry",
+  "approvalDetail.loading": "Loading details...",
+  "approvalDetail.noAccess": "You do not have access to this item.",
+  "approvalDetail.notFound": "This item could not be found.",
+  "approvalDetail.working": "Working...",
+
+  "approvalDetail.grade.GRADE_1": "Grade 1",
+  "approvalDetail.grade.GRADE_2": "Grade 2",
+  "approvalDetail.grade.GRADE_3": "Grade 3",
+  "approvalDetail.grade.REJECT": "Reject grade",
+
+  "approvalDetail.inbox.payoutTitle": "{{code}} · {{farmer}} · {{value}}",
+
+  "approvalDetail.payout.perKg": "{{price}}/kg",
+  "approvalDetail.payout.currency": "INR (₹)",
+  "approvalDetail.payout.byOn": "{{who}} · {{when}}",
+  "approvalDetail.payout.statusLine": "{{status}} · {{amount}}",
+  "approvalDetail.payout.dual.notRequired": "Single approval (within the high-value limit)",
+  "approvalDetail.payout.dual.awaiting": "Needs a second Super Admin approval",
+  "approvalDetail.payout.dual.awaitingWith": "Needs a second Super Admin approval ({{count}} recorded)",
+  "approvalDetail.payout.dual.recorded": "Dual approval · {{count}} recorded",
+  "approvalDetail.payout.event.requested": "Payout requested",
+  "approvalDetail.payout.event.approved": "Approval recorded",
+  "approvalDetail.payout.reasonHeading": "Rejection reason",
+  "approvalDetail.payout.reasonPlaceholder": "Why is this payout rejected? The requester sees this.",
+  "approvalDetail.payout.reasonHint": "Enter at least {{min}} characters.",
+  "approvalDetail.payout.confirmReject": "Confirm reject",
+  "approvalDetail.payout.approved.title": "Payout approved",
+  "approvalDetail.payout.approved.body": "{{code}} is approved and is being processed.",
+  "approvalDetail.payout.recorded.title": "Approval recorded",
+  "approvalDetail.payout.recorded.body": "Your approval of {{code}} is recorded. It is released once the second approval is in.",
+  "approvalDetail.payout.rejected.title": "Payout rejected",
+  "approvalDetail.payout.rejected.body": "{{code}} was rejected. The requester is notified."
+}

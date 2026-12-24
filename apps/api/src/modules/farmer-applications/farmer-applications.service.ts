@@ -348,8 +348,11 @@ export interface FarmerApplicationsService {
 
 export interface FarmerApplicationsServiceDeps {
   idempotency?: IdempotencyStore;
-  /** Only `getPublicUrl` is used: it proves a step-4 URL is one of this application's uploads (BR-219). */
-  storage?: Pick<BlobStorage, 'getPublicUrl'>;
+  /**
+   * `getPublicUrl` proves a step-4 URL is one of this application's uploads (BR-219, BR-215e);
+   * `generateReadUrl` signs the reviewer's preview URL for exactly those uploads (BR-215e).
+   */
+  storage?: Pick<BlobStorage, 'getPublicUrl' | 'generateReadUrl'>;
   /** BR-259: the profile-photo upload lookup (ownership + purpose check). */
   uploads?: Pick<UploadsRepo, 'findById'>;
   /** BR-259: reads the uploaded photo bytes and signs the farmer's short-lived read URL. */
@@ -410,6 +413,9 @@ const positiveInt = (v: unknown, key: string): number => {
  * re-reads GET /farmers/me whenever it shows the profile, so a short URL never strands it.
  */
 const PROFILE_PHOTO_READ_URL_TTL_MINUTES = 15;
+
+/** BR-215e: lifetime of a reviewer's document preview URL; the same 15 minutes (BR-54c). */
+const APPLICATION_DOCUMENT_READ_URL_TTL_MINUTES = 15;
 
 /** Cross-scope reads and writes are 404, never 403: a 403 would confirm the application exists. */
 function isInScope(scope: ResolvedScope, app: FarmerApplicationRow): boolean {
@@ -607,9 +613,31 @@ export function createFarmerApplicationsService(
     const locations: ApplicationLocationView[] = applicationLocations(app.step3_location, reviews);
     const documentBlockers = documentGateBlockers(documents);
     const fmbBlockers = fmbGateBlockers(locations);
+    // BR-215e: the stored fileUrl is the unsigned public URL, which the read route refuses
+    // (BR-54c), so the reviewer could never open it. Sign a short-lived URL, but only for a URL
+    // proven to be an upload of THIS application (the BR-219 proof rule): otherwise the API
+    // would sign any key an applicant chose to type into their step-4 JSON.
+    const uploadKeyByUrl =
+      documents.length === 0
+        ? new Map<string, string>()
+        : new Map(
+            (await repo.findApplicationUploads(db, app.id)).map((u) => [storage.getPublicUrl(u.storage_key), u.storage_key]),
+          );
+    const documentsWithReadUrl = await Promise.all(
+      documents.map(async (doc) => {
+        const storageKey = uploadKeyByUrl.get(withoutQueryOrFragment(doc.fileUrl));
+        return {
+          ...doc,
+          readUrl:
+            storageKey === undefined
+              ? null
+              : await storage.generateReadUrl(storageKey, APPLICATION_DOCUMENT_READ_URL_TTL_MINUTES),
+        };
+      }),
+    );
     return {
       ...mapApplicationResponse(app, history.map(toReviewHistoryItem)),
-      documents,
+      documents: documentsWithReadUrl,
       locations,
       // The same functions the service enforces with, so the screen can never disagree with the API.
       reviewGates: {
@@ -931,13 +959,19 @@ export function createFarmerApplicationsService(
 
       const history = await repo.getStatusHistory(pool, id);
 
+      // BR-214g: a draft's STORED status is SUBMITTED (BR-214 §1), but nothing has been submitted.
+      // Reporting that to the applicant told a farmer mid-registration "Application Submitted!"
+      // and gave the client no way to tell it should resume the draft. Report DRAFT, and no
+      // decision date -- there is nothing for a reviewer to decide yet.
       const submittedAt = app.submitted_at ?? app.created_at;
-      const expectedDecisionBy = new Date(submittedAt.getTime() + 5 * 24 * 60 * 60 * 1000).toISOString();
+      const expectedDecisionBy = app.is_draft
+        ? null
+        : new Date(submittedAt.getTime() + 5 * 24 * 60 * 60 * 1000).toISOString();
 
       return {
         applicationId: app.id,
-        status: app.status,
-        submittedAt: app.submitted_at?.toISOString() ?? null,
+        status: app.is_draft ? 'DRAFT' : app.status,
+        submittedAt: app.is_draft ? null : (app.submitted_at?.toISOString() ?? null),
         expectedDecisionBy,
         // BR-217: while the application waits on the applicant, the checklist and message are
         // here -- the only channel an applicant without an account (no push) has.
@@ -1626,6 +1660,8 @@ export function createFarmerApplicationsService(
         await eventBus.publish('farmer.application.approved', {
           userId: result.event.userId,
           applicationId: id,
+          // BR-321: the code the applicant sees, never the UUID, in the notification text.
+          applicationCode: result.response.applicationCode,
           tohfaFarmerId: result.event.tohfaFarmerId,
         });
       }
@@ -1696,6 +1732,7 @@ export function createFarmerApplicationsService(
         await eventBus.publish('farmer.application.rejected', {
           userId: result.userId,
           applicationId: id,
+          applicationCode: result.response.applicationCode,
           reason: body.reason,
         });
       }
@@ -1705,7 +1742,12 @@ export function createFarmerApplicationsService(
 
     async requestInfoApplication(actor, scope, id, body, idempotencyKey) {
       const items = [...new Set(body.items)];
-      type InfoOutcome = { response: ReturnType<typeof mapApplicationResponse>; userId: string | null };
+      type InfoOutcome = {
+        response: ReturnType<typeof mapApplicationResponse>;
+        userId: string | null;
+        /** BR-319: the audit row of this request, the notification's occurrence id. */
+        infoRequestId: string;
+      };
       const { result, replayed } = await adminMutation<InfoOutcome>(
         actor,
         scope,
@@ -1747,7 +1789,7 @@ export function createFarmerApplicationsService(
             await tx.query(`UPDATE farmer_applications SET completed_steps = $1 WHERE id = $2`, [remainingSteps, id]);
           }
 
-          await writeAuditLog(tx, {
+          const infoRequestId = await writeAuditLog(tx, {
             actorId: actor.userId,
             ...auditActorRole(actor),
             actionCode: 'farmer.application.request_info',
@@ -1758,7 +1800,11 @@ export function createFarmerApplicationsService(
             changedFields: ['status'],
           });
 
-          return { response: mapApplicationResponse((await repo.findById(tx, id)) ?? res), userId: app.user_id };
+          return {
+            response: mapApplicationResponse((await repo.findById(tx, id)) ?? res),
+            userId: app.user_id,
+            infoRequestId,
+          };
         },
       );
 
@@ -1768,6 +1814,9 @@ export function createFarmerApplicationsService(
         await eventBus.publish('farmer.application.info_requested', {
           userId: result.userId,
           applicationId: id,
+          applicationCode: result.response.applicationCode,
+          // BR-319: a second request on the same application is its own notification.
+          infoRequestId: result.infoRequestId,
           steps: body.requiredSteps ?? [4],
           items,
           message: body.message,

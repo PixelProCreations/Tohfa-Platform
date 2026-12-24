@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+ 
+  ScrollView,
+  View,
+} from 'react-native';
+import { formKeyboardBehavior } from '../../../utils/formKeyboard';
 import { ErrorState, Skeleton, ScreenStatusBar, appAlert, SafeAreaView } from '@tohfa/mobile-ui';
 import { authPalette as P, radius } from '../../../theme';
 import { t } from '../../../../../i18n/farmer';
@@ -209,7 +217,7 @@ export function EditAnimalScreen({
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScreenStatusBar barStyle="dark-content" backgroundColor={P.white} />
-      <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.container} behavior={formKeyboardBehavior(Platform.OS)}>
         <AnimalFormHeader
           title={af('edit.title')}
           subtitle={

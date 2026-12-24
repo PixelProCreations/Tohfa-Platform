@@ -1,6 +1,6 @@
 /**
  * Pure view helpers for the farmer Dashboard's live widgets: the header tiles
- * (next harvest, today's max price, wallet), the audit countdown the Profile
+ * (upcoming harvest, earned this month, wallet balance), the audit countdown the Profile
  * audits card shares, the certification summary, the Active Crops preview,
  * the counter-offer alert ordering and the BR-296 market status card. No React
  * and no i18n import (the screen picks the keys), so they unit-test in plain
@@ -19,7 +19,7 @@ import {
   type FairPriceCeiling,
   type Listing,
 } from '../../api/listings';
-import type { Wallet } from '../../api/wallet';
+import { formatMoneyAmount, type Wallet } from '../../api/wallet';
 import type { MarketStatus } from '../../api/market';
 
 /**
@@ -371,11 +371,10 @@ export function selectNextHarvest(result: ActiveFarmCropsResult, now: Date): Nex
 }
 
 /**
- * BR-07: the fair-price ceiling the header shows for a crop -- the highest
- * sellable grade that has one in effect (GRADE_1, then GRADE_2, then GRADE_3;
- * REJECT is never listed). The server's decimal string is normalised through
- * `parseMoney` (string -> integer paise -> Money), never through a float.
- * Null when the crop has no ceiling in effect or the value is malformed.
+ * BR-07: the fair-price ceiling the dashboard's "Today's max price" row shows for a crop -- the highest
+ * sellable grade that has one in effect (GRADE_1, then GRADE_2, then GRADE_3; REJECT is never listed).
+ * The server's decimal string is normalised through `parseMoney` (string -> integer paise -> Money),
+ * never through a float. Null when the crop has no ceiling in effect or the value is malformed.
  */
 export function selectTileCeiling(items: readonly FairPriceCeiling[], cropMasterId: string): Money | null {
   for (const grade of SELLABLE_GRADES) {
@@ -383,6 +382,39 @@ export function selectTileCeiling(items: readonly FairPriceCeiling[], cropMaster
     if (row !== undefined) return parseMoney(row.ceilingPrice);
   }
   return null;
+}
+
+/**
+ * BR-331: the "Earned This Month" card. The amount is the server's Money string normalised through
+ * `parseMoney` (never a float); the change is the server's own `percentChange`, shown only when
+ * the server sent one (null = no paid payouts last month -> no chip, never an invented number).
+ * Null when the summary is malformed, so the card shows the dash.
+ */
+export interface EarningsView {
+  amount: Money;
+  /** `percent` is the absolute value to one decimal ("12.5"); the screen adds the sign and %. */
+  change: { direction: 'up' | 'down' | 'flat'; percent: string } | null;
+}
+
+export function earningsView(summary: { thisMonth: string; percentChange: number | null } | null): EarningsView | null {
+  if (summary === null || !isMoney(summary.thisMonth)) return null;
+  const p = summary.percentChange;
+  const change =
+    typeof p === 'number' && Number.isFinite(p)
+      ? { direction: p > 0 ? ('up' as const) : p < 0 ? ('down' as const) : ('flat' as const), percent: Math.abs(p).toFixed(1) }
+      : null;
+  return { amount: parseMoney(summary.thisMonth), change };
+}
+
+/**
+ * A header card amount as the design writes it: "₹ 24,560" -- the app's money formatter (Indian
+ * grouping, exact from the Money string), with whole rupees when there are no paise and the two
+ * decimals when there are ("₹ 8,210.50"), and a space after the rupee sign.
+ */
+export function headerAmount(amount: Money): string {
+  const formatted = formatMoneyAmount(amount);
+  const trimmed = formatted.endsWith('.00') ? formatted.slice(0, -3) : formatted;
+  return trimmed.replace(/^(-?)(\D+)/, '$1$2 ');
 }
 
 /** The wallet balance as Money, or null when there is no wallet or the server sent a malformed value. */

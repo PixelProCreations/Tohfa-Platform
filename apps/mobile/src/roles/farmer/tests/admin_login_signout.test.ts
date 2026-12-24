@@ -103,10 +103,20 @@ describe('LoginScreen: the demo shortcut is gone', () => {
 
   it('routes a password login from the roles the login response carried', () => {
     expect(LOGIN_SOURCE).toMatch(/resolveRouteAfterLogin\(outcome, me\)/);
-    // BR-135: the selection is made among the roles of the farmer/staff entry
-    // (CUSTOMER dropped), so a FARMER + CUSTOMER account completes as FARMER.
+    // BR-135: an account with no customer side is selected among the roles of
+    // the farmer/staff entry (CUSTOMER dropped): admin role first, else FARMER.
     expect(LOGIN_SOURCE).toMatch(/rolesForEntry\('FARMER', outcome\.availableRoles\)/);
     expect(LOGIN_SOURCE).toMatch(/preferredRoleForSelection\(entry\.roles\)/);
+  });
+
+  it('BR-135: password and social role selections ask a farmer-side + CUSTOMER account which side to open', () => {
+    const asks = [...LOGIN_SOURCE.matchAll(/isRoleSelectionRequired\(outcome\) && needsEntryRoleChoice\(outcome\.availableRoles\)/g)];
+    expect(asks).toHaveLength(2);
+    // The chooser completes with a role the server listed, re-sending the same credentials.
+    expect(LOGIN_SOURCE).toMatch(/customerRoleCodeFrom\(pending\.availableRoles\)/);
+    expect(LOGIN_SOURCE).toMatch(/await loginWithPassword\(\{ mobile: cMobile, password, roleCode \}\)/);
+    expect(LOGIN_SOURCE).toMatch(/await loginWithOAuth\(provider, providerToken, \{ roleCode \}\)/);
+    expect(LOGIN_SOURCE).toMatch(/rememberEntryRole\('CUSTOMER'\)/);
   });
 });
 

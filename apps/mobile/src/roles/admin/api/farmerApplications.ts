@@ -81,7 +81,10 @@ export interface ApplicationReviewDocumentDto {
   docType: string;
   docSubType: string | null;
   fileName: string | null;
+  /** The applicant's stored URL: identifies the document, but is not readable (BR-54c). */
   fileUrl: string;
+  /** BR-215e: signed 15-minute read URL, or null when fileUrl is not one of this application's uploads. */
+  readUrl: string | null;
   required: boolean;
   review: ApplicationReviewStateDto;
 }

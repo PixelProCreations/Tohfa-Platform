@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RoleCode, ScopeLevel } from '@tohfa/shared-types';
 import type { Actor } from '../../auth/requireAuth.js';
+import { eventBus } from '../../events/bus.js';
 import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import type { AdminListingView, CounterOfferRow, CounterOffersRepo } from './counter-offers.repo.js';
@@ -353,8 +354,8 @@ function buildRepo(store: Store) {
 const anyKey = (): string => randomUUID();
 
 /** Wrap the in-memory repo in the exact deps the service was built to receive. */
-function createService(store: Store): CounterOffersService {
-  const repo = buildRepo(store);
+function createService(store: Store, repoOverrides: Record<string, unknown> = {}): CounterOffersService {
+  const repo = { ...buildRepo(store), ...repoOverrides };
   const runTx = async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => fn({});
   const fakePurchaseOrdersService = {
     createForListing: async (_tx: unknown, _actor: unknown, _scope: unknown, listing: { id: string }, input: { warehouseId: string }) => ({
@@ -552,6 +553,97 @@ describe('S-22 counter-offer state machine', () => {
     const original = store.offers.get(opening.id);
     expect(original?.status).toBe('COUNTERED');
     expect(store.listing.status).toBe('COUNTER_OFFERED');
+  });
+
+  it('BR-319c: admin round 1 and admin round 3 (after a farmer counter-back) each publish counter_offer.received with their own counterOfferId; a replay publishes the same id', async () => {
+    const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
+    try {
+      const store = freshStore();
+      const svc = createService(store);
+      const r1 = await svc.sendCounterOffer(peerFarmerAdminActor, peerAdminScope('listing.counter_offer.send'), store.listing.id, {
+        pricePerKg: '75.00',
+        quantityKg: '75.000',
+      }, anyKey());
+      await svc.respondCounter(farmerActor, farmerOwnScope, store.listing.id, r1.id, { pricePerKg: '85.00', quantityKg: '100.000' }, anyKey());
+      const r3Key = anyKey();
+      const r3Body = { pricePerKg: '80.00', quantityKg: '100.000' };
+      const r3 = await svc.sendCounterOffer(peerFarmerAdminActor, peerAdminScope('listing.counter_offer.send'), store.listing.id, r3Body, r3Key);
+      expect(r3.round).toBe(3);
+      // Replay of round 3 with the same Idempotency-Key: same offer, so the same occurrence id.
+      await svc.sendCounterOffer(peerFarmerAdminActor, peerAdminScope('listing.counter_offer.send'), store.listing.id, r3Body, r3Key);
+
+      const received = publish.mock.calls.filter(([name]) => name === 'counter_offer.received').map(([, payload]) => payload);
+      expect(received).toEqual([
+        expect.objectContaining({ userId: IDS.ownerUser, listingId: IDS.listing, counterOfferId: r1.id, offerPrice: '75.00' }),
+        expect.objectContaining({ userId: IDS.ownerUser, listingId: IDS.listing, counterOfferId: r3.id, offerPrice: '80.00' }),
+        expect.objectContaining({ counterOfferId: r3.id }),
+      ]);
+      expect(r1.id).not.toBe(r3.id);
+    } finally {
+      publish.mockRestore();
+    }
+  });
+
+  it('BR-321: counter_offer.received carries the listing number the farmer knows (LST-…), not only the listing UUID', async () => {
+    const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
+    try {
+      const store = freshStore();
+      const svc = createService(store);
+      await svc.sendCounterOffer(peerFarmerAdminActor, peerAdminScope('listing.counter_offer.send'), store.listing.id, {
+        pricePerKg: '75.00',
+        quantityKg: '75.000',
+      }, anyKey());
+      expect(publish).toHaveBeenCalledWith(
+        'counter_offer.received',
+        expect.objectContaining({ listingId: IDS.listing, listingNumber: 'LST-2026-0042' }),
+      );
+    } finally {
+      publish.mockRestore();
+    }
+  });
+
+  it('BR-319e: the expiry-reminder window is read from system_config (counter_offer_expiry_reminder_hours), not a literal, and the reminder carries the listing number', async () => {
+    const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
+    try {
+      const store = freshStore();
+      const expiresAt = new Date(Date.now() + 5 * 60 * 60 * 1000);
+      const due = vi.fn(async () => [
+        { offerId: 'offer-e1', listingId: IDS.listing, listingNumber: 'LST-2026-0042', ownerUserId: IDS.ownerUser, expiresAt },
+      ]);
+      const svc = createService(store, {
+        getExpiryReminderHours: async () => 6,
+        findOffersDueExpiryReminder: due,
+      });
+      await svc.sweepExpiredOffers();
+      expect(due).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ withinHours: 6 }));
+      expect(publish).toHaveBeenCalledWith(
+        'counter_offer.expiring',
+        expect.objectContaining({ counterOfferId: 'offer-e1', listingNumber: 'LST-2026-0042', hoursRemaining: 5 }),
+      );
+    } finally {
+      publish.mockRestore();
+    }
+  });
+
+  it('BR-319e: an invalid counter_offer_expiry_reminder_hours sends no reminder but the lapse sweep still runs', async () => {
+    const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
+    try {
+      const store = freshStore();
+      const due = vi.fn(async () => []);
+      const svc = createService(store, { getExpiryReminderHours: async () => Number.NaN, findOffersDueExpiryReminder: due });
+      await adminCounter(store);
+      const pending = store.offers.values().next().value as OfferMutable;
+      pending.expiresAt = new Date(Date.now() - 1000);
+      publish.mockClear();
+
+      const result = await svc.sweepExpiredOffers();
+
+      expect(due).not.toHaveBeenCalled();
+      expect(publish.mock.calls.filter(([name]) => name === 'counter_offer.expiring')).toEqual([]);
+      expect(result.offersLapsed).toBe(1);
+    } finally {
+      publish.mockRestore();
+    }
   });
 
   // --------------------------------------------------------------- BR-11 ----

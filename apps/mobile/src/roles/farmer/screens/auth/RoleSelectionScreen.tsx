@@ -92,7 +92,7 @@ export const RoleSelectionScreen: React.FC<RoleSelectionProps> = ({ onNavigate }
             { borderColor: colors.brandGreen, backgroundColor: colors.white },
             styles.activeCardShadow
           ]}
-          onPress={() => onNavigate('Login')}
+          onPress={() => onNavigate('Register')}
         >
           <Image
             source={farmerCardImage}

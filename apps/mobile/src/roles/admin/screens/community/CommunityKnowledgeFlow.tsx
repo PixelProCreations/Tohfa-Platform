@@ -22,6 +22,9 @@ import { ArticleDetailsScreen } from './ArticleDetailsScreen';
 import { ContentItemDetailScreen } from './ContentItemDetailScreen';
 import { ContentPendingReviewScreen } from './ContentPendingReviewScreen';
 import { QuestionAnswerChatScreen } from './QuestionAnswerChatScreen';
+import { DailyTipsScreen } from './DailyTipsScreen';
+import { DailyTipFormScreen } from './DailyTipFormScreen';
+import type { DailyTipAdminDto } from '../../api/dailyTips';
 import { EditItemGate, type EditTarget } from './EditItemGate';
 import { editRouteOf, type ContentDto, type ContentKind, type LibraryRowView } from './communityLogic';
 import { canReviewLearning } from './reviewLogic';
@@ -39,7 +42,9 @@ export type CommunityRoute =
   | 'article_details'
   | 'content_pending_review'
   | 'content_item_detail'
-  | 'qa_chat';
+  | 'qa_chat'
+  | 'daily_tips'
+  | 'daily_tip_form';
 
 export interface CommunityStackEntry {
   screen: CommunityRoute;
@@ -77,6 +82,9 @@ export function CommunityKnowledgeFlow({
    * can never fall back to an empty create form (which would POST a duplicate).
    */
   const [editTarget, setEditTarget] = useState<EditTarget | undefined>(undefined);
+
+  /** The Tip of the Day an Edit was pressed on; undefined means the form creates one. */
+  const [editingTip, setEditingTip] = useState<DailyTipAdminDto | undefined>(undefined);
 
   const current = stack[stack.length - 1] ?? { screen: 'home' };
 
@@ -128,6 +136,7 @@ export function CommunityKnowledgeFlow({
             onNavigateAllCommunities={() => navigate('all_communities')}
             onNavigateCreateGroup={() => navigate('create_group')}
             onNavigateAllGroups={() => navigate('all_groups')}
+            onNavigateDailyTips={() => navigate('daily_tips')}
             onNavigateCreateCommunity={() => {
               setIsEditingCommunity(false);
               navigate('create_community');
@@ -354,6 +363,25 @@ export function CommunityKnowledgeFlow({
             onPublishSuccess={() => navigate('knowledge_library')}
           />
         );
+
+      case 'daily_tips':
+        return (
+          <DailyTipsScreen
+            onBack={back}
+            can={can}
+            onAdd={() => {
+              setEditingTip(undefined);
+              navigate('daily_tip_form');
+            }}
+            onEdit={(tip) => {
+              setEditingTip(tip);
+              navigate('daily_tip_form');
+            }}
+          />
+        );
+
+      case 'daily_tip_form':
+        return <DailyTipFormScreen key={editingTip?.id ?? 'new'} onBack={back} can={can} tip={editingTip} onSaved={back} />;
 
       default:
         return (

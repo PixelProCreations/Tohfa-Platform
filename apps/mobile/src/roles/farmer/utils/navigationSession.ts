@@ -85,7 +85,13 @@ export function resetsHistoryOn(screen: string): boolean {
     screen === 'Login' ||
     // BR-142: reached right after a sign-in; nothing behind it may be popped
     // back into, or the user would skip creating their first password.
-    screen === 'CreatePassword'
+    screen === 'CreatePassword' ||
+    // The post-login loaders (utils/postLogin.ts) and the customer app they
+    // lead to: back from the dashboard never returns to a loader (which would
+    // only bounce forward again) or to Login.
+    screen === 'PostLoginLoading' ||
+    screen === 'CustomerLoadingMarket' ||
+    screen === 'CustomerMain'
   );
 }
 
@@ -143,7 +149,19 @@ const AUTH_SCREENS: readonly string[] = [
 
 // CreatePassword is a root (BR-142): with an empty stack Android back leaves the
 // app instead of falling through to MainTabs, which would skip the screen.
-const ROOT_SCREENS: readonly string[] = ['MainTabs', 'Splash', 'Welcome', 'RoleSelection', 'CreatePassword', ...ADMIN_DASHBOARDS];
+// The post-login loaders and CustomerMain start a fresh stack (resetsHistoryOn), so they are roots too: with an
+// empty stack, back from CustomerMain leaves the app (as MainTabs does) instead of falling through to MainTabs.
+const ROOT_SCREENS: readonly string[] = [
+  'MainTabs',
+  'Splash',
+  'Welcome',
+  'RoleSelection',
+  'CreatePassword',
+  'PostLoginLoading',
+  'CustomerLoadingMarket',
+  'CustomerMain',
+  ...ADMIN_DASHBOARDS,
+];
 
 /**
  * Where back goes when the history stack is empty, or null to stay put. A

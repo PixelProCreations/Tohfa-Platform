@@ -44,6 +44,7 @@ const hooks = vi.hoisted(() => ({
   useApproveListing: vi.fn(),
   useRejectListing: vi.fn(),
   useSendCounterOffer: vi.fn(),
+  useAdminListing: vi.fn(),
 }));
 vi.mock('../api/listingsHooks', () => hooks);
 // The "Deliver to warehouse" picker reads the warehouse list through TanStack Query; these tests mount the
@@ -123,7 +124,68 @@ beforeEach(() => {
   hooks.useApproveListing.mockImplementation(() => approve);
   hooks.useRejectListing.mockImplementation(() => reject);
   hooks.useSendCounterOffer.mockImplementation(() => counter);
+  // The queue (no listing id) never reads a single listing.
+  hooks.useAdminListing.mockReturnValue({ dto: undefined, row: undefined, isLoading: false, error: null, refresh: vi.fn() });
   queue({ items: [row()] });
+});
+
+describe('one listing opened by id (Super Admin Approvals Inbox row)', () => {
+  const DTO = {
+    id: 'L-live-1',
+    listingNumber: 'LST-2026-0040',
+    cropId: 'c-1',
+    cropName: 'Kohlrabi',
+    grade: 'GRADE_2',
+    quantityKg: '12.500',
+    askingPricePerKg: '41.50',
+    ceilingPricePerKg: '44.00',
+    status: 'PENDING_APPROVAL',
+    counterRoundsUsed: 1,
+    createdAt: '2026-12-22T05:46:17.131Z',
+    farmerName: 'Live Farmer',
+    tohfaFarmerId: 'TF-LIVE-1',
+  };
+  const single = (over: Record<string, unknown> = {}) =>
+    hooks.useAdminListing.mockReturnValue({ dto: DTO, row: row(), isLoading: false, error: null, refresh: vi.fn(), ...over });
+
+  it('reads GET /admin/listings/{id} for that id, not the queue, and shows its details with the actions', async () => {
+    single();
+    const tree = await mount(<ListingsFlow can={ALL} onBack={vi.fn()} warehouseId={WAREHOUSE} listingId="L-live-1" />);
+    expect(hooks.useAdminListing).toHaveBeenLastCalledWith(WAREHOUSE, 'L-live-1', { enabled: true });
+    expect(queueEnabled()).toBe(false);
+    const text = allText(tree);
+    expect(text).toContain(t('listingsAdmin.detail.title'));
+    expect(text).toContain('LST-2026-0040');
+    expect(text).toContain('Live Farmer');
+    expect(text).toContain(t('listingsAdmin.detail.status.PENDING_APPROVAL'));
+    expect(byTestId(tree, 'listingsAdmin.detail.counterRounds').length).toBeGreaterThan(0);
+    expect(byTestId(tree, 'listingsAdmin.tab.GRADE_1')).toHaveLength(0);
+    expect(byTestId(tree, 'listingsAdmin.approve.L-live-1')[0]!.props.disabled).toBe(false);
+    await press(tree, 'listingsAdmin.approve.L-live-1');
+    expect(approve.run).toHaveBeenCalledWith('L-live-1', { warehouseId: WAREHOUSE }, expect.any(Function));
+  });
+
+  it('a listing already decided shows its status and no decision buttons', async () => {
+    single({ dto: { ...DTO, status: 'REJECTED', rejectionReason: 'Quality concern noted' }, row: row({ status: 'REJECTED' }) });
+    const tree = await mount(<ListingsFlow can={ALL} onBack={vi.fn()} warehouseId={WAREHOUSE} listingId="L-live-1" />);
+    expect(allText(tree)).toContain(t('listingsAdmin.detail.status.REJECTED'));
+    expect(allText(tree)).toContain('Quality concern noted');
+    expect(byTestId(tree, 'listingsAdmin.approve.L-live-1')).toHaveLength(0);
+    expect(byTestId(tree, 'listingsAdmin.reject.L-live-1')).toHaveLength(0);
+  });
+
+  it('loading, then a failed read with retry; no access reads nothing', async () => {
+    single({ dto: undefined, row: undefined, isLoading: true });
+    let tree = await mount(<ListingsFlow can={ALL} onBack={vi.fn()} warehouseId={WAREHOUSE} listingId="L-live-1" />);
+    expect(allText(tree)).toContain(t('listingsAdmin.state.loading'));
+    const refresh = vi.fn();
+    single({ dto: undefined, row: undefined, error: new ApiError({ type: 'about:blank', title: 'x', status: 404, code: 'NOT_FOUND' as never }), refresh });
+    tree = await mount(<ListingsFlow can={ALL} onBack={vi.fn()} warehouseId={WAREHOUSE} listingId="L-live-1" />);
+    await press(tree, 'listingsAdmin.state.retry');
+    expect(refresh).toHaveBeenCalled();
+    await mount(<ListingsFlow can={makeCan([])} onBack={vi.fn()} warehouseId={WAREHOUSE} listingId="L-live-1" />);
+    expect(hooks.useAdminListing).toHaveBeenLastCalledWith(WAREHOUSE, 'L-live-1', { enabled: false });
+  });
 });
 
 describe('queue card: BR-07d ceiling awareness (display only)', () => {
@@ -212,6 +274,47 @@ describe('queue: live rows only', () => {
     const text = allText(tree);
     expect(text).toContain('Beta');
     expect(text).not.toContain('Alpha');
+  });
+});
+
+describe('queue: layout aids', () => {
+  it('grade tabs carry the count of loaded rows per grade', async () => {
+    queue({ items: [row({ id: 'a', grade: 'GRADE_1' }), row({ id: 'b', grade: 'GRADE_3' }), row({ id: 'c', grade: 'GRADE_3' })] });
+    const tree = await flow();
+    const countOf = (tab: string) =>
+      byTestId(tree, `listingsAdmin.tab.${tab}`)[0]!
+        .findAll((n) => (n.type as unknown) === 'Text')
+        .map((n) => String(n.props.children))
+        .at(-1);
+    expect(countOf('ALL')).toBe('3');
+    expect(countOf('GRADE_1')).toBe('1');
+    expect(countOf('GRADE_2')).toBe('0');
+    expect(countOf('GRADE_3')).toBe('2');
+  });
+
+  it('pull-to-refresh reloads the queue', async () => {
+    const list = cursorList<ListingQueueRow>({ items: [row()] });
+    hooks.useListingQueue.mockReturnValue(list);
+    const tree = await flow();
+    const [scroll] = byTestId(tree, 'listingsAdmin.scroll');
+    const control = scroll!.props.refreshControl as React.ReactElement<{ onRefresh: () => void; refreshing: boolean }>;
+    expect(control.props.refreshing).toBe(false);
+    await act(async () => control.props.onRefresh());
+    expect(list.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('BR-29: a routed-away row says why it has no buttons', async () => {
+    queue({ items: [row({ routedAway: true })] });
+    const tree = await flow();
+    expect(allText(tree)).toContain(t('listingsAdmin.card.routedAway'));
+  });
+
+  it('the buttons read Reject, Counter, Approve (destructive, secondary, primary) left to right', async () => {
+    const tree = await flow();
+    const ids = tree.root
+      .findAll((n) => typeof n.type === 'string' && /^listingsAdmin\.(approve|counter|reject)\./.test(String(n.props.testID ?? '')))
+      .map((n) => String(n.props.testID).split('.')[1]);
+    expect(ids).toEqual(['reject', 'counter', 'approve']);
   });
 });
 

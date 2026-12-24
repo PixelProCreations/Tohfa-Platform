@@ -53,11 +53,32 @@ export const UNREAD_POLL_MS = 60_000;
 
 type NotificationPages = InfiniteData<ListNotificationsResponse, unknown>;
 
+/**
+ * D-14 (live check): the app-wide 5-minute staleTime meant the list opened with
+ * a cached page and new items appeared only after pull-to-refresh. The list is
+ * cheap and read rarely, so it is always refetched when the screen mounts.
+ */
+export const NOTIFICATION_LIST_FRESHNESS = { staleTime: 0, refetchOnMount: 'always' } as const;
+
+/** True when the app comes back to the foreground (AppState background/inactive -> active). */
+export function shouldRefetchOnForeground(prev: string, next: string): boolean {
+  return next === 'active' && prev !== 'active';
+}
+
+/** D-13: which rows show their full text. Pure; returns a new set. */
+export function toggleExpanded(expanded: ReadonlySet<string>, id: string): Set<string> {
+  const next = new Set(expanded);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return next;
+}
+
 // ─── Queries ─────────────────────────────────────────────────────────────────
 
 export function useNotifications() {
   const query = useInfiniteQuery({
     queryKey: notificationQueryKeys.list,
+    ...NOTIFICATION_LIST_FRESHNESS,
     queryFn: ({ pageParam, signal }) =>
       listNotifications(
         pageParam === undefined

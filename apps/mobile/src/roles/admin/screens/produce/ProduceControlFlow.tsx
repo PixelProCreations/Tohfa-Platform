@@ -226,6 +226,7 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
     return (
       <>
         <HarvestForecastInsightsScreen
+          can={can}
           onBack={backToCalendar}
           onOpenFilters={() => setShowFiltersModal(true)}
           farmerId={filterFarmerId}

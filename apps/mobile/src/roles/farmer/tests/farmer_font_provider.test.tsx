@@ -116,7 +116,7 @@ describe('FarmerFontProvider + Text.render patch', () => {
 
 describe('isFarmerFontScreen', () => {
   it('enables farmer screens', () => {
-    for (const s of ['Splash', 'Login', 'MainTabs', 'CropDetail', 'Wallet', 'AnimalDetail']) {
+    for (const s of ['Splash', 'Login', 'MainTabs', 'CropDetail', 'Wallet', 'AnimalDetail', 'PostLoginLoading']) {
       expect(isFarmerFontScreen(s)).toBe(true);
     }
   });
@@ -124,6 +124,7 @@ describe('isFarmerFontScreen', () => {
   it('keeps the customer app and every admin/warehouse screen outside the provider', () => {
     for (const s of [
       'CustomerMain',
+      'CustomerLoadingMarket',
       'AdminMain',
       'Unsupported',
       'SuperAdminDashboard',

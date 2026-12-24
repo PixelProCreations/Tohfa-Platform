@@ -28,7 +28,7 @@ const dobRule = dateNotInFuture();
 export function collectStep1Errors(
   state: Step1State,
   isMobileVerified: boolean,
-): { errors: Record<string, string>; cleanAadhaar: string; cleanPin: string } {
+): { errors: Record<string, string>; cleanAadhaar: string; aadhaarLast4: string; cleanPin: string } {
   const nextErrors: Record<string, string> = {};
 
   if (state.fullName.trim().length < 2) {
@@ -64,10 +64,15 @@ export function collectStep1Errors(
   }
 
   const cleanAadhaar = state.aadhaarNumber.replace(/\D/g, '');
+  // BR-33b: an empty field keeps the last 4 already saved for this application.
+  let aadhaarLast4 = '';
   if (!cleanAadhaar) {
-    nextErrors.aadhaarNumber = s1('error.aadhaarRequired');
+    if (state.savedAadhaarLast4) aadhaarLast4 = state.savedAadhaarLast4;
+    else nextErrors.aadhaarNumber = s1('error.aadhaarRequired');
   } else if (!/^\d{12}$/.test(cleanAadhaar)) {
     nextErrors.aadhaarNumber = s1('error.aadhaarInvalid');
+  } else {
+    aadhaarLast4 = cleanAadhaar.slice(-4);
   }
 
   if (!state.addressLine1.trim()) {
@@ -100,5 +105,5 @@ export function collectStep1Errors(
     nextErrors.pincode = s1('error.pincodeInvalid');
   }
 
-  return { errors: nextErrors, cleanAadhaar, cleanPin };
+  return { errors: nextErrors, cleanAadhaar, aadhaarLast4, cleanPin };
 }

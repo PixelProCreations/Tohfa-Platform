@@ -1,7 +1,7 @@
 import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import { authPalette as P } from '../../../../theme';
-import { EMPTY_VALUE, HIT_SLOP_SMALL, ICON } from './constants';
+import { HIT_SLOP_SMALL, ICON } from './constants';
 import { WaterDropIcon } from './icons';
 import { st } from './i18n';
 import { styles } from './styles';
@@ -19,9 +19,17 @@ export function WaterContextBox({ waterSourcesText, onEdit }: Props): React.JSX.
       </View>
       <View style={styles.waterContextInfo}>
         <Text style={styles.waterContextLabel}>{st('water.label')}</Text>
-        <Text style={styles.waterContextValue}>{waterSourcesText || EMPTY_VALUE}</Text>
+        {/* "Not set", not a bare dash: a dash read as "something failed to load"
+            when the farm simply has no water source recorded yet. */}
+        <Text style={styles.waterContextValue}>{waterSourcesText || st('water.notSet')}</Text>
       </View>
-      <TouchableOpacity onPress={onEdit} activeOpacity={0.7} hitSlop={HIT_SLOP_SMALL}>
+      <TouchableOpacity
+        testID="soil-water-edit"
+        onPress={onEdit}
+        activeOpacity={0.7}
+        hitSlop={HIT_SLOP_SMALL}
+        accessibilityRole="button"
+      >
         <Text style={styles.waterContextEditBtn}>{st('water.edit')}</Text>
       </TouchableOpacity>
     </View>

@@ -8,7 +8,13 @@ import { Step2FarmDetails } from './Step2FarmDetails';
 import { Step3Location } from './Step3Location';
 import { Step4Documents } from './Step4Documents';
 import { Step5Review } from './Step5Review';
-import { useRegistrationDraftStore, type Step1PersonalData } from '../../storage/registrationDraft';
+import {
+  hasServerApplication,
+  isNewApplicant,
+  stepInitialData,
+  useRegistrationDraftStore,
+  type Step1PersonalData,
+} from '../../storage/registrationDraft';
 import {
   createFarmerApplication,
   getFarmerApplicationDraft,
@@ -44,13 +50,25 @@ export const RegistrationFlowScreen: React.FC<RegistrationFlowProps> = ({ onNavi
   const draft = useRegistrationDraftStore((s) => s.draft);
   const setApplicationId = useRegistrationDraftStore((s) => s.setApplicationId);
   const updateStepAndAdvanceInStore = useRegistrationDraftStore((s) => s.updateStepAndAdvance);
-  const goToStep = useRegistrationDraftStore((s) => s.goToStep);
   const goBackInStore = useRegistrationDraftStore((s) => s.goBack);
   const restoreFullDraft = useRegistrationDraftStore((s) => s.restoreFullDraft);
+  const editStepFromReview = useRegistrationDraftStore((s) => s.editStepFromReview);
+  const saveStepInProgress = useRegistrationDraftStore((s) => s.saveStepInProgress);
+  const startNewApplicant = useRegistrationDraftStore((s) => s.startNewApplicant);
 
   async function updateStepAndAdvance(step: number, payload: unknown) {
     let currentAppId = draft.applicationId;
     setApiError(null);
+
+    // Bug sheet (step 4 said "already uploaded" with nothing uploaded): the local draft is one
+    // per device, so a second person registering on it inherited the first one's application id
+    // and step-4 files, and step 1 even PATCHed the new number onto the old application. A
+    // different number is a different applicant (`farmer_applications.mobile` is fixed at create,
+    // BR-33): start a fresh application for it.
+    if (step === 1 && isNewApplicant(draft, (payload as Step1PersonalData).mobile ?? '')) {
+      startNewApplicant();
+      currentAppId = 'draft-temp';
+    }
 
     // When step 1 completes, create the real application draft on server
     if (step === 1 && (currentAppId === 'draft-temp' || currentAppId.startsWith('app-'))) {
@@ -128,7 +146,7 @@ export const RegistrationFlowScreen: React.FC<RegistrationFlowProps> = ({ onNavi
     updateStepAndAdvanceInStore(step, payload);
 
     // Persist step to server in background if we have a real app ID
-    if (currentAppId !== 'draft-temp' && !currentAppId.startsWith('app-')) {
+    if (hasServerApplication({ applicationId: currentAppId })) {
       try {
         await saveFarmerApplicationStep(currentAppId, step, payload);
       } catch (err) {
@@ -229,27 +247,33 @@ export const RegistrationFlowScreen: React.FC<RegistrationFlowProps> = ({ onNavi
       {/* Main Step Content */}
       <View style={styles.stepContent}>
         {draft.currentStep === 1 ? (
+          // `key` remounts a step when a new draft replaces the old one, so it re-reads its data.
           <Step1Personal
-            initialData={draft.step1}
+            key={`1-${draft.applicationId}`}
+            initialData={stepInitialData(draft, 1)}
+            onDraftChange={(data) => saveStepInProgress(1, data)}
             onSave={(data) => updateStepAndAdvance(1, data)}
             onBack={handleBack}
           />
         ) : draft.currentStep === 2 ? (
           <Step2FarmDetails
-            initialData={draft.step2}
+            initialData={stepInitialData(draft, 2)}
+            onDraftChange={(data) => saveStepInProgress(2, data)}
             onSave={(data) => updateStepAndAdvance(2, data)}
             onBack={handleBack}
           />
         ) : draft.currentStep === 3 ? (
           <Step3Location
-            initialData={draft.step3}
+            initialData={stepInitialData(draft, 3)}
+            onDraftChange={(data) => saveStepInProgress(3, data)}
             onSave={(data) => updateStepAndAdvance(3, data)}
             onBack={handleBack}
           />
         ) : draft.currentStep === 4 ? (
           <Step4Documents
             applicationId={draft.applicationId}
-            initialData={draft.step4}
+            initialData={stepInitialData(draft, 4)}
+            onDraftChange={(data) => saveStepInProgress(4, data)}
             onSave={(data) => updateStepAndAdvance(4, data)}
             onBack={handleBack}
           />
@@ -260,7 +284,7 @@ export const RegistrationFlowScreen: React.FC<RegistrationFlowProps> = ({ onNavi
               onNavigate('ApplicationStatus', { applicationId: appId })
             }
             onBack={handleBack}
-            onEditStep={(step) => goToStep(step)}
+            onEditStep={(step) => editStepFromReview(step)}
           />
         )}
       </View>

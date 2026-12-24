@@ -4,8 +4,8 @@
  *
  * Badges are API values only: account status (Disabled is never shown as
  * Pending), KYC status, the certification summary, Dev's rating capsule
- * (0-100 score + server tier label) and the registration date. The design's
- * farming-type pill has no API source and is drawn with the dash.
+ * (0-100 score + server tier label) and the registration date. The farming-type
+ * pill is the registration's farmingType from the profile API.
  */
 import React, { useRef, useState } from 'react';
 import {
@@ -21,12 +21,12 @@ import {
 import type { FarmerDetailView } from '../../../api/farmerTypes';
 import { t } from '../../../i18n';
 import { adminSpacing } from '../../../theme';
-import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { BackArrowIcon, PencilIcon } from './icons';
 import {
   accountBadge,
   certificationBadge,
   detailTabLabel,
+  farmingTypeLabel,
   FARMER_DETAIL_TABS,
   kycBadge,
   ratingTierCapsule,
@@ -119,7 +119,7 @@ export function ProfileSummaryCard({
         <TouchableOpacity onPress={onOpenRatingScorecard} disabled={onOpenRatingScorecard === undefined} activeOpacity={0.7}>
           <Pill label={ratingTierCapsule(farmer)} tone="brandSoft" />
         </TouchableOpacity>
-        <Pill label={ADMIN_NO_VALUE} tone="neutral" />
+        <Pill label={farmingTypeLabel(farmer)} tone="neutral" />
         <Pill label={sinceLabel(farmer)} tone="neutral" />
       </View>
     </View>

@@ -19,6 +19,7 @@ import type { ScopedWhere } from '../../rbac/requirePermission.js';
 import { LISTING_QUALIFYING_CERT_TYPES } from '../certifications/certifications.schema.js';
 import type {
   AdminFarmerCertificationSummary,
+  AdminFarmerFarmProfile,
   AdminFarmerFilters,
   AdminFarmerLandLocation,
   AdminFarmerListItem,
@@ -194,6 +195,8 @@ export interface AdminFarmersRepo {
   /** Row-locks the farmer and its user for an edit (FOR UPDATE), inside `scope`. */
   lockFarmer(db: Executor, farmerId: string, scope: ScopedWhere): Promise<boolean>;
   findLandLocations(db: Executor, farmerId: string): Promise<AdminFarmerLandLocation[]>;
+  /** BR-108h: farm count, total area, crop names and water sources of the farmer's live farms. */
+  findFarmProfile(db: Executor, farmerId: string): Promise<AdminFarmerFarmProfile>;
   findCertificationSummary(db: Executor, farmerId: string): Promise<AdminFarmerCertificationSummary>;
   updateUser(db: Executor, userId: string, patch: UserPatch): Promise<void>;
   updateFarmer(db: Executor, farmerId: string, patch: FarmerPatch): Promise<void>;
@@ -527,6 +530,9 @@ export const adminFarmersRepo: AdminFarmersRepo = {
       boundary_geojson: Record<string, unknown> | null;
       is_primary: boolean;
       created_at: Date;
+      water_sources: string[];
+      notes: string | null;
+      boundary_area_acres: string | null;
       plots: Array<{
         id: string;
         name: string;
@@ -540,6 +546,11 @@ export const adminFarmersRepo: AdminFarmersRepo = {
               fm.taluk, fm.district, fm.centroid_lat::text AS centroid_lat, fm.centroid_lng::text AS centroid_lng,
               fm.boundary IS NOT NULL AS has_boundary, ST_AsGeoJSON(fm.boundary)::json AS boundary_geojson,
               fm.is_primary, fm.created_at,
+              -- BR-108i: trimmed, blanks dropped, recorded order kept (the farmer's own list).
+              ARRAY(SELECT btrim(ws.v) FROM unnest(fm.water_sources) WITH ORDINALITY AS ws(v, n)
+                     WHERE btrim(ws.v) <> '' ORDER BY ws.n) AS water_sources,
+              NULLIF(btrim(fm.notes), '') AS notes,
+              fm.boundary_area_acres::text AS boundary_area_acres,
               COALESCE((
                 SELECT json_agg(json_build_object(
                          'id', p.id, 'name', p.name, 'areaAcres', p.area_acres, 'soilType', p.soil_type,
@@ -570,8 +581,53 @@ export const adminFarmersRepo: AdminFarmersRepo = {
       boundary: row.boundary_geojson ?? null,
       isPrimary: row.is_primary,
       createdAt: row.created_at.toISOString(),
+      waterSources: row.water_sources,
+      notes: row.notes,
+      boundaryAreaAcres: toNumber(row.boundary_area_acres),
       plots: row.plots.map((plot) => ({ ...plot, areaAcres: toNumber(plot.areaAcres) })),
     }));
+  },
+
+  async findFarmProfile(db, farmerId) {
+    // BR-108h. Only live rows: a deleted farm, plot or planting is not part of the farm today,
+    // and a FAILED planting is not something the farm grows. Selects no name, survey number,
+    // centroid or boundary, so none can leak into the summary.
+    const result = await db.query<{
+      farm_count: number;
+      total_area_acres: string | null;
+      crop_names: string[];
+      water_sources: string[];
+    }>(
+      `WITH live AS (
+         SELECT fm.id, fm.area_acres, fm.water_sources
+           FROM farms fm
+          WHERE fm.farmer_id = $1 AND fm.deleted_at IS NULL
+       )
+       SELECT (SELECT count(*)::int FROM live) AS farm_count,
+              (SELECT sum(area_acres)::text FROM live) AS total_area_acres,
+              COALESCE((
+                SELECT array_agg(c.name ORDER BY c.name)
+                  FROM (SELECT DISTINCT cm.name
+                          FROM live
+                          JOIN plots p ON p.farm_id = live.id AND p.deleted_at IS NULL
+                          JOIN farm_crops fc ON fc.plot_id = p.id AND fc.deleted_at IS NULL AND fc.status <> 'FAILED'
+                          JOIN crop_master cm ON cm.id = fc.crop_id) c
+              ), '{}'::text[]) AS crop_names,
+              COALESCE((
+                SELECT array_agg(w.source ORDER BY w.source)
+                  FROM (SELECT DISTINCT btrim(ws) AS source
+                          FROM live CROSS JOIN LATERAL unnest(live.water_sources) AS ws
+                         WHERE btrim(ws) <> '') w
+              ), '{}'::text[]) AS water_sources`,
+      [farmerId],
+    );
+    const row = result.rows[0]!;
+    return {
+      farmCount: row.farm_count,
+      totalAreaAcres: toNumber(row.total_area_acres),
+      cropNames: row.crop_names,
+      waterSources: row.water_sources,
+    };
   },
 
   async findCertificationSummary(db, farmerId) {

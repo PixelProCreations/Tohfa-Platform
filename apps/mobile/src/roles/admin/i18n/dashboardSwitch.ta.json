@@ -1,0 +1,21 @@
+{
+  "dashboardSwitch.menuRow": "டாஷ்போர்டை மாற்று",
+  "dashboardSwitch.title": "டாஷ்போர்டை மாற்று",
+  "dashboardSwitch.back": "பின்செல்",
+  "dashboardSwitch.intro": "மற்றொரு நிர்வாக டாஷ்போர்டைப் பார்வை முறையில் திறக்கவும். அங்கு நீங்கள் செய்யும் அனைத்தும் உங்கள் சொந்த சூப்பர் நிர்வாகி அணுகலைப் பயன்படுத்தும்.",
+  "dashboardSwitch.option.TOHFA.title": "TOHFA நிர்வாகி டாஷ்போர்டு",
+  "dashboardSwitch.option.TOHFA.subtitle": "தளம் முழுவதும் விவசாயிகள், விலை, நிதி மற்றும் செயல்பாடுகள்",
+  "dashboardSwitch.option.FARMER_ADMIN.title": "விவசாயி நிர்வாகி டாஷ்போர்டு",
+  "dashboardSwitch.option.FARMER_ADMIN.subtitle": "விவசாயி விண்ணப்பங்கள், சுயவிவரங்கள் மற்றும் பட்டியல்கள்",
+  "dashboardSwitch.option.MAIN_WH.title": "முதன்மைக் கிடங்கு டாஷ்போர்டு",
+  "dashboardSwitch.option.MAIN_WH.subtitle": "கிடங்குகள் முழுவதும் பெறுதல், இருப்பு மற்றும் அனுப்புதல்",
+  "dashboardSwitch.option.SUB_WH.title": "துணைக் கிடங்கு டாஷ்போர்டு",
+  "dashboardSwitch.option.SUB_WH.subtitle": "டாஷ்போர்டைத் திறக்க ஒரு துணைக் கிடங்கைத் தேர்ந்தெடுக்கவும்",
+  "dashboardSwitch.pickWarehouse": "துணைக் கிடங்கைத் தேர்ந்தெடுக்கவும்",
+  "dashboardSwitch.noWarehouses": "செயலில் உள்ள துணைக் கிடங்குகள் இல்லை",
+  "dashboardSwitch.noneAvailable": "உங்கள் கணக்கிற்கு வேறு டாஷ்போர்டு இல்லை",
+  "dashboardSwitch.banner": "பார்வை: {{name}}",
+  "dashboardSwitch.bannerWarehouse": "பார்வை: {{name}} · {{warehouse}}",
+  "dashboardSwitch.exit": "சூப்பர் நிர்வாகிக்குத் திரும்பு",
+  "dashboardSwitch.exitA11y": "இந்த டாஷ்போர்டை விட்டு சூப்பர் நிர்வாகி டாஷ்போர்டுக்குத் திரும்பவும்"
+}

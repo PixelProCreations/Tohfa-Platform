@@ -75,6 +75,17 @@ describe('soil routes forward the ids the screen resolved', () => {
     expect(setParams).toHaveBeenCalledWith({ farmId: 'farm-3' });
   });
 
+  it('UploadNewSoilTest opens Field Context for the farm chosen in the form, not the route farm', () => {
+    // The farmer can switch farms inside the form; editing the route farm's water
+    // sources then showed nothing on return. An empty route farm opened Field
+    // Context with "No farm selected" and Save disabled.
+    for (const routeFarm of ['farm-1', undefined]) {
+      const { element, navigate } = route('UploadNewSoilTest', routeFarm ? { farmId: routeFarm } : {});
+      (element.props['onNavigateToFieldContext'] as (farmId: string) => void)('farm-2');
+      expect(navigate).toHaveBeenCalledWith('FieldContext', { farmId: 'farm-2', returnTo: 'UploadNewSoilTest' });
+    }
+  });
+
   it('SoilTest hands the recordId param to the screen, and none when absent', () => {
     expect(route('SoilTest', { farmId: 'farm-1', recordId: 'rec-42' }).element.props['recordId']).toBe('rec-42');
     expect(route('SoilTest', { farmId: 'farm-1' }).element.props['recordId']).toBeUndefined();

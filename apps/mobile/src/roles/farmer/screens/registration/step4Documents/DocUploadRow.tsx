@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Icon } from '@tohfa/mobile-ui';
+import { UPLOAD_MAX_MEBIBYTES } from '@tohfa/shared-types';
 import { authPalette as P, type useTheme } from '../../../theme';
 import { t } from '../../../../../i18n/farmer';
 import { s4 } from './i18n';
@@ -71,7 +72,7 @@ export function DocUploadRow({
             ) : null}
 
             <Text style={[styles.uploadedFileName, { color: colors.textSubtle }]} numberOfLines={1}>
-              {doc.file?.name ?? s4('documentUploaded')} ·{' '}
+              {doc.file?.name ?? doc.savedFileName ?? s4('documentUploaded')} ·{' '}
               <Text style={[styles.savedMark, { color: colors.brandGreen }]}>{s4('saved')}</Text>
             </Text>
           </View>
@@ -189,7 +190,7 @@ export function DocUploadRow({
             ? s4('tapUploadNamed', { name: subType })
             : s4('tapUploadFile')}
         </Text>
-        <Text style={[styles.uploadFormatText, { color: colors.textSubtle }]}>{s4('formats')}</Text>
+        <Text style={[styles.uploadFormatText, { color: colors.textSubtle }]}>{s4('formats', { max: UPLOAD_MAX_MEBIBYTES })}</Text>
       </TouchableOpacity>
 
       {/* Errors */}

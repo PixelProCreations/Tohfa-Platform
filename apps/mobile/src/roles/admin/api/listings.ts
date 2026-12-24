@@ -6,8 +6,7 @@
  *   POST /admin/listings/{id}/reject         listing.reject             (BR-29)
  *   POST /admin/listings/{id}/counter-offers listing.counter_offer.send (BR-07, BR-10, BR-11, BR-29)
  *
- * There is no admin GET for a single listing in the spec; the queue row is
- * everything the design's card shows.
+ *   GET  /admin/listings/{id}                listing.queue.view_pending (BR-29, BR-227)
  *
  * Idempotency: the spec declares a REQUIRED Idempotency-Key on all three
  * POSTs, so the client always sends one. As of this writing the admin
@@ -59,6 +58,8 @@ export const COUNTER_MESSAGE_MAX = 500;
 /** openapi `AdminListing` (Listing + farmer fields). Optional members are optional in the spec. */
 export interface AdminListingDto {
   id: string;
+  /** Human reference, e.g. LST-2026-0040. */
+  listingNumber?: string | undefined;
   cropId: string;
   cropName?: string | undefined;
   grade: string;
@@ -196,6 +197,11 @@ export function listAdminListings(params: ListAdminListingsParams = {}, signal?:
     { status: params.status, cropId: params.cropId, zoneId: params.zoneId, cursor: params.cursor, limit: params.limit },
     signal,
   );
+}
+
+/** GET /admin/listings/{id} (listing.queue.view_pending): one listing for review. 404 when unknown or out of zone (BR-227). */
+export function getAdminListing(listingId: string, signal?: AbortSignal): Promise<AdminListingDto> {
+  return adminGet<AdminListingDto>(`/admin/listings/${encodeURIComponent(listingId)}`, undefined, signal);
 }
 
 function listingPath(listingId: string, verb: string): string {

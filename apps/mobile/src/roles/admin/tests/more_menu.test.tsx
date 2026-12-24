@@ -80,6 +80,47 @@ function pressRow(tree: renderer.ReactTestRenderer, id: MoreRowId) {
 
 const allowAll: Can = (code) => code.length > 0;
 
+describe('AdminMoreMenuScreen: grouped layout (bug sheet #19)', () => {
+  function groupHeaders(tree: renderer.ReactTestRenderer): string[] {
+    return tree.root
+      .findAll((n) => (n.type as unknown) === 'Text' && String(n.props.testID ?? '').startsWith('moreMenu.group.'))
+      .map((n) => [n.props.children].flat().join(''));
+  }
+
+  it('grouped draws the Super Admin group headers, only for groups with a visible row', () => {
+    const { tree } = mount({ can: allowAll, grouped: true });
+    expect(groupHeaders(tree)).toEqual([
+      CATALOGUE['moreMenu.group.farmProduce'],
+      CATALOGUE['moreMenu.group.salesMoney'],
+      CATALOGUE['moreMenu.group.people'],
+      CATALOGUE['moreMenu.group.system'],
+    ]);
+    const onlySystem = mount({ grouped: true }).tree;
+    expect(groupHeaders(onlySystem)).toEqual([CATALOGUE['moreMenu.group.system']]);
+  });
+
+  it('grouped keeps every row pressable and in its group', () => {
+    const handlers = { farmers: vi.fn(), customers: vi.fn() };
+    const { tree } = mount({ can: allowAll, grouped: true, handlers });
+    const farm = tree.root.find((n) => (n.type as unknown) === 'View' && n.props.testID === 'moreMenu.groupBox.farmProduce');
+    expect(farm.findAll((n) => n.props.testID === 'moreMenu.row.farmers').length).toBeGreaterThan(0);
+    pressRow(tree, 'customers');
+    expect(handlers.customers).toHaveBeenCalledTimes(1);
+  });
+
+  it('without grouped there are no group headers (other admin hosts keep the flat list)', () => {
+    expect(groupHeaders(mount({ can: allowAll }).tree)).toEqual([]);
+  });
+
+  it('bug sheet #22: the Customers row is labelled like the screen it opens (Customers Management)', () => {
+    expect(CATALOGUE['moreMenu.row.customers']).toBe((en as Record<string, string>)['customersMgmt.title']);
+  });
+
+  it('bug sheet #21: the Staff row is no longer labelled "Staff & Admin Accounts" next to a separate Admin accounts row', () => {
+    expect(CATALOGUE['moreMenu.row.staff']).not.toMatch(/admin/i);
+  });
+});
+
 describe('AdminMoreMenuScreen', () => {
   it('renders the More title', () => {
     const { tree } = mount({ can: allowAll });

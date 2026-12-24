@@ -649,6 +649,32 @@ const GRANT_CASES: readonly GrantCase[] = [
     because: 'Farmer Admin has no fiscal tag authority.',
   },
 
+  // --- Farmer earnings summary (BR-331): own PAID payouts, farmer only. ---
+  {
+    permission: 'farmer.earnings.view_own',
+    role: RoleCode.FARMER,
+    expected: ScopeLevel.OWN,
+    because: 'A farmer may see the sum of their own paid payouts (BR-331).',
+  },
+  {
+    permission: 'farmer.earnings.view_own',
+    role: RoleCode.CUSTOMER,
+    expected: ScopeLevel.NONE,
+    because: 'A customer never sees farmer earnings (BR-16, BR-36).',
+  },
+  {
+    permission: 'farmer.earnings.view_own',
+    role: RoleCode.FARMER_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'The farmer dashboard summary is own-data only; admins read payouts through payout.view.',
+  },
+  {
+    permission: 'farmer.earnings.view_own',
+    role: RoleCode.SUPER_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'The farmer dashboard summary is own-data only; admins read payouts through payout.view.',
+  },
+
   // --- Farm rating (BR-06): read-only. farmer.rating.edit was REMOVED on ---
   // --- 2026-10-01 (ratings come from completed INTERNAL audits only), so  ---
   // --- its three rows went with it; farm-ratings.test.ts asserts that no  ---
@@ -906,6 +932,48 @@ const GRANT_CASES: readonly GrantCase[] = [
     role: RoleCode.CUSTOMER,
     expected: ScopeLevel.NONE,
     because: 'BR-59: Customers cannot manage learning hub content.',
+  },
+  {
+    permission: 'daily_tips.manage',
+    role: RoleCode.SUPER_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'BR-332: Super Admin manages Tip of the Day cards.',
+  },
+  {
+    permission: 'daily_tips.manage',
+    role: RoleCode.TOHFA_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'BR-332: TOHFA Admin manages Tip of the Day cards.',
+  },
+  {
+    permission: 'daily_tips.manage',
+    role: RoleCode.FARMER_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'BR-332: Farmer Admin cannot manage Tip of the Day cards.',
+  },
+  {
+    permission: 'daily_tips.manage',
+    role: RoleCode.MAIN_WH_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'BR-332: Warehouse admins cannot manage Tip of the Day cards.',
+  },
+  {
+    permission: 'daily_tips.manage',
+    role: RoleCode.SUB_WH_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'BR-332: Warehouse admins cannot manage Tip of the Day cards.',
+  },
+  {
+    permission: 'daily_tips.manage',
+    role: RoleCode.FARMER,
+    expected: ScopeLevel.NONE,
+    because: 'BR-332: Farmers read tips, they cannot write them.',
+  },
+  {
+    permission: 'daily_tips.manage',
+    role: RoleCode.CUSTOMER,
+    expected: ScopeLevel.NONE,
+    because: 'BR-332: Customers cannot manage Tip of the Day cards.',
   },
   {
     permission: 'learning.content.review',

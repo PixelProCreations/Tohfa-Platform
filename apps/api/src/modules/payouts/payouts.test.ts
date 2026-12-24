@@ -1020,6 +1020,59 @@ describeIfDatabase('Payouts Integration Tests (BR-31, BR-35)', () => {
       }
     });
 
+    it('BR-31: GET /admin/payouts/:id reports requiresDualApproval, the initiator and every recorded approval', async () => {
+      // Above the threshold: dual approval required, nothing approved yet.
+      const large = await request(app)
+        .post('/v1/admin/payouts')
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .set('Idempotency-Key', `test-detail-dual-${Date.now()}`)
+        .send({ farmerId, amount: '18400.00', mode: 'NEFT' });
+      expect(large.status).toBe(201);
+      expect(large.body.status).toBe('PENDING_APPROVAL');
+
+      const pending = await request(app)
+        .get(`/v1/admin/payouts/${large.body.id}`)
+        .set('Authorization', `Bearer ${superAdminToken}`);
+      expect(pending.status).toBe(200);
+      expect(pending.body.requiresDualApproval).toBe(true);
+      expect(pending.body.initiatedBy).toBe(large.body.initiatedBy);
+      expect(pending.body.approvals).toEqual([]);
+      expect(pending.body.mode).toBe('NEFT');
+      expect(pending.body.paidAt).toBeNull();
+
+      // The second Super Admin's approval shows up on the detail, with who and when.
+      const approve = await request(app)
+        .post(`/v1/admin/payouts/${large.body.id}/approve`)
+        .set('Authorization', `Bearer ${superAdmin2Token}`)
+        .set('Idempotency-Key', newId())
+        .send({ note: 'Second approval' });
+      expect(approve.status).toBe(200);
+
+      const approved = await request(app)
+        .get(`/v1/admin/payouts/${large.body.id}`)
+        .set('Authorization', `Bearer ${superAdminToken}`);
+      expect(approved.status).toBe(200);
+      expect(approved.body.approvals).toHaveLength(1);
+      expect(approved.body.approvals[0]).toMatchObject({
+        approverId: superAdmin2UserId,
+        approverRoleCode: 'SUPER_ADMIN',
+        approvedAt: expect.any(String),
+      });
+      expect(approved.body.approvals.map((a: { approverId: string }) => a.approverId)).not.toContain(large.body.initiatedBy);
+
+      // At or below the threshold: no second approval is required.
+      const small = await request(app)
+        .post('/v1/admin/payouts')
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .set('Idempotency-Key', `test-detail-single-${Date.now()}`)
+        .send({ farmerId, amount: '500.00', mode: 'IMPS' });
+      expect(small.status).toBe(201);
+      const smallDetail = await request(app)
+        .get(`/v1/admin/payouts/${small.body.id}`)
+        .set('Authorization', `Bearer ${superAdminToken}`);
+      expect(smallDetail.body.requiresDualApproval).toBe(false);
+    });
+
     it('BR-72m: GET /admin/payouts/:id returns 404 for unknown payout ID', async () => {
       const res = await request(app)
         .get(`/v1/admin/payouts/${newId()}`)

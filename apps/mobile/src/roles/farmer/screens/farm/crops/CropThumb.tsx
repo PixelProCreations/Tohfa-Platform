@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, StyleSheet, type ImageStyle, type StyleProp } from 'react-native';
+import { Image, StyleSheet, type ImageResizeMode, type ImageStyle, type StyleProp } from 'react-native';
 
 /**
  * BR-263: a crop type's picture on the farmer crop screens (Active Crops cards,
@@ -23,9 +23,11 @@ export interface CropThumbProps {
   fallback: React.ReactNode;
   /** Extra image style (the default fills the caller's box). */
   style?: StyleProp<ImageStyle>;
+  /** Defaults to 'contain' so transparent cutouts sit whole; 'cover' fills rounded badges cleanly. */
+  resizeMode?: ImageResizeMode;
 }
 
-export function CropThumb({ uri, label, fallback, style }: CropThumbProps): React.JSX.Element | null {
+export function CropThumb({ uri, label, fallback, style, resizeMode = 'contain' }: CropThumbProps): React.JSX.Element | null {
   // The URL that failed, not a boolean: a new URL for the same crop gets its own try.
   const [failedUri, setFailedUri] = useState<string | null>(null);
 
@@ -36,7 +38,7 @@ export function CropThumb({ uri, label, fallback, style }: CropThumbProps): Reac
     <Image
       source={{ uri }}
       style={[styles.image, style]}
-      resizeMode="contain"
+      resizeMode={resizeMode}
       accessible
       accessibilityRole="image"
       accessibilityLabel={label}

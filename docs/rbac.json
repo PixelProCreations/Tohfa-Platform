@@ -1006,6 +1006,21 @@
       "source": "requirements §7.1 — farmer weather dashboard (own-farm scope)"
     },
     {
+      "code": "farmer.earnings.view_own",
+      "module": "Farmers Management",
+      "description": "View own monthly earnings summary on the farmer dashboard: the sum of own PAID payouts this calendar month (IST) and last month, and the percentage change (BR-331). Read only; scoped to the caller's own farmer id.",
+      "grants": {
+        "SUPER_ADMIN": "none",
+        "TOHFA_ADMIN": "none",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "own",
+        "CUSTOMER": "none"
+      },
+      "source": "specification gap — farmer dashboard 'Earned This Month' card (design 2026-12-23, BR-331); added 2026-12-23, not yet owner-reviewed"
+    },
+    {
       "code": "admin.weather.view",
       "module": "Weather",
       "description": "View regional weather data for any coordinates. Used by admin dashboard weather cards to fetch weather via the backend proxy.",
@@ -1319,6 +1334,21 @@
         "CUSTOMER": "none"
       },
       "source": "specification gap — added for M7 Learning Hub (BR-59)"
+    },
+    {
+      "code": "daily_tips.manage",
+      "module": "Farmers Management",
+      "description": "Create, edit, delete and list every Tip of the Day card (with its photo) shown to farmers (BR-332).",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "specification gap — added 2026-12-23 for Tip of the Day (BR-332)"
     },
     {
       "code": "learning.content.review",

@@ -2446,8 +2446,13 @@ paths:
         requested checklist and message (BR-217) -- for an applicant with no account yet this is the
         only place the request reaches them. Reviewers' notes (BR-218) are not part of `steps`.
         Same auth posture as `GET /farmers/applications/{id}`: possession of the application id.
+
+        An application that has not been submitted yet (`isDraft`) reports `status: DRAFT`, with
+        `submittedAt` and `expectedDecisionBy` null (BR-214g), even though a draft's stored status
+        is SUBMITTED. A client seeing DRAFT resumes registration (`GET /farmers/applications/{id}`
+        returns the saved steps); it must never tell the applicant the application was submitted.
       x-permission: farmer.application.view_own
-      x-business-rules: [BR-217, BR-218]
+      x-business-rules: [BR-214, BR-217, BR-218]
       parameters:
         - $ref: '#/components/parameters/IdParam'
       responses:
@@ -3389,6 +3394,35 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/FarmRating' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /farmers/me/earnings:
+    get:
+      tags: [Payouts & Invoices]
+      operationId: getMyFarmerEarnings
+      summary: Own earnings this month vs last month
+      description: |
+        The farmer dashboard's "Earned This Month" card (BR-331, spec-gap addition 2026-12-23,
+        not yet owner-reviewed). `thisMonth` is the sum of the caller's own payouts with
+        `status = PAID` whose `paid_at` falls in the current Asia/Kolkata calendar month;
+        `lastMonth` is the same sum for the previous IST month. Sums are exact (integer paise)
+        and returned as Money strings; a month with no paid payouts is `"0.00"`.
+        `percentChange` is (thisMonth - lastMonth) / lastMonth x 100 rounded half away from
+        zero to one decimal, and `null` when `lastMonth` is zero.
+
+        Takes no input: the farmer id comes from the resolved scope only (BR-36). A caller
+        whose scope has no farmer id gets 404.
+      x-permission: farmer.earnings.view_own
+      x-business-rules: [BR-331]
+      responses:
+        '200':
+          description: The caller's earnings summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FarmerEarningsSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -9180,6 +9214,27 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /farmers/me/daily-tips:
+    get:
+      tags: [Learning Hub]
+      operationId: listFarmerDailyTips
+      summary: Tip of the Day cards for the farmer dashboard
+      description: |
+        The ACTIVE Tip of the Day cards only, at most 10, ordered `sortOrder` ascending then
+        newest first (BR-332). Each carries only `id`, the English and Tamil text and a
+        15-minute signed `imageUrl` (or null); no author, upload id or flag.
+      x-permission: farmer.learning.view
+      x-business-rules: [BR-332]
+      responses:
+        '200':
+          description: Active tips.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FarmerDailyTipListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /farmers/me/learning/articles:
     get:
       tags: [Learning Hub]
@@ -11184,6 +11239,12 @@ paths:
         - name: status
           in: query
           schema: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED] }
+        - name: categoryCode
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - name: search
+          in: query
+          schema: { type: string, maxLength: 100 }
       responses:
         '200':
           description: Paginated support tickets (farmer view - no assignee).
@@ -11199,8 +11260,8 @@ paths:
       operationId: createSupportTicket
       summary: Create a support ticket
       description: >-
-        Creates a new support ticket under caller farmer profile (BR-60, BR-36). The ticket starts OPEN with
-        NORMAL priority; priority is triage and is not a farmer input (a `priority` field is rejected with 422).
+        Creates a new support ticket under caller farmer profile (BR-60, BR-36). The ticket starts OPEN;
+        farmers may set priority to NORMAL, HIGH, or URGENT (defaults to NORMAL) and attach up to 5 uploaded files.
         The first status-history row is NULL -> OPEN.
       x-permission: farmer.support_ticket.manage_own
       x-business-rules: [BR-60, BR-36]
@@ -22352,7 +22413,8 @@ paths:
         Purpose `CROP_IMAGE` (BR-263) additionally requires `admin.crop_taxonomy.manage` (403
         `FORBIDDEN` otherwise) and accepts images only. Purpose `ARTICLE_IMAGE` (BR-269)
         additionally requires `learning.admin.manage` (403 `FORBIDDEN` otherwise) and accepts
-        images only. Purpose `QC_PHOTO` (BR-314) additionally requires
+        images only. Purpose `DAILY_TIP_IMAGE` (BR-332) additionally requires `daily_tips.manage`
+        (403 `FORBIDDEN` otherwise) and accepts images only. Purpose `QC_PHOTO` (BR-314) additionally requires
         `inventory.quality_check.perform` (403 `FORBIDDEN` otherwise) and accepts images only.
         Purpose `QC_ITEM_PHOTO` (BR-314, one point of a quality check) needs the same permission;
         purpose `GRN_PHOTO` (BR-314, a goods receipt) needs `inventory.goods_receipt.record`; both
@@ -25978,6 +26040,106 @@ paths:
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /admin/daily-tips:
+    get:
+      tags: [Learning Hub]
+      operationId: listAdminDailyTips
+      summary: List every Tip of the Day (admin)
+      description: |
+        Every Tip of the Day card, active and inactive, ordered `sortOrder` ascending then
+        `createdAt` newest first (BR-332). `imageUrl` is a 15-minute signed read URL of the
+        card's photo (or null); the storage key is never returned.
+      x-permission: daily_tips.manage
+      x-business-rules: [BR-332]
+      responses:
+        '200':
+          description: All tips.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DailyTipAdminListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Learning Hub]
+      operationId: createAdminDailyTip
+      summary: Write a Tip of the Day
+      description: |
+        Creates a Tip of the Day card (BR-332). `imageUploadId` is the id of a
+        `DAILY_TIP_IMAGE` upload (`SignedUploadTarget.id`) that the caller signed themself,
+        whose bytes are in storage and are a JPEG/PNG/WebP; anything else is 422
+        `VALIDATION_FAILED` on `body.imageUploadId`. EXIF is stripped before the photo is
+        attached (BR-16). Writes an `audit_log` row (`daily_tip.create`) in the same
+        transaction.
+      x-permission: daily_tips.manage
+      x-business-rules: [BR-332, BR-16]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DailyTipCreateRequest' }
+      responses:
+        '201':
+          description: Created tip.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DailyTipAdmin' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/daily-tips/{id}:
+    patch:
+      tags: [Learning Hub]
+      operationId: updateAdminDailyTip
+      summary: Edit a Tip of the Day
+      description: |
+        Changes any field (BR-332); `null` clears an optional one, and `imageUploadId: null`
+        removes the photo. A NEW `imageUploadId` passes the same checks as on create; the photo
+        already on the tip is kept without re-checking whose upload it was. `isActive: false`
+        hides the tip from farmers. Unknown id is 404 `NOT_FOUND`. Writes an `audit_log` row
+        (`daily_tip.update`, before and after) in the same transaction.
+      x-permission: daily_tips.manage
+      x-business-rules: [BR-332, BR-16]
+      parameters:
+        - { $ref: '#/components/parameters/IdParam' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DailyTipUpdateRequest' }
+      responses:
+        '200':
+          description: Updated tip.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DailyTipAdmin' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    delete:
+      tags: [Learning Hub]
+      operationId: deleteAdminDailyTip
+      summary: Delete a Tip of the Day
+      description: |
+        Deletes the tip (BR-332). The photo file is not deleted. Unknown id is 404
+        `NOT_FOUND`. Writes an `audit_log` row (`daily_tip.delete`, with the before image) in
+        the same transaction.
+      x-permission: daily_tips.manage
+      x-business-rules: [BR-332]
+      parameters:
+        - { $ref: '#/components/parameters/IdParam' }
+      responses:
+        '204': { description: Tip deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /admin/platform-accounts:
     get:
       tags: [Platform]
@@ -28016,7 +28178,7 @@ components:
       properties:
         purpose:
           type: string
-          enum: [FARMER_DOCUMENT, CERTIFICATE, LISTING_PHOTO, GRN_PHOTO, QC_PHOTO, QC_ITEM_PHOTO, POD_PHOTO, PROFILE_PHOTO, ISSUE_PHOTO, DIARY_PHOTO, DIARY_VOICE_NOTE, SOIL_TEST_REPORT, PEST_PHOTO, WORKER_PHOTO, WORKER_ID_PROOF, AUDIT_REPORT, WAREHOUSE_DOCUMENT, INPUT_DOCUMENT, GROUP_POST_MEDIA, CROP_IMAGE, ARTICLE_IMAGE, STAFF_PHOTO, STAFF_DOCUMENT]
+          enum: [FARMER_DOCUMENT, CERTIFICATE, LISTING_PHOTO, GRN_PHOTO, QC_PHOTO, QC_ITEM_PHOTO, POD_PHOTO, PROFILE_PHOTO, ISSUE_PHOTO, DIARY_PHOTO, DIARY_VOICE_NOTE, SOIL_TEST_REPORT, PEST_PHOTO, WORKER_PHOTO, WORKER_ID_PROOF, AUDIT_REPORT, WAREHOUSE_DOCUMENT, INPUT_DOCUMENT, GROUP_POST_MEDIA, CROP_IMAGE, ARTICLE_IMAGE, DAILY_TIP_IMAGE, STAFF_PHOTO, STAFF_DOCUMENT]
           description: |
             `CROP_IMAGE` (BR-263) is a crop type's image: only `image/jpeg`, `image/png` or `image/webp`
             (else 422 naming `body.contentType`), and signing it also needs `admin.crop_taxonomy.manage`
@@ -28027,6 +28189,9 @@ components:
             `ARTICLE_IMAGE` (BR-269) is a learning article's cover or extra photo: the same image-only
             rule, and signing it also needs `learning.admin.manage` (else 403). Keys are
             `article_image/<uuid><ext>`. Never a public upload.
+            `DAILY_TIP_IMAGE` (BR-332) is a Tip of the Day photo: the same image-only rule, and
+            signing it also needs `daily_tips.manage` (else 403). Keys are
+            `daily_tip_image/<uuid><ext>`. Never a public upload.
             `DIARY_VOICE_NOTE` (BR-272) is a farmer's private diary voice note: accepts only
             `audio/mp4`, `audio/x-m4a`, or `audio/aac` (non-audio and other purposes with audio are
             422 naming `body.contentType`), capped at `diary.voice_note_max_seconds * 32768` bytes
@@ -28124,7 +28289,8 @@ components:
         The farmer application timeline (BR-214): draft -> DOCS_REVIEW -> FARM_VERIFICATION ->
         APPROVED, INFO_REQUESTED as a stored side trip back to the applicant (BR-217), REJECTED
         from any live stage. AUDIT exists in the database but nothing enters or leaves it. DRAFT is
-        a list filter derived from `isDraft`; a draft's stored status is SUBMITTED.
+        derived from `isDraft`; a draft's stored status is SUBMITTED. It is a list filter, and the
+        status reported by `GET /farmers/applications/{id}/status` for an unsubmitted draft (BR-214g).
 
     InfoRequestItem:
       type: string
@@ -28181,13 +28347,23 @@ components:
               type: array
               items:
                 type: object
-                required: [documentKey, docType, fileUrl, required, review]
+                required: [documentKey, docType, fileUrl, readUrl, required, review]
                 properties:
                   documentKey: { type: string, pattern: '^[0-9a-f]{32}$' }
                   docType: { type: string, enum: [ID_PROOF, FARM_DOC, CERTIFICATE, OTHER] }
                   docSubType: { type: [string, 'null'] }
                   fileName: { type: [string, 'null'] }
-                  fileUrl: { type: string }
+                  fileUrl:
+                    type: string
+                    description: >-
+                      The URL the applicant stored. It identifies the document (BR-215 documentKey) but is not
+                      readable: the storage read route serves signed URLs only (BR-54c). Open `readUrl` instead.
+                  readUrl:
+                    type: [string, 'null']
+                    description: >-
+                      BR-215e: a signed read URL valid 15 minutes, minted on every read, when `fileUrl` is the
+                      public URL of an upload recorded against this application; null otherwise (a URL that is
+                      not one of this application's uploads is never signed). Re-read the detail for a fresh one.
                   required: { type: boolean, description: ID_PROOF and FARM_DOC must be VERIFIED to advance. }
                   review: { $ref: '#/components/schemas/ApplicationReviewState' }
             locations:
@@ -28778,6 +28954,10 @@ components:
       properties:
         id: { type: string, format: uuid }
         status: { $ref: '#/components/schemas/ApplicationStatus' }
+        isDraft:
+          type: boolean
+          description: True until the applicant submits (BR-214 §1); a draft's stored `status` is SUBMITTED, so clients decide "resume or show status" on this flag.
+        currentStep: { type: integer, minimum: 1, maximum: 5, description: The step the applicant last saved or is on. }
         mobile: { $ref: '#/components/schemas/Mobile' }
         fullName: { type: string }
         tohfaFarmerId: { type: [string, 'null'], description: Issued on approval, format TOHFA-F-YYYY-XXXX. }
@@ -28846,9 +29026,11 @@ components:
       required: [applicationId, status, steps]
       properties:
         applicationId: { type: string, format: uuid }
-        status: { $ref: '#/components/schemas/ApplicationStatus' }
-        submittedAt: { type: [string, 'null'], format: date-time }
-        expectedDecisionBy: { type: [string, 'null'], format: date-time }
+        status:
+          allOf: [{ $ref: '#/components/schemas/ApplicationStatus' }]
+          description: DRAFT for an application not yet submitted (BR-214g); otherwise the stored status.
+        submittedAt: { type: [string, 'null'], format: date-time, description: Null while DRAFT. }
+        expectedDecisionBy: { type: [string, 'null'], format: date-time, description: Null while DRAFT. }
         infoRequest:
           type: [object, 'null']
           description: While the status is INFO_REQUESTED, what the applicant was asked for (BR-217); otherwise null.
@@ -29873,7 +30055,7 @@ components:
       description: |
         One land location of the farmer's single operation (a live `farms` row) with its zones. Admin-only:
         BR-16 forbids every field here in a customer response.
-      required: [id, name, surveyNumber, areaAcres, address, village, taluk, district, centroid, hasBoundary, boundary, isPrimary, plots, createdAt]
+      required: [id, name, surveyNumber, areaAcres, address, village, taluk, district, centroid, hasBoundary, boundary, isPrimary, plots, createdAt, waterSources, notes, boundaryAreaAcres]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -29898,7 +30080,13 @@ components:
               description: GeoJSON Polygon of the farm boundary (EPSG:4326), or null when no boundary is recorded.
             - type: 'null'
         isPrimary: { type: boolean }
-        createdAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time, description: When the land location was added (`farms.created_at`). }
+        waterSources:
+          type: array
+          description: BR-108i. The farm's water sources (`farms.water_sources`), each trimmed, blanks dropped, in recorded order; empty when none, never null.
+          items: { type: string }
+        notes: { type: [string, 'null'], description: 'BR-108i. Free-text notes (`farms.notes`), trimmed; null when absent or blank. Render as plain text.' }
+        boundaryAreaAcres: { type: [number, 'null'], description: 'BR-108i. Area of the drawn boundary (`farms.boundary_area_acres`), shown next to the declared `areaAcres`; null when no boundary area is recorded. No mismatch tolerance is defined.' }
         plots:
           type: array
           items: { $ref: '#/components/schemas/AdminFarmerPlot' }
@@ -29924,12 +30112,33 @@ components:
         qualifying: { type: integer, minimum: 0 }
         nextQualifyingExpiry: { type: [string, 'null'], format: date, description: Earliest expiry among qualifying certificates. }
 
+    AdminFarmerFarmProfile:
+      type: object
+      description: |
+        BR-108h. A read-time summary of the farmer's live farms, built from `farms`, `plots`, `farm_crops`
+        and `crop_master` (not from the registration application). An allow-list: it never carries a farm
+        name, survey number, centroid, boundary or storage key. A farmer with no live farm has
+        `farmCount` 0, `totalAreaAcres` null and empty arrays.
+      additionalProperties: false
+      required: [farmCount, totalAreaAcres, cropNames, waterSources]
+      properties:
+        farmCount: { type: integer, minimum: 0, description: Live (not deleted) farms. }
+        totalAreaAcres: { type: [number, 'null'], description: Sum of the live farms' recorded area; null when none records an area. }
+        cropNames:
+          type: array
+          description: Distinct crop names (crop_master.name, ascending) planted on live plots of live farms; deleted and FAILED plantings excluded.
+          items: { type: string }
+        waterSources:
+          type: array
+          description: Distinct, trimmed `farms.water_sources` values across live farms, ascending.
+          items: { type: string }
+
     AdminFarmerDetail:
       type: object
       description: |
         A farmer's profile for admins (BR-108). Aadhaar is masked to its last four digits; the full number
         is never stored or returned (BR-33b).
-      required: [id, tohfaFarmerId, fullName, mobile, email, accountStatus, applicationStatus, kycStatus, zone, aadhaarLast4, dob, gender, farmingExperienceYears, farmingType, address, isMarketBlocked, marketBlockReason, landLocations, certificationSummary, rating, approvedAt, createdAt]
+      required: [id, tohfaFarmerId, fullName, mobile, email, accountStatus, applicationStatus, kycStatus, zone, aadhaarLast4, dob, gender, farmingExperienceYears, farmingType, address, isMarketBlocked, marketBlockReason, landLocations, farmProfile, certificationSummary, rating, approvedAt, createdAt]
       properties:
         id: { type: string, format: uuid }
         tohfaFarmerId: { type: string }
@@ -29963,6 +30172,7 @@ components:
         landLocations:
           type: array
           items: { $ref: '#/components/schemas/AdminFarmerLandLocation' }
+        farmProfile: { $ref: '#/components/schemas/AdminFarmerFarmProfile' }
         certificationSummary: { $ref: '#/components/schemas/AdminFarmerCertificationSummary' }
         rating:
           type: object
@@ -30081,6 +30291,31 @@ components:
                 Not configured: null while `enforced` is false (BR-14 forbids inventing a limit, and the seeded
                 `free_tier_listing_limit` is an unenforced placeholder). When enforced, the value the
                 `POST /listings` gate applies; null if that value is missing or not a whole number.
+
+    FarmerEarningsSummary:
+      type: object
+      description: Own monthly earnings from PAID payouts (BR-331).
+      required: [month, thisMonth, lastMonth, percentChange, currency]
+      additionalProperties: false
+      properties:
+        month:
+          type: string
+          pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'
+          description: The current Asia/Kolkata calendar month, `YYYY-MM`.
+          example: '2026-12'
+        thisMonth:
+          $ref: '#/components/schemas/Money'
+        lastMonth:
+          $ref: '#/components/schemas/Money'
+        percentChange:
+          type: [number, 'null']
+          description: |
+            (thisMonth - lastMonth) / lastMonth x 100, one decimal place, rounded half away
+            from zero. `null` when lastMonth is zero.
+          example: 12.5
+        currency:
+          type: string
+          enum: [INR]
 
     FarmRating:
       type: object
@@ -31406,6 +31641,9 @@ components:
       description: >-
         One plot on a farmer's farm with its latest soil test, for the admin read-only
         soil view (BR-248). `labReport` is a short-lived signed link, never the storage key.
+        (Added 2026-12-22, spec-gap addition, not yet owner-reviewed, BR-248d:) it links only the
+        upload attached to `latestTest` itself, live and uploaded by this farmer; otherwise null,
+        never another test's or plot's report.
       required: [plotId, plotName, farmId, farmName, soilType, latestTest, labReport]
       properties:
         plotId: { type: string, format: uuid }
@@ -36191,12 +36429,34 @@ components:
 
     PayoutDetail:
       type: object
-      required: [id, payoutNumber, farmerId, farmerName, amount, status, requestedAt, requestedBy, lineItems]
+      required: [id, payoutNumber, farmerId, farmerName, amount, status, requestedAt, requestedBy, requiresDualApproval, approvals, items]
       properties:
         id: { type: string, format: uuid }
         payoutNumber: { type: string }
         farmerId: { type: string, format: uuid }
         farmerName: { type: string }
+        requiresDualApproval:
+          type: boolean
+          description: |
+            True when the amount was above `system_config.payout_dual_approval_threshold` when the
+            payout was created (BR-31). Clients read this instead of comparing the amount to their own
+            copy of the threshold.
+        initiatedBy: { type: [string, 'null'], format: uuid, description: The initiator; BR-31 forbids this user approving. }
+        approvals:
+          type: array
+          description: Every approval recorded so far, oldest first. Distinct approvers, never `initiatedBy` (BR-31).
+          items:
+            type: object
+            required: [approverId, approverRoleCode, approvedAt]
+            properties:
+              approverId: { type: string, format: uuid }
+              approverName: { type: [string, 'null'] }
+              approverRoleCode: { type: string }
+              approvedAt: { type: string, format: date-time }
+        mode: { type: [string, 'null'], enum: [UPI, IMPS, NEFT, null] }
+        gatewayPayoutId: { type: [string, 'null'] }
+        paidAt: { type: [string, 'null'], format: date-time }
+        bankReference: { type: [string, 'null'], description: Bank transfer reference (UTR) recorded when marked PAID (BR-250). }
         farmerContact: { type: [string, 'null'] }
         farmerCode: { type: [string, 'null'] }
         amount: { $ref: '#/components/schemas/Money' }
@@ -36208,8 +36468,20 @@ components:
         purchaseOrderNumber: { type: [string, 'null'] }
         goodsReceiptId: { type: [string, 'null'], format: uuid }
         goodsReceiptNumber: { type: [string, 'null'] }
-        lineItems:
+        produce: { type: [string, 'null'], description: The first linked item's crop. }
+        acceptedQuantity: { type: [string, 'null'], description: The first linked item's accepted kg. }
+        acceptedGrade: { type: [string, 'null'] }
+        unitPrice: { type: [string, 'null'] }
+        purchaseValue: { type: [string, 'null'] }
+        netPayableAmount: { $ref: '#/components/schemas/Money' }
+        approvedAdjustments: { $ref: '#/components/schemas/Money' }
+        calculationReference: { type: string }
+        approvalStatus: { type: string, description: Display label of the status (server English, not localised). }
+        approver: { type: [string, 'null'], description: Name of the latest approver or releaser. }
+        rejectionReason: { type: [string, 'null'] }
+        items:
           type: array
+          description: The goods receipts this payout pays (the implementation's field name; previously documented as `lineItems`).
           items:
             type: object
             required: [id, amount]
@@ -37436,6 +37708,36 @@ components:
         page: { type: integer }
         limit: { type: integer }
 
+    SupportTicketAttachmentInput:
+      type: object
+      additionalProperties: false
+      required: [uploadId]
+      properties:
+        uploadId: { type: string, format: uuid }
+        fileName: { type: string, minLength: 1, maxLength: 200 }
+
+    SupportTicketAttachment:
+      type: object
+      required: [id, uploadId, fileName, mimeType, sizeBytes, fileUrl, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        uploadId: { type: string, format: uuid }
+        fileName: { type: string }
+        mimeType: { type: string }
+        sizeBytes: { type: integer }
+        fileUrl: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    FarmerSupportTicketCounts:
+      type: object
+      required: [all, open, inProgress, resolved, closed]
+      properties:
+        all: { type: integer }
+        open: { type: integer }
+        inProgress: { type: integer }
+        resolved: { type: integer }
+        closed: { type: integer }
+
     CreateSupportTicketRequest:
       type: object
       additionalProperties: false
@@ -37444,12 +37746,17 @@ components:
         categoryCode: { type: string, minLength: 1, maxLength: 64 }
         subject: { type: string, minLength: 1, maxLength: 250 }
         description: { type: string, minLength: 1, maxLength: 2000 }
+        priority: { type: string, enum: [NORMAL, HIGH, URGENT], default: NORMAL }
         attachmentUrl: { type: string }
+        attachments:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/SupportTicketAttachmentInput' }
 
     SupportTicketMessage:
       description: Admin view of a message (includes the sender id and the raw sender role code).
       type: object
-      required: [id, ticketId, senderUserId, senderRole, message, createdAt]
+      required: [id, ticketId, senderUserId, senderRole, message, attachments, createdAt]
       properties:
         id: { type: string, format: uuid }
         ticketId: { type: string, format: uuid }
@@ -37457,6 +37764,9 @@ components:
         senderRole: { type: string }
         message: { type: string }
         attachmentUrl: { type: [string, 'null'] }
+        attachments:
+          type: array
+          items: { $ref: '#/components/schemas/SupportTicketAttachment' }
         createdAt: { type: string, format: date-time }
 
     SendTicketMessageRequest:
@@ -37465,6 +37775,10 @@ components:
       properties:
         message: { type: string, minLength: 1, maxLength: 2000 }
         attachmentUrl: { type: string }
+        attachments:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/SupportTicketAttachmentInput' }
 
     SupportTicketStatusHistory:
       type: object
@@ -37481,7 +37795,7 @@ components:
     FarmerSupportTicketSummary:
       description: Farmer view of a ticket - the admin view without `assignedToUserId`.
       type: object
-      required: [id, ticketNumber, farmerId, categoryCode, subject, status, priority, messageCount, createdAt, updatedAt]
+      required: [id, ticketNumber, farmerId, categoryCode, subject, status, priority, messageCount, attachments, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
         ticketNumber: { type: string }
@@ -37490,6 +37804,9 @@ components:
         subject: { type: string }
         description: { type: string }
         attachmentUrl: { type: [string, 'null'] }
+        attachments:
+          type: array
+          items: { $ref: '#/components/schemas/SupportTicketAttachment' }
         status: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED] }
         priority: { type: string, enum: [LOW, NORMAL, HIGH, URGENT] }
         messageCount: { type: integer }
@@ -37500,25 +37817,29 @@ components:
 
     FarmerSupportTicketsListResponse:
       type: object
-      required: [items, total, page, limit]
+      required: [items, total, page, limit, counts]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/FarmerSupportTicketSummary' } }
         total: { type: integer }
         page: { type: integer }
         limit: { type: integer }
+        counts: { $ref: '#/components/schemas/FarmerSupportTicketCounts' }
 
     FarmerSupportTicketMessage:
       description: >-
         Farmer view of a message. No `senderUserId`; `senderRole` is `FARMER` for the caller's own messages and
         `SUPPORT` for every staff message, whatever the staff member's role.
       type: object
-      required: [id, ticketId, senderRole, message, createdAt]
+      required: [id, ticketId, senderRole, message, attachments, createdAt]
       properties:
         id: { type: string, format: uuid }
         ticketId: { type: string, format: uuid }
         senderRole: { type: string, enum: [FARMER, SUPPORT] }
         message: { type: string }
         attachmentUrl: { type: [string, 'null'] }
+        attachments:
+          type: array
+          items: { $ref: '#/components/schemas/SupportTicketAttachment' }
         createdAt: { type: string, format: date-time }
 
     FarmerSupportTicketDetailResponse:
@@ -41075,6 +41396,90 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/TreatmentGuide' } }
         page: { $ref: '#/components/schemas/PageMeta' }
+
+    DailyTipAdmin:
+      type: object
+      additionalProperties: false
+      description: |
+        A Tip of the Day card as the admin sees it (BR-332). `imageUrl` is a 15-minute signed
+        read URL of the `imageUploadId` photo, or null.
+      required: [id, title, body, titleTa, bodyTa, imageUrl, imageUploadId, isActive, sortOrder, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string, maxLength: 120 }
+        body: { type: string, maxLength: 600 }
+        titleTa: { type: [string, 'null'], maxLength: 120 }
+        bodyTa: { type: [string, 'null'], maxLength: 600 }
+        imageUrl: { type: [string, 'null'], format: uri }
+        imageUploadId: { type: [string, 'null'], format: uuid }
+        isActive: { type: boolean }
+        sortOrder: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    DailyTipAdminListResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DailyTipAdmin' }
+
+    DailyTipCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [title, body]
+      description: |
+        BR-332. `imageUploadId` is a `DAILY_TIP_IMAGE` upload id the caller signed. `isActive`
+        defaults to true, `sortOrder` to 0. Text is trimmed.
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        body: { type: string, minLength: 1, maxLength: 600 }
+        titleTa: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        bodyTa: { type: [string, 'null'], minLength: 1, maxLength: 600 }
+        imageUploadId: { type: [string, 'null'], format: uuid }
+        isActive: { type: boolean }
+        sortOrder: { type: integer, minimum: 0, maximum: 1000000 }
+
+    DailyTipUpdateRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: |
+        BR-332. Any field of the create request; `null` clears an optional one and
+        `imageUploadId: null` removes the photo.
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        body: { type: string, minLength: 1, maxLength: 600 }
+        titleTa: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        bodyTa: { type: [string, 'null'], minLength: 1, maxLength: 600 }
+        imageUploadId: { type: [string, 'null'], format: uuid }
+        isActive: { type: boolean }
+        sortOrder: { type: integer, minimum: 0, maximum: 1000000 }
+
+    FarmerDailyTip:
+      type: object
+      additionalProperties: false
+      description: A Tip of the Day card as a farmer sees it (BR-332); an allow-list.
+      required: [id, title, body, titleTa, bodyTa, imageUrl]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        body: { type: string }
+        titleTa: { type: [string, 'null'] }
+        bodyTa: { type: [string, 'null'] }
+        imageUrl: { type: [string, 'null'], format: uri }
+
+    FarmerDailyTipListResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/FarmerDailyTip' }
 
     AdminWeatherRiskNote:
       type: object

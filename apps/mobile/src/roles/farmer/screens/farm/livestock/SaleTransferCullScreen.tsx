@@ -12,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { formKeyboardBehavior } from '../../../utils/formKeyboard';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { authPalette as P, colors, typography } from '../../../theme';
@@ -267,7 +268,7 @@ export function SaleTransferCullScreen({
       <ScreenStatusBar barStyle="dark-content" backgroundColor={P.white} />
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={formKeyboardBehavior(Platform.OS)}
       >
         {/* ── Top Header ── */}
         <View style={styles.header}>

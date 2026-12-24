@@ -44,6 +44,16 @@ export const moreMenuStyles = StyleSheet.create({
   menuContainer: {
     gap: adminSpacing.sm,
   },
+  // Grouped layout (Super Admin More screen): a section per group with a small caps header.
+  groupContainer: {
+    marginBottom: adminSpacing.lg,
+  },
+  groupHeader: {
+    ...adminType.sectionHead,
+    color: adminColors.brandDeep,
+    marginBottom: adminSpacing.sm,
+    paddingHorizontal: adminSpacing.xs,
+  },
   menuItemCard: {
     flexDirection: 'row',
     alignItems: 'center',

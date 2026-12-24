@@ -72,9 +72,11 @@ export interface SystemSettingsHubScreenProps {
   onBack: () => void;
   /** Per row; undefined = the row is drawn but disabled. */
   onOpen: (id: HubRowId) => (() => void) | undefined;
+  /** A row whose action is running (the export): its subtitle says so. */
+  busyRow?: HubRowId | null | undefined;
 }
 
-export function SystemSettingsHubScreen({ can, onBack, onOpen }: SystemSettingsHubScreenProps) {
+export function SystemSettingsHubScreen({ can, onBack, onOpen, busyRow = null }: SystemSettingsHubScreenProps) {
   const rows = HUB_ROWS.filter((row) => can(row.code));
   return (
     <ScreenShell title={t('saSettings.hub.title')} onBack={onBack} testID="saSettings.hub">
@@ -96,7 +98,9 @@ export function SystemSettingsHubScreen({ can, onBack, onOpen }: SystemSettingsH
             </View>
             <View style={styles.hubTextBox}>
               <Text style={styles.hubCardTitle}>{t(title)}</Text>
-              <Text style={styles.hubCardSubtitle}>{t(subtitle)}</Text>
+              <Text style={styles.hubCardSubtitle}>
+                {busyRow === id ? t('saSettings.exportAudit.exporting') : t(subtitle)}
+              </Text>
             </View>
             <ChevronRightIcon />
           </TouchableOpacity>

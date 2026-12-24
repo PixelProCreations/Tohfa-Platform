@@ -250,7 +250,29 @@ export interface PayoutAuditEvent {
   details: unknown;
 }
 
+/** One recorded approval of a payout (payout_approvals), oldest first. */
+export interface PayoutApprovalEntry {
+  approverId: string;
+  approverName: string | null;
+  approverRoleCode: string;
+  approvedAt: string;
+}
+
 export interface PayoutDetailResponse extends PayoutListItem {
+  /**
+   * BR-31: true when the amount is above the dual-approval threshold, decided by the
+   * server when the payout was created. A client reads this instead of comparing
+   * the amount against its own copy of the threshold.
+   */
+  requiresDualApproval: boolean;
+  /** The initiator's user id; BR-31 forbids this user approving. */
+  initiatedBy: string | null;
+  /** Every approval recorded so far (distinct approvers, never the initiator). */
+  approvals: PayoutApprovalEntry[];
+  mode: string | null;
+  gatewayPayoutId: string | null;
+  paidAt: string | null;
+  bankReference: string | null;
   farmerContact: string | null;
   farmerCode: string | null;
   verifiedPayoutAccount: string | null;

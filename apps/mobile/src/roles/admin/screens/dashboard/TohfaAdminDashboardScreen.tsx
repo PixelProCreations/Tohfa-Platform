@@ -14,14 +14,16 @@
  * scope, or the warehouse picked on the overview. Gating is per screen and
  * server-side; nothing here checks a role name.
  *
- * Home callbacks wired: notifications, profile/settings, farmers (list +
- * pending), pricing, inventory tab, finance tab, transfers, cash top-up,
- * receiving, staff (list + create), invoices, listing approval, work-queue tab,
- * operations overview tab.
- * More menu's Audit row opens the Audit Management flow (screens/audits).
- * Not wired yet (no built destination): produce calendar,
- * purchase orders, support, payouts / dues, channel order,
- * sales-finance overview, search filter, home refresh.
+ * Home callbacks wired: notifications, profile (the admin's own profile),
+ * farmers (list + pending), pricing, inventory tab, one warehouse's stock,
+ * finance tab, dues & payouts, transfers, cash top-up, receiving, staff (list +
+ * create), invoices, produce listings (every status; a listing opens its
+ * review), listing approval queue (attention items), purchase orders, audits,
+ * produce calendar, HORECA channel orders, sales, work-queue tab, operations
+ * overview (its links open their modules on top of it).
+ * More menu (grouped like the Super Admin More screen) also opens Community &
+ * Knowledge Management and Disputes.
+ * Not wired yet (no built destination): support, search filter, home refresh.
  */
 import React, { useCallback, useEffect, useMemo, useReducer } from 'react';
 import { BackHandler, View } from 'react-native';
@@ -61,6 +63,11 @@ import { AuditManagementFlow } from '../audits/AuditManagementFlow';
 import { InputsPestManagementFlow } from '../inputs';
 import { AdminAccountsFlow } from './admin-accounts/AdminAccountsFlow';
 import { WorkQueueScreen } from '../work-queue/WorkQueueScreen';
+import { ProfileFlow } from '../warehouse/profile-settings/ProfileFlow';
+import { TohfaOperationsOverviewScreen } from '../tohfa-home/TohfaOperationsOverviewScreen';
+import { ProduceListingsScreen } from '../produce-listings';
+import { CommunityKnowledgeFlow } from '../community/CommunityKnowledgeFlow';
+import { DisputesFlow } from '../disputes';
 import type { WarehouseScope } from '../warehouse/finance-expenses/types';
 import { TohfaTabBar } from '../tohfa-shell/TohfaTabBar';
 import { TohfaReportsFlow } from '../tohfa-shell/TohfaReportsFlow';
@@ -83,6 +90,9 @@ import {
  * sales-direct Sales flow.
  */
 export type TohfaAdminTab = TohfaShellTab | LegacyTohfaAdminTab;
+
+/** SalesFlow restarts its stack when its params change identity: module-level, so stable. */
+const HORECA_PARAMS = { channel: 'HORECA' } as const;
 
 export interface TohfaAdminDashboardScreenProps {
   onSignOut?: () => void;
@@ -118,15 +128,23 @@ export function TohfaAdminDashboardScreen({
   }, [onSignOut, onNavigate]);
 
   const open = useCallback((flow: TohfaSubFlow) => dispatch({ type: 'open', flow }), []);
+  // Opened from inside a flow (a listing from the produce listings, a module from the
+  // operations overview): its back returns to that flow, not to the tab.
+  const push = useCallback((flow: TohfaSubFlow) => dispatch({ type: 'push', flow }), []);
   const closeFlow = useCallback(() => dispatch({ type: 'closeFlow' }), []);
   const selectTab = useCallback((tab: TohfaShellTab) => dispatch({ type: 'selectTab', tab }), []);
   const goHome = useCallback(() => selectTab('Home'), [selectTab]);
 
   // The Farmers flow needs farmer.profile.view_all at its entry (same gate as the mount below).
-  const openFarmers = (entry: FarmersFlowEntry) => {
+  const openFarmers = (entry: FarmersFlowEntry, how: 'open' | 'push' = 'open') => {
     if (!canOpenFarmers(adminCan)) return;
-    open({ kind: 'farmers', entry });
+    (how === 'push' ? push : open)({ kind: 'farmers', entry });
   };
+
+  // The account's own admin role from /auth/me, for flows that word or lay out
+  // screens per role (profile, community). Data, never a literal; undefined
+  // until /auth/me answers, and those flows do not open before then.
+  const shellRole = user ? (getPrimaryAdminRole(user.roles) ?? undefined) : undefined;
 
   // "Switch role" needs a second role on /auth/me AND a host that can switch.
   const switchTarget = user
@@ -214,7 +232,48 @@ export function TohfaAdminDashboardScreen({
         // warehouseId undefined: Tohfa Admin sees all warehouses. Approve is
         // drawn disabled without a destination warehouse (agent decision noted;
         // owner to decide the approve destination for all-warehouses admins).
-        return <ListingsFlow can={adminCan} onBack={closeFlow} />;
+        // With a listingId it opens that one listing's review.
+        return <ListingsFlow key={flow.listingId ?? 'queue'} can={adminCan} listingId={flow.listingId} onBack={closeFlow} />;
+      case 'produceListings':
+        return (
+          <ProduceListingsScreen
+            can={adminCan}
+            onBack={closeFlow}
+            onOpenListing={(listingId) => push({ kind: 'listings', listingId })}
+          />
+        );
+      case 'operationsOverview':
+        return (
+          <TohfaOperationsOverviewScreen
+            can={adminCan}
+            onBack={closeFlow}
+            onOpenFarmers={() => openFarmers('list', 'push')}
+            onOpenPendingApplications={() => openFarmers('pendingApplications', 'push')}
+            onOpenProduceListings={() => push({ kind: 'produceListings' })}
+            onOpenAudits={() => push({ kind: 'audits' })}
+            onOpenPurchaseOrders={() => push({ kind: 'purchaseOrders' })}
+            onOpenWarehouses={() => selectTab('Inventory')}
+          />
+        );
+      case 'profile':
+        return shellRole === undefined ? null : (
+          <ProfileFlow
+            scope={allWarehouses}
+            can={adminCan}
+            role={shellRole}
+            initialScreen="UserProfile"
+            onBack={closeFlow}
+            onLogout={signOut}
+          />
+        );
+      case 'horeca':
+        return <SalesFlow scope={allWarehouses} can={adminCan} initialScreen="ChannelSales" initialParams={HORECA_PARAMS} onBack={closeFlow} />;
+      case 'financeHub':
+        return <FinanceManagementFlow key={flow.screen} can={adminCan} initialSubScreen={flow.screen} onBack={closeFlow} />;
+      case 'community':
+        return shellRole === undefined ? null : <CommunityKnowledgeFlow can={adminCan} role={shellRole} onBack={closeFlow} />;
+      case 'disputes':
+        return <DisputesFlow can={adminCan} onBack={closeFlow} />;
       case 'purchaseOrders':
         return <PurchaseSalesOrdersScreen can={adminCan} onBack={closeFlow} />;
       case 'produce':
@@ -262,6 +321,7 @@ export function TohfaAdminDashboardScreen({
       case 'More':
         return (
           <AdminMoreMenuScreen
+            grouped
             can={adminCan}
             onBack={goHome}
             canSwitchRole={canSwitchRole}
@@ -278,6 +338,8 @@ export function TohfaAdminDashboardScreen({
               sales_orders: () => open({ kind: 'orders' }),
               staff: () => open({ kind: 'staff', screen: 'Staff' }),
               admin_accounts: () => open({ kind: 'adminAccounts' }),
+              community: () => open({ kind: 'community' }),
+              disputes: () => open({ kind: 'disputes' }),
               reports: () => open({ kind: 'reports' }),
               notifications: () => open({ kind: 'notifications' }),
               settings: () => open({ kind: 'settings' }),
@@ -293,11 +355,12 @@ export function TohfaAdminDashboardScreen({
             can={adminCan}
             user={user}
             onOpenNotifications={() => open({ kind: 'notifications' })}
-            onOpenProfile={() => open({ kind: 'settings' })}
+            onOpenProfile={() => open({ kind: 'profile' })}
             onOpenPendingApplications={() => openFarmers('pendingApplications')}
             onOpenFarmers={() => openFarmers('list')}
             onOpenPricing={() => open({ kind: 'pricing' })}
             onOpenInventory={() => selectTab('Inventory')}
+            onOpenWarehouse={(warehouseId) => open({ kind: 'inventory', screen: 'M3S02', warehouseId })}
             onOpenFinance={() => selectTab('Finance')}
             onOpenTransfers={() => open({ kind: 'transfers' })}
             onOpenCashTopUp={() => open({ kind: 'wallet' })}
@@ -306,13 +369,14 @@ export function TohfaAdminDashboardScreen({
             onCreateStaff={() => open({ kind: 'staff', screen: 'EditStaffProfile' })}
             onOpenInvoices={() => open({ kind: 'billing' })}
             onOpenListingApproval={() => open({ kind: 'listings' })}
+            onOpenProduceListings={() => open({ kind: 'produceListings' })}
             onOpenPurchaseOrders={() => open({ kind: 'purchaseOrders' })}
             onOpenWorkQueue={() => selectTab('WorkQueue')}
-            onOpenOperationsOverview={() => selectTab('Inventory')}
+            onOpenOperationsOverview={() => open({ kind: 'operationsOverview' })}
             onOpenAudits={() => open({ kind: 'audits' })}
             onOpenProduceCalendar={() => open({ kind: 'produce' })}
-            onOpenPayouts={() => selectTab('Finance')}
-            onCreateChannelOrder={() => open({ kind: 'sales' })}
+            onOpenPayouts={() => open({ kind: 'financeHub', screen: 'duesPayouts' })}
+            onCreateChannelOrder={() => open({ kind: 'horeca' })}
             onOpenSalesFinanceOverview={() => open({ kind: 'sales' })}
             onRefresh={() => {}}
           />

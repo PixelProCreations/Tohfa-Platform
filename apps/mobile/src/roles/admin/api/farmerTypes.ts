@@ -94,6 +94,13 @@ export interface FarmerLandLocationView {
   hasBoundary: boolean;
   boundary: Record<string, unknown> | null;
   isPrimary: boolean;
+  /** BR-108i. Null only when an older API build sent none. */
+  createdAt: string | null;
+  waterSources: string[];
+  /** Free text: render as plain text only. */
+  notes: string | null;
+  /** Area of the drawn boundary, next to the declared `areaAcres`. */
+  boundaryAreaAcres: number | null;
   plots: FarmerPlotView[];
 }
 
@@ -110,6 +117,14 @@ export interface FarmerCertificationView {
 }
 
 /** The farmer profile (header, Personal tab, Farm & land tab). */
+/** BR-108h: counts, area, crop names and water sources only; never a location. */
+export interface FarmerFarmProfileView {
+  farmCount: number;
+  totalAreaAcres: number | null;
+  cropNames: string[];
+  waterSources: string[];
+}
+
 export interface FarmerDetailView {
   id: string;
   farmerCode: string;
@@ -139,7 +154,8 @@ export interface FarmerDetailView {
   registeredAt: string;
   approvedAt: string | null;
   farmingType: string | null;
-  farmProfile: null;
+  /** Null when the API sent no summary (an older build). */
+  farmProfile: FarmerFarmProfileView | null;
   lifecycle: null;
   lastAuditAt: null;
 }
@@ -197,6 +213,27 @@ export interface PayoutDestinationView {
  * One plot on the admin Soil tab (BR-248). Only what the design card draws: the plot, the
  * latest sample date (null = never tested) and the signed lab report link (null = none).
  */
+export interface FarmerSoilTestView {
+  testDate: string;
+  nextDueDate: string;
+  ph: number;
+  organicCarbonPct: number;
+  ecDsPerM: number;
+  tdsPpm: number | null;
+  nitrogenKgPerHa: number | null;
+  phosphorusKgPerHa: number | null;
+  potassiumKgPerHa: number | null;
+  limeStatus: string | null;
+  /** BR-40: server-computed band labels, passed through untouched (never a client band). */
+  phLabel: string;
+  organicCarbonLabel: string;
+  ecLabel: string;
+  tdsLabel: string | null;
+  nitrogenLabel: string | null;
+  phosphorusLabel: string | null;
+  potassiumLabel: string | null;
+}
+
 export interface FarmerSoilPlotView {
   plotId: string;
   plotName: string;
@@ -204,6 +241,8 @@ export interface FarmerSoilPlotView {
   farmName: string;
   soilType: string | null;
   sampleDate: string | null;
+  /** The whole latest test with its server labels; null = never tested. */
+  latestTest: FarmerSoilTestView | null;
   /** Signed, short-lived (15 min): open it right away, never store or log it. */
   reportUrl: string | null;
 }
@@ -333,6 +372,8 @@ export interface ApplicationDocumentView {
   fileUrl: string | null;
   /** BR-215: sha256(docType|fileUrl).slice(0,32) from GET /admin/farmer-applications/{id}. */
   documentKey?: string | null | undefined;
+  /** BR-215e: signed read URL as loaded; Preview re-reads the detail for a fresh one. */
+  readUrl?: string | null | undefined;
   required?: boolean | undefined;
   review?: ApplicationReviewStateDto | null | undefined;
 }

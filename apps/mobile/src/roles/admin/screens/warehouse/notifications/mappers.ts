@@ -17,10 +17,11 @@
  *    values and the screen hides the filters that would rely on them.
  */
 import type { AlertItemDto, AlertType, WorklistParams, WorklistRefType } from '../../../api/alerts';
-import type { NotificationDto, SystemMessageDto } from '../../../api/notifications';
+import type { NotificationDto, SystemMessageDto, SystemMessageType } from '../../../api/notifications';
 import { hasKey, t, type TranslationKey } from '../../../i18n';
 import { formatKg, parseKgToGrams } from '../../../money/quantity';
 import { formatAdminDate, formatAdminDay, formatAdminTime, relativeTime } from '../../../utils/datetime';
+import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import type {
   AlertRecordTarget,
   ApprovalAlertItem,
@@ -150,16 +151,61 @@ export function systemMessageWindow(startsAt: string, endsAt: string | null): st
   return t('systemMessages.window.range', { from, to });
 }
 
-/** A system message as the M13-04 list shows it: only fields the API carries (no type, no scope). */
+/** docs/openapi.yaml SystemMessage.type (BR-134) -> its catalogue label. */
+export const SYSTEM_MESSAGE_TYPE_LABEL: Record<SystemMessageType, TranslationKey> = {
+  GENERAL: 'systemMessages.type.GENERAL',
+  MAINTENANCE: 'systemMessages.type.MAINTENANCE',
+  ALERT: 'systemMessages.type.ALERT',
+  PROMOTION: 'systemMessages.type.PROMOTION',
+};
+
+/**
+ * The localised type of a system message. BR-134 calls the value set
+ * UNCONFIRMED, so a value the app does not know (or a server that omits the
+ * field) shows the dash rather than a raw enum code.
+ */
+export function systemMessageTypeLabel(type: string | undefined): string {
+  if (type === undefined || !Object.prototype.hasOwnProperty.call(SYSTEM_MESSAGE_TYPE_LABEL, type)) return ADMIN_NO_VALUE;
+  return t(SYSTEM_MESSAGE_TYPE_LABEL[type as SystemMessageType]);
+}
+
+/** Hex digits of the uuid shown on the list card (the sheet shows the full id). */
+const SHORT_MESSAGE_ID_LENGTH = 8;
+
+/** A system message as the M13-04 list shows it: only fields the API carries (never the scope). */
 export function toSystemMessageRow(dto: SystemMessageDto): SystemMessageRow {
   return {
     id: dto.id,
+    shortId: dto.id.replace(/-/g, '').slice(0, SHORT_MESSAGE_ID_LENGTH).toUpperCase(),
+    typeLabel: systemMessageTypeLabel(dto.type),
     title: dto.title,
     message: dto.body,
     isRead: dto.isRead,
     date: formatAdminDay(dto.startsAt),
     window: systemMessageWindow(dto.startsAt, dto.endsAt),
   };
+}
+
+// ─── Assigned tasks (D-17, BR-77) ────────────────────────────────────────────
+
+/** docs/rbac.json code GET /admin/tasks, /admin/tasks/summary and POST .../done declare. */
+export const TASK_CODES = { view: 'task.own.view' } as const;
+
+/** Whether to offer the Assigned Tasks entry (display only; the server checks again). */
+export function taskAccess(can: (code: string) => boolean): boolean {
+  return can(TASK_CODES.view);
+}
+
+/**
+ * Subtitle of the Assigned Tasks entry: the open count from GET
+ * /admin/tasks/summary once it is known, a neutral line while it loads or when
+ * it failed (never a fake 0).
+ */
+export function taskEntrySubtitle(open: number | undefined): string {
+  if (open === undefined) return t('notifications.tasks.entry.subtitle');
+  if (open === 0) return t('notifications.tasks.entry.none');
+  if (open === 1) return t('notifications.tasks.entry.countOne');
+  return t('notifications.tasks.entry.countOther', { count: String(open) });
 }
 
 // ─── Alerts ──────────────────────────────────────────────────────────────────

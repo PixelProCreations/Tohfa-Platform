@@ -37,7 +37,12 @@ export interface UploadNewSoilTestScreenProps {
   farmId: string;
   onBack?: (() => void) | undefined;
   onSave?: (() => void) | undefined;
-  onNavigateToFieldContext?: (() => void) | undefined;
+  /**
+   * Opens the farm's water-source editor (Field Context) for the farm chosen in
+   * the form, which may differ from `farmId`. The form keeps a draft of what was
+   * entered and restores it when the router remounts it on Back.
+   */
+  onNavigateToFieldContext?: ((farmId: string) => void) | undefined;
 }
 
 const DATE_FORMAT = 'DD/MM/YY';
@@ -48,7 +53,7 @@ export function UploadNewSoilTestScreen({
   onSave,
   onNavigateToFieldContext,
 }: UploadNewSoilTestScreenProps): React.JSX.Element {
-  const form = useSoilTestForm({ farmId, onBack, onSave });
+  const form = useSoilTestForm({ farmId, onBack, onSave, onEditWaterSources: onNavigateToFieldContext });
   const { state, patch, setField } = form;
 
   useEffect(() => {
@@ -197,7 +202,7 @@ export function UploadNewSoilTestScreen({
 
               <WaterContextBox
                 waterSourcesText={state.waterSourcesText}
-                onEdit={onNavigateToFieldContext}
+                onEdit={onNavigateToFieldContext ? form.editWaterSources : undefined}
               />
 
               <LabReportField

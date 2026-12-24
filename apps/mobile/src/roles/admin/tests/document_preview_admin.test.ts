@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import type { Problem } from '@tohfa/shared-types';
 // Relative import on purpose: @tohfa/mobile-ui's index pulls in React Native.
 import { resolveDocumentPreview } from '../../../../../../packages/mobile-ui/src/documentPreviewModel';
+import { documentKind } from '../../../../../../packages/mobile-ui/src/documentKind';
 import { ApiError, NetworkError } from '../../../shell/api/client';
 import { ADMIN_ERROR_NETWORK } from '../api/errors';
 import en from '../i18n/en.json';
@@ -19,8 +20,11 @@ import {
   ADMIN_DOCUMENT_PREVIEW_KEYS,
   adminDocumentPreviewFailedKey,
   adminDocumentViewerLabels,
+  freshDocumentReadUrl,
   isAdminDocumentNotFound,
+  readUrlOfApplicationDocument,
   readUrlOfDocType,
+  readUrlOfSoilPlot,
 } from '../utils/documentPreview';
 
 function apiError(status: number, code: string): ApiError {
@@ -110,5 +114,70 @@ describe('readUrlOfDocType (bank proof from a fresh GET /admin/farmers/{id}/docu
     expect(readUrlOfDocType(items, 'ID_PROOF')).toBeNull();
     expect(readUrlOfDocType([{ docType: 'BANK_PROOF', readUrl: null }], 'BANK_PROOF')).toBeNull();
     expect(readUrlOfDocType([], 'BANK_PROOF')).toBeNull();
+  });
+});
+
+describe('BR-215e: readUrlOfApplicationDocument (application document from a fresh GET /admin/farmer-applications/{id})', () => {
+  const items = [
+    { documentKey: 'a'.repeat(32), fileUrl: 'http://localhost:3000/storage/farmer-applications/id.pdf', readUrl: 'https://x/id.pdf?expires=1&sig=1' },
+    { documentKey: 'b'.repeat(32), fileUrl: 'https://elsewhere.test/patta.pdf', readUrl: null },
+  ];
+
+  it("BR-215e: answers the signed readUrl of that documentKey, never its unsigned fileUrl", () => {
+    expect(readUrlOfApplicationDocument(items, 'a'.repeat(32))).toBe('https://x/id.pdf?expires=1&sig=1');
+  });
+
+  it('BR-215e: null when the server minted no readUrl, the key is gone, or the list is missing', () => {
+    expect(readUrlOfApplicationDocument(items, 'b'.repeat(32))).toBeNull();
+    expect(readUrlOfApplicationDocument(items, 'c'.repeat(32))).toBeNull();
+    expect(readUrlOfApplicationDocument(undefined, 'a'.repeat(32))).toBeNull();
+    expect(readUrlOfApplicationDocument([{ documentKey: 'a'.repeat(32), readUrl: '' }], 'a'.repeat(32))).toBeNull();
+  });
+
+  it('BR-215e: a tap re-reads the application and resolves to the fresh readUrl, or to "no document"', async () => {
+    let reads = 0;
+    const reread = async () => {
+      reads += 1;
+      return { items: [{ documentKey: 'a'.repeat(32), readUrl: `https://x/id.pdf?sig=${reads}` }] };
+    };
+    const source = {
+      getUrl: (signal?: AbortSignal) =>
+        freshDocumentReadUrl(reread, (list) => readUrlOfApplicationDocument(list, 'a'.repeat(32)), signal),
+    };
+    expect(await resolveDocumentPreview(source)).toEqual({ kind: 'open', url: 'https://x/id.pdf?sig=1' });
+    expect(await resolveDocumentPreview(source)).toEqual({ kind: 'open', url: 'https://x/id.pdf?sig=2' });
+    const none = {
+      getUrl: (signal?: AbortSignal) =>
+        freshDocumentReadUrl(reread, (list) => readUrlOfApplicationDocument(list, 'f'.repeat(32)), signal),
+    };
+    expect(await resolveDocumentPreview(none)).toEqual({ kind: 'noDocument' });
+  });
+});
+
+describe('readUrlOfSoilPlot (lab report from a fresh GET /admin/farmers/{id}/soil-tests)', () => {
+  const items = [
+    { plotId: 'p1', labReport: { readUrl: 'https://x/lab.pdf?sig=2' } },
+    { plotId: 'p2', labReport: null },
+  ];
+  it('picks the fresh URL of the tapped plot, so View report opens in the in-app viewer', () => {
+    expect(readUrlOfSoilPlot(items, 'p1')).toBe('https://x/lab.pdf?sig=2');
+  });
+  it('is null when the plot has no report or is gone', () => {
+    expect(readUrlOfSoilPlot(items, 'p2')).toBeNull();
+    expect(readUrlOfSoilPlot(items, 'p9')).toBeNull();
+  });
+  it('BR-248d: plots with the same name on different farms each open their own report, by plot id', () => {
+    const twoFarms = [
+      { plotId: 'farm-a-zone-1', plotName: 'Zone 1', labReport: { readUrl: 'http://h/storage/soil_test_report/a.pdf?expires=e&sig=1' } },
+      { plotId: 'farm-b-zone-1', plotName: 'Zone 1', labReport: { readUrl: 'http://h/storage/soil_test_report/b.jpg?expires=e&sig=2' } },
+      { plotId: 'farm-b-zone-2', plotName: 'Zone 1', labReport: null },
+    ];
+    expect(readUrlOfSoilPlot(twoFarms, 'farm-b-zone-1')).toBe('http://h/storage/soil_test_report/b.jpg?expires=e&sig=2');
+    expect(readUrlOfSoilPlot(twoFarms, 'farm-a-zone-1')).toBe('http://h/storage/soil_test_report/a.pdf?expires=e&sig=1');
+    expect(readUrlOfSoilPlot(twoFarms, 'farm-b-zone-2')).toBeNull();
+  });
+  it('the viewer kind follows the uploaded file: a signed PDF link is a PDF, a signed photo is an image', () => {
+    expect(documentKind('http://h/storage/soil_test_report/a.pdf?expires=2026-12-22T04%3A47%3A34.440Z&sig=af49')).toBe('pdf');
+    expect(documentKind('http://h/storage/soil_test_report/b.jpg?expires=e&sig=x.pdf')).toBe('image');
   });
 });

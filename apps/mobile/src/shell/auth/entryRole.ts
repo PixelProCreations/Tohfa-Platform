@@ -49,6 +49,44 @@ export function rolesForEntry<T extends { code?: unknown }>(
   return kept.length > 0 ? { ok: true, roles: kept } : { ok: false };
 }
 
+/** The farmer-side roles: FARMER, and FARMER_ADMIN (an elected farmer, BR-135). */
+const FARMER_SIDE_ROLES: readonly string[] = ['FARMER', 'FARMER_ADMIN'];
+/**
+ * The staff roles BR-135 never lets an account combine with another role.
+ * Listed so a malformed role list holding one still opens the staff console
+ * automatically instead of asking.
+ */
+const SOLO_STAFF_ROLES: readonly string[] = ['SUPER_ADMIN', 'TOHFA_ADMIN', 'MAIN_WH_ADMIN', 'SUB_WH_ADMIN'];
+
+/**
+ * BR-135 (owner request 2026-12-23): whether the farmer/staff Login must ASK
+ * which side to open, instead of opening the farmer side automatically.
+ *
+ * True only when the roles the server returned hold CUSTOMER together with a
+ * farmer-side role (FARMER or FARMER_ADMIN) and no solo staff role. A
+ * single-side account is not asked: farmer-only and staff accounts open as
+ * before, and a customer-only account is still refused on this entry.
+ *
+ * Only decides whether to ask. The answer is completed with a role the server
+ * listed (the client never grants one), and the server still authorises every
+ * call.
+ */
+export function needsEntryRoleChoice(roles: readonly { code?: unknown }[] | null | undefined): boolean {
+  const codes = (roles ?? []).map((r) => r?.code);
+  const hasCustomer = codes.includes(CUSTOMER_ROLE);
+  const hasFarmerSide = codes.some((c) => typeof c === 'string' && FARMER_SIDE_ROLES.includes(c));
+  const hasSoloStaff = codes.some((c) => typeof c === 'string' && SOLO_STAFF_ROLES.includes(c));
+  return hasCustomer && hasFarmerSide && !hasSoloStaff;
+}
+
+/**
+ * The role code a CUSTOMER choice completes with, or null when the server did
+ * not list CUSTOMER for this account (then nothing is selected).
+ */
+export function customerRoleCodeFrom(roles: readonly { code?: unknown }[] | null | undefined): string | null {
+  return (roles ?? []).some((r) => r?.code === CUSTOMER_ROLE) ? CUSTOMER_ROLE : null;
+}
+
 /**
  * The roles a restored session (Splash, Create Password) routes on. No
  * remembered entry, or one the account no longer matches, leaves the roles to

@@ -13,7 +13,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { makeCan, type Can } from '../permissions/can';
-import { MORE_ROWS, visibleMoreRows, type MoreRowId } from '../screens/more/moreMenuRows';
+import { MORE_GROUPS, MORE_ROWS, groupMoreRows, visibleMoreRows, type MoreRowId } from '../screens/more/moreMenuRows';
 
 interface RbacPermission {
   code: string;
@@ -185,5 +185,40 @@ describe('more menu rows: visibility', () => {
       'settings',
       'logout',
     ]);
+  });
+});
+
+describe('more menu rows: groups (bug sheet #19, Super Admin layout)', () => {
+  it('groups in the Super Admin More order: Farm & Produce, Sales & Money, People, System', () => {
+    expect(MORE_GROUPS.map((g) => g.id)).toEqual(['farmProduce', 'salesMoney', 'people', 'system']);
+  });
+
+  it('every row belongs to exactly one known group', () => {
+    const known = new Set(MORE_GROUPS.map((g) => g.id));
+    for (const row of MORE_ROWS) expect(known.has(row.group), row.id).toBe(true);
+  });
+
+  it('places each row in the same group as the Super Admin More screen', () => {
+    const groupOf = Object.fromEntries(MORE_ROWS.map((r) => [r.id, r.group]));
+    for (const id of ['farmers', 'produce', 'audit', 'inputs', 'pricing', 'purchase_sales', 'disputes'] as const) expect(groupOf[id], id).toBe('farmProduce');
+    for (const id of ['allocation', 'sales_orders', 'customers'] as const) expect(groupOf[id], id).toBe('salesMoney');
+    for (const id of ['workforce', 'staff', 'admin_accounts', 'community'] as const) expect(groupOf[id], id).toBe('people');
+    for (const id of ['switch_role', 'notifications', 'reports', 'settings', 'logout'] as const) expect(groupOf[id], id).toBe('system');
+  });
+
+  it('groupMoreRows keeps only visible rows and drops empty groups', () => {
+    expect(groupMoreRows(['settings', 'logout'])).toEqual([{ group: 'system', rows: ['settings', 'logout'] }]);
+    expect(groupMoreRows(['customers', 'farmers', 'logout', 'community'])).toEqual([
+      { group: 'farmProduce', rows: ['farmers'] },
+      { group: 'salesMoney', rows: ['customers'] },
+      { group: 'people', rows: ['community'] },
+      { group: 'system', rows: ['logout'] },
+    ]);
+  });
+
+  it('a Tohfa-like permission set sees Disputes, Community and Admin accounts (rbac.json grants them)', () => {
+    const can = makeCan(codesHeldBy('TOHFA_ADMIN'));
+    const visible = visibleMoreRows({ can, handlers: allHandlers, onLogout: noop });
+    for (const id of ['disputes', 'community', 'admin_accounts', 'customers'] as const) expect(visible, id).toContain(id);
   });
 });

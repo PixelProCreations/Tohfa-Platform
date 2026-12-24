@@ -40,6 +40,8 @@ import {
   adminFarmerListItem,
   listAdminFarmersQuery,
   updateAdminFarmerBody,
+  type AdminFarmerFarmProfile,
+  type AdminFarmerLandLocation,
   type AdminFarmerPayoutDestination,
 } from './admin-farmers.schema.js';
 import { createAdminFarmersService, farmerScopeFilter, zoneScopeFilter } from './admin-farmers.service.js';
@@ -136,6 +138,8 @@ function fakeRepo(
     document?: FarmerDocumentRow | null;
     destinations?: AdminFarmerPayoutDestination[];
     config?: Record<string, unknown>;
+    farmProfile?: AdminFarmerFarmProfile;
+    landLocations?: AdminFarmerLandLocation[];
   } = {},
 ): { repo: AdminFarmersRepo; calls: Calls } {
   const calls: Calls = { list: [], updateUser: [], updateFarmer: [], markVerified: [], scopes: [], zoneScopes: [] };
@@ -159,7 +163,10 @@ function fakeRepo(
       return profile !== null;
     },
     async findLandLocations() {
-      return [];
+      return state.landLocations ?? [];
+    },
+    async findFarmProfile() {
+      return state.farmProfile ?? { farmCount: 0, totalAreaAcres: null, cropNames: [], waterSources: [] };
     },
     async findCertificationSummary() {
       return { total: 0, verified: 0, verifiedCurrent: 0, verifiedExpired: 0, unverified: 0, rejected: 0, expired: 0, qualifying: 0, nextQualifyingExpiry: null };
@@ -376,6 +383,51 @@ describe('admin farmers: profile (BR-108c, BR-33b, BR-04)', () => {
     const { repo } = fakeRepo({ profile: aProfile({ overallRating: 72, ratingTier: { code: 'EXCELLENT', label: 'Top' } }) });
     const detail = await serviceWith(repo).get(superScope(), FARMER);
     expect(detail.rating).toEqual({ overallRating: 72, ratingTier: { code: 'EXCELLENT', label: 'Top' } });
+  });
+  it('BR-108h: the profile carries the farm-profile summary the repo built, allow-listed to four members, with no GPS', async () => {
+    const summary: AdminFarmerFarmProfile = { farmCount: 2, totalAreaAcres: 5.5, cropNames: ['Coffee', 'Tea'], waterSources: ['Stream'] };
+    const { repo } = fakeRepo({ farmProfile: { ...summary, centroidLat: 11.4, boundary: {} } as AdminFarmerFarmProfile });
+    const detail = await serviceWith(repo).get(superScope(), FARMER);
+    expect(adminFarmerDetail.parse(detail)).toEqual(detail);
+    expect(detail.farmProfile).toEqual(summary);
+    expect(Object.keys(detail.farmProfile).sort()).toEqual(['cropNames', 'farmCount', 'totalAreaAcres', 'waterSources']);
+  });
+
+  it('BR-108h: a farmer with no farm data has a zero/empty farm profile, not an invented one', async () => {
+    const { repo } = fakeRepo();
+    const detail = await serviceWith(repo).get(superScope(), FARMER);
+    expect(detail.farmProfile).toEqual({ farmCount: 0, totalAreaAcres: null, cropNames: [], waterSources: [] });
+  });
+
+  it('BR-108i: each land location carries water sources, notes, boundary area and createdAt, copied member by member (no storage key or extra geometry)', async () => {
+    const location: AdminFarmerLandLocation = {
+      id: '30000000-0000-4000-8000-000000000001',
+      name: 'Upper field',
+      surveyNumber: '112/3',
+      areaAcres: 2.5,
+      address: '4 Tea Estate Road',
+      village: 'Kil Kotagiri',
+      taluk: null,
+      district: 'The Nilgiris',
+      centroid: { lat: 11.4, lng: 76.7 },
+      hasBoundary: true,
+      boundary: { type: 'Polygon', coordinates: [] },
+      isPrimary: true,
+      createdAt: '2026-03-01T04:30:00.000Z',
+      waterSources: ['Stream'],
+      notes: 'Terraced slope',
+      boundaryAreaAcres: 2.4,
+      plots: [{ id: '40000000-0000-4000-8000-000000000001', name: 'Bed 1', areaAcres: 1, soilType: null, irrigationType: null, sunExposure: null }],
+    };
+    const leaky = { ...location, storageKey: 'farms/x.pdf', boundaryRaw: 'POLYGON((...))', farmerId: 'f' } as AdminFarmerLandLocation;
+    const { repo } = fakeRepo({ landLocations: [leaky] });
+    const detail = await serviceWith(repo).get(superScope(), FARMER);
+    expect(adminFarmerDetail.parse(detail)).toEqual(detail);
+    expect(detail.landLocations).toEqual([location]);
+    expect(Object.keys(detail.landLocations[0]!).sort()).toEqual(
+      ['address', 'areaAcres', 'boundary', 'boundaryAreaAcres', 'centroid', 'createdAt', 'district', 'hasBoundary', 'id', 'isPrimary', 'name', 'notes', 'plots', 'surveyNumber', 'taluk', 'village', 'waterSources'],
+    );
+    expect(JSON.stringify(detail.landLocations)).not.toMatch(/storageKey|boundaryRaw|farmerId/);
   });
 });
 
@@ -1000,6 +1052,70 @@ describeIfDatabase('admin farmers (PostgreSQL, rolled back)', () => {
       expect(detail.aadhaarLast4).toBe('4321');
       expect(JSON.stringify(detail)).not.toContain('tok-secret');
       expect(detail.zone).toMatchObject({ id: w.zoneA });
+    });
+  });
+
+  it('BR-108h: the farm profile summarises live farms, plots and crops (no GPS), and a Farmer Admin of another zone gets 404', async () => {
+    await inRollback(async (tx) => {
+      const w = await seed(tx);
+      const crops = (await tx.query<{ id: string; name: string }>(`SELECT id, name FROM crop_master WHERE deleted_at IS NULL ORDER BY name LIMIT 3`)).rows;
+      expect(crops.length, 'three seeded crops').toBe(3);
+      const farm = async (name: string, area: number | null, water: string[], deleted = false): Promise<string> =>
+        (
+          await tx.query<{ id: string }>(
+            `INSERT INTO farms (farmer_id, name, area_acres, water_sources, centroid_lat, centroid_lng, deleted_at)
+             VALUES ($1, $2, $3, $4, 11.4, 76.7, CASE WHEN $5 THEN now() END) RETURNING id`,
+            [w.farmerA, name, area, water, deleted],
+          )
+        ).rows[0]!.id;
+      const plot = async (farmId: string, name: string): Promise<string> =>
+        (await tx.query<{ id: string }>(`INSERT INTO plots (farm_id, name) VALUES ($1, $2) RETURNING id`, [farmId, name])).rows[0]!.id;
+      const plant = (plotId: string, cropId: string, status = 'GROWING', deleted = false) =>
+        tx.query(`INSERT INTO farm_crops (plot_id, crop_id, status, deleted_at) VALUES ($1, $2, $3, CASE WHEN $4 THEN now() END)`, [plotId, cropId, status, deleted]);
+
+      const upper = await farm('Upper', 2.5, ['Stream', 'Open well'], false);
+      const lower = await farm('Lower', 3, [' Stream '], false);
+      const sold = await farm('Sold', 9, ['Borewell'], true);
+      const p1 = await plot(upper, 'Bed 1');
+      const p2 = await plot(lower, 'Bed 2');
+      const p3 = await plot(sold, 'Bed 3');
+      await plant(p1, crops[0]!.id, 'GROWING');
+      await plant(p2, crops[0]!.id, 'HARVESTED'); // same crop twice: listed once
+      await plant(p2, crops[1]!.id, 'FAILED'); // a failed planting is not what the farm grows
+      await plant(p1, crops[2]!.id, 'PLANNED', true); // deleted planting
+      await plant(p3, crops[2]!.id, 'GROWING'); // on a deleted farm
+
+      const detail = await service(tx).get(superScope(), w.farmerA);
+      expect(adminFarmerDetail.parse(detail)).toEqual(detail);
+      expect(detail.farmProfile).toEqual({ farmCount: 2, totalAreaAcres: 5.5, cropNames: [crops[0]!.name], waterSources: ['Open well', 'Stream'] });
+      expect(JSON.stringify(detail.farmProfile)).not.toMatch(/11\.4|76\.7|Upper|Lower/);
+
+      const empty = await service(tx).get(superScope(), w.farmerB);
+      expect(empty.farmProfile).toEqual({ farmCount: 0, totalAreaAcres: null, cropNames: [], waterSources: [] });
+
+      const error = await caught(service(tx).get(farmerAdminScope([w.zoneB]), w.farmerA));
+      expect(error.status).toBe(404);
+    });
+  });
+
+  it('BR-108i: land locations carry trimmed water sources ([] when none), trimmed notes (null when blank), boundary area and createdAt; a Farmer Admin of another zone gets 404', async () => {
+    await inRollback(async (tx) => {
+      const w = await seed(tx);
+      await tx.query(
+        `INSERT INTO farms (farmer_id, name, area_acres, water_sources, notes, boundary_area_acres, is_primary, created_at)
+         VALUES ($1, 'Upper', 2.5, ARRAY[' Stream ', '', 'Open well'], '  Terraced slope  ', 2.4, true, '2026-03-01T04:30:00Z')`,
+        [w.farmerA],
+      );
+      await tx.query(`INSERT INTO farms (farmer_id, name, notes, created_at) VALUES ($1, 'Lower', '   ', '2026-03-02T04:30:00Z')`, [w.farmerA]);
+
+      const detail = await service(tx).get(superScope(), w.farmerA);
+      expect(adminFarmerDetail.parse(detail)).toEqual(detail);
+      const [upper, lower] = detail.landLocations;
+      expect(upper).toMatchObject({ name: 'Upper', waterSources: ['Stream', 'Open well'], notes: 'Terraced slope', boundaryAreaAcres: 2.4, areaAcres: 2.5, createdAt: '2026-03-01T04:30:00.000Z' });
+      expect(lower).toMatchObject({ name: 'Lower', waterSources: [], notes: null, boundaryAreaAcres: null, createdAt: '2026-03-02T04:30:00.000Z' });
+
+      const error = await caught(service(tx).get(farmerAdminScope([w.zoneB]), w.farmerA));
+      expect(error.status).toBe(404);
     });
   });
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { type Can } from '../../permissions/can';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { useFlowBack } from '../warehouse/useFlowBack';
 import { useFarmerList } from '../../api/farmerHooks';
 import {
   AdminAllFarmersScreen,
@@ -157,10 +158,44 @@ export function FarmerManagementFlow({
     openFromCompliance(cFarmer, 'Ratings');
   };
 
+  /**
+   * "View Audit Record" opens the farmer's audit records (and from there one
+   * record's detail). It used to open the farmer detail on its Farmer Records
+   * tab, which holds diary / farm records, not audits.
+   */
   const handleViewAuditRecord = (cFarmer: ComplianceFarmer) => {
     if (!hasPermission('audit.view') && !hasPermission('farmer.profile.view_all')) return;
-    openFromCompliance(cFarmer, 'Farmer Records');
+    const live = allFarmers.find((f) => f.id === cFarmer.id);
+    if (live === undefined) return;
+    setSelectedComplianceMeta(cFarmer);
+    setSelectedFarmer(live);
+    setAuditHistoryReturnView('compliance');
+    setSubView('audit_history');
   };
+
+  /**
+   * Android back inside the flow: the same target as the on-screen back of the
+   * Quick Access screens and the audit screens. At the overview the press falls
+   * through to the host. The farmer detail is not listed: it has its own
+   * BackHandler (inline payout / rating views first, then its onBack), and
+   * this listener, re-added on every render, would otherwise pre-empt it. Without it, back on "Farm Records" or "Verification &
+   * Compliance" left the Farmers tab altogether.
+   */
+  useFlowBack(() => {
+    if (subView === 'records_list' || subView === 'compliance' || subView === 'all_farmers' || subView === 'applications') {
+      setSubView('overview');
+      return true;
+    }
+    if (subView === 'audit_history') {
+      setSubView(auditHistoryReturnView);
+      return true;
+    }
+    if (subView === 'audit_record') {
+      setSubView(auditRecordReturnView);
+      return true;
+    }
+    return false;
+  });
 
   const handleViewHistory = (cFarmer: ComplianceFarmer) => {
     if (!hasPermission('audit.view') && !hasPermission('farmer.profile.view_all')) return;
@@ -174,6 +209,8 @@ export function FarmerManagementFlow({
         isLoading={farmerListQuery.isLoading}
         error={farmerListQuery.error}
         onRetry={farmerListQuery.refresh}
+        hasMore={farmerListQuery.hasMore}
+        onLoadMore={farmerListQuery.loadMore}
         onBack={() => setSubView('overview')}
         onSelectRecord={(farmer) => {
           setSelectedFarmer(farmer);
@@ -216,6 +253,7 @@ export function FarmerManagementFlow({
         error={farmerListQuery.error}
         onRetry={farmerListQuery.refresh}
         hasMore={farmerListQuery.hasMore}
+        onLoadMore={farmerListQuery.loadMore}
         warehouseId={warehouseId}
         onBack={() => setSubView('overview')}
         onViewCompliance={handleViewCompliance}

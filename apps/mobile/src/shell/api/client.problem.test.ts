@@ -156,6 +156,24 @@ describe('refresh skip-list', () => {
     expect(onAuthFailure).not.toHaveBeenCalled();
   });
 
+  // Found on the emulator (FM-AUTH-085): POST /auth/reset-password answers a wrong code with
+  // 401 OTP_INVALID. Off the skip-list, the client tried a refresh with no tokens, called
+  // onAuthFailure and dropped the user on Welcome instead of showing the error.
+  it('BR-32: a wrong password-reset code (401 OTP_INVALID) neither refreshes nor signs the user out', async () => {
+    const onAuthFailure = vi.fn();
+    setOnAuthFailure(onAuthFailure);
+    const fetchMock = vi.fn(async () =>
+      problemResponse(401, { type: 'about:blank', title: 'Invalid OTP', status: 401, code: 'OTP_INVALID' }),
+    );
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const err = (await request('/auth/reset-password', { method: 'POST', body: {} }).catch(
+      (e: unknown) => e,
+    )) as ApiError;
+    expect(err.code).toBe('OTP_INVALID');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onAuthFailure).not.toHaveBeenCalled();
+  });
+
   it('/auth/me is not on the skip-list', () => {
     expect(isAuthEndpoint('/auth/me')).toBe(false);
     expect(isAuthEndpoint('/customers/me')).toBe(false);

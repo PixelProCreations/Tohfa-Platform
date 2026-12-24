@@ -22,12 +22,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type * as TransfersModule from '../api/transfers';
 import type * as WarehouseListModule from '../api/warehouseList';
 import type * as FinanceModule from '../api/finance';
+import type * as PayoutsModule from '../api/payouts';
+import { ApiError } from '../../../shell/api/client';
 
 vi.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
   Alert: { alert: vi.fn() },
   BackHandler: { addEventListener: vi.fn(() => ({ remove: () => undefined })) },
   Platform: { OS: 'android', select: (o: Record<string, unknown>) => o['android'] ?? o['default'] },
+  RefreshControl: 'RefreshControl',
   SafeAreaView: 'SafeAreaView',
   ScrollView: 'ScrollView',
   StatusBar: 'StatusBar',
@@ -61,6 +64,17 @@ const api = vi.hoisted(() => ({
   getWarehouseCapacity: vi.fn(),
   getFinanceRevenueReport: vi.fn(),
   getFinanceExpenseReport: vi.fn(),
+  listPayouts: vi.fn(),
+  getPayoutDetail: vi.fn(),
+  approvePayout: vi.fn(),
+  rejectPayout: vi.fn(),
+}));
+vi.mock('../api/payouts', async (importOriginal) => ({
+  ...(await importOriginal<typeof PayoutsModule>()),
+  listPayouts: api.listPayouts,
+  getPayoutDetail: api.getPayoutDetail,
+  approvePayout: api.approvePayout,
+  rejectPayout: api.rejectPayout,
 }));
 vi.mock('../api/transfers', async (importOriginal) => ({
   ...(await importOriginal<typeof TransfersModule>()),
@@ -86,7 +100,7 @@ vi.mock('../api/finance', async (importOriginal) => ({
 }));
 
 import { Alert } from 'react-native';
-import { ApprovalsInboxScreen, type ApprovalItem } from '../screens/dashboard/ApprovalsInboxScreen';
+import { ApprovalsInboxScreen, applyFilters, countByType, type ApprovalItem } from '../screens/dashboard/ApprovalsInboxScreen';
 import { ApprovalDetailPayoutScreen } from '../screens/dashboard/ApprovalDetailPayoutScreen';
 import { FinanceBusinessOverviewScreen } from '../screens/dashboard/FinanceBusinessOverviewScreen';
 import { makeCan } from '../permissions/can';
@@ -138,6 +152,7 @@ async function mount(el: React.ReactElement) {
 const noop = () => undefined;
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';
+const PAYOUT_ID = '3c4d5e6f-7081-4923-8a45-6b7c8d9e0f12';
 const emptyPage = { items: [], page: { nextCursor: null, hasMore: false } };
 const offsetPage = (items: unknown[]) => ({ items, page: 1, pageSize: 100, total: items.length });
 
@@ -177,6 +192,8 @@ beforeEach(() => {
   api.getWarehouseCapacity.mockRejectedValue(new Error('no capacity'));
   api.getFinanceRevenueReport.mockRejectedValue(new Error('off'));
   api.getFinanceExpenseReport.mockRejectedValue(new Error('off'));
+  api.listPayouts.mockResolvedValue({ items: [], nextCursor: null, hasMore: false });
+  api.getPayoutDetail.mockRejectedValue(new Error('not stubbed'));
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -285,6 +302,146 @@ describe('Approvals Inbox', () => {
     expect(api.listAdminListings.mock.calls.length).toBeGreaterThan(calls);
     expect(byId(tree, 'saApprovals.search').length).toBeGreaterThan(0);
   });
+
+  it('BR-31: payouts awaiting the second approval are listed (payout.view + payout.approve_above_10k only) and open as {type: payout, id}', async () => {
+    await mount(<ApprovalsInboxScreen {...props({ can: makeCan(['payout.view']) })} />);
+    expect(api.listPayouts).not.toHaveBeenCalled();
+
+    api.listPayouts.mockResolvedValue({
+      items: [
+        { id: PAYOUT_ID, payoutNumber: 'PO-2026-000871', farmerId: 'f', farmerName: 'Meena', amount: '18400.00', status: 'PENDING_APPROVAL', requestedAt: iso(5), requestedBy: 'Ravi' },
+      ],
+      nextCursor: null,
+      hasMore: false,
+    });
+    const selected: ApprovalItem[] = [];
+    const tree = await mount(
+      <ApprovalsInboxScreen
+        {...props({ can: makeCan(['payout.view', 'payout.approve_above_10k']), onSelectApproval: (i: ApprovalItem) => selected.push(i) })}
+      />,
+    );
+    expect(api.listPayouts).toHaveBeenCalledWith({ status: 'PENDING_APPROVAL', limit: 100 }, expect.anything());
+    const text = allText(tree);
+    expect(text).toContain('PO-2026-000871 · Meena · ₹18,400');
+    expect(text).toContain('Requested by Ravi');
+    const card = hostButtons(tree).find((n) => typeof n.props.onPress === 'function' && allTextOfInstance(n).includes('PO-2026-000871'));
+    await act(async () => card!.props.onPress());
+    expect(selected[0]).toMatchObject({ id: PAYOUT_ID, type: 'payout' });
+  });
+
+  it('every row type hands the host its entity id and type (the detail is opened from those)', async () => {
+    api.listAdminListings.mockResolvedValue({
+      items: [{ id: 'l1', cropId: 'c', cropName: 'Tomato', grade: 'GRADE_1', quantityKg: '1', askingPricePerKg: '1.00', status: 'PENDING_APPROVAL', createdAt: iso(2), farmerName: 'Selvi' }],
+      page: { nextCursor: null, hasMore: false },
+    });
+    api.listFarmerApplications.mockResolvedValue({
+      items: [{ id: 'a1', fullName: 'Asha', status: 'SUBMITTED', submittedAt: iso(5), createdAt: iso(5), completedSteps: [], mobile: 'x' }],
+      page: { nextCursor: null, hasMore: false },
+    });
+    const selected: ApprovalItem[] = [];
+    const tree = await mount(<ApprovalsInboxScreen {...props({ onSelectApproval: (i: ApprovalItem) => selected.push(i) })} />);
+    const cards = hostButtons(tree).filter((n) => typeof n.props.onPress === 'function' && /Tomato|Asha/.test(allTextOfInstance(n)));
+    for (const c of cards) await act(async () => c.props.onPress());
+    expect(selected.map((s) => `${s.type}:${s.id}`).sort()).toEqual(['farmer_application:a1', 'listing:l1']);
+  });
+});
+
+describe('Approvals Inbox: filters, refresh and states', () => {
+  const props = (over: Record<string, unknown> = {}) => ({
+    can: makeCan(ALL_APPROVAL_CODES),
+    onBack: noop,
+    onSelectApproval: noop,
+    ...over,
+  });
+  const twoKinds = () => {
+    api.listFarmerApplications.mockResolvedValue({
+      items: [{ id: 'a1', fullName: 'Asha', status: 'SUBMITTED', submittedAt: iso(5), createdAt: iso(5), completedSteps: [], mobile: 'x' }],
+      page: { nextCursor: null, hasMore: false },
+    });
+    api.listAdminListings.mockResolvedValue({
+      items: [
+        { id: 'l1', cropId: 'c', cropName: 'Tomato', grade: 'GRADE_1', quantityKg: '1', askingPricePerKg: '1.00', status: 'PENDING_APPROVAL', createdAt: iso(2), farmerName: 'Selvi' },
+        { id: 'l2', cropId: 'c', cropName: 'Beans', grade: 'GRADE_2', quantityKg: '1', askingPricePerKg: '1.00', status: 'PENDING_APPROVAL', createdAt: iso(3), farmerName: 'Ravi' },
+      ],
+      page: { nextCursor: null, hasMore: false },
+    });
+  };
+  const item = (type: ApprovalItem['type'], title: string): ApprovalItem => ({ id: title, type, category: type, statusText: 's', title, meta: 'm' });
+
+  it('countByType lists only kinds with rows, in inbox order; applyFilters combines kind and search', () => {
+    const items = [item('listing', 'Tomato'), item('payout', 'PO-1'), item('listing', 'Beans')];
+    expect(countByType(items)).toEqual([
+      { type: 'payout', count: 1 },
+      { type: 'listing', count: 2 },
+    ]);
+    expect(countByType([])).toEqual([]);
+    expect(applyFilters(items, 'listing', '').map((i) => i.title)).toEqual(['Tomato', 'Beans']);
+    expect(applyFilters(items, 'listing', 'bean').map((i) => i.title)).toEqual(['Beans']);
+    expect(applyFilters(items, 'All', 'po-').map((i) => i.title)).toEqual(['PO-1']);
+  });
+
+  it('a chip per kind with rows, carrying its count; pressing one narrows the list', async () => {
+    twoKinds();
+    const tree = await mount(<ApprovalsInboxScreen {...props()} />);
+    const chipCount = (id: string) => allTextOfInstance(byId(tree, `saApprovals.chip.${id}`)[0]!);
+    expect(chipCount('All')).toContain('3');
+    expect(chipCount('farmer_application')).toContain('1');
+    expect(chipCount('listing')).toContain('2');
+    expect(byId(tree, 'saApprovals.chip.payout')).toHaveLength(0);
+    await act(async () => byId(tree, 'saApprovals.chip.listing')[0]!.props.onPress());
+    const text = allText(tree);
+    expect(text).toContain('Tomato Grade 1 · Selvi');
+    expect(text).not.toContain('Asha');
+    expect(text).toContain(t('saApprovals.typeCount', { type: t('saApprovals.cat.listing'), count: 2 }));
+  });
+
+  it('chip counts follow the search', async () => {
+    twoKinds();
+    const tree = await mount(<ApprovalsInboxScreen {...props()} />);
+    await act(async () => byId(tree, 'saApprovals.search')[0]!.props.onChangeText('tomato'));
+    expect(allTextOfInstance(byId(tree, 'saApprovals.chip.All')[0]!)).toContain('1');
+    expect(byId(tree, 'saApprovals.chip.farmer_application')).toHaveLength(0);
+  });
+
+  it('a search with no match shows the no-match state, and Clear filters brings the rows back', async () => {
+    twoKinds();
+    const tree = await mount(<ApprovalsInboxScreen {...props()} />);
+    await act(async () => byId(tree, 'saApprovals.search')[0]!.props.onChangeText('zzz'));
+    expect(byId(tree, 'saApprovals.empty').length).toBeGreaterThan(0);
+    expect(allText(tree)).toContain(t('saApprovals.noMatchTitle'));
+    await act(async () => byId(tree, 'saApprovals.empty.clear')[0]!.props.onPress());
+    expect(allText(tree)).toContain(t('saApprovals.allCount', { count: 3 }));
+    expect(byId(tree, 'saApprovals.empty')).toHaveLength(0);
+  });
+
+  it('with nothing waiting, the empty state says all caught up (no clear button)', async () => {
+    const tree = await mount(<ApprovalsInboxScreen {...props()} />);
+    expect(allText(tree)).toContain(t('saApprovals.emptyTitle'));
+    expect(byId(tree, 'saApprovals.empty.clear')).toHaveLength(0);
+  });
+
+  it('pull-to-refresh refetches every enabled source', async () => {
+    twoKinds();
+    const tree = await mount(<ApprovalsInboxScreen {...props()} />);
+    const before = api.listAdminListings.mock.calls.length;
+    const appsBefore = api.listFarmerApplications.mock.calls.length;
+    const control = byId(tree, 'saApprovals.scroll')[0]!.props.refreshControl as React.ReactElement<{ onRefresh: () => void }>;
+    await act(async () => control.props.onRefresh());
+    await flush();
+    expect(api.listAdminListings.mock.calls.length).toBeGreaterThan(before);
+    expect(api.listFarmerApplications.mock.calls.length).toBeGreaterThan(appsBefore);
+    expect(api.listPayouts).not.toHaveBeenCalled();
+  });
+
+  it('every row is a labelled button that names its kind, title and status', async () => {
+    twoKinds();
+    const tree = await mount(<ApprovalsInboxScreen {...props()} />);
+    const card = byId(tree, 'saApprovals.card.listing.l1')[0]!;
+    expect(card.props.accessibilityRole).toBe('button');
+    expect(String(card.props.accessibilityLabel)).toContain('Tomato Grade 1 · Selvi');
+    expect(String(card.props.accessibilityLabel)).toContain(t('saApprovals.cat.listing'));
+    expect(String(card.props.accessibilityLabel)).toContain(t('saApprovals.status.pendingReview'));
+  });
 });
 
 function allTextOfInstance(n: ReactTestInstance): string {
@@ -299,46 +456,176 @@ function allTextOfInstance(n: ReactTestInstance): string {
 describe('Approval Detail (payout)', () => {
   const SECTION_ROWS: Record<string, number> = { farmer: 4, purchase: 8, calc: 5, history: 5, payment: 6 };
 
-  it('design parity: all five sections, every row, the audit line, banner, note and both buttons render', async () => {
-    const tree = await mount(<ApprovalDetailPayoutScreen onBack={noop} />);
+  const ALL_PAYOUT = makeCan(['payout.view', 'payout.approve_above_10k', 'payout.reject']);
+  const detail = (over: Record<string, unknown> = {}) => ({
+    id: PAYOUT_ID,
+    payoutNumber: 'PO-2026-000871',
+    farmerId: '00000000-0000-4000-8000-0000000000f1',
+    farmerName: 'Meena',
+    farmerCode: 'TOHFA-F-2026-0002',
+    farmerContact: '******3210',
+    verifiedPayoutAccount: '•••• 0042',
+    amount: '18400.00',
+    status: 'PENDING_APPROVAL',
+    requestedAt: iso(30),
+    requestedBy: 'Ravi',
+    requiresDualApproval: true,
+    initiatedBy: '00000000-0000-4000-8000-0000000000e1',
+    approvals: [],
+    mode: 'NEFT',
+    gatewayPayoutId: null,
+    paidAt: null,
+    bankReference: null,
+    purchaseOrderNumber: 'PO-77',
+    goodsReceiptNumber: 'GRN-55',
+    produce: 'Beans',
+    acceptedQuantity: '300.000',
+    acceptedGrade: 'GRADE_1',
+    unitPrice: '61.33',
+    purchaseValue: '18400.00',
+    items: [{ id: 'i1', amount: '18400.00' }],
+    netPayableAmount: '18400.00',
+    approvedAdjustments: '0.00',
+    calculationReference: 'CALC-PO-2026-000871',
+    approver: null,
+    rejectionReason: null,
+    ...over,
+  });
+  const answer = (status: string) => ({ id: PAYOUT_ID, payoutNumber: 'PO-2026-000871', farmerId: 'f', amount: '18400.00', status, requiresDualApproval: true });
+  const alertButtons = (call: number) => vi.mocked(Alert.alert).mock.calls[call]![2]!;
+
+  it('design parity: all five sections and every row render; without access nothing is read and the state says so', async () => {
+    const tree = await mount(<ApprovalDetailPayoutScreen payoutId={PAYOUT_ID} onBack={noop} />);
     for (const [id, rows] of Object.entries(SECTION_ROWS)) {
       const section = byId(tree, `saPayout.section.${id}`)[0];
       expect(section, id).toBeDefined();
       expect(section!.findAll((n) => typeof n.type === 'string' && String(n.props.testID ?? '').startsWith('saPayout.row.')).length).toBe(rows);
     }
-    for (const id of ['saPayout.audit', 'saPayout.warning', 'saPayout.note', 'saPayout.approve', 'saPayout.reject', 'saPayout.back']) {
+    for (const id of ['saPayout.audit', 'saPayout.note', 'saPayout.approve', 'saPayout.reject', 'saPayout.back', 'saPayout.noAccess']) {
       expect(byId(tree, id).length, id).toBeGreaterThan(0);
     }
+    expect(api.getPayoutDetail).not.toHaveBeenCalled();
+    expect(byId(tree, 'saPayout.approve')[0]!.props.disabled).toBe(true);
+    expect(byId(tree, 'saPayout.reject')[0]!.props.disabled).toBe(true);
     const text = allText(tree);
     expect(text).toContain(t('saApprovals.payout.headerTitle', { id: DASH }));
-    // 28 rows: 27 dashes plus the one static "Not shown here"; the audit line adds three more.
-    expect(text.split(DASH).length - 1).toBeGreaterThanOrEqual(27);
-    for (const fixture of ['FMR-00098', 'Kumar', 'PO-0002', '12,600', '18,000', '0123', 'CALC-PAY', 'Demo TOHFA', 'Beans', '300 kg']) {
+    for (const fixture of ['FMR-00098', 'Kumar', 'PO-0002', '12,600', '18,000', '0123', 'CALC-PAY', 'Demo TOHFA']) {
       expect(text).not.toContain(fixture);
     }
   });
 
-  it('without host callbacks (or without the approve code) both buttons are disabled', async () => {
-    const plain = await mount(<ApprovalDetailPayoutScreen payoutId="PY-1" can={makeCan(['payout.approve_above_10k'])} onBack={noop} />);
-    expect(byId(plain, 'saPayout.approve')[0]!.props.disabled).toBe(true);
-    expect(byId(plain, 'saPayout.reject')[0]!.props.disabled).toBe(true);
-    const denied = await mount(<ApprovalDetailPayoutScreen can={makeCan([])} onBack={noop} onApprove={vi.fn()} onReject={vi.fn()} />);
-    expect(byId(denied, 'saPayout.approve')[0]!.props.disabled).toBe(true);
+  it('BR-31: loads GET /admin/payouts/{id} and shows the real payout; the dual-approval banner and line come from the server flag', async () => {
+    api.getPayoutDetail.mockResolvedValue(detail());
+    const tree = await mount(<ApprovalDetailPayoutScreen payoutId={PAYOUT_ID} can={ALL_PAYOUT} onBack={noop} />);
+    expect(api.getPayoutDetail).toHaveBeenCalledWith(PAYOUT_ID, expect.anything());
+    const text = allText(tree);
+    expect(text).toContain(t('saApprovals.payout.headerTitle', { id: 'PO-2026-000871' }));
+    for (const shown of ['Meena', 'TOHFA-F-2026-0002', '******3210', 'PO-77', 'GRN-55', 'Beans', '300 kg', '₹18,400', 'CALC-PO-2026-000871', 'NEFT', 'Ravi']) {
+      expect(text, shown).toContain(shown);
+    }
+    // The farmer uuid is never displayed.
+    expect(text).not.toContain('00000000-0000-4000-8000-0000000000f1');
+    expect(text).toContain(t('approvalDetail.payout.dual.awaiting'));
+    expect(byId(tree, 'saPayout.warning').length).toBeGreaterThan(0);
+    expect(byId(tree, 'saPayout.approve')[0]!.props.disabled).toBe(false);
+    expect(byId(tree, 'saPayout.reject')[0]!.props.disabled).toBe(false);
+
+    api.getPayoutDetail.mockResolvedValue(detail({ amount: '500.00', netPayableAmount: '500.00', requiresDualApproval: false }));
+    const small = await mount(<ApprovalDetailPayoutScreen payoutId={PAYOUT_ID} can={ALL_PAYOUT} onBack={noop} />);
+    expect(allText(small)).toContain(t('approvalDetail.payout.dual.notRequired'));
+    expect(byId(small, 'saPayout.warning')).toHaveLength(0);
   });
 
-  it('with the code and callbacks: confirm, then call the host with the note', async () => {
-    const onApprove = vi.fn();
-    const onBack = vi.fn();
-    const tree = await mount(
-      <ApprovalDetailPayoutScreen can={makeCan(['payout.approve_above_10k'])} onBack={onBack} onApprove={onApprove} onReject={vi.fn()} />,
+  it('a payout that is no longer awaiting approval cannot be approved or rejected', async () => {
+    api.getPayoutDetail.mockResolvedValue(
+      detail({ status: 'APPROVED', approvals: [{ approverId: 'u2', approverName: 'Second SA', approverRoleCode: 'SUPER_ADMIN', approvedAt: iso(1) }] }),
     );
-    await act(async () => byId(tree, 'saPayout.note')[0]!.props.onChangeText('ok'));
+    const tree = await mount(<ApprovalDetailPayoutScreen payoutId={PAYOUT_ID} can={ALL_PAYOUT} onBack={noop} />);
+    expect(allText(tree)).toContain('Second SA');
+    expect(allText(tree)).toContain(t('approvalDetail.payout.dual.recorded', { count: 1 }));
+    expect(byId(tree, 'saPayout.approve')[0]!.props.disabled).toBe(true);
+    expect(byId(tree, 'saPayout.reject')[0]!.props.disabled).toBe(true);
+  });
+
+  it('BR-31/BR-72: Approve confirms, POSTs with an Idempotency-Key and the note, and reports what the server answered', async () => {
+    api.getPayoutDetail.mockResolvedValue(detail());
+    api.approvePayout.mockResolvedValue(answer('PENDING_APPROVAL'));
+    const onDecided = vi.fn();
+    const tree = await mount(<ApprovalDetailPayoutScreen payoutId={PAYOUT_ID} can={ALL_PAYOUT} onBack={noop} onDecided={onDecided} />);
+    await act(async () => byId(tree, 'saPayout.note')[0]!.props.onChangeText('  checked GRN  '));
     await act(async () => byId(tree, 'saPayout.approve')[0]!.props.onPress());
-    const buttons = vi.mocked(Alert.alert).mock.calls[0]![2]!;
-    expect(onApprove).not.toHaveBeenCalled();
-    await act(async () => buttons[1]!.onPress!());
-    expect(onApprove).toHaveBeenCalledWith('ok');
-    expect(onBack).toHaveBeenCalled();
+    expect(api.approvePayout).not.toHaveBeenCalled();
+    await act(async () => alertButtons(0)[1]!.onPress!());
+    await flush();
+    expect(api.approvePayout).toHaveBeenCalledTimes(1);
+    const [id, body, key] = api.approvePayout.mock.calls[0]!;
+    expect(id).toBe(PAYOUT_ID);
+    expect(body).toEqual({ note: 'checked GRN' });
+    expect(typeof key).toBe('string');
+    expect(String(key).length).toBeGreaterThan(0);
+    // Still PENDING_APPROVAL after this approval: "recorded", never "approved".
+    expect(vi.mocked(Alert.alert).mock.calls[1]![0]).toBe(t('approvalDetail.payout.recorded.title'));
+    expect(onDecided).not.toHaveBeenCalled();
+    await act(async () => alertButtons(1)[0]!.onPress!());
+    expect(onDecided).toHaveBeenCalledWith(expect.objectContaining({ status: 'PENDING_APPROVAL' }));
+  });
+
+  it('BR-31: a refused approval (initiator approving) is shown and no success is claimed; a retry replays the same key', async () => {
+    api.getPayoutDetail.mockResolvedValue(detail());
+    api.approvePayout.mockRejectedValueOnce(
+      new ApiError({ type: 'about:blank', title: 'SAME_ACTOR_APPROVAL', status: 403, code: 'SAME_ACTOR_APPROVAL' as never }),
+    );
+    const tree = await mount(<ApprovalDetailPayoutScreen payoutId={PAYOUT_ID} can={ALL_PAYOUT} onBack={noop} />);
+    await act(async () => byId(tree, 'saPayout.approve')[0]!.props.onPress());
+    await act(async () => alertButtons(0)[1]!.onPress!());
+    await flush();
+    expect(byId(tree, 'saPayout.actionError').length).toBeGreaterThan(0);
+    expect(vi.mocked(Alert.alert)).toHaveBeenCalledTimes(1);
+
+    api.approvePayout.mockResolvedValueOnce(answer('APPROVED'));
+    await act(async () => byId(tree, 'saPayout.approve')[0]!.props.onPress());
+    await act(async () => alertButtons(1)[1]!.onPress!());
+    await flush();
+    expect(api.approvePayout.mock.calls[1]![2]).toBe(api.approvePayout.mock.calls[0]![2]);
+    expect(vi.mocked(Alert.alert).mock.calls[2]![0]).toBe(t('approvalDetail.payout.approved.title'));
+  });
+
+  it('BR-228: Reject first asks for a reason of at least 5 characters, then POSTs it with an Idempotency-Key', async () => {
+    api.getPayoutDetail.mockResolvedValue(detail());
+    api.rejectPayout.mockResolvedValue(answer('REJECTED'));
+    const tree = await mount(<ApprovalDetailPayoutScreen payoutId={PAYOUT_ID} can={ALL_PAYOUT} onBack={noop} />);
+    await act(async () => byId(tree, 'saPayout.reject')[0]!.props.onPress());
+    expect(api.rejectPayout).not.toHaveBeenCalled();
+    expect(byId(tree, 'saPayout.reasonHint').length).toBeGreaterThan(0);
+    expect(byId(tree, 'saPayout.reject')[0]!.props.disabled).toBe(true);
+    await act(async () => byId(tree, 'saPayout.note')[0]!.props.onChangeText('Wrong'));
+    expect(byId(tree, 'saPayout.reject')[0]!.props.disabled).toBe(false);
+    await act(async () => byId(tree, 'saPayout.reject')[0]!.props.onPress());
+    await act(async () => alertButtons(0)[1]!.onPress!());
+    await flush();
+    expect(api.rejectPayout).toHaveBeenCalledTimes(1);
+    const [id, body, key] = api.rejectPayout.mock.calls[0]!;
+    expect(id).toBe(PAYOUT_ID);
+    expect(body).toEqual({ reason: 'Wrong' });
+    expect(String(key).length).toBeGreaterThan(0);
+    expect(vi.mocked(Alert.alert).mock.calls[1]![0]).toBe(t('approvalDetail.payout.rejected.title'));
+  });
+
+  it('without the decision codes the payout is shown but both buttons stay disabled', async () => {
+    api.getPayoutDetail.mockResolvedValue(detail());
+    const tree = await mount(<ApprovalDetailPayoutScreen payoutId={PAYOUT_ID} can={makeCan(['payout.view'])} onBack={noop} />);
+    expect(allText(tree)).toContain('Meena');
+    expect(byId(tree, 'saPayout.approve')[0]!.props.disabled).toBe(true);
+    expect(byId(tree, 'saPayout.reject')[0]!.props.disabled).toBe(true);
+  });
+
+  it('a failed read shows the error with Retry', async () => {
+    api.getPayoutDetail.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(detail());
+    const tree = await mount(<ApprovalDetailPayoutScreen payoutId={PAYOUT_ID} can={ALL_PAYOUT} onBack={noop} />);
+    expect(byId(tree, 'saPayout.loadError').length).toBeGreaterThan(0);
+    await act(async () => byId(tree, 'saPayout.retry')[0]!.props.onPress());
+    await flush();
+    expect(allText(tree)).toContain('Meena');
   });
 });
 
@@ -426,6 +713,8 @@ describe('source guards', () => {
   const FILES = [
     'ApprovalsInboxScreen.tsx',
     'ApprovalDetailPayoutScreen.tsx',
+    'approvalPayoutModel.ts',
+    'ApprovalDetailHost.tsx',
     'FinanceBusinessOverviewScreen.tsx',
     'saOverviewFormat.ts',
   ];

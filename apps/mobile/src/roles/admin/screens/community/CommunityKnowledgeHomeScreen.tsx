@@ -28,6 +28,7 @@ import { useAdminQaQuestions } from '../../api/qaHooks';
 import { countLoadedWhere } from '../../api/hookHelpers';
 import { t } from '../../i18n';
 import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
+import { canManageDailyTips } from './dailyTipsLogic';
 import { canManageLearning, dash, joinMeta, sumTotalsText, totalText, totalWithActiveText } from './communityLogic';
 import { canModerateCommunities } from './communitiesLogic';
 
@@ -104,6 +105,7 @@ export interface CommunityKnowledgeHomeScreenProps {
   onNavigateAllCommunities?: () => void;
   onNavigateCreateGroup?: () => void;
   onNavigateAllGroups?: () => void;
+  onNavigateDailyTips?: () => void;
   onNavigateCreateCommunity?: () => void;
   onViewActivityDetails?: (activityId: string) => void;
 }
@@ -133,6 +135,7 @@ export function CommunityKnowledgeHomeScreen({
   onNavigateAllCommunities,
   onNavigateCreateGroup,
   onNavigateAllGroups,
+  onNavigateDailyTips,
   onNavigateCreateCommunity: _onNavigateCreateCommunity,
   onViewActivityDetails: _onViewActivityDetails,
 }: CommunityKnowledgeHomeScreenProps) {
@@ -335,6 +338,23 @@ export function CommunityKnowledgeHomeScreen({
             <Text style={styles.actionCardText}>Community</Text>
           </TouchableOpacity>
         </View>
+
+        {/* Action 4: Tips of the Day (daily_tips.manage) */}
+        {onNavigateDailyTips !== undefined && canManageDailyTips(can) ? (
+          <View style={styles.quickActionSingleRow}>
+            <TouchableOpacity
+              style={styles.actionCardSingle}
+              onPress={onNavigateDailyTips}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              testID="community.home.dailyTips"
+            >
+              <BookGuideIcon size={26} color={adminColors.brand} />
+              <Text style={styles.actionCardText}>{t('dailyTips.home.title')}</Text>
+              <Text style={styles.actionCardSubtext}>{t('dailyTips.home.subtitle')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );
@@ -544,6 +564,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     ...adminShadow.sm,
+  },
+  actionCardSubtext: {
+    ...adminType.caption,
+    color: adminColors.muted,
+    textAlign: 'center',
   },
   actionCardText: {
     ...adminType.caption,

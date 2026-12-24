@@ -931,13 +931,17 @@ export const soilAdminRepo: SoilAdminRepo = {
   /**
    * One row per live plot. The LATERAL picks the plot's latest test with the same ordering as
    * `listSoilTests` (test_date, then created_at), so "latest" means the same thing on both sides.
-   * A deleted upload yields no storage key, so no link is signed for it.
+   * A deleted upload yields no storage key, so no link is signed for it. The upload must also be
+   * the farmer's own (BR-248d, mirroring the farmer-side BR-260d): createSoilTest already refuses a
+   * foreign upload id, but signing re-checks so no older or hand-written row can make the admin
+   * view sign another user's file.
    */
   async listLatestSoilTestsForFarmer(db, farmerId) {
     const result = await db.query<AdminSoilDbRow>(
       `SELECT p.id AS p_plot_id, p.name AS p_plot_name, f.id AS p_farm_id, f.name AS p_farm_name,
               p.soil_type AS p_soil_type, u.storage_key AS p_lab_report_storage_key, t.*
          FROM farms f
+         JOIN farmers fr ON fr.id = f.farmer_id
          JOIN plots p ON p.farm_id = f.id AND p.deleted_at IS NULL
          LEFT JOIN LATERAL (
            SELECT ${SOIL_TEST_COLUMNS}
@@ -947,6 +951,7 @@ export const soilAdminRepo: SoilAdminRepo = {
             LIMIT 1
          ) t ON TRUE
          LEFT JOIN uploads u ON u.id = t.lab_report_upload_id AND u.deleted_at IS NULL
+                            AND u.uploaded_by = fr.user_id
         WHERE f.farmer_id = $1 AND f.deleted_at IS NULL
         ORDER BY f.created_at ASC, p.created_at ASC, p.id ASC`,
       [farmerId],

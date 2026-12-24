@@ -10,13 +10,27 @@
  * with the dash and disabled writes: System Configuration, Integration Keys
  * (list / add / detail / edit) and Emergency Database Export.
  *
- * Downloads, clipboard and the raw export are host concerns: each control
- * runs the matching optional callback and is disabled without it.
+ * Export Audit Log is live: GET /admin/audit-log/export (auditlog.export) with
+ * the applied filters, handed to the phone as a CSV file (useAuditLogExport +
+ * native/shareCsvFile). It used to be a host callback that no host passed, so
+ * the row was always disabled. A host may still pass onExportAuditLog to take
+ * the export over (tests do).
+ *
+ * Opened at a screen other than the hub (e.g. Home's Recent Activity opens the
+ * Audit Log, or one entry with `initialLog`), back from that screen leaves the
+ * flow instead of landing on a hub the admin never saw.
+ *
+ * Clipboard, single-entry download and the raw export are still host
+ * concerns: each control runs the matching optional callback and is disabled
+ * without it.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Alert } from 'react-native';
 import type { Can } from '../../permissions/can';
-import { t } from '../../i18n';
+import { t, type TranslationKey } from '../../i18n';
+import type { AuditLogEntryDto } from '../../api/auditLog';
+import { shareCsvFile } from '../../native/shareCsvFile';
+import { useAuditLogExport } from './system-settings/useAuditLogExport';
 import {
   AuditLogDetailScreen,
   AuditLogFilterScreen,
@@ -32,6 +46,7 @@ import {
   DEFAULT_APPLIED_AUDIT_FILTERS,
   distinctValues,
   useAuditLogList,
+  toAuditLogRow,
   type AppliedAuditFilters,
   type AuditDownloadFormat,
   type AuditLogRow,
@@ -49,9 +64,14 @@ export interface SystemSettingsFlowProps {
   can: Can;
   role?: string | undefined;
   initialScreen?: SystemSettingsEntryScreen | undefined;
+  /** Open straight at this entry's detail (Home's Recent Activity row); back goes to the Audit Log list. */
+  initialLog?: AuditLogEntryDto | undefined;
   /** Copy a value (log id, sender id, endpoint) to the clipboard. */
   onCopyText?: ((text: string) => void) | undefined;
-  /** Export the audit log with the applied filters. Only CSV has a route (GET /admin/audit-log/export). */
+  /**
+   * Take the export over from the built-in one (GET /admin/audit-log/export as
+   * a CSV file). Only CSV has a route.
+   */
   onExportAuditLog?: ((format: AuditExportFormat, filters: AppliedAuditFilters) => void) | undefined;
   /** Download one audit entry. No route exists for either format. */
   onDownloadLog?: ((entryId: string, format: AuditDownloadFormat) => void) | undefined;
@@ -76,17 +96,24 @@ export function SystemSettingsFlow({
   onBack,
   can,
   initialScreen = 'hub',
+  initialLog,
   onCopyText,
   onExportAuditLog,
   onDownloadLog,
   onEmergencyExport,
 }: SystemSettingsFlowProps): React.JSX.Element {
   const entryCode = ENTRY_CODE[initialScreen];
+  const entryAllowed = entryCode === null || can(entryCode);
+  const openAtLog = initialLog !== undefined && can(SYSTEM_SETTINGS_CODES.auditView);
   const [screen, setScreen] = useState<SystemSettingsScreen>(
-    entryCode === null || can(entryCode) ? initialScreen : 'hub',
+    openAtLog ? 'log_details' : entryAllowed ? initialScreen : 'hub',
   );
+  // Where back from the screen the flow was opened at goes: out of the flow when that was not the hub.
+  const enteredOutsideHub = openAtLog || (entryAllowed && initialScreen !== 'hub');
   const [filters, setFilters] = useState<AppliedAuditFilters>(DEFAULT_APPLIED_AUDIT_FILTERS);
-  const [selectedLog, setSelectedLog] = useState<AuditLogRow | null>(null);
+  const [selectedLog, setSelectedLog] = useState<AuditLogRow | null>(
+    openAtLog && initialLog !== undefined ? toAuditLogRow(initialLog) : null,
+  );
   const [selectedIntegration, setSelectedIntegration] = useState<IntegrationKeyView | null>(null);
   const [seenActions, setSeenActions] = useState<string[]>([]);
   const [seenModules, setSeenModules] = useState<string[]>([]);
@@ -101,16 +128,27 @@ export function SystemSettingsFlow({
   }, [auditList.items]);
 
   const toHub = () => setScreen('hub');
+  /** Back from the Audit Log list: the hub, or out when the flow was opened at the list or an entry. */
+  const backFromAuditList = enteredOutsideHub ? onBack : toHub;
 
+  const shareCsv = useCallback(
+    (csv: string, fileName: string) => shareCsvFile(csv, fileName, t('saSettings.exportAudit.chooserTitle')),
+    [],
+  );
+  const alertExportFailed = useCallback((messageKey: TranslationKey) => {
+    Alert.alert(t('saSettings.exportAudit.failedTitle'), t(messageKey));
+  }, []);
+  const builtInExport = useAuditLogExport(shareCsv, alertExportFailed);
+  const exportCsv = onExportAuditLog === undefined ? builtInExport.run : (f: AppliedAuditFilters) => onExportAuditLog('csv', f);
+
+  // Only CSV has a route: the design's PDF / JSON choices exported nothing and are gone.
   const exportAuditLog =
-    onExportAuditLog === undefined
+    !can(SYSTEM_SETTINGS_CODES.auditExport) || builtInExport.exporting
       ? undefined
       : () =>
           Alert.alert(t('saSettings.hub.exportAuditLog.title'), t('saSettings.exportAudit.prompt'), [
-            { text: t('saSettings.exportAudit.csv'), onPress: () => onExportAuditLog('csv', filters) },
-            { text: t('saSettings.exportAudit.pdf'), onPress: () => onExportAuditLog('pdf', filters) },
-            { text: t('saSettings.exportAudit.json'), onPress: () => onExportAuditLog('json', filters) },
             { text: t('saSettings.common.cancel'), style: 'cancel' },
+            { text: t('saSettings.exportAudit.csv'), onPress: () => exportCsv(filters) },
           ]);
 
   const hubTarget = (id: HubRowId): (() => void) | undefined => {
@@ -133,7 +171,7 @@ export function SystemSettingsFlow({
       return (
         <AuditLogListScreen
           list={auditList}
-          onBack={toHub}
+          onBack={backFromAuditList}
           onOpenFilter={() => setScreen('filter_logs')}
           onClearFilters={() => setFilters(DEFAULT_APPLIED_AUDIT_FILTERS)}
           onOpenDetail={openLog}
@@ -199,6 +237,13 @@ export function SystemSettingsFlow({
       return <EmergencyExportScreen onBack={toHub} onExport={onEmergencyExport} />;
     case 'hub':
     default:
-      return <SystemSettingsHubScreen can={can} onBack={onBack} onOpen={hubTarget} />;
+      return (
+        <SystemSettingsHubScreen
+          can={can}
+          onBack={onBack}
+          onOpen={hubTarget}
+          busyRow={builtInExport.exporting ? 'exportAuditLog' : null}
+        />
+      );
   }
 }

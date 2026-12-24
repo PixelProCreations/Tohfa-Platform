@@ -16,3 +16,11 @@ export function getPushTransport(): PushTransport {
 }
 
 export const pushTransport = getPushTransport();
+
+/**
+ * BR-322: true only when a real provider (FCM) is configured. The mock transport records a push
+ * in memory and reaches no phone, so a push "sent" through it must not be reported DELIVERED.
+ */
+export function isPushProviderConfigured(): boolean {
+  return pushTransport.provider !== 'mock';
+}

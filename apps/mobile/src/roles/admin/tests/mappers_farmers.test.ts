@@ -86,11 +86,16 @@ const detail: AdminFarmerDetailDto = {
       hasBoundary: true,
       boundary: null,
       isPrimary: true,
+      createdAt: '2026-03-01T04:30:00.000Z',
+      waterSources: ['Stream', 'Open well'],
+      notes: 'Terraced slope',
+      boundaryAreaAcres: 2.1,
       plots: [
         { id: '99999999-9999-4999-8999-999999999991', name: 'Zone A', areaAcres: 1.25, soilType: 'Loam', irrigationType: 'Drip', sunExposure: null },
       ],
     },
   ],
+  farmProfile: { farmCount: 2, totalAreaAcres: 5.5, cropNames: ['Coffee', 'Tea'], waterSources: ['Stream'] },
   certificationSummary: {
     total: 2,
     verified: 1,
@@ -208,6 +213,35 @@ describe('farmer detail', () => {
     expect(view.landLocations[0]?.plots[0]).toMatchObject({ name: 'Zone A', areaAcres: 1.25, soilType: 'Loam', irrigationType: 'Drip' });
   });
 
+  it('BR-108h: copies the farm-profile summary member by member (no GPS), and an absent summary is null', () => {
+    const view = toFarmerDetail(detail);
+    expect(view.farmProfile).toEqual({ farmCount: 2, totalAreaAcres: 5.5, cropNames: ['Coffee', 'Tea'], waterSources: ['Stream'] });
+    const leaky = { ...detail, farmProfile: { ...detail.farmProfile, centroid: { lat: 1, lng: 2 } } } as AdminFarmerDetailDto;
+    expect(Object.keys(toFarmerDetail(leaky).farmProfile ?? {}).sort()).toEqual(['cropNames', 'farmCount', 'totalAreaAcres', 'waterSources']);
+    // An API build older than BR-108h sends no summary: the row then falls back to the dash.
+    const { farmProfile: _omit, ...older } = detail;
+    expect(toFarmerDetail(older as AdminFarmerDetailDto).farmProfile).toBeNull();
+  });
+
+  it('BR-108i: each land location keeps createdAt, water sources, notes and boundary area, member by member', () => {
+    const loc = toFarmerDetail(detail).landLocations[0];
+    expect(loc).toMatchObject({
+      createdAt: '2026-03-01T04:30:00.000Z',
+      waterSources: ['Stream', 'Open well'],
+      notes: 'Terraced slope',
+      boundaryAreaAcres: 2.1,
+    });
+    const leaky = {
+      ...detail,
+      landLocations: [{ ...detail.landLocations[0]!, storageKey: 'farms/x.pdf', farmerId: 'f' }],
+    } as unknown as AdminFarmerDetailDto;
+    expect(JSON.stringify(toFarmerDetail(leaky).landLocations)).not.toMatch(/storageKey|farmerId/);
+    // An API build older than BR-108i sends none of the three: empty list and nulls, never undefined.
+    const { waterSources: _w, notes: _n, boundaryAreaAcres: _b, ...older } = detail.landLocations[0]!;
+    const view = toFarmerDetail({ ...detail, landLocations: [older] } as AdminFarmerDetailDto).landLocations[0];
+    expect(view).toMatchObject({ waterSources: [], notes: null, boundaryAreaAcres: null });
+  });
+
   it('BR-33b: only the last four Aadhaar digits are kept', () => {
     const view = toFarmerDetail(detail);
     expect(view.aadhaarLast4).toBe('4821');
@@ -222,7 +256,6 @@ describe('farmer detail', () => {
     const view = toFarmerDetail(detail);
     expect(view.farmingType).toBe('Organic');
     expect(toFarmerDetail({ ...detail, farmingType: null }).farmingType).toBeNull();
-    expect(view.farmProfile).toBeNull();
     expect(view.lifecycle).toBeNull();
     expect(view.lastAuditAt).toBeNull();
   });
@@ -403,9 +436,86 @@ describe('documents, payout destinations, subscription, rating', () => {
       farmName: 'Hill Farm',
       soilType: 'Clay loam',
       sampleDate: '2026-04-01',
+      latestTest: {
+        testDate: '2026-04-01',
+        nextDueDate: '2026-10-01',
+        ph: 6.8,
+        organicCarbonPct: 0.6,
+        ecDsPerM: 0.5,
+        tdsPpm: null,
+        nitrogenKgPerHa: null,
+        phosphorusKgPerHa: null,
+        potassiumKgPerHa: null,
+        limeStatus: null,
+        phLabel: 'Good',
+        organicCarbonLabel: 'Medium',
+        ecLabel: 'Good',
+        tdsLabel: null,
+        nitrogenLabel: null,
+        phosphorusLabel: null,
+        potassiumLabel: null,
+      },
       reportUrl: 'https://blob.test/signed/1',
     });
-    expect(toFarmerSoilPlot({ ...plot, latestTest: null, labReport: null })).toMatchObject({ sampleDate: null, reportUrl: null });
+    expect(toFarmerSoilPlot({ ...plot, latestTest: null, labReport: null })).toMatchObject({
+      sampleDate: null,
+      latestTest: null,
+      reportUrl: null,
+    });
+  });
+
+  it('BR-40: a full soil test (shape of the live API response) keeps every reading and the server label as sent', () => {
+    const live: AdminFarmerSoilPlotDto = {
+      plotId: '77777777-7777-4777-8777-777777777777',
+      plotName: 'Plot 1',
+      farmId: '88888888-8888-4888-8888-888888888888',
+      farmName: 'Ganesh Farm',
+      soilType: 'Red soil',
+      latestTest: {
+        id: '99999999-9999-4999-8999-999999999999',
+        plotId: '77777777-7777-4777-8777-777777777777',
+        testDate: '2026-12-07',
+        nextDueDate: '2027-12-07',
+        organicCarbonPct: 0.75,
+        ph: 6.5,
+        ecDsPerM: 0.45,
+        tdsPpm: 225,
+        nitrogenKgPerHa: 280,
+        phosphorusKgPerHa: 24,
+        potassiumKgPerHa: 195,
+        limeStatus: 'Slight',
+        labReportUploadId: null,
+        organicCarbonLabel: 'Medium',
+        phLabel: 'Neutral',
+        ecLabel: 'Normal',
+        tdsLabel: 'Normal',
+        nitrogenLabel: 'Medium',
+        phosphorusLabel: 'High',
+        potassiumLabel: 'Medium',
+        createdAt: '2026-12-07T06:00:00.000Z',
+        updatedAt: null,
+      },
+      labReport: null,
+    };
+    const view = toFarmerSoilPlot(live).latestTest;
+    expect(view).toMatchObject({
+      ph: 6.5,
+      phLabel: 'Neutral',
+      organicCarbonPct: 0.75,
+      organicCarbonLabel: 'Medium',
+      ecDsPerM: 0.45,
+      ecLabel: 'Normal',
+      tdsPpm: 225,
+      tdsLabel: 'Normal',
+      nitrogenKgPerHa: 280,
+      nitrogenLabel: 'Medium',
+      phosphorusKgPerHa: 24,
+      phosphorusLabel: 'High',
+      potassiumKgPerHa: 195,
+      potassiumLabel: 'Medium',
+      limeStatus: 'Slight',
+      nextDueDate: '2027-12-07',
+    });
   });
 
   it('BR-06: the rating view carries the 10 category codes and scores as sent, read-only', () => {

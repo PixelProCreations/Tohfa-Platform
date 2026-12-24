@@ -759,6 +759,12 @@ export const payoutsRepo: PayoutRepo = {
       rejection_reason: string | null;
       released_at: Date | null;
       released_by_name: string | null;
+      requires_dual_approval: boolean;
+      initiated_by: string | null;
+      mode: string | null;
+      gateway_payout_id: string | null;
+      paid_at: Date | null;
+      bank_reference: string | null;
     }>(
       `SELECT p.id,
               p.payout_number,
@@ -774,7 +780,13 @@ export const payoutsRepo: PayoutRepo = {
               p.failure_reason,
               p.rejection_reason,
               p.released_at,
-              u_rel.full_name AS released_by_name
+              u_rel.full_name AS released_by_name,
+              p.requires_dual_approval,
+              p.initiated_by,
+              p.mode,
+              p.gateway_payout_id,
+              p.paid_at,
+              p.bank_reference
          FROM payouts p
          JOIN farmers f ON f.id = p.farmer_id
          JOIN users u_farmer ON u_farmer.id = f.user_id
@@ -916,6 +928,18 @@ export const payoutsRepo: PayoutRepo = {
       status: row.status as PayoutDetailResponse['status'],
       requestedAt: new Date(row.created_at).toISOString(),
       requestedBy: row.requested_by,
+      requiresDualApproval: row.requires_dual_approval,
+      initiatedBy: row.initiated_by,
+      approvals: approvalsRes.rows.map((a) => ({
+        approverId: a.approver_id,
+        approverName: a.approver_name,
+        approverRoleCode: a.approver_role_code,
+        approvedAt: new Date(a.approved_at).toISOString(),
+      })),
+      mode: row.mode,
+      gatewayPayoutId: row.gateway_payout_id,
+      paidAt: row.paid_at ? new Date(row.paid_at).toISOString() : null,
+      bankReference: row.bank_reference,
       farmerContact: row.farmer_mobile ? maskMobile(row.farmer_mobile) : null,
       farmerCode: row.farmer_code,
       verifiedPayoutAccount: row.bank_account_last4 ? `•••• ${row.bank_account_last4.trim()}` : null,

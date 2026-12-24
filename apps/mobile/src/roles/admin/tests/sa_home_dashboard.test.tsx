@@ -161,6 +161,9 @@ vi.mock('../screens/dashboard/ManageAdminsScreen', () => ({ ManageAdminsScreen: 
 vi.mock('../screens/dashboard/AdminDetailProfileScreen', () => ({ AdminDetailProfileScreen: h.stub('AdminDetailProfileScreen') }));
 vi.mock('../screens/dashboard/AdminPermissionsMatrixScreen', () => ({ AdminPermissionsMatrixScreen: h.stub('AdminPermissionsMatrixScreen') }));
 vi.mock('../screens/dashboard/AdminActivityLogsScreen', () => ({ AdminActivityLogsScreen: h.stub('AdminActivityLogsScreen') }));
+vi.mock('../screens/dashboard/SystemSettingsFlow', () => ({ SystemSettingsFlow: h.stub('SystemSettingsFlow') }));
+vi.mock('../screens/dashboard/dashboard-switch/DashboardViewAsHost', () => ({ DashboardViewAsHost: h.stub('DashboardViewAsHost') }));
+vi.mock('../screens/dashboard/dashboard-switch/DashboardSwitcherScreen', () => ({ DashboardSwitcherScreen: h.stub('DashboardSwitcherScreen') }));
 vi.mock('../screens/dashboard/AdminRequestsApprovalScreen', () => ({ AdminRequestsApprovalScreen: h.stub('AdminRequestsApprovalScreen') }));
 vi.mock('../screens/reports', () => ({
   AdminReportsMainScreen: h.stub('AdminReportsMainScreen'),
@@ -285,6 +288,14 @@ async function flush() {
     });
   }
 }
+
+const isMounted = (tree: renderer.ReactTestRenderer, name: string) =>
+  tree.root.findAll((n) => (n.type as { displayName?: string }).displayName === name).length > 0;
+const auditFlow = (tree: renderer.ReactTestRenderer) => {
+  const nodes = tree.root.findAll((n) => (n.type as { displayName?: string }).displayName === 'SystemSettingsFlow');
+  expect(nodes.length, 'SystemSettingsFlow mounted').toBeGreaterThan(0);
+  return nodes[0]!;
+};
 
 async function mount(opts: { settle?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -1024,11 +1035,37 @@ describe('Super Admin home: live preview lists show at least two recent items wh
     expect(tree.root.findByProps({ testID: 'superAdminDashboard.activityRow.aud-3' })).toBeTruthy();
     expect(tree.root.findAllByProps({ testID: 'superAdminDashboard.activityRow.aud-4' })).toHaveLength(0);
 
-    const activityBox = tree.root.findByProps({ testID: 'superAdminDashboard.recentActivityList' });
+    // A row opens that entry's detail in the system Audit Log (not the admin-accounts activity screen).
+    const row = tree.root.findByProps({ testID: 'superAdminDashboard.activityRow.aud-3' });
     await act(async () => {
-      activityBox.props.onPress();
+      row.props.onPress();
     });
-    expect(tree.root.findAll((n) => (n.type as unknown) === 'AdminActivityLogsScreen' || (n.type as { displayName?: string }).displayName === 'AdminActivityLogsScreen').length).toBeGreaterThan(0);
+    const flow = auditFlow(tree);
+    expect(flow.props.initialScreen).toBe('audit_logs');
+    expect((flow.props.initialLog as { id: string }).id).toBe('aud-3');
+    expect(flow.props.can('auditlog.view')).toBe(true);
+    expect(isMounted(tree, 'AdminActivityLogsScreen')).toBe(false);
+    // Back leaves the Audit Log for Home.
+    await act(async () => {
+      (flow.props.onBack as () => void)();
+    });
+    expect(isMounted(tree, 'SystemSettingsFlow')).toBe(false);
+    tree.root.findByProps({ testID: 'superAdminDashboard.activityRow.aud-3' });
+  });
+
+  it('Recent Activity "View All" opens the system Audit Log list', async () => {
+    signedIn('Super Administrator', FEED_GRANTS);
+    h.listAuditLog.mockResolvedValue({ items: [], page: { nextCursor: null, hasMore: false } });
+    const tree = await mount();
+    const header = tree.root.findAll(
+      (n) => n.props.title === t('superAdminDashboard.section.recentActivity') && typeof n.props.onAction === 'function',
+    )[0]!;
+    await act(async () => {
+      (header.props.onAction as () => void)();
+    });
+    const flow = auditFlow(tree);
+    expect(flow.props.initialScreen).toBe('audit_logs');
+    expect(flow.props.initialLog).toBeUndefined();
   });
 
   it('header search finds and opens modules from Super Admin header banner', async () => {
@@ -1043,12 +1080,6 @@ describe('Super Admin home: live preview lists show at least two recent items wh
     await act(async () => {
       resultRow.props.onPress();
     });
-    expect(
-      tree.root.findAll(
-        (n) =>
-          (n.type as unknown) === 'AdminActivityLogsScreen' ||
-          (n.type as { displayName?: string }).displayName === 'AdminActivityLogsScreen',
-      ).length,
-    ).toBeGreaterThan(0);
+    expect(auditFlow(tree).props.initialScreen).toBe('audit_logs');
   });
 });

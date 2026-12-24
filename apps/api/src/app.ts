@@ -103,6 +103,7 @@ import {
 import { adminDisputesRouter, farmerDisputesRouter } from './modules/disputes/disputes.routes.js';
 import { invoicesRouter } from './modules/invoices/invoices.routes.js';
 import { adminFarmRatingsRouter, farmRatingsFarmerRouter } from './modules/farm-ratings/farm-ratings.routes.js';
+import { farmerEarningsRouter } from './modules/farmer-earnings/farmer-earnings.routes.js';
 import { adminAuditsRouter, farmerAuditsRouter } from './modules/audits/audits.routes.js';
 import { weatherAdminRouter, weatherFarmerRouter } from './modules/weather/weather.routes.js';
 import { farmDiaryRouter } from './modules/farm-diary/farm-diary.routes.js';
@@ -184,6 +185,7 @@ import { adminFarmersRouter } from './modules/admin-farmers/admin-farmers.routes
 import { tierConfigRouter } from './modules/tier-config/tier-config.routes.js';
 import { adminAccountsRouter } from './modules/admin-accounts/admin-accounts.routes.js';
 import { adminAnnouncementsRouter } from './modules/admin-announcements/admin-announcements.routes.js';
+import { adminDailyTipsRouter, farmerDailyTipsRouter } from './modules/daily-tips/daily-tips.routes.js';
 import { adminZonesRouter, publicZonesRouter } from './modules/zones/zones.routes.js';
 import { adminMarketDaysRouter } from './modules/market-days/market-days.routes.js';
 import { adminPaymentMethodsRouter } from './modules/payment-methods/payment-methods.routes.js';
@@ -302,6 +304,9 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/admin', router: tierConfigRouter },
   { prefix: '/v1/admin/accounts', router: adminAccountsRouter },
   { prefix: '/v1/admin/announcements', router: adminAnnouncementsRouter },
+  // BR-332: Tip of the Day (admin authoring; the farmer feed is /v1/farmers/me/daily-tips).
+  { prefix: '/v1/admin/daily-tips', router: adminDailyTipsRouter },
+  { prefix: '/v1/farmers/me/daily-tips', router: farmerDailyTipsRouter },
   { prefix: '/v1/zones', router: publicZonesRouter },
   { prefix: '/v1/admin/zones', router: adminZonesRouter },
   { prefix: '/v1/admin/market-days', router: adminMarketDaysRouter },
@@ -313,6 +318,7 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/admin/audits', router: adminAuditsRouter },
   { prefix: '/v1/farmers/me/audits', router: farmerAuditsRouter },
   { prefix: '/v1/farmers/me/weather', router: weatherFarmerRouter },
+  { prefix: '/v1/farmers/me/earnings', router: farmerEarningsRouter },
   { prefix: '/v1/farmers/me/market-status', router: farmerMarketRouter },
   { prefix: '/v1/admin/weather', router: weatherAdminRouter },
   { prefix: '/v1/farmers/me/diary', router: farmDiaryRouter },

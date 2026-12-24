@@ -8,6 +8,7 @@
  *   - every sub-screen renders its chrome; unsourced values are the dash;
  *   - none of the design's fixture records render anywhere;
  *   - writes with no route are drawn but disabled; host callbacks enable them;
+ *   - Export Audit Log is live (GET /admin/audit-log/export -> CSV file);
  *   - source guards (tokens only, no role names, t() keys exist, <= 800 lines).
  */
 import * as fs from 'node:fs';
@@ -41,10 +42,12 @@ vi.mock('react-native-svg', () => ({
   Rect: 'Rect',
 }));
 
-const api = vi.hoisted(() => ({ listAuditLog: vi.fn() }));
-vi.mock('../api/auditLog', () => ({ listAuditLog: api.listAuditLog }));
+const api = vi.hoisted(() => ({ listAuditLog: vi.fn(), exportAuditLogCsv: vi.fn(), shareCsvFile: vi.fn() }));
+vi.mock('../api/auditLog', () => ({ listAuditLog: api.listAuditLog, exportAuditLogCsv: api.exportAuditLogCsv }));
+vi.mock('../native/shareCsvFile', () => ({ shareCsvFile: api.shareCsvFile }));
 
 import { Alert } from 'react-native';
+import { ApiError } from '../../../shell/api/client';
 import { SystemSettingsFlow, type SystemSettingsFlowProps } from '../screens/dashboard/SystemSettingsFlow';
 import { IntegrationDetailView, IntegrationFormScreen } from '../screens/dashboard/system-settings';
 import type { AuditLogEntryDto } from '../api/auditLog';
@@ -177,15 +180,110 @@ describe('hub', () => {
     expect(api.listAuditLog).not.toHaveBeenCalled();
   });
 
-  it('Export Audit Log is disabled without the host callback; with it, CSV exports the applied filters', async () => {
-    let tree = await mount();
-    expect(one(tree, 'saSettings.hub.row.exportAuditLog').props.disabled).toBe(true);
+  it('Export Audit Log with a host callback hands the applied filters to the host as CSV', async () => {
     const onExportAuditLog = vi.fn();
-    tree = await mount({ onExportAuditLog });
+    const tree = await mount({ onExportAuditLog });
     await press(tree, 'saSettings.hub.row.exportAuditLog');
     const buttons = vi.mocked(Alert.alert).mock.calls[0]![2] as { text: string; onPress?: () => void }[];
     buttons.find((b) => b.text === t('saSettings.exportAudit.csv'))!.onPress!();
     expect(onExportAuditLog).toHaveBeenCalledWith('csv', expect.objectContaining({ dateRange: 'all', action: null }));
+    expect(api.exportAuditLogCsv).not.toHaveBeenCalled();
+  });
+});
+
+async function chooseCsv() {
+  const call = vi.mocked(Alert.alert).mock.calls.find((c) => c[0] === t('saSettings.hub.exportAuditLog.title'))!;
+  const buttons = call[2] as { text: string; onPress?: () => void }[];
+  // Only CSV has a route: no PDF / JSON choice is offered.
+  expect(buttons.map((b) => b.text)).not.toContain(t('saSettings.exportAudit.pdf'));
+  expect(buttons.map((b) => b.text)).not.toContain(t('saSettings.exportAudit.json'));
+  await act(async () => {
+    buttons.find((b) => b.text === t('saSettings.exportAudit.csv'))!.onPress!();
+  });
+  await flush();
+}
+
+describe('Export Audit Log (GET /admin/audit-log/export, auditlog.export)', () => {
+  it('is enabled with auditlog.export and no host callback, and exports the CSV to a file', async () => {
+    api.exportAuditLogCsv.mockResolvedValue('id,at\n1,2026-11-10');
+    api.shareCsvFile.mockResolvedValue('file');
+    const tree = await mount();
+    await press(tree, 'saSettings.hub.row.exportAuditLog');
+    await chooseCsv();
+    expect(api.exportAuditLogCsv).toHaveBeenCalledWith({ from: undefined, to: undefined, action: undefined, entityType: undefined });
+    expect(api.shareCsvFile).toHaveBeenCalledWith('id,at\n1,2026-11-10', 'audit-log.csv', t('saSettings.exportAudit.chooserTitle'));
+  });
+
+  it('sends the filters applied on the Audit Log screen', async () => {
+    api.exportAuditLogCsv.mockResolvedValue('id');
+    api.shareCsvFile.mockResolvedValue('file');
+    const tree = await mount();
+    await press(tree, 'saSettings.hub.row.auditLog');
+    await press(tree, 'saSettings.auditLog.openFilter');
+    const filter = tree.root.findAll((n) => typeof n.props.onApply === 'function')[0]!;
+    await act(async () => {
+      filter.props.onApply({ dateRange: 'all', action: 'payout.approve', entityType: 'payout' });
+    });
+    await flush();
+    const back = tree.root.findAll((n) => typeof n.props.onBack === 'function' && n.props.list !== undefined)[0]!;
+    await act(async () => {
+      (back.props.onBack as () => void)();
+    });
+    await flush();
+    await press(tree, 'saSettings.hub.row.exportAuditLog');
+    await chooseCsv();
+    expect(api.exportAuditLogCsv).toHaveBeenCalledWith(expect.objectContaining({ action: 'payout.approve', entityType: 'payout' }));
+  });
+
+  it('a 422 (over export_max_rows) asks to narrow the filters; nothing is shared', async () => {
+    api.exportAuditLogCsv.mockRejectedValue(
+      new ApiError({ type: 'about:blank', title: 'Too many', status: 422, code: 'VALIDATION_FAILED' }),
+    );
+    const tree = await mount();
+    await press(tree, 'saSettings.hub.row.exportAuditLog');
+    await chooseCsv();
+    expect(Alert.alert).toHaveBeenCalledWith(t('saSettings.exportAudit.failedTitle'), t('saSettings.exportAudit.tooMany'));
+    expect(api.shareCsvFile).not.toHaveBeenCalled();
+  });
+
+  it('the row is disabled and says so while the export runs', async () => {
+    let finish!: (csv: string) => void;
+    api.exportAuditLogCsv.mockReturnValue(new Promise<string>((r) => (finish = r)));
+    api.shareCsvFile.mockResolvedValue('file');
+    const tree = await mount();
+    await press(tree, 'saSettings.hub.row.exportAuditLog');
+    await chooseCsv();
+    expect(one(tree, 'saSettings.hub.row.exportAuditLog').props.disabled).toBe(true);
+    expect(textIn(tree, 'saSettings.hub.row.exportAuditLog')).toContain(t('saSettings.exportAudit.exporting'));
+    await act(async () => finish('id'));
+    await flush();
+    expect(one(tree, 'saSettings.hub.row.exportAuditLog').props.disabled).not.toBe(true);
+  });
+
+  it('without auditlog.export the row is not drawn and nothing is exported', async () => {
+    const tree = await mount({ can: makeCan(['auditlog.view']) });
+    expect(byId(tree, 'saSettings.hub.row.exportAuditLog')).toHaveLength(0);
+    expect(api.exportAuditLogCsv).not.toHaveBeenCalled();
+  });
+});
+
+describe('opened from Home Recent Activity', () => {
+  it('initialLog opens that entry detail; back goes to the Audit Log list, and back from the list leaves the flow', async () => {
+    const onBack = vi.fn();
+    const tree = await mount({ initialScreen: 'audit_logs', initialLog: CREATED, onBack });
+    const text = allText(tree);
+    expect(text).toContain(CREATED.id);
+    expect(text).toContain('Kavya');
+    expect(byId(tree, 'saSettings.hub')).toHaveLength(0);
+    const detailBack = tree.root.findAll((n) => typeof n.props.onBack === 'function' && n.props.row !== undefined)[0]!;
+    await act(async () => (detailBack.props.onBack as () => void)());
+    await flush();
+    one(tree, `saSettings.auditLog.row.${PAYOUT.id}`);
+    const listBack = tree.root.findAll((n) => typeof n.props.onBack === 'function' && n.props.list !== undefined)[0]!;
+    await act(async () => (listBack.props.onBack as () => void)());
+    await flush();
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(byId(tree, 'saSettings.hub')).toHaveLength(0);
   });
 });
 

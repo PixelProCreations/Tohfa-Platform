@@ -1,30 +1,39 @@
+/**
+ * Harvest Forecast & Crop Insights (Produce Control quick action).
+ *
+ * Two tabs, two different views and data sources (the screen used to draw the
+ * same projection card under both tabs):
+ *  - Forecast: GET /admin/produce/records filtered to PLANNED,GROWING, listed
+ *    by expected harvest date within the chosen window. Expected harvests are
+ *    forecasts (BR-142) and are labelled as such.
+ *  - Insights: exact per-status record counts (api/produceInsights.ts). There
+ *    is no admin crop-insight endpoint (the crop-planning-insight aggregator is
+ *    farmer-only), so this shows what the admin API can answer exactly.
+ *
+ * Gated on produce.calendar.view_consolidated; without it nothing is fetched.
+ * Pure decisions live in ./harvestForecastLogic.ts.
+ */
 import React, { useMemo, useState } from 'react';
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
-import {
-  adminColors,
-  adminOverlay,
-  adminRadius,
-  adminShadow,
-  adminSpacing,
-  adminType,
-} from '../../theme';
-import {
-  BackArrowIcon,
-  DownloadIcon,
-} from './produceIcons';
+import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
+import { BackArrowIcon, DownloadIcon } from './produceIcons';
 import { useProduceRecordCount, useProduceRecordList } from '../../api/produceHooks';
+import { useProduceStatusCounts } from '../../api/produceInsights';
 import { todayInIndia } from '../../api/pricingMappers';
-import { countText } from './produceLogic';
+import type { Can } from '../../permissions/can';
+import { t } from '../../i18n';
+import { formatAdminDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
+import { queryViewState } from '../warehouse/shared/queryViewState';
+import {
+  FORECAST_STATUSES,
+  FORECAST_WINDOWS,
+  buildHarvestForecast,
+  buildStatusInsights,
+  type ForecastWindow,
+} from './harvestForecastLogic';
 
 export interface ExportCropRecordsModalProps {
   visible: boolean;
@@ -44,43 +53,28 @@ export function ExportCropRecordsModal({
       <View style={styles.modalBackdrop}>
         <Pressable style={styles.modalDismissArea} onPress={onClose} />
         <View style={styles.exportModalContent}>
-          <Text style={styles.exportModalTitle}>Export crop records</Text>
+          <Text style={styles.exportModalTitle}>{t('produce.export.title')}</Text>
 
           <View style={styles.exportInfoBox}>
-            <View style={styles.trendTableRow}>
-              <Text style={styles.exportInfoLabel}>Rows</Text>
-              <Text style={styles.exportInfoValue}>{rowCountText || ADMIN_NO_VALUE}</Text>
+            <View style={styles.tableRow}>
+              <Text style={styles.rowLabel}>{t('produce.export.rows')}</Text>
+              <Text style={styles.rowValue}>{rowCountText || ADMIN_NO_VALUE}</Text>
             </View>
-            <View style={styles.dottedDivider} />
-            <View style={[styles.trendTableRow, { alignItems: 'flex-start', paddingTop: 8 }]}>
-              <Text style={[styles.exportInfoLabel, { width: 70 }]}>Columns</Text>
-              <Text style={[styles.exportInfoValue, { flex: 1, textAlign: 'right', lineHeight: 20 }]}>
-                record, farmer ID, zone, plot, crop, variety, season, planting date, stage, expected harvest, status, recorded quantity
-              </Text>
+            <View style={styles.divider} />
+            <View style={[styles.tableRow, styles.tableRowTop]}>
+              <Text style={styles.rowLabel}>{t('produce.export.columns')}</Text>
+              <Text style={[styles.rowValue, styles.columnList]}>{t('produce.export.columnList')}</Text>
             </View>
           </View>
 
-          <Text style={styles.exportFootnote}>
-            Expected harvest dates are exported as forecasts. Farmer phone numbers are not included.
-          </Text>
+          <Text style={styles.exportFootnote}>{t('produce.export.footnote')}</Text>
 
           <View style={styles.exportActionsRow}>
-            <TouchableOpacity
-              style={styles.exportBtnOutline}
-              onPress={onDownloadCSV}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-            >
-              <Text style={styles.exportBtnOutlineText}>Download CSV</Text>
+            <TouchableOpacity style={styles.exportBtnOutline} onPress={onDownloadCSV} activeOpacity={0.75} accessibilityRole="button">
+              <Text style={styles.exportBtnOutlineText}>{t('produce.export.download')}</Text>
             </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.exportBtnOutline}
-              onPress={onClose}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-            >
-              <Text style={styles.exportBtnOutlineText}>Close</Text>
+            <TouchableOpacity style={styles.exportBtnOutline} onPress={onClose} activeOpacity={0.75} accessibilityRole="button">
+              <Text style={styles.exportBtnOutlineText}>{t('produce.export.close')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -90,6 +84,7 @@ export function ExportCropRecordsModal({
 }
 
 export interface HarvestForecastInsightsScreenProps {
+  can: Can;
   onBack: () => void;
   onOpenExportModal?: () => void;
   onOpenFilters?: () => void;
@@ -98,7 +93,14 @@ export interface HarvestForecastInsightsScreenProps {
   cropId?: string | undefined;
 }
 
+type Tab = 'forecast' | 'insights';
+
+function kgText(kg: number | null): string {
+  return kg === null ? ADMIN_NO_VALUE : t('produce.forecast.kg', { kg: String(Math.round(kg)) });
+}
+
 export function HarvestForecastInsightsScreen({
+  can,
   onBack,
   onOpenExportModal,
   onOpenFilters: _onOpenFilters,
@@ -106,150 +108,84 @@ export function HarvestForecastInsightsScreen({
   zoneId,
   cropId,
 }: HarvestForecastInsightsScreenProps): React.JSX.Element {
-  const [activeTab, setActiveTab] = useState<'forecast' | 'insights'>('forecast');
-  const [timeFilter, setTimeFilter] = useState('All');
+  const [activeTab, setActiveTab] = useState<Tab>('forecast');
   const [localExportVisible, setLocalExportVisible] = useState(false);
 
-  const { data: recordCountData } = useProduceRecordCount({});
+  const canView = can('produce.calendar.view_consolidated');
+  const filters = { farmerId, zoneId, cropId };
+
+  const { data: recordCountData } = useProduceRecordCount({}, { enabled: canView });
   const totalRecords = recordCountData?.page?.total;
-  const rowCountText = totalRecords !== undefined ? `${totalRecords} crop records` : ADMIN_NO_VALUE;
+  const rowCountText =
+    totalRecords !== undefined ? t('produce.export.rowCount', { count: String(totalRecords) }) : ADMIN_NO_VALUE;
 
-  const records = useProduceRecordList({ farmerId, zoneId, cropId });
-
-  const projections = useMemo(() => {
-    const items = records.items;
-    if (items.length === 0) return null;
-    const todayIso = todayInIndia();
-    let cutoff: string | null = null;
-    if (timeFilter === 'Next 30 days' || timeFilter === 'Next 60 days' || timeFilter === 'Next 90 days') {
-      const days = timeFilter === 'Next 30 days' ? 30 : timeFilter === 'Next 60 days' ? 60 : 90;
-      const d = new Date(todayIso + 'T00:00:00Z');
-      d.setUTCDate(d.getUTCDate() + days);
-      cutoff = d.toISOString().slice(0, 10);
-    }
-    const inRange = items.filter((r) => {
-      if (r.expectedHarvestOn === null) return false;
-      if (r.expectedHarvestOn < todayIso) return false;
-      if (cutoff !== null && r.expectedHarvestOn > cutoff) return false;
-      return true;
-    });
-    const totalYield = inRange.reduce((sum, r) => sum + (r.expectedYieldKg ?? 0), 0);
-    const activeCropIds = new Set(items.filter((r) => r.status === 'GROWING').map((r) => r.crop.id));
-    return {
-      expectedVolume: totalYield > 0 ? `${Math.round(totalYield)} kg` : ADMIN_NO_VALUE,
-      activeCropTypes: activeCropIds.size,
-    };
-  }, [records.items, timeFilter]);
+  // Both sources are fetched only while their tab is showing.
+  const forecastList = useProduceRecordList(
+    { ...filters, statuses: FORECAST_STATUSES },
+    { enabled: canView && activeTab === 'forecast' },
+  );
+  const statusCounts = useProduceStatusCounts(filters, { enabled: canView && activeTab === 'insights' });
 
   const handleOpenExport = onOpenExportModal ?? (() => setLocalExportVisible(true));
   const handleCloseExport = () => setLocalExportVisible(false);
+
+  const tabs: { id: Tab; label: string }[] = [
+    { id: 'forecast', label: t('produce.forecast.tab.forecast') },
+    { id: 'insights', label: t('produce.forecast.tab.insights') },
+  ];
 
   return (
     <View style={styles.root}>
       <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
 
-      {/* Header Banner */}
       <View style={styles.headerBanner}>
         <View style={styles.headerTopRow}>
           <TouchableOpacity onPress={onBack} activeOpacity={0.7} style={styles.backBtnTouch} accessibilityRole="button">
             <BackArrowIcon size={22} color={adminColors.onBrand} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Harvest Forecast & Insights</Text>
+          <Text style={styles.headerTitle}>{t('produce.forecast.title')}</Text>
         </View>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 60 }}>
-        {/* Top Pill Tabs */}
-        <View style={styles.forecastTabsContainer}>
-          <TouchableOpacity
-            style={[
-              styles.forecastTabButton,
-              activeTab === 'forecast' && styles.forecastTabButtonActive,
-            ]}
-            onPress={() => setActiveTab('forecast')}
-            activeOpacity={0.85}
-            accessibilityRole="button"
-          >
-            <Text
-              style={[
-                styles.forecastTabText,
-                activeTab === 'forecast' && styles.forecastTabTextActive,
-              ]}
-            >
-              Forecast
-            </Text>
+      {!canView ? (
+        <AdminEmptyState
+          title={t('produce.forecast.denied.title')}
+          subtitle={t('produce.forecast.denied.subtitle')}
+          iconName="lock"
+        />
+      ) : (
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+          <View style={styles.tabsContainer} accessibilityRole="tablist">
+            {tabs.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <TouchableOpacity
+                  key={tab.id}
+                  testID={`harvest-tab-${tab.id}`}
+                  style={[styles.tabButton, active && styles.tabButtonActive]}
+                  onPress={() => setActiveTab(tab.id)}
+                  activeOpacity={0.85}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                >
+                  <Text style={[styles.tabText, active && styles.tabTextActive]}>{tab.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {activeTab === 'forecast' ? (
+            <ForecastPanel list={forecastList} />
+          ) : (
+            <InsightsPanel counts={statusCounts} />
+          )}
+
+          <TouchableOpacity style={styles.exportActionBtn} onPress={handleOpenExport} activeOpacity={0.8} accessibilityRole="button">
+            <DownloadIcon size={18} color={adminColors.brand} />
+            <Text style={styles.exportActionBtnText}>{t('produce.export.button')}</Text>
           </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.forecastTabButton,
-              activeTab === 'insights' && styles.forecastTabButtonActive,
-            ]}
-            onPress={() => setActiveTab('insights')}
-            activeOpacity={0.85}
-            accessibilityRole="button"
-          >
-            <Text
-              style={[
-                styles.forecastTabText,
-                activeTab === 'insights' && styles.forecastTabTextActive,
-              ]}
-            >
-              Insights
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Time Filter Pills */}
-        <View style={styles.timeFilterRow}>
-          {['Next 30 days', 'Next 60 days', 'Next 90 days', 'All'].map((item) => {
-            const isSelected = timeFilter === item;
-            return (
-              <TouchableOpacity
-                key={item}
-                style={[styles.timeFilterBtn, isSelected && styles.timeFilterBtnActive]}
-                onPress={() => setTimeFilter(item)}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-              >
-                <Text style={[styles.timeFilterText, isSelected && styles.timeFilterTextActive]}>
-                  {item}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {/* Forecast Card */}
-        <View style={styles.forecastCard}>
-          <Text style={styles.forecastCardTitle}>Harvest Projection</Text>
-          <View style={styles.trendTableRow}>
-            <Text style={styles.trendRowLabel}>Expected volume</Text>
-            <Text style={styles.trendRowValue}>{projections?.expectedVolume ?? ADMIN_NO_VALUE}</Text>
-          </View>
-          <View style={styles.dottedDivider} />
-          <View style={styles.trendTableRow}>
-            <Text style={styles.trendRowLabel}>Active crop types</Text>
-            <Text style={styles.trendRowValue}>{countText(projections?.activeCropTypes ?? null)}</Text>
-          </View>
-          <View style={styles.dottedDivider} />
-          <View style={styles.trendTableRow}>
-            <Text style={styles.trendRowLabel}>Forecast accuracy confidence</Text>
-            <Text style={styles.trendRowValue}>{ADMIN_NO_VALUE}</Text>
-          </View>
-        </View>
-
-        {/* Export Button */}
-        <TouchableOpacity
-          style={styles.exportActionBtn}
-          onPress={handleOpenExport}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-        >
-          <DownloadIcon size={18} color={adminColors.brand} />
-          <Text style={styles.exportActionBtnText}>Export crop records</Text>
-        </TouchableOpacity>
-      </ScrollView>
+        </ScrollView>
+      )}
 
       <ExportCropRecordsModal
         visible={localExportVisible}
@@ -261,10 +197,161 @@ export function HarvestForecastInsightsScreen({
   );
 }
 
+type ForecastListState = ReturnType<typeof useProduceRecordList>;
+
+function ForecastPanel({ list }: { list: ForecastListState }): React.JSX.Element {
+  const [window, setWindow] = useState<ForecastWindow>('all');
+  const forecast = useMemo(() => buildHarvestForecast(list.items, todayInIndia(), window), [list.items, window]);
+  const state = queryViewState({ isLoading: list.isLoading, error: list.error, itemCount: list.items.length });
+
+  return (
+    <View testID="harvest-forecast-panel">
+      <View style={styles.windowRow}>
+        {FORECAST_WINDOWS.map((w) => {
+          const selected = window === w;
+          return (
+            <TouchableOpacity
+              key={w}
+              style={[styles.windowBtn, selected && styles.windowBtnActive]}
+              onPress={() => setWindow(w)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+            >
+              <Text style={[styles.windowText, selected && styles.windowTextActive]}>
+                {t(`produce.forecast.window.${w}`)}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {state === 'loading' ? (
+        <AdminLoadingState variant="cards" screenName="harvestForecast" />
+      ) : state === 'error' ? (
+        <AdminErrorState error={list.error} onRetry={list.refresh} />
+      ) : state === 'empty' || forecast.rows.length === 0 ? (
+        <AdminEmptyState
+          variant="compact"
+          iconName="event_upcoming"
+          title={t('produce.forecast.empty.title')}
+          subtitle={t('produce.forecast.empty.subtitle')}
+        />
+      ) : (
+        <>
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>{t('produce.forecast.summary.title')}</Text>
+            <View style={styles.tableRow}>
+              <Text style={styles.rowLabel}>{t('produce.forecast.summary.expectedVolume')}</Text>
+              <Text style={styles.rowValue}>{kgText(forecast.totalExpectedYieldKg)}</Text>
+            </View>
+            <View style={styles.divider} />
+            <View style={styles.tableRow}>
+              <Text style={styles.rowLabel}>{t('produce.forecast.summary.plantings')}</Text>
+              <Text style={styles.rowValue}>{String(forecast.rows.length)}</Text>
+            </View>
+            <View style={styles.divider} />
+            <View style={styles.tableRow}>
+              <Text style={styles.rowLabel}>{t('produce.forecast.summary.cropTypes')}</Text>
+              <Text style={styles.rowValue}>{String(forecast.cropTypeCount)}</Text>
+            </View>
+            <Text style={styles.note}>{t('produce.forecast.note')}</Text>
+          </View>
+
+          <Text style={styles.sectionTitle}>{t('produce.forecast.listTitle')}</Text>
+          {forecast.rows.map((row) => (
+            <View key={row.id} style={styles.forecastRow}>
+              <View style={styles.forecastRowMain}>
+                <Text style={styles.forecastCrop}>{row.cropName}</Text>
+                <Text style={styles.forecastMeta}>
+                  {[row.variety, row.farmerName, row.zoneName, row.plotName].filter(Boolean).join(' · ')}
+                </Text>
+                <Text style={styles.forecastDate}>
+                  {t('produce.forecast.expectedOn', { date: formatAdminDay(row.expectedHarvestOn) })}
+                </Text>
+              </View>
+              <Text style={styles.rowValue}>{kgText(row.expectedYieldKg)}</Text>
+            </View>
+          ))}
+          {list.hasMore ? (
+            <TouchableOpacity style={styles.loadMoreBtn} onPress={list.loadMore} accessibilityRole="button">
+              <Text style={styles.loadMoreText}>{t('produce.forecast.loadMore')}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </>
+      )}
+    </View>
+  );
+}
+
+type StatusCountsState = ReturnType<typeof useProduceStatusCounts>;
+
+const STATUS_BAR_COLOUR = {
+  PLANNED: adminColors.platform.info,
+  GROWING: adminColors.brand,
+  HARVESTED: adminColors.platform.success,
+  FAILED: adminColors.platform.error,
+} as const;
+
+function InsightsPanel({ counts }: { counts: StatusCountsState }): React.JSX.Element {
+  const insights = counts.data ? buildStatusInsights(counts.data) : null;
+  const state = queryViewState({
+    isLoading: counts.isLoading,
+    error: counts.error,
+    itemCount: insights?.total ?? 0,
+  });
+
+  let body: React.JSX.Element;
+  if (state === 'loading') {
+    body = <AdminLoadingState variant="cards" screenName="cropInsights" />;
+  } else if (state === 'error') {
+    body = <AdminErrorState error={counts.error} onRetry={() => void counts.refetch()} />;
+  } else if (state === 'empty' || insights === null) {
+    body = (
+      <AdminEmptyState
+        variant="compact"
+        iconName="insights"
+        title={t('produce.insights.empty.title')}
+        subtitle={t('produce.insights.empty.subtitle')}
+      />
+    );
+  } else {
+    body = (
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>{t('produce.insights.title')}</Text>
+        <View style={styles.tableRow}>
+          <Text style={styles.rowLabel}>{t('produce.insights.total')}</Text>
+          <Text style={styles.rowValue}>{String(insights.total)}</Text>
+        </View>
+        {insights.rows.map((row) => (
+          <View key={row.status} style={styles.statusBlock}>
+            <View style={styles.tableRow}>
+              <Text style={styles.rowLabel}>{t(`produce.insights.status.${row.status}`)}</Text>
+              <View style={styles.statusFigures}>
+                <Text style={styles.rowValue}>{String(row.count)}</Text>
+                <Text style={styles.statusShare}>{t('produce.insights.share', { pct: String(row.sharePct) })}</Text>
+              </View>
+            </View>
+            <View style={styles.barTrack}>
+              <View style={[styles.barFill, { width: `${row.sharePct}%`, backgroundColor: STATUS_BAR_COLOUR[row.status] }]} />
+            </View>
+          </View>
+        ))}
+        <Text style={styles.note}>{t('produce.insights.note')}</Text>
+      </View>
+    );
+  }
+
+  return <View testID="crop-insights-panel">{body}</View>;
+}
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: adminColors.canvas,
+  },
+  scrollContent: {
+    paddingBottom: adminSpacing.xxxl,
   },
   headerBanner: {
     backgroundColor: adminColors.brand,
@@ -283,74 +370,65 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     ...adminType.title,
-    fontSize: 20,
-    lineHeight: 26,
-    fontWeight: '800',
-    letterSpacing: -0.3,
+    flexShrink: 1,
     color: adminColors.onBrand,
   },
-  forecastTabsContainer: {
+  tabsContainer: {
     flexDirection: 'row',
     backgroundColor: adminColors.card,
-    borderRadius: 14,
+    borderRadius: adminRadius.lg,
     marginHorizontal: adminSpacing.md,
-    marginTop: adminSpacing.md,
-    marginBottom: adminSpacing.md,
-    padding: 4,
+    marginVertical: adminSpacing.md,
+    padding: adminSpacing.xs,
     borderWidth: 1,
     borderColor: adminColors.border,
   },
-  forecastTabButton: {
+  tabButton: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: adminSpacing.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 10,
+    borderRadius: adminRadius.sm,
   },
-  forecastTabButtonActive: {
+  tabButtonActive: {
     backgroundColor: adminColors.brand,
   },
-  forecastTabText: {
+  tabText: {
     ...adminType.rowTitle,
-    fontSize: 15,
-    lineHeight: 20,
     color: adminColors.ink,
-    fontWeight: '700',
   },
-  forecastTabTextActive: {
+  tabTextActive: {
     color: adminColors.onBrand,
   },
-  timeFilterRow: {
+  windowRow: {
     flexDirection: 'row',
     marginHorizontal: adminSpacing.md,
     marginBottom: adminSpacing.sm,
-    gap: 8,
+    gap: adminSpacing.sm,
   },
-  timeFilterBtn: {
+  windowBtn: {
     flex: 1,
-    paddingVertical: 8,
+    paddingVertical: adminSpacing.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 10,
+    borderRadius: adminRadius.sm,
     borderWidth: 1,
     borderColor: adminColors.border,
     backgroundColor: adminColors.card,
   },
-  timeFilterBtnActive: {
+  windowBtnActive: {
     backgroundColor: adminColors.brand,
     borderColor: adminColors.brand,
   },
-  timeFilterText: {
-    ...adminType.rowTitle,
-    fontSize: 12.5,
-    lineHeight: 17,
-    fontWeight: '700',
+  windowText: {
+    ...adminType.caption,
     color: adminColors.ink,
+    textAlign: 'center',
   },
-  timeFilterTextActive: {
+  windowTextActive: {
     color: adminColors.onBrand,
   },
-  forecastCard: {
+  card: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.xl,
     padding: adminSpacing.md,
@@ -360,59 +438,124 @@ const styles = StyleSheet.create({
     marginBottom: adminSpacing.sm,
     ...adminShadow.sm,
   },
-  forecastCardTitle: {
+  cardTitle: {
     ...adminType.sectionHead,
-    fontSize: 16,
-    lineHeight: 22,
-    fontWeight: '800',
     color: adminColors.ink,
-    marginBottom: 6,
+    marginBottom: adminSpacing.xs,
   },
-  trendTableRow: {
+  sectionTitle: {
+    ...adminType.sectionHead,
+    color: adminColors.ink,
+    marginHorizontal: adminSpacing.md,
+    marginTop: adminSpacing.md,
+    marginBottom: adminSpacing.sm,
+  },
+  tableRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 8,
+    paddingVertical: adminSpacing.sm,
+    gap: adminSpacing.sm,
   },
-  trendRowLabel: {
+  tableRowTop: {
+    alignItems: 'flex-start',
+  },
+  rowLabel: {
     ...adminType.body,
-    fontSize: 13.5,
-    lineHeight: 19,
-    fontWeight: '600',
     color: adminColors.muted,
     flex: 1,
   },
-  trendRowValue: {
+  rowValue: {
     ...adminType.rowTitle,
-    fontSize: 14,
-    lineHeight: 19,
-    fontWeight: '800',
     color: adminColors.ink,
   },
-  dottedDivider: {
+  columnList: {
+    flex: 2,
+    textAlign: 'right',
+  },
+  divider: {
     borderBottomWidth: 1,
     borderColor: adminColors.border,
     borderStyle: 'dashed',
-    marginVertical: 2,
+  },
+  note: {
+    ...adminType.caption,
+    color: adminColors.muted,
+    marginTop: adminSpacing.sm,
+  },
+  forecastRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: adminSpacing.sm,
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.lg,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    padding: adminSpacing.md,
+    marginHorizontal: adminSpacing.md,
+    marginBottom: adminSpacing.sm,
+  },
+  forecastRowMain: {
+    flex: 1,
+    gap: adminSpacing.xs,
+  },
+  forecastCrop: {
+    ...adminType.rowTitle,
+    color: adminColors.ink,
+  },
+  forecastMeta: {
+    ...adminType.rowMeta,
+    color: adminColors.muted,
+  },
+  forecastDate: {
+    ...adminType.rowMeta,
+    color: adminColors.brand,
+  },
+  loadMoreBtn: {
+    alignItems: 'center',
+    paddingVertical: adminSpacing.md,
+  },
+  loadMoreText: {
+    ...adminType.rowTitle,
+    color: adminColors.brand,
+  },
+  statusBlock: {
+    paddingTop: adminSpacing.xs,
+  },
+  statusFigures: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: adminSpacing.sm,
+  },
+  statusShare: {
+    ...adminType.caption,
+    color: adminColors.muted,
+  },
+  barTrack: {
+    height: adminSpacing.sm,
+    borderRadius: adminRadius.full,
+    backgroundColor: adminColors.platform.neutral100,
+    overflow: 'hidden',
+  },
+  barFill: {
+    height: '100%',
+    borderRadius: adminRadius.full,
   },
   exportActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    height: 50,
+    gap: adminSpacing.sm,
+    paddingVertical: adminSpacing.md,
     marginHorizontal: adminSpacing.md,
     marginTop: adminSpacing.md,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: adminColors.brand,
-    borderRadius: 14,
+    borderRadius: adminRadius.lg,
     backgroundColor: adminColors.card,
   },
   exportActionBtnText: {
     ...adminType.rowTitle,
-    fontSize: 15.5,
-    lineHeight: 20,
-    fontWeight: '700',
     color: adminColors.brand,
   },
   modalBackdrop: {
@@ -425,67 +568,45 @@ const styles = StyleSheet.create({
   },
   exportModalContent: {
     backgroundColor: adminColors.card,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: adminRadius.xl,
+    borderTopRightRadius: adminRadius.xl,
     padding: adminSpacing.lg,
-    paddingBottom: 36,
+    paddingBottom: adminSpacing.xxl,
   },
   exportModalTitle: {
     ...adminType.title,
-    fontSize: 20,
-    lineHeight: 26,
-    fontWeight: '800',
     color: adminColors.ink,
     marginBottom: adminSpacing.md,
   },
   exportInfoBox: {
     backgroundColor: adminColors.card,
-    borderRadius: 14,
+    borderRadius: adminRadius.lg,
     padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.border,
   },
-  exportInfoLabel: {
-    ...adminType.body,
-    fontSize: 13.5,
-    lineHeight: 19,
-    fontWeight: '600',
-    color: adminColors.muted,
-  },
-  exportInfoValue: {
-    ...adminType.rowTitle,
-    fontSize: 14,
-    lineHeight: 19,
-    fontWeight: '800',
-    color: adminColors.ink,
-  },
   exportFootnote: {
-    ...adminType.body,
-    fontSize: 12.5,
+    ...adminType.caption,
     color: adminColors.muted,
-    lineHeight: 18,
-    marginTop: 14,
-    marginBottom: 20,
+    marginTop: adminSpacing.md,
+    marginBottom: adminSpacing.lg,
   },
   exportActionsRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: adminSpacing.md,
   },
   exportBtnOutline: {
     flex: 1,
-    height: 48,
-    borderWidth: 1.5,
+    paddingVertical: adminSpacing.md,
+    borderWidth: 1,
     borderColor: adminColors.border,
-    borderRadius: 14,
+    borderRadius: adminRadius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: adminColors.card,
   },
   exportBtnOutlineText: {
     ...adminType.rowTitle,
-    fontSize: 15,
-    lineHeight: 20,
-    fontWeight: '800',
     color: adminColors.ink,
   },
 });

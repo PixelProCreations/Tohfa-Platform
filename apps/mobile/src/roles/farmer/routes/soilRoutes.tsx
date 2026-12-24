@@ -101,7 +101,11 @@ export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate,
           farmId={farmId}
           onBack={goBack}
           onSave={goBack}
-          onNavigateToFieldContext={() => navigate('FieldContext', { farmId: params['farmId'], returnTo: screen })}
+          // The farm chosen in the form, which can differ from the route's farm (or the
+          // route may carry none): its water sources are the ones the form shows.
+          onNavigateToFieldContext={(selectedFarmId) =>
+            navigate('FieldContext', { farmId: selectedFarmId || farmId, returnTo: screen })
+          }
         />
       );
     case 'SoilTest':

@@ -1,4 +1,5 @@
 import type React from 'react';
+import { UPLOAD_MAX_BYTES, UPLOAD_MAX_MEBIBYTES } from '@tohfa/shared-types';
 import DocumentPicker, { type DocumentPickerResponse } from '../../../native/documentPicker';
 import {
   signApplicationUpload,
@@ -56,6 +57,17 @@ export async function pickAndUpload(
     return;
   }
 
+  // BUG-08: refuse an oversized file BEFORE reading it. The read below pulls the whole file into
+  // JS memory (fetch -> arrayBuffer crosses the bridge as Base64), and a file of 25 MiB or more ran
+  // the app out of memory before the server's size rule could ever answer. The limit is the shared
+  // signing limit (docs/openapi.yaml SignUploadRequest.sizeBytes, `UPLOAD_MAX_BYTES`), inclusive,
+  // exactly as the server applies it.
+  const tooLarge = () => s4('errTooLarge', { max: UPLOAD_MAX_MEBIBYTES });
+  if (typeof picked.size === 'number' && picked.size > UPLOAD_MAX_BYTES) {
+    setter((s) => ({ ...s, file: null, uploading: false, progress: 0, error: tooLarge() }));
+    return;
+  }
+
   setter((s) => ({ ...s, file: picked, uploading: true, progress: 0, error: null }));
 
   try {
@@ -67,6 +79,11 @@ export async function pickAndUpload(
     const fileResp = await fetch(picked.fileCopyUri ?? picked.uri);
     const buffer = await fileResp.arrayBuffer();
     const bytes = new Uint8Array(buffer);
+    // The picker can report no size; then the real byte count is the first chance to check.
+    if (bytes.length > UPLOAD_MAX_BYTES) {
+      setter((s) => ({ ...s, file: null, uploading: false, progress: 0, error: tooLarge() }));
+      return;
+    }
 
     const contentType = normalizeContentType(picked.type, picked.name);
     const signBody = {

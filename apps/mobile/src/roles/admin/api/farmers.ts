@@ -119,6 +119,12 @@ export interface AdminFarmerLandLocationDto {
   hasBoundary: boolean;
   boundary: Record<string, unknown> | null;
   isPrimary: boolean;
+  /** When the location was added (`farms.created_at`). */
+  createdAt?: string;
+  /** BR-108i. Optional only because an API build older than BR-108i does not send them. */
+  waterSources?: string[];
+  notes?: string | null;
+  boundaryAreaAcres?: number | null;
   plots: AdminFarmerPlotDto[];
 }
 
@@ -139,6 +145,14 @@ export interface AdminFarmerCertificationSummaryDto {
 }
 
 /** docs/openapi.yaml `AdminFarmerDetail`. */
+/** BR-108h: the server's allow-listed summary of the farmer's live farms (no GPS, no farm names). */
+export interface AdminFarmerFarmProfileDto {
+  farmCount: number;
+  totalAreaAcres: number | null;
+  cropNames: string[];
+  waterSources: string[];
+}
+
 export interface AdminFarmerDetailDto {
   id: string;
   tohfaFarmerId: string;
@@ -167,6 +181,8 @@ export interface AdminFarmerDetailDto {
   isMarketBlocked: boolean;
   marketBlockReason: string | null;
   landLocations: AdminFarmerLandLocationDto[];
+  /** BR-108h. Optional only because an API build older than BR-108h does not send it. */
+  farmProfile?: AdminFarmerFarmProfileDto;
   certificationSummary: AdminFarmerCertificationSummaryDto;
   rating: { overallRating: number | null; ratingTier: AdminFarmerRatingTierDto | null };
   approvedAt: string | null;

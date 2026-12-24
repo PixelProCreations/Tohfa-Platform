@@ -2,9 +2,10 @@
  * The immutable system audit log (docs/openapi.yaml tag Platform, BR-35):
  *   GET /admin/audit-log   auditlog.view   (BR-30, BR-35)
  *
- * Read-only on purpose. The CSV export (GET /admin/audit-log/export,
- * auditlog.export) is a file download that writes its own audit row, so it is
- * left to the host that owns downloads; there is no write route at all.
+ *   GET /admin/audit-log/export   auditlog.export (SUPER_ADMIN only, BR-35)
+ *
+ * Read-only on purpose; there is no write route at all. The export is a read
+ * too (no Idempotency-Key): the server writes its own audit row for it.
  *
  * No UI imports, so any admin screen can reuse this module.
  */
@@ -64,4 +65,28 @@ export function listAuditLog(params: ListAuditLogParams = {}, signal?: AbortSign
     },
     signal,
   );
+}
+
+/**
+ * docs/openapi.yaml exportAuditLogCsv: the same filters as listAuditLog, no
+ * paging, answered as `text/csv` (the shared client returns a non-JSON 2xx
+ * body as its text). A file over system_config.export_max_rows is 422, never
+ * truncated, so the caller must narrow the filters.
+ */
+export type ExportAuditLogParams = Omit<ListAuditLogParams, 'cursor' | 'limit'>;
+
+export async function exportAuditLogCsv(params: ExportAuditLogParams = {}, signal?: AbortSignal): Promise<string> {
+  const body = await adminGet<unknown>(
+    '/admin/audit-log/export',
+    {
+      actorId: params.actorId,
+      action: params.action,
+      entityType: params.entityType,
+      entityId: params.entityId,
+      from: params.from,
+      to: params.to,
+    },
+    signal,
+  );
+  return typeof body === 'string' ? body : '';
 }

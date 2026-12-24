@@ -42,6 +42,7 @@ function message(overrides: Partial<SystemMessageDto> = {}): SystemMessageDto {
   return {
     id: '5f1c2a9e-0000-4000-8000-000000000512',
     scope: 'SYSTEM_WIDE',
+    type: 'MAINTENANCE',
     title: 'System Maintenance',
     body: 'TOHFA services may be temporarily unavailable during the scheduled maintenance window.',
     locale: 'en',
@@ -96,6 +97,8 @@ describe('toSystemMessageRow', () => {
   it('BR-65: maps title, body, read state, IST start day and window', () => {
     expect(toSystemMessageRow(message())).toEqual({
       id: '5f1c2a9e-0000-4000-8000-000000000512',
+      shortId: '5F1C2A9E',
+      typeLabel: 'Maintenance',
       title: 'System Maintenance',
       message: 'TOHFA services may be temporarily unavailable during the scheduled maintenance window.',
       isRead: false,
@@ -108,9 +111,11 @@ describe('toSystemMessageRow', () => {
     expect(toSystemMessageRow(message({ isRead: true, readAt: '2026-09-25T16:00:00Z' })).isRead).toBe(true);
   });
 
-  it('BR-65c: carries no message type, category or scope (the API has no message type)', () => {
+  // BR-134 added SystemMessage.type (D-16); the row shows it as a localised
+  // label only. The scope and a derived category still never reach the row.
+  it('BR-65c / BR-134: carries the type only as a label, never the scope or a category', () => {
     const row = toSystemMessageRow(message({ scope: 'WAREHOUSE' })) as unknown as Record<string, unknown>;
-    expect(Object.keys(row).sort()).toEqual(['date', 'id', 'isRead', 'message', 'title', 'window']);
+    expect(Object.keys(row).sort()).toEqual(['date', 'id', 'isRead', 'message', 'shortId', 'title', 'typeLabel', 'window']);
     expect(row).not.toHaveProperty('scope');
     expect(row).not.toHaveProperty('type');
     expect(row).not.toHaveProperty('category');

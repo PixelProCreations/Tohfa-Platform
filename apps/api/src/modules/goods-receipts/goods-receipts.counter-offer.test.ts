@@ -23,7 +23,7 @@
  */
 import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { z } from 'zod';
 import { RoleCode, ScopeLevel } from '@tohfa/shared-types';
@@ -808,3 +808,187 @@ describeIfDatabase('quality counter-offer over HTTP (real app router, PostgreSQL
   });
 });
 
+
+// ===========================================================================
+// 3. BR-319: the farmer's notifications for counter-offers, through the real event bus and the
+//    real notifications subscriber (committed rows, removed afterwards). The notifications service
+//    writes on the pool, so these rows cannot live inside the rolled-back transaction of section 1.
+// ===========================================================================
+describeIfDatabase('BR-319: counter-offer notifications through the real subscriber (PostgreSQL, committed rows)', () => {
+  let ready = false;
+  let db: Executor;
+  let counterOffers: CounterOffersService;
+  let goodsReceipts: ReturnType<typeof createGoodsReceiptsService>;
+  const listingIds: string[] = [];
+  const farmerUserIds: string[] = [];
+  const TAG = `B319${Date.now().toString(36)}`;
+  const admin = anActor({ userId: IDS.userSuperAdmin, roles: [{ code: RoleCode.TOHFA_ADMIN }] });
+  const listingAdminScope = aScope({
+    level: ScopeLevel.ALL,
+    permission: 'listing.counter_offer.send',
+    roleCode: RoleCode.TOHFA_ADMIN,
+    userId: IDS.userSuperAdmin,
+  });
+  const mainScope = aScope({
+    level: ScopeLevel.ALL,
+    permission: 'inventory.quality.counter_offer',
+    roleCode: RoleCode.MAIN_WH_ADMIN,
+    userId: IDS.userSuperAdmin,
+  });
+
+  const dbIt319 = (name: string, fn: () => Promise<void>): void => {
+    it(name, async (ctx) => {
+      if (!ready) return ctx.skip();
+      await fn();
+    });
+  };
+
+  const newLot = async (listing: LotOptions['listing']): Promise<Lot> => {
+    const lot = await insertLot(db, {
+      listing,
+      warehouseId: await warehouseIdByCode(db, 'WH-OOTY'),
+      issuedBy: IDS.userSuperAdmin,
+      tag: TAG,
+    });
+    listingIds.push(lot.listingId);
+    farmerUserIds.push(lot.farmerUserId);
+    return lot;
+  };
+
+  const farmerOf = (lot: Lot) => ({
+    actor: anActor({ userId: lot.farmerUserId, roles: [{ code: RoleCode.FARMER }], farmerId: lot.farmerId }),
+    scope: aScope({
+      level: ScopeLevel.OWN,
+      permission: 'listing.counter_offer.respond',
+      roleCode: RoleCode.FARMER,
+      userId: lot.farmerUserId,
+      farmerId: lot.farmerId,
+    }),
+  });
+
+  async function inAppKeys(userId: string, eventName: string): Promise<string[]> {
+    const res = await db.query<{ provider_message_id: string }>(
+      `SELECT provider_message_id FROM notifications
+        WHERE user_id = $1 AND channel = 'IN_APP' AND provider_message_id LIKE $2
+        ORDER BY created_at, provider_message_id`,
+      [userId, `in_app:${eventName}:%`],
+    );
+    return res.rows.map((r) => r.provider_message_id);
+  }
+
+  beforeAll(async () => {
+    ready = (await dbReady()) && (await requireDatabaseTables('notifications', 'notification_templates'));
+    if (!ready) return;
+    const [{ pool }] = await Promise.all([
+      import('../../db/pool.js'),
+      // Loading the module registers the notification subscribers on the shared event bus.
+      import('../notifications/notifications.service.js'),
+    ]);
+    db = pool;
+    await ensureStandardUsers(pool, 'userSuperAdmin');
+    counterOffers = new CounterOffersService();
+    goodsReceipts = createGoodsReceiptsService();
+  });
+
+  afterAll(async () => {
+    if (!ready) return;
+    await db.query(`DELETE FROM notifications WHERE user_id = ANY($1::uuid[])`, [farmerUserIds]);
+    await db.query(`DELETE FROM counter_offers WHERE listing_id = ANY($1::uuid[])`, [listingIds]);
+    await db.query(
+      `DELETE FROM goods_receipts WHERE purchase_order_id IN (SELECT id FROM purchase_orders WHERE listing_id = ANY($1::uuid[]))`,
+      [listingIds],
+    );
+    await db.query(`DELETE FROM purchase_orders WHERE listing_id = ANY($1::uuid[])`, [listingIds]);
+    await db.query(`DELETE FROM produce_listings WHERE id = ANY($1::uuid[])`, [listingIds]);
+  });
+
+  dbIt319('BR-319a: admin round 1, farmer counter-back, admin round 3 = two counter_offer.received rows for the farmer; replaying round 3 adds none', async () => {
+    const lot = await newLot('PENDING_APPROVAL_NO_PO');
+    const farmer = farmerOf(lot);
+    const r1 = await counterOffers.sendCounterOffer(admin, listingAdminScope, lot.listingId, { pricePerKg: '45.00', quantityKg: '100.000' }, newId());
+    await counterOffers.respondCounter(farmer.actor, farmer.scope, lot.listingId, r1.id, { pricePerKg: '48.00', quantityKg: '100.000' }, newId());
+    const r3Key = newId();
+    const r3 = await counterOffers.sendCounterOffer(admin, listingAdminScope, lot.listingId, { pricePerKg: '46.50', quantityKg: '100.000' }, r3Key);
+    expect(r3.round).toBe(3);
+    await counterOffers.sendCounterOffer(admin, listingAdminScope, lot.listingId, { pricePerKg: '46.50', quantityKg: '100.000' }, r3Key);
+
+    expect(await inAppKeys(lot.farmerUserId, 'counter_offer.received')).toEqual([
+      `in_app:counter_offer.received:${lot.farmerUserId}:${r1.id}`,
+      `in_app:counter_offer.received:${lot.farmerUserId}:${r3.id}`,
+    ]);
+  });
+
+  dbIt319('BR-319c: a goods-receipt quality counter-offer on a listing that already had a notified offer is notified as its own occurrence', async () => {
+    const lot = await newLot('ACCEPTED_WITH_RECEIPT');
+    // The earlier listing negotiation: round 1 closed, and its notification already delivered.
+    await insertClosedRound(db, lot.listingId, 1, IDS.userSuperAdmin);
+    const [earlier] = await offersOf(db, lot.listingId);
+    const listingNumber = (
+      await db.query<{ listing_number: string }>(`SELECT listing_number FROM produce_listings WHERE id = $1`, [lot.listingId])
+    ).rows[0]!.listing_number;
+    const { eventBus } = await import('../../events/bus.js');
+    await eventBus.publish('counter_offer.received', {
+      userId: lot.farmerUserId,
+      listingId: lot.listingId,
+      listingNumber,
+      counterOfferId: earlier!.id,
+      offerPrice: '48.00',
+      originalPrice: '50.00',
+    });
+
+    const quality = await goodsReceipts.createQualityCounterOffer(admin, mainScope, lot.goodsReceiptId, OFFER_BODY, randomUUID());
+    expect(quality.round).toBe(2);
+
+    expect(await inAppKeys(lot.farmerUserId, 'counter_offer.received')).toEqual([
+      `in_app:counter_offer.received:${lot.farmerUserId}:${earlier!.id}`,
+      `in_app:counter_offer.received:${lot.farmerUserId}:${quality.id}`,
+    ]);
+
+    // BR-321: the quality offer's text names the listing by its number, never its UUID.
+    const qualityBody = (
+      await db.query<{ body: string }>(
+        `SELECT body FROM notifications WHERE user_id = $1 AND provider_message_id = $2`,
+        [lot.farmerUserId, `in_app:counter_offer.received:${lot.farmerUserId}:${quality.id}`],
+      )
+    ).rows[0]!.body;
+    expect(qualityBody).toContain(listingNumber);
+    expect(qualityBody).not.toContain(lot.listingId);
+  });
+
+  dbIt319('BR-319d: the expiry sweep run twice sends exactly one counter_offer.expiring per offer, and a later offer on the same listing gets its own', async () => {
+    const lot = await newLot('PENDING_APPROVAL_NO_PO');
+    const farmer = farmerOf(lot);
+    const r1 = await counterOffers.sendCounterOffer(admin, listingAdminScope, lot.listingId, { pricePerKg: '45.00', quantityKg: '100.000' }, newId());
+    await db.query(`UPDATE counter_offers SET expires_at = now() + interval '2 hours' WHERE id = $1`, [r1.id]);
+
+    const { eventBus } = await import('../../events/bus.js');
+    const publish = vi.spyOn(eventBus, 'publish');
+    const expiringFor = (offerId: string) =>
+      publish.mock.calls.filter(
+        ([name, payload]) => name === 'counter_offer.expiring' && (payload as { counterOfferId?: string }).counterOfferId === offerId,
+      ).length;
+    try {
+      await counterOffers.sweepExpiredOffers();
+      await counterOffers.sweepExpiredOffers();
+      expect(await inAppKeys(lot.farmerUserId, 'counter_offer.expiring')).toEqual([
+        `in_app:counter_offer.expiring:${lot.farmerUserId}:${r1.id}`,
+      ]);
+      // The second run skipped the already-reminded offer instead of re-publishing it.
+      expect(expiringFor(r1.id)).toBe(1);
+
+      // A later round on the same listing is a new occurrence and is reminded once too.
+      await counterOffers.respondCounter(farmer.actor, farmer.scope, lot.listingId, r1.id, { pricePerKg: '48.00', quantityKg: '100.000' }, newId());
+      const r3 = await counterOffers.sendCounterOffer(admin, listingAdminScope, lot.listingId, { pricePerKg: '46.50', quantityKg: '100.000' }, newId());
+      await db.query(`UPDATE counter_offers SET expires_at = now() + interval '1 hour' WHERE id = $1`, [r3.id]);
+      await counterOffers.sweepExpiredOffers();
+      await counterOffers.sweepExpiredOffers();
+      expect(await inAppKeys(lot.farmerUserId, 'counter_offer.expiring')).toEqual([
+        `in_app:counter_offer.expiring:${lot.farmerUserId}:${r1.id}`,
+        `in_app:counter_offer.expiring:${lot.farmerUserId}:${r3.id}`,
+      ]);
+      expect(expiringFor(r3.id)).toBe(1);
+    } finally {
+      publish.mockRestore();
+    }
+  });
+});

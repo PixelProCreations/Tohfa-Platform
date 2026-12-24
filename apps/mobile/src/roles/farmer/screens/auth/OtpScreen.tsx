@@ -11,6 +11,7 @@ import {
   Pressable,
   ActivityIndicator,
 } from 'react-native';
+import { formKeyboardBehavior } from '../../utils/formKeyboard';
 import { SafeAreaView } from '@tohfa/mobile-ui';
 import type { TextInputInstance } from 'react-native';
 import { authPalette as P, colors, typography, weights } from '../../theme';
@@ -23,8 +24,17 @@ import {
   fetchMe,
   isOtpVerifiedNoAccount,
   logout,
+  type UserMe,
 } from '../../api/auth';
-import { rememberEntryRole, rolesForEntry } from '../../../../shell/auth/entryRole';
+import { routeForExistingApplication, type ExistingApplicationRoute } from '../../utils/resumeApplication';
+import {
+  needsEntryRoleChoice,
+  rememberEntryRole,
+  rolesForEntry,
+  type EntryRole,
+} from '../../../../shell/auth/entryRole';
+import { preferredRoleForSelection } from '../../utils/adminShell';
+import { EntryRoleChooser } from './EntryRoleChooser';
 import { ApiError, formatErrorMessage } from '../../../../shell/api/client';
 import { t } from '../../../../i18n/farmer';
 import {
@@ -61,9 +71,16 @@ interface OtpScreenProps {
       | 'CustomerProfileName'
       | 'Unsupported'
       | 'Login'
-      | 'ResetPassword',
+      | 'ResetPassword'
+      | 'Register',
     params?: Record<string, string | number | undefined>
   ) => void;
+}
+
+/** The farmer-side role the farmer option opens (for its label): an admin role first, else FARMER. */
+function farmerRoleCodeOf(me: UserMe): string | null {
+  const entry = rolesForEntry('FARMER', me.roles);
+  return entry.ok ? preferredRoleForSelection(entry.roles) : null;
 }
 
 // Dev-only pre-fill: a full-length numeric mock code, and only under __DEV__.
@@ -88,6 +105,10 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [resendLoading, setResendLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // BR-135: a verified account holding a farmer-side role and CUSTOMER, waiting
+  // for the person to choose which side to open.
+  const [entryChoiceMe, setEntryChoiceMe] = useState<UserMe | null>(null);
+  const [entryChoiceBusy, setEntryChoiceBusy] = useState<EntryRole | null>(null);
 
   const inputRef = useRef<TextInputInstance>(null);
 
@@ -157,7 +178,13 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
       if (isOtpVerifiedNoAccount(verified)) {
         const appId = (verified as { applicationId?: string }).applicationId;
         if (appId) {
-          onNavigate('ApplicationStatus', { applicationId: appId });
+          // BR-214g (BUG-10): a draft resumes registration; only a submitted application shows
+          // the status timeline. If the draft lookup fails, ApplicationStatus still handles a
+          // DRAFT status itself, so the farmer is never told an unsubmitted draft was submitted.
+          const route = await routeForExistingApplication(appId).catch(
+            (): ExistingApplicationRoute => ({ name: 'ApplicationStatus', params: { applicationId: appId } }),
+          );
+          onNavigate(route.name, route.name === 'ApplicationStatus' ? route.params : undefined);
           return;
         }
         setErrorMsg(t('farmer.auth.otp.noAccount'));
@@ -167,21 +194,16 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
       // BR-135: this OTP screen is reached only from the farmer/staff Login, so
       // it is the farmer entry. `/auth/otp/verify` takes no roleCode and signs
       // the session for every role held, so the entry narrows the roles the
-      // server returned: a FARMER + CUSTOMER account opens the farmer side
-      // (whatever order the roles came in) and a customer-only account is
-      // refused and signed out rather than opened as a customer.
+      // server returned. An account holding a farmer-side role and CUSTOMER is
+      // asked which side to open; any other account opens the farmer/staff
+      // side, and a customer-only account is refused and signed out rather
+      // than opened as a customer.
       const me = await fetchMe();
-      const entry = rolesForEntry('FARMER', me.roles);
-      if (!entry.ok) {
-        await logout().catch(() => undefined);
-        setErrorMsg(t('farmer.auth.login.notFarmerAccount'));
+      if (needsEntryRoleChoice(me.roles)) {
+        setEntryChoiceMe(me);
         return;
       }
-      await rememberEntryRole('FARMER');
-      // BR-142: an account with no password yet is routed to Create Password
-      // by resolveRouteAfterAuth (it reads `hasPassword` from /auth/me).
-      const route = resolveRouteAfterAuth({ ...me, roles: entry.roles });
-      onNavigate(route.name, route.params);
+      await openSide(me, 'FARMER');
     } catch (err: unknown) {
       if (err instanceof ApiError) {
         if (err.is('OTP_INVALID') || err.is('OTP_EXPIRED')) {
@@ -195,6 +217,43 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
     } finally {
       setLoading(false);
     }
+  }
+
+  /** Routes a verified sign-in to the side it opens, narrowing the roles to that entry. */
+  async function openSide(me: UserMe, side: EntryRole) {
+    const entry = rolesForEntry(side, me.roles);
+    if (!entry.ok) {
+      await logout().catch(() => undefined);
+      setErrorMsg(t('farmer.auth.login.notFarmerAccount'));
+      return;
+    }
+    await rememberEntryRole(side);
+    // BR-142: an account with no password yet is routed to Create Password
+    // by resolveRouteAfterAuth (it reads `hasPassword` from /auth/me); a
+    // customer side is passwordless and is never sent there.
+    const route = resolveRouteAfterAuth({ ...me, roles: entry.roles });
+    onNavigate(route.name, route.params);
+  }
+
+  async function chooseSide(side: EntryRole) {
+    const me = entryChoiceMe;
+    if (me === null) return;
+    setEntryChoiceBusy(side);
+    try {
+      await openSide(me, side);
+    } catch (err: unknown) {
+      setErrorMsg(formatErrorMessage(err, t('error.generic')));
+    } finally {
+      setEntryChoiceBusy(null);
+      setEntryChoiceMe(null);
+    }
+  }
+
+  /** Cancelling the chooser ends the session the verify just issued and returns to Login. */
+  async function cancelChooseSide() {
+    setEntryChoiceMe(null);
+    await logout().catch(() => undefined);
+    onNavigate('Login');
   }
 
   async function handleResend() {
@@ -248,7 +307,7 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
     <SafeAreaView style={styles.safeArea}>
       <KeyboardAvoidingView
         style={styles.keyboardView}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={formKeyboardBehavior(Platform.OS)}
       >
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -353,6 +412,13 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
 
         </ScrollView>
       </KeyboardAvoidingView>
+      <EntryRoleChooser
+        visible={entryChoiceMe !== null}
+        farmerRoleCode={entryChoiceMe ? farmerRoleCodeOf(entryChoiceMe) : null}
+        busy={entryChoiceBusy}
+        onChoose={(side) => void chooseSide(side)}
+        onCancel={() => void cancelChooseSide()}
+      />
     </SafeAreaView>
   );
 };

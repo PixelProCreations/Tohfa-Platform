@@ -5,7 +5,8 @@ export interface NewSoilTestScreenProps {
   farmId?: string | undefined;
   onNavigateBack: () => void;
   onSave?: () => void;
-  onNavigateToFieldContext?: () => void;
+  /** Called with the farm chosen in the form (see UploadNewSoilTestScreen). */
+  onNavigateToFieldContext?: (farmId: string) => void;
 }
 
 export function NewSoilTestScreen({

@@ -63,6 +63,7 @@ export const SUPER_ADMIN_PERMISSIONS: readonly string[] = [
   'customer.record.create',
   'customer.support_history.view',
   'customer.wallet.view',
+  'daily_tips.manage',
   'dispute.farmer.mediate',
   'farmer.account.disable',
   'farmer.account.reactivate',

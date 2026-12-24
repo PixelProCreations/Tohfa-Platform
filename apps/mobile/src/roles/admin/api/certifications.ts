@@ -95,8 +95,10 @@ export interface CertificationDocumentReadUrl {
 }
 
 /** GET /admin/certifications/{id}/document (certification.view). Signed URL valid 15 min. */
-export function getCertificationDocumentUrl(id: string): Promise<CertificationDocumentReadUrl> {
+export function getCertificationDocumentUrl(id: string, signal?: AbortSignal): Promise<CertificationDocumentReadUrl> {
   return adminGet<CertificationDocumentReadUrl>(
     `/admin/certifications/${encodeURIComponent(id)}/document`,
+    undefined,
+    signal,
   );
 }

@@ -25,12 +25,14 @@ import {
   customerColors,
   customerFonts,
   customerSpacing,
+  customerType,
 } from '../theme';
 import {
   formatNotificationTime,
   groupByIstDay,
   notificationKind,
   notificationTarget,
+  toggleExpanded,
   useMarkAllRead,
   useMarkRead,
   useNotifications,
@@ -39,6 +41,7 @@ import {
   type NotificationSectionKey,
 } from '../api/notifications';
 import { mapProblem } from '../api/problem';
+import { useRefetchOnForeground } from '../hooks/useRefetchOnForeground';
 import { t } from '../../../i18n/customer';
 
 export interface CustomerNotificationsScreenProps {
@@ -188,10 +191,13 @@ const LOAD_MORE_THRESHOLD_PX = 240;
 const NotificationRow = ({
   item,
   now,
+  expanded,
   onPress,
 }: {
   item: NotificationItem;
   now: Date;
+  /** D-13: the full title and body, instead of 1 + 2 lines. */
+  expanded: boolean;
   onPress: (item: NotificationItem) => void;
 }) => {
   const visual = KIND_VISUALS[notificationKind(item.data)];
@@ -205,17 +211,18 @@ const NotificationRow = ({
       onPress={() => onPress(item)}
       testID={`notification-row-${item.id}`}
       accessibilityRole="button"
+      accessibilityState={{ expanded }}
       accessibilityLabel={unread ? `${title}, ${t('customer.notifications.unread')}` : title}
     >
       <View style={[styles.iconBox, { backgroundColor: visual.bg }]}>
         <visual.Icon size={18} color={visual.color} />
       </View>
       <View style={styles.textCol}>
-        <Text style={styles.notifTitle} numberOfLines={1}>
+        <Text style={styles.notifTitle} numberOfLines={expanded ? undefined : 1}>
           {title}
         </Text>
         {showBody && (
-          <Text style={styles.notifDesc} numberOfLines={2}>
+          <Text style={styles.notifDesc} numberOfLines={expanded ? undefined : 2} testID={`notification-body-${item.id}`}>
             {item.body}
           </Text>
         )}
@@ -260,11 +267,15 @@ export const CustomerNotificationsScreen: React.FC<CustomerNotificationsScreenPr
   const markRead = useMarkRead();
   const markAll = useMarkAllRead();
   const [refreshing, setRefreshing] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   const { items, unreadCount, hasNextPage, isFetchingNextPage, fetchNextPage, refetch } = query;
   const now = nowProp ? nowProp() : new Date();
   const sections = groupByIstDay(items, now);
   const hasUnread = unreadCount > 0 || items.some((n) => n.readAt === null);
+
+  // D-14: a list left open while the app was in the background is stale on return.
+  useRefetchOnForeground(refetch);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -291,7 +302,13 @@ export const CustomerNotificationsScreen: React.FC<CustomerNotificationsScreenPr
     (item: NotificationItem) => {
       if (item.readAt === null) markRead.mutate(item.id);
       const target = notificationTarget(item.data);
-      if (target) onNavigate?.(target.screen, target.params);
+      if (target) {
+        onNavigate?.(target.screen, target.params);
+        return;
+      }
+      // D-13: no screen to open (e.g. an application rejected with a long
+      // reason), so the tap reveals the full text instead.
+      setExpanded((prev) => toggleExpanded(prev, item.id));
     },
     [markRead, onNavigate],
   );
@@ -315,7 +332,9 @@ export const CustomerNotificationsScreen: React.FC<CustomerNotificationsScreenPr
           >
             <BackArrowSvg color={customerColors.heading} size={18} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>{t('customer.notifications.title')}</Text>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            {t('customer.notifications.title')}
+          </Text>
         </View>
         {hasUnread && (
           <TouchableOpacity
@@ -324,8 +343,12 @@ export const CustomerNotificationsScreen: React.FC<CustomerNotificationsScreenPr
             disabled={markAll.isPending}
             testID="notifications-mark-all"
             accessibilityRole="button"
+            accessibilityLabel={t('customer.notifications.markAllRead')}
+            style={styles.markAllButton}
           >
-            <Text style={styles.markAllText}>{t('customer.notifications.markAllRead')}</Text>
+            <Text style={styles.markAllText} numberOfLines={2}>
+              {t('customer.notifications.markAllRead')}
+            </Text>
           </TouchableOpacity>
         )}
       </View>
@@ -340,6 +363,18 @@ export const CustomerNotificationsScreen: React.FC<CustomerNotificationsScreenPr
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[customerColors.primary]} />
         }
       >
+        <TouchableOpacity
+          activeOpacity={0.7}
+          style={styles.announcementsRow}
+          onPress={() => onNavigate?.('CustomerAnnouncements', undefined)}
+          testID="notifications-announcements"
+          accessibilityRole="button"
+          accessibilityLabel={t('customer.announcements.title')}
+        >
+          <Text style={styles.announcementsText}>{t('customer.announcements.title')}</Text>
+          <ChevronRightSvg color={customerColors.neutral.neutral500} size={15} />
+        </TouchableOpacity>
+
         {showSkeleton && <SkeletonRows />}
 
         {showError && (
@@ -376,7 +411,7 @@ export const CustomerNotificationsScreen: React.FC<CustomerNotificationsScreenPr
               {section.items.map((item, i) => (
                 <React.Fragment key={item.id}>
                   {i > 0 && <View style={styles.divider} />}
-                  <NotificationRow item={item} now={now} onPress={onRowPress} />
+                  <NotificationRow item={item} now={now} expanded={expanded.has(item.id)} onPress={onRowPress} />
                 </React.Fragment>
               ))}
             </View>
@@ -407,10 +442,33 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     backgroundColor: customerColors.white,
   },
+  // The title group takes the free width and "Mark all read" wraps to two
+  // lines, so the longer Tamil label is never clipped (live check D-05).
   headerLeftGroup: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: customerSpacing.md,
+  },
+  markAllButton: {
+    flexShrink: 1,
+    maxWidth: '40%',
+    marginLeft: customerSpacing.sm,
+  },
+  announcementsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: customerSpacing.md,
+    marginBottom: customerSpacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: customerColors.palette.grey.smoke,
+  },
+  announcementsText: {
+    flex: 1,
+    fontSize: customerType.support.fontSize,
+    color: customerColors.body,
+    fontFamily: customerFonts.semibold,
   },
   circleIconButton: {
     width: 36,
@@ -423,6 +481,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   headerTitle: {
+    flexShrink: 1,
     fontSize: 22,
     color: customerColors.heading,
     fontFamily: customerFonts.editorial,
@@ -498,6 +557,7 @@ const styles = StyleSheet.create({
     marginLeft: 50,
   },
   markAllText: {
+    textAlign: 'right',
     fontSize: 12,
     color: customerColors.primary,
     fontFamily: customerFonts.semibold,

@@ -78,9 +78,11 @@ interface Step3Props {
   initialData?: Step3LocationData | undefined;
   onSave: (data: Step3LocationData) => void;
   onBack: () => void;
+  /** Receives the unsaved parcels when the farmer leaves the step with Back. */
+  onDraftChange?: ((data: Step3LocationData) => void) | undefined;
 }
 
-export const Step3Location: React.FC<Step3Props> = ({ initialData, onSave, onBack }) => {
+export const Step3Location: React.FC<Step3Props> = ({ initialData, onSave, onBack, onDraftChange }) => {
   const theme = useTheme();
   const { colors } = theme;
 
@@ -939,6 +941,9 @@ export const Step3Location: React.FC<Step3Props> = ({ initialData, onSave, onBac
       goToLocation(activeIndex - 1, list);
       return;
     }
+    // Bug sheet "can't see what I entered on a step": keep the parcels (and the one on screen)
+    // so coming forward again, or reopening the app, shows them instead of a blank step.
+    onDraftChange?.({ locations: commitActiveLocation() });
     onBack();
   }
 

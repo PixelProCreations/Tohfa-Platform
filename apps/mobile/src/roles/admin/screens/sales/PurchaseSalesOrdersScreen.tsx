@@ -485,6 +485,8 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
   };
 
   const handleViewInvoice = (so: SalesOrderRecord) => {
+    // The invoice screen resolves this order's invoice (GET /admin/orders/{id}) on Download PDF.
+    setSelectedSalesOrder(so);
     const invNumber = so.invoiceRef && so.invoiceRef !== ADMIN_NO_VALUE ? so.invoiceRef : ADMIN_NO_VALUE;
     const invData: InvoiceDetailData = {
       id: ADMIN_NO_VALUE,
@@ -549,6 +551,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
   if (currentScreen === 'invoiceDetail' && selectedInvoice) {
     return (
       <SalesInvoiceScreen
+        orderId={selectedSalesOrder.id}
         orderNumber={selectedInvoice.soNumber}
         customerName={selectedInvoice.recipient}
         invoiceNumber={selectedInvoice.invoiceNumber}

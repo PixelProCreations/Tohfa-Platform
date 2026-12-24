@@ -44,7 +44,6 @@
     "ProduceFinalEligibilityDecisionScreen",
     "ProduceGradeCheckScreen",
     "ProduceListingDetailsScreen",
-    "ProduceListingsScreen",
     "ProduceQualityVerificationScreen",
     "ProduceVerificationApprovalScreen",
     "ReviewProduceListingScreen",

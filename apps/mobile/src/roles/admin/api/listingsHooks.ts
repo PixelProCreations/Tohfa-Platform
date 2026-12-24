@@ -14,6 +14,7 @@
 import { useMemo } from 'react';
 import {
   approveListing,
+  getAdminListing,
   listAdminListings,
   listingWriteFingerprint,
   pendingListingCount,
@@ -28,7 +29,7 @@ import {
   type ListingQueueRow,
   type RejectListingBody,
 } from './listings';
-import { useAdminMutation, useCursorList, useIdempotencyKey, type CursorList } from './hooks';
+import { useAdminMutation, useAdminQuery, useCursorList, useIdempotencyKey, type CursorList } from './hooks';
 import { adminKeys, listingKeys, LISTINGS_MODULE } from './queryKeys';
 
 export interface ListingsHookOptions {
@@ -51,6 +52,35 @@ export function useListingQueue(
     toRow,
     { enabled: options.enabled ?? true },
   );
+}
+
+/**
+ * listing.queue.view_pending: one listing (GET /admin/listings/{id}), as the
+ * queue card's row plus the raw DTO for the detail lines. Keyed under the
+ * listings module, so an approve / reject / counter refetches it.
+ */
+export function useAdminListing(
+  warehouseId: string | undefined,
+  listingId: string | undefined,
+  options: ListingsHookOptions = {},
+) {
+  const enabled = (options.enabled ?? true) && listingId !== undefined;
+  const query = useAdminQuery<AdminListingDto>(
+    adminKeys.scoped(LISTINGS_MODULE, warehouseId, { resource: 'detail', id: listingId ?? '' }),
+    (signal) => getAdminListing(listingId ?? '', signal),
+    { enabled },
+  );
+  return {
+    dto: query.data,
+    row: query.data === undefined ? undefined : toListingQueueRow(query.data),
+    isLoading: enabled && query.isPending,
+    /** A pull-to-refresh reload in flight (not the first load). */
+    isRefreshing: enabled && query.isRefetching,
+    error: query.error,
+    refresh: () => {
+      void query.refetch();
+    },
+  };
 }
 
 /**

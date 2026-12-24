@@ -230,6 +230,7 @@ import { cartLineCount, useCart } from '../api/cart';
 import { useToggleWishlist, useWishlistKeys } from '../api/wishlist';
 import { useWalletBalance } from '../api/wallet';
 import { ProductCard } from '../components/ProductCard';
+import { NotificationBell } from '../components/NotificationBell';
 import { t } from '../../../i18n/customer';
 import { SEARCH_MAX_LENGTH, normalizeSearchQuery, useSearchResults } from '../api/search';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
@@ -499,6 +500,14 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
 
           {/* Right action circular buttons: Wallet & Wishlist */}
           <View style={styles.stickyRightActions}>
+            {/* D-13: bell with the unread count (GET /notifications unreadCount). */}
+            <NotificationBell
+              onPress={() => onNavigate?.('CustomerNotifications')}
+              color={customerColors.white}
+              size={18}
+              style={styles.stickyCircleBtn}
+              testID="home-notification-bell-sticky"
+            />
             <TouchableOpacity
               activeOpacity={0.8}
               onPress={() => setShowWalletModal(true)}
@@ -555,6 +564,14 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
                 </View>
               </TouchableOpacity>
               <View style={styles.topRightActions}>
+                {/* D-13: the wallet and wishlist icons are part of the banner picture; the bell is not, so it draws its own circle. */}
+                <NotificationBell
+                  onPress={() => onNavigate?.('CustomerNotifications')}
+                  color={customerColors.white}
+                  size={18}
+                  style={styles.stickyCircleBtn}
+                  testID="home-notification-bell"
+                />
                 <TouchableOpacity
                   activeOpacity={0.7}
                   onPress={() => onNavigate?.('CustomerWallet')}

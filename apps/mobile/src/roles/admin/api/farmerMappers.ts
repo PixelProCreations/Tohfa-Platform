@@ -38,6 +38,7 @@ import type {
   FarmerRatingView,
   FarmerRowView,
   FarmerSoilPlotView,
+  FarmerSoilTestView,
   FarmerSubscriptionView,
   FarmerUiStatus,
   PayoutDestinationView,
@@ -115,6 +116,11 @@ function toLandLocation(dto: AdminFarmerLandLocationDto): FarmerLandLocationView
     hasBoundary: dto.hasBoundary,
     boundary: dto.boundary ?? null,
     isPrimary: dto.isPrimary,
+    // BR-108i: member by member; an older API build sends none of these.
+    createdAt: dto.createdAt ?? null,
+    waterSources: [...(dto.waterSources ?? [])],
+    notes: dto.notes ?? null,
+    boundaryAreaAcres: dto.boundaryAreaAcres ?? null,
     plots: dto.plots.map((p) => ({
       id: p.id,
       name: p.name,
@@ -172,7 +178,16 @@ export function toFarmerDetail(dto: AdminFarmerDetailDto): FarmerDetailView {
     registeredAt: dto.createdAt,
     approvedAt: dto.approvedAt,
     farmingType: dto.farmingType ?? null,
-    farmProfile: null,
+    // BR-108h: member by member, so nothing else the server might add reaches the view.
+    farmProfile:
+      dto.farmProfile === undefined
+        ? null
+        : {
+            farmCount: dto.farmProfile.farmCount,
+            totalAreaAcres: dto.farmProfile.totalAreaAcres,
+            cropNames: [...dto.farmProfile.cropNames],
+            waterSources: [...dto.farmProfile.waterSources],
+          },
     lifecycle: null,
     lastAuditAt: null,
   };
@@ -294,6 +309,30 @@ export function toFarmerSubscription(dto: AdminFarmerSubscriptionDto): FarmerSub
   };
 }
 
+/** BR-40: readings and the server's labels copied as sent; ids and audit timestamps are dropped. */
+function toFarmerSoilTest(dto: AdminFarmerSoilPlotDto['latestTest']): FarmerSoilTestView | null {
+  if (dto === null) return null;
+  return {
+    testDate: dto.testDate,
+    nextDueDate: dto.nextDueDate,
+    ph: dto.ph,
+    organicCarbonPct: dto.organicCarbonPct,
+    ecDsPerM: dto.ecDsPerM,
+    tdsPpm: dto.tdsPpm,
+    nitrogenKgPerHa: dto.nitrogenKgPerHa,
+    phosphorusKgPerHa: dto.phosphorusKgPerHa,
+    potassiumKgPerHa: dto.potassiumKgPerHa,
+    limeStatus: dto.limeStatus,
+    phLabel: dto.phLabel,
+    organicCarbonLabel: dto.organicCarbonLabel,
+    ecLabel: dto.ecLabel,
+    tdsLabel: dto.tdsLabel,
+    nitrogenLabel: dto.nitrogenLabel,
+    phosphorusLabel: dto.phosphorusLabel,
+    potassiumLabel: dto.potassiumLabel,
+  };
+}
+
 /** BR-248: an allow-list of the plot, the latest sample date and the signed report link. */
 export function toFarmerSoilPlot(dto: AdminFarmerSoilPlotDto): FarmerSoilPlotView {
   return {
@@ -303,6 +342,7 @@ export function toFarmerSoilPlot(dto: AdminFarmerSoilPlotDto): FarmerSoilPlotVie
     farmName: dto.farmName,
     soilType: dto.soilType,
     sampleDate: dto.latestTest?.testDate ?? null,
+    latestTest: toFarmerSoilTest(dto.latestTest),
     reportUrl: dto.labReport?.readUrl ?? null,
   };
 }
@@ -512,6 +552,7 @@ export function toApplicationDetail(dto: FarmerApplicationDto): ApplicationDetai
           fileName: doc.fileName ?? null,
           fileUrl: doc.fileUrl ?? null,
           documentKey: doc.documentKey,
+          readUrl: doc.readUrl ?? null,
           required: doc.required,
           review: doc.review ?? null,
         }))

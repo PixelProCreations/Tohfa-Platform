@@ -197,6 +197,7 @@ describe('GoodsReceiptsService (Unit & Business Rules S-25)', () => {
     // these methods runs in goods-receipts.counter-offer.test.ts.
     findQualityNegotiationTarget: async () => ({
       listingId: '4a1c7b52-0000-4000-8000-0000000000aa',
+      listingNumber: 'LST-2026-0099',
       listingStatus: 'ACCEPTED',
       listingVersion: 2,
       ownerUserId: IDS.userFarmer,

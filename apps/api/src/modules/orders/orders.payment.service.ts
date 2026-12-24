@@ -463,7 +463,7 @@ export function createOrderPaymentService(opts: {
           await repo.markOrderRefundDue(tx, order.id);
           await auditRefundDue(tx, { ...order, status: 'CANCELLED' }, input, 'stock unavailable at capture');
         });
-        await events.publish('order.cancelled', input.orderId);
+        await events.publish('order.cancelled', input.orderId, { cancelledBy: 'STOCK_UNAVAILABLE' });
         return { kind: 'refund_due' };
       }
 
@@ -553,7 +553,7 @@ export function createOrderPaymentService(opts: {
         });
         if (done) {
           expired += 1;
-          await events.publish('order.cancelled', id);
+          await events.publish('order.cancelled', id, { cancelledBy: 'PAYMENT_EXPIRED' });
         }
       }
       return { scanned: ids.length, expired };

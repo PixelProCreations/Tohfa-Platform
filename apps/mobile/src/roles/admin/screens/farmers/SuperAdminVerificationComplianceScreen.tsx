@@ -45,6 +45,8 @@ export interface SuperAdminVerificationComplianceScreenProps {
   onRetry?: (() => void) | undefined;
   /** More farmers exist than are loaded: the count says "loaded". */
   hasMore?: boolean | undefined;
+  /** Fetches the next page of farmers (shown with hasMore). */
+  onLoadMore?: (() => void) | undefined;
   /** The caller's warehouse, part of every query key (BR-30). */
   warehouseId?: string | undefined;
   onBack: () => void;
@@ -283,6 +285,7 @@ export function SuperAdminVerificationComplianceScreen({
   error,
   onRetry,
   hasMore = false,
+  onLoadMore,
   warehouseId,
   onBack,
   onViewCompliance,
@@ -406,12 +409,37 @@ export function SuperAdminVerificationComplianceScreen({
             </View>
           </>
         )}
+
+        {viewState === 'ready' && hasMore && onLoadMore !== undefined && (
+          <TouchableOpacity
+            style={styles.loadMoreBtn}
+            onPress={onLoadMore}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            testID="superAdmin.compliance.loadMore"
+          >
+            <Text style={styles.loadMoreText}>{t('superAdmin.farmersManagement.loadMore')}</Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  loadMoreBtn: {
+    alignSelf: 'center',
+    paddingVertical: adminSpacing.sm,
+    paddingHorizontal: adminSpacing.lg,
+    marginTop: adminSpacing.md,
+    borderRadius: adminRadius.md,
+    borderWidth: 1,
+    borderColor: adminColors.brand,
+  },
+  loadMoreText: {
+    ...adminType.body,
+    color: adminColors.brand,
+  },
   safeArea: {
     flex: 1,
     backgroundColor: adminColors.canvas,

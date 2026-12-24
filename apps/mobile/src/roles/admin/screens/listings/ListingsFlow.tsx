@@ -32,13 +32,21 @@ export interface ListingsFlowProps {
    * picker). Without it Approve is drawn disabled.
    */
   warehouseId?: string | undefined;
+  /** Open on this one listing instead of the queue (the Super Admin Approvals Inbox row). */
+  listingId?: string | undefined;
 }
 
-export function ListingsFlow({ can, onBack, warehouseId }: ListingsFlowProps) {
+export function ListingsFlow({ can, onBack, warehouseId, listingId }: ListingsFlowProps) {
   const [toast, setToast] = useState<ToastData | null>(null);
   return (
     <>
-      <ListingApprovalQueueScreen can={can} onBack={onBack} warehouseId={warehouseId} showToast={setToast} />
+      <ListingApprovalQueueScreen
+        can={can}
+        onBack={onBack}
+        warehouseId={warehouseId}
+        showToast={setToast}
+        focusListingId={listingId}
+      />
       <TohfaToast toast={toast} onDismiss={() => setToast(null)} />
     </>
   );

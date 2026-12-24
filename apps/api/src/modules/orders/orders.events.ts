@@ -8,7 +8,7 @@
  * notification problem can never turn a committed order into a 500.
  */
 import type { Executor } from '../../db/pool.js';
-import { eventBus as defaultBus, type EventBus } from '../../events/bus.js';
+import { eventBus as defaultBus, type EventBus, type OrderCancelSource } from '../../events/bus.js';
 import { logger } from '../../logger.js';
 
 export type OrderEventName = 'order.confirmed' | 'order.dispatched' | 'order.delivered' | 'order.cancelled';
@@ -31,8 +31,13 @@ export async function findOrderRecipient(db: Executor, orderId: string): Promise
   return res.rows[0] ?? null;
 }
 
+/** BR-163: what an order.cancelled event says about the cancel; ignored for the other events. */
+export interface OrderEventExtra {
+  cancelledBy: OrderCancelSource;
+}
+
 export interface OrderEventPublisher {
-  publish(name: OrderEventName, orderId: string): Promise<void>;
+  publish(name: OrderEventName, orderId: string, extra?: OrderEventExtra): Promise<void>;
 }
 
 export function createOrderEventPublisher(opts: {
@@ -43,7 +48,7 @@ export function createOrderEventPublisher(opts: {
   const bus = opts.bus ?? defaultBus;
   const lookup = opts.lookup ?? findOrderRecipient;
   return {
-    async publish(name, orderId) {
+    async publish(name, orderId, extra) {
       try {
         const recipient = await lookup(opts.db, orderId);
         if (recipient === null) return;
@@ -53,6 +58,18 @@ export function createOrderEventPublisher(opts: {
             orderId,
             orderNumber: recipient.orderNumber,
             totalAmount: recipient.totalAmount,
+          });
+        } else if (name === 'order.cancelled') {
+          // A cancel always says who/what cancelled it; a caller that forgot is a bug, not "customer".
+          if (extra === undefined) {
+            logger.warn({ orderId }, 'order.cancelled published without cancelledBy; not sent');
+            return;
+          }
+          await bus.publish(name, {
+            userId: recipient.userId,
+            orderId,
+            orderNumber: recipient.orderNumber,
+            cancelledBy: extra.cancelledBy,
           });
         } else {
           await bus.publish(name, { userId: recipient.userId, orderId, orderNumber: recipient.orderNumber });

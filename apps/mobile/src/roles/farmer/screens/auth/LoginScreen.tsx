@@ -23,9 +23,17 @@ import {
   logout,
   type OAuthProviderCode,
   type TokenResponse,
+  type UserRole,
 } from '../../api/auth';
 import { preferredRoleForSelection } from '../../utils/adminShell';
-import { rememberEntryRole, rolesForEntry } from '../../../../shell/auth/entryRole';
+import {
+  customerRoleCodeFrom,
+  needsEntryRoleChoice,
+  rememberEntryRole,
+  rolesForEntry,
+  type EntryRole,
+} from '../../../../shell/auth/entryRole';
+import { EntryRoleChooser } from './EntryRoleChooser';
 import { ApiError } from '../../../../shell/api/client';
 import { describeError } from '../../../../shell/errors/describeError';
 import {
@@ -117,6 +125,23 @@ interface BannerError {
   retry?: (() => void) | undefined;
 }
 
+/**
+ * A sign-in waiting for the person to choose a side (BR-135). `relogin` re-sends
+ * the credentials the server already accepted, now with the chosen roleCode;
+ * it resolves null when it has already shown why it could not complete. Held
+ * only while the chooser is open: cancelling or choosing drops it.
+ */
+interface PendingEntryChoice {
+  availableRoles: UserRole[];
+  relogin: (roleCode: string) => Promise<TokenResponse | null>;
+}
+
+/** The farmer-side role a FARMER choice completes with: an admin role first, else FARMER. */
+function farmerRoleCodeFrom(availableRoles: readonly UserRole[]): string | null {
+  const entry = rolesForEntry('FARMER', availableRoles);
+  return entry.ok ? preferredRoleForSelection(entry.roles) : null;
+}
+
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate }) => {
   // Password stays the default so existing password users see no change; the
   // "OTP Sign-In" switch restores the S-42 OTP login entry (see handleOtpLogin).
@@ -141,6 +166,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate }) => {
   const mobileInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [isMobileFocused, setIsMobileFocused] = useState(false);
   const [isPasswordFocused, setIsPasswordFocused] = useState(false);
+  const [entryChoice, setEntryChoice] = useState<PendingEntryChoice | null>(null);
+  const [entryChoiceBusy, setEntryChoiceBusy] = useState<EntryRole | null>(null);
 
   const switchLocale = (lang: 'en' | 'ta') => {
     setLocale(lang);
@@ -207,9 +234,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate }) => {
    * uses via `/auth/login`. Three outcomes, mirrored from `handlePasswordLogin`
    * where the shape overlaps:
    *  - success -> same post-login navigation as a password login.
-   *  - requiresRoleSelection -> same deterministic first-role resolution as
-   *    `handlePasswordLogin` (see the comment there: this app has no
-   *    role-picker UI for an existing login).
+   *  - requiresRoleSelection -> same as `handlePasswordLogin`: a farmer-side
+   *    + CUSTOMER account is asked which side to open (BR-135); any other
+   *    account completes with its admin role, else FARMER.
    *  - NOT_LINKED -> BR-39: this identity has no TOHFA account yet, and OAuth
    *    is never allowed to create one by itself. The farmer must still prove
    *    a real mobile number via OTP. Rather than adding a new "enter your
@@ -228,9 +255,26 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate }) => {
 
       let outcome = await loginWithOAuth(provider, providerToken);
 
+      if (isRoleSelectionRequired(outcome) && needsEntryRoleChoice(outcome.availableRoles)) {
+        // BR-135: an account holding a farmer-side role and CUSTOMER is asked
+        // which side to open; the chooser completes the sign-in.
+        setEntryChoice({
+          availableRoles: outcome.availableRoles,
+          relogin: async (roleCode) => {
+            const done = await loginWithOAuth(provider, providerToken, { roleCode });
+            if (isOAuthNotLinked(done) || isRoleSelectionRequired(done)) {
+              showSignInError(t('error.generic'));
+              return null;
+            }
+            return done;
+          },
+        });
+        return;
+      }
+
       if (isRoleSelectionRequired(outcome)) {
-        // BR-135: this is the farmer/staff entry, so a FARMER + CUSTOMER account
-        // completes as FARMER (an admin role still wins, as for password login).
+        // BR-135: this is the farmer/staff entry; an account with no customer
+        // side completes with its admin role, else FARMER (never CUSTOMER).
         const entry = rolesForEntry('FARMER', outcome.availableRoles);
         const chosenRole = entry.ok ? preferredRoleForSelection(entry.roles) : null;
         if (!chosenRole) {
@@ -303,6 +347,58 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate }) => {
     onNavigate(route.name, route.params);
   }
 
+  /**
+   * A sign-in the person chose to open as a customer (BR-135 chooser). The
+   * session was issued for CUSTOMER; remembering the entry makes the Splash
+   * restore reopen the customer side. Routing hands off to CustomerMainApp
+   * (or customer onboarding) through App.tsx, as any customer route does.
+   */
+  async function continueAsCustomerEntry(signedIn: TokenResponse) {
+    const entry = rolesForEntry('CUSTOMER', signedIn.user.roles);
+    if (!entry.ok) {
+      await logout().catch(() => undefined);
+      showSignInError(t('error.generic'));
+      return;
+    }
+    await rememberEntryRole('CUSTOMER');
+    const outcome: TokenResponse = { ...signedIn, user: { ...signedIn.user, roles: entry.roles } };
+    const me = await fetchMe();
+    const route = resolveRouteAfterLogin(outcome, me);
+    onNavigate(route.name, route.params);
+  }
+
+  async function completeEntryChoice(pending: PendingEntryChoice, side: EntryRole) {
+    // Only a role the server listed for this account is ever sent.
+    const roleCode =
+      side === 'CUSTOMER' ? customerRoleCodeFrom(pending.availableRoles) : farmerRoleCodeFrom(pending.availableRoles);
+    if (roleCode === null) {
+      setEntryChoice(null);
+      showSignInError(t('farmer.auth.login.notFarmerAccount'));
+      return;
+    }
+    setBanner(null);
+    setEntryChoiceBusy(side);
+    try {
+      const signedIn = await pending.relogin(roleCode);
+      setEntryChoice(null);
+      if (signedIn === null) return;
+      if (side === 'CUSTOMER') {
+        await continueAsCustomerEntry(signedIn);
+      } else {
+        await continueAsFarmerEntry(signedIn);
+      }
+    } catch (err: unknown) {
+      setEntryChoice(null);
+      if (err instanceof ApiError && err.is('UNAUTHENTICATED')) {
+        showSignInError(t('farmer.auth.login.invalidCredentials'));
+      } else {
+        showActionError(err, t('farmer.auth.login.errorSignInTitle'), () => void completeEntryChoice(pending, side));
+      }
+    } finally {
+      setEntryChoiceBusy(null);
+    }
+  }
+
   function switchMode(mode: AuthMode) {
     setAuthMode(mode);
     setBanner(null);
@@ -361,11 +457,29 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate }) => {
     try {
       let outcome = await loginWithPassword({ mobile: cMobile, password });
 
-      // An account with more than one role and no pinned roleCode: complete the
-      // login with its admin role if it has one, otherwise FARMER. This Login is
-      // the farmer/staff entry (BR-135): a FARMER + CUSTOMER account must open
-      // the farmer side here, whichever role the server listed first. No role
-      // picker exists; see preferredRoleForSelection.
+      // BR-135: an account holding a farmer-side role (FARMER / FARMER_ADMIN)
+      // and CUSTOMER is asked which side to open. The chooser re-sends these
+      // same credentials with the chosen roleCode; the password is not kept
+      // anywhere beyond the form field it was typed into.
+      if (isRoleSelectionRequired(outcome) && needsEntryRoleChoice(outcome.availableRoles)) {
+        setEntryChoice({
+          availableRoles: outcome.availableRoles,
+          relogin: async (roleCode) => {
+            const done = await loginWithPassword({ mobile: cMobile, password, roleCode });
+            if (isRoleSelectionRequired(done)) {
+              showSignInError(t('error.generic'));
+              return null;
+            }
+            return done;
+          },
+        });
+        return;
+      }
+
+      // Any other account with more than one role and no pinned roleCode
+      // completes with its admin role if it has one, otherwise FARMER: this
+      // Login is the farmer/staff entry (BR-135) and never opens CUSTOMER
+      // without asking. See preferredRoleForSelection.
       if (isRoleSelectionRequired(outcome)) {
         const entry = rolesForEntry('FARMER', outcome.availableRoles);
         const chosenRole = entry.ok ? preferredRoleForSelection(entry.roles) : null;
@@ -634,6 +748,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate }) => {
           <Text style={locale === 'ta' ? styles.langPillActiveText : styles.langPillText}>{'\u0BA4\u0BAE\u0BBF\u0BB4\u0BCD'}</Text>
         </TouchableOpacity>
       </View>
+
+      <EntryRoleChooser
+        visible={entryChoice !== null}
+        farmerRoleCode={entryChoice ? farmerRoleCodeFrom(entryChoice.availableRoles) : null}
+        busy={entryChoiceBusy}
+        onChoose={(side) => {
+          if (entryChoice) void completeEntryChoice(entryChoice, side);
+        }}
+        onCancel={() => setEntryChoice(null)}
+      />
 
       <View style={styles.legalRow}>
         <Text style={styles.legalText}>

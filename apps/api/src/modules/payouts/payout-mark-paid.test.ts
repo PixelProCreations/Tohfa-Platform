@@ -14,7 +14,8 @@ import { idempotencyStore } from '../../http/idempotency.js';
 import { createInMemoryIdempotencyStore } from '../../test/idempotencyStore.js';
 import { aScope, databaseReady, describeIfDatabase, newId } from '../../test/factories.js';
 import { randomMobile } from '../../test/dbFixtures.js';
-import { createPayoutsService } from './payouts.service.js';
+import { eventBus } from '../../events/bus.js';
+import { createPayoutsService, pollProcessingPayouts } from './payouts.service.js';
 import { payoutsRepo, type PayoutRepo, type PayoutRow } from './payouts.repo.js';
 
 // ---------------------------------------------------------------------------
@@ -156,6 +157,52 @@ describe('BR-250: mark a payout PAID (service, fake repo)', () => {
   });
 });
 
+describe('BR-320: payout notifications say what actually happened (service, fake repo)', () => {
+  const admin = { userId: newId(), roles: [{ code: 'SUPER_ADMIN' as const }], farmerId: null, customerId: null };
+  const scope = aScope({ permission: 'payout.mark_paid' });
+  const FARMER_USER = newId();
+
+  function harness(status: string) {
+    const row = {
+      id: newId(), payout_number: 'PO-2026-000320', farmer_id: newId(), farmer_name: 'Test Farmer',
+      amount: '500.00', mode: 'IMPS', status, requires_dual_approval: false, initiated_by: newId(),
+      released_by: null, released_at: null, gateway_payout_id: null, failure_reason: null, paid_at: null,
+      remarks: null, created_at: new Date(), updated_at: null,
+    } as PayoutRow;
+    const tx = { query: async () => ({ rows: [{ id: 1 }], rowCount: 1 }) } as unknown as Executor;
+    const svc = createPayoutsService({
+      repo: {
+        findPayoutById: async () => ({ payout: { ...row }, approvals: [] }),
+        markPayoutPaid: async () => {
+          row.status = 'PAID';
+          return true;
+        },
+        getFarmerUserId: async () => FARMER_USER,
+      } as unknown as PayoutRepo,
+      runTx: async (fn) => fn(tx),
+      idempotency: createInMemoryIdempotencyStore(),
+    });
+    return { svc, row };
+  }
+
+  it('BR-320: marking a payout PAID publishes payout.paid to the farmer once; a replay and a refused mark publish nothing', async () => {
+    const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
+    try {
+      const { svc, row } = harness('APPROVED');
+      const key = newId();
+      await svc.markPayoutPaid(admin, scope, row.id, { bankReference: 'UTR320' }, key);
+      await svc.markPayoutPaid(admin, scope, row.id, { bankReference: 'UTR320' }, key);
+      await expect(svc.markPayoutPaid(admin, scope, row.id, { bankReference: 'UTR320' }, newId())).rejects.toMatchObject({ status: 409 });
+
+      expect(publish.mock.calls).toEqual([
+        ['payout.paid', { userId: FARMER_USER, payoutId: row.id, amount: '500.00', reference: 'PO-2026-000320' }],
+      ]);
+    } finally {
+      publish.mockRestore();
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Integration — real database, real router
 // ---------------------------------------------------------------------------
@@ -270,6 +317,28 @@ describeIfDatabase('BR-250: mark a payout PAID (real database)', () => {
     expect(row.paid_by).toBe(admin.userId);
     expect(row.paid_at!.toISOString()).toBe(paidAt);
     expect(await auditRows(payout.id)).toBe(1);
+  });
+
+  it('BR-320: the settlement poll publishes payout.paid for a payout it moves PROCESSING -> PAID, once', async () => {
+    const admin = await makeUser('SUPER_ADMIN');
+    const farmerId = await makeFarmer();
+    const payout = await createPayout(admin, farmerId, '640.00');
+    const gatewayId = `gw-br320-${payout.id}`;
+    await pool.query(`UPDATE payouts SET status = 'PROCESSING', gateway_payout_id = $2 WHERE id = $1`, [payout.id, gatewayId]);
+    const farmerUser = (await pool.query<{ user_id: string }>(`SELECT user_id FROM farmers WHERE id = $1`, [farmerId])).rows[0]!.user_id;
+    const seen: unknown[] = [];
+    const unsub = eventBus.subscribe('payout.paid', (p) => {
+      if (p.payoutId === payout.id) seen.push(p);
+    });
+    try {
+      const settleOnlyMine = async (g: string | null) => (g === gatewayId ? 'SETTLED' : 'PENDING') as 'SETTLED' | 'PENDING';
+      await pollProcessingPayouts(100000, settleOnlyMine);
+      await pollProcessingPayouts(100000, settleOnlyMine);
+      expect((await payoutState(payout.id)).status).toBe('PAID');
+      expect(seen).toEqual([{ userId: farmerUser, payoutId: payout.id, amount: '640.00', reference: expect.stringMatching(/^PO-/) }]);
+    } finally {
+      unsub();
+    }
   });
 
   it('BR-250: a TOHFA Admin may mark a payout paid; paidAt defaults to now', async () => {

@@ -57,6 +57,14 @@ export interface CreateNotificationParams {
   locale?: 'en' | 'ta' | undefined;
   data?: Record<string, unknown> | undefined;
   dedupeKey?: string | undefined;
+  /**
+   * BR-322: the row's delivery state at insert. Defaults: IN_APP is DELIVERED (writing the row IS
+   * the delivery: it is in the user's list); every other channel is QUEUED until its dispatcher
+   * reports an outcome. A caller that already knows the channel cannot be sent passes SKIPPED.
+   */
+  status?: 'QUEUED' | 'SKIPPED' | undefined;
+  /** Why a SKIPPED row was not sent (e.g. `no_device_token`, `provider_not_configured`). */
+  error?: string | undefined;
 }
 
 export interface ListNotificationsOptions {
@@ -104,12 +112,10 @@ export interface NotificationsRepo {
     outcome: { status: 'SENT' | 'DELIVERED' | 'FAILED' | 'SKIPPED'; providerMessageId?: string | undefined; error?: string | undefined },
   ): Promise<NotificationRow | null>;
   findTemplate(db: Executor, code: string, channel: string, locale: 'en' | 'ta'): Promise<NotificationTemplateRow | null>;
+  /** BR-321: the label of `code` in `labelSet` for `locale`, falling back to en; null when none. */
+  findLabel(db: Executor, labelSet: string, code: string, locale: 'en' | 'ta'): Promise<string | null>;
   getUserPreferredLocale(db: Executor, userId: string): Promise<'en' | 'ta'>;
   getUserMobile(db: Executor, userId: string): Promise<string | null>;
-  /** BR-185: the user's email only when it is verified (customers); null otherwise. */
-  getUserVerifiedEmail(db: Executor, userId: string): Promise<string | null>;
-  /** Current delivery status of a notification row, or null if it does not exist. */
-  getDeliveryStatus(db: Executor, id: string): Promise<string | null>;
   /** BR-185: the user's email only when it is verified (customers); null otherwise. */
   getUserVerifiedEmail(db: Executor, userId: string): Promise<string | null>;
   /** Current delivery status of a notification row, or null if it does not exist. */
@@ -214,16 +220,20 @@ export const notificationsRepo: NotificationsRepo = {
       }
     }
 
+    // BR-322: only an IN_APP row is delivered by being written. PUSH/SMS/EMAIL rows start QUEUED
+    // (or SKIPPED when the caller knows they cannot be sent) with no sent time; the dispatcher
+    // sets SENT/DELIVERED/FAILED/SKIPPED from what the transport actually reported.
     const result = await db.query<NotificationRow>(
       `INSERT INTO notifications (
          user_id, template_id, channel, title, body, locale, data,
-         status, provider_message_id, sent_at
+         status, provider_message_id, sent_at, error
        )
        VALUES ($1, $2, $3::notification_channel, $4, $5, $6, $7,
-               CASE WHEN $3::notification_channel = 'EMAIL' THEN 'QUEUED' ELSE 'DELIVERED' END, $8,
-               CASE WHEN $3::notification_channel = 'EMAIL' THEN NULL ELSE now() END)
+               CASE WHEN $3::notification_channel = 'IN_APP' THEN 'DELIVERED' ELSE COALESCE($9, 'QUEUED') END, $8,
+               CASE WHEN $3::notification_channel = 'IN_APP' THEN now() ELSE NULL END,
+               $10)
        RETURNING id, user_id, template_id, channel, title, body, locale, data,
-                 status, provider_message_id, sent_at, read_at, created_at, updated_at`,
+                 status, provider_message_id, error, sent_at, read_at, created_at, updated_at`,
       [
         params.userId,
         params.templateId ?? null,
@@ -233,10 +243,25 @@ export const notificationsRepo: NotificationsRepo = {
         params.locale ?? 'en',
         JSON.stringify(params.data ?? {}),
         params.dedupeKey ?? null,
+        params.status ?? null,
+        params.error ?? null,
       ],
     );
 
     return result.rows[0]!;
+  },
+
+  async findLabel(db, labelSet, code, locale) {
+    // The recipient's locale first, then English; the caller falls back to the raw code.
+    const result = await db.query<{ label: string }>(
+      `SELECT label
+         FROM notification_labels
+        WHERE label_set = $1 AND code = $2 AND locale IN ($3, 'en')
+        ORDER BY (locale = $3) DESC
+        LIMIT 1`,
+      [labelSet, code, locale],
+    );
+    return result.rows[0]?.label ?? null;
   },
 
   async findTemplate(db, code, channel, locale) {

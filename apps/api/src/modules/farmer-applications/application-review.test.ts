@@ -109,6 +109,8 @@ interface Harness {
   farmerDocuments: Array<Record<string, unknown>>;
   idempotency: IdempotencyStore;
   service: ReturnType<typeof createFarmerApplicationsService>;
+  /** BR-215e: every read URL the service signed, in order. */
+  signed: Array<{ key: string; ttl: number }>;
 }
 
 function harness(initial: FarmerApplicationRow, uploads: Array<{ storage_key: string; mime_type: string; size_bytes: string }> = []): Harness {
@@ -240,9 +242,16 @@ function harness(initial: FarmerApplicationRow, uploads: Array<{ storage_key: st
     },
   };
 
-  const storage = { getPublicUrl: (key: string) => `https://files.test/${key}` };
+  const signed: Array<{ key: string; ttl: number }> = [];
+  const storage = {
+    getPublicUrl: (key: string) => `https://files.test/${key}`,
+    generateReadUrl: async (key: string, ttl: number) => {
+      signed.push({ key, ttl });
+      return `https://signed.test/${key}?ttl=${ttl}`;
+    },
+  };
   const service = createFarmerApplicationsService(repo, undefined, { idempotency, storage });
-  return { repo, app: () => app, history, reviews, farmerDocuments, idempotency, service };
+  return { repo, app: () => app, history, reviews, farmerDocuments, idempotency, service, signed };
 }
 
 let keyCounter = 0;
@@ -536,6 +545,49 @@ describe('BR-215: per-document review', () => {
       h.service.reviewApplicationDocument(admin, ALL, APP_ID, 'f'.repeat(32), { decision: 'VERIFIED' }, key()),
     ).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
   });
+
+  it("BR-215e: only a document that is one of this application's uploads gets a signed 15-minute readUrl; the storage key never leaks", async () => {
+    // Only aadhaar is an upload of THIS application. patta is named with a ?query (ignored for
+    // the proof, as in BR-219); the photo URL looks like ours but has no upload row; STRAY is foreign.
+    const uploads = [
+      { storage_key: 'farmer-applications/aadhaar.pdf', mime_type: 'application/pdf', size_bytes: '1000' },
+      { storage_key: 'farmer-applications/patta.pdf', mime_type: 'application/pdf', size_bytes: '2000' },
+    ];
+    const h = harness(
+      anApplication({
+        step4_documents: {
+          documents: [
+            { docType: 'ID_PROOF', fileUrl: ID_URL },
+            { docType: 'FARM_DOC', fileUrl: `${PATTA_URL}?v=2` },
+            { docType: 'OTHER', fileUrl: OTHER_URL },
+            { docType: 'CERTIFICATE', fileUrl: STRAY_URL },
+          ],
+        },
+      }),
+      uploads,
+    );
+
+    const detail = (await h.service.getAdminApplication(admin, ALL, APP_ID)) as {
+      documents: Array<{ docType: string; fileUrl: string; readUrl: string | null }>;
+    };
+    const byType = new Map(detail.documents.map((d) => [d.docType, d]));
+    expect(byType.get('ID_PROOF')!.readUrl).toBe('https://signed.test/farmer-applications/aadhaar.pdf?ttl=15');
+    expect(byType.get('FARM_DOC')!.readUrl).toBe('https://signed.test/farmer-applications/patta.pdf?ttl=15');
+    expect(byType.get('OTHER')!.readUrl).toBeNull();
+    expect(byType.get('CERTIFICATE')!.readUrl).toBeNull();
+    // Only the two proven uploads were ever signed.
+    expect(h.signed).toEqual([
+      { key: 'farmer-applications/aadhaar.pdf', ttl: 15 },
+      { key: 'farmer-applications/patta.pdf', ttl: 15 },
+    ]);
+    // No field carries a bare storage key (it appears only inside the signed URLs' path here).
+    const withoutReadUrls = JSON.stringify({ ...detail, documents: detail.documents.map(({ readUrl: _r, ...rest }) => rest) });
+    expect(withoutReadUrls).not.toMatch(/"storageKey"|"storage_key"/);
+    for (const doc of detail.documents) {
+      expect(Object.values(doc)).not.toContain('farmer-applications/aadhaar.pdf');
+      expect(Object.values(doc)).not.toContain('farmer-applications/patta.pdf');
+    }
+  });
 });
 
 describe('BR-216: FMB review per location', () => {
@@ -647,6 +699,23 @@ describe('BR-217: request more information, and resubmission', () => {
     expect(JSON.stringify(timeline.steps)).not.toContain('Internal: suspicious patta');
   });
 
+  it('BR-214g: the public status endpoint reports an unsubmitted draft as DRAFT, never SUBMITTED, with no submission dates', async () => {
+    const h = harness(anApplication({ status: 'SUBMITTED', is_draft: true, submitted_at: null }));
+    const timeline = (await h.service.getStatusTimeline(undefined, APP_ID)) as {
+      status: string;
+      submittedAt: string | null;
+      expectedDecisionBy: string | null;
+    };
+    expect(timeline.status).toBe('DRAFT');
+    expect(timeline.submittedAt).toBeNull();
+    expect(timeline.expectedDecisionBy).toBeNull();
+
+    // A submitted application keeps reporting its stored status.
+    const submitted = harness(anApplication({ status: 'DOCS_REVIEW', is_draft: false }));
+    const live = (await submitted.service.getStatusTimeline(undefined, APP_ID)) as { status: string };
+    expect(live.status).toBe('DOCS_REVIEW');
+  });
+
   it('BR-217c: resubmit moves INFO_REQUESTED to DOCS_REVIEW, keeps the zone, and a repeat call writes nothing', async () => {
     const h = harness(anApplication({ status: 'INFO_REQUESTED' }));
     const res = (await h.service.resubmitApplication(undefined, APP_ID)) as { status: string };
@@ -692,6 +761,42 @@ describe('BR-217: request more information, and resubmission', () => {
       'farmer.application.info_requested',
       expect.objectContaining({ userId: IDS.userFarmer, applicationId: APP_ID, items: ['BANK_DETAILS'], message: 'Send bank details' }),
     );
+  });
+
+  it('BR-319c: the info_requested event carries infoRequestId = the audit row written for that request, so a second request is a distinct occurrence', async () => {
+    const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
+    const h = harness(anApplication());
+    capture.queries.length = 0;
+    await h.service.requestInfoApplication(admin, ALL, APP_ID, { items: ['AADHAAR'], message: 'Send aadhaar copy' }, key());
+    expect(auditRows()).toHaveLength(1);
+    // The recording executor answers every INSERT ... RETURNING id with this id (see vi.mock above).
+    expect(publish).toHaveBeenCalledWith(
+      'farmer.application.info_requested',
+      expect.objectContaining({ userId: IDS.userFarmer, applicationId: APP_ID, infoRequestId: '30000000-0000-4000-8000-0000000000aa' }),
+    );
+    publish.mockRestore();
+  });
+});
+
+describe('BR-321: application notifications name the application by its code, not its UUID', () => {
+  it('BR-321: approve, reject and request-info publish applicationCode (APP-<year>-<last 4 of id>), the code the applicant sees', async () => {
+    const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined);
+    try {
+      const info = harness(anApplication());
+      await info.service.requestInfoApplication(admin, ALL, APP_ID, { items: ['AADHAAR'], message: 'Send aadhaar copy' }, key());
+      const rejected = harness(anApplication({ status: 'FARM_VERIFICATION' }));
+      await rejected.service.rejectApplication(admin, ALL, APP_ID, { reasonCode: 'OTHER', reason: 'Not eligible' }, key());
+      const approved = harness(anApplication({ status: 'FARM_VERIFICATION' }));
+      await verifyAll(approved);
+      await approved.service.approveApplication(admin, ALL, APP_ID, {}, key());
+
+      const byName = new Map(publish.mock.calls.map(([name, payload]) => [name, payload]));
+      for (const name of ['farmer.application.info_requested', 'farmer.application.rejected', 'farmer.application.approved'] as const) {
+        expect(byName.get(name), name).toEqual(expect.objectContaining({ applicationId: APP_ID, applicationCode: 'APP-2026-1111' }));
+      }
+    } finally {
+      publish.mockRestore();
+    }
   });
 });
 

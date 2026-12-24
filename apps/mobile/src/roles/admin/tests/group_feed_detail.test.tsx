@@ -56,6 +56,10 @@ vi.mock('@tohfa/mobile-ui', () => ({
     emptyTitle: '#111827',
   }),
   RoleCode: { MAIN_WH_ADMIN: 'MAIN_WH_ADMIN' },
+  // The feed's attachments open in the shared in-app viewer (useAdminDocumentPreview).
+  DocumentPreviewButton: 'DocumentPreviewButton',
+  Icon: 'Icon',
+  useDocumentPreview: () => ({ open: vi.fn(), openingKey: null, viewer: null }),
 }));
 
 const pickerMocks = vi.hoisted(() => ({

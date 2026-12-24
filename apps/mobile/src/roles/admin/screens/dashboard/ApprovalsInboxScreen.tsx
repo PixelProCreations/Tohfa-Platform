@@ -10,25 +10,32 @@
  * contributes no rows; the chrome (header, search, filter, count line, list
  * container) is always drawn.
  *
- * There is no payout list in the API (only create and approve), so escalated
- * farmer payouts cannot appear here yet.
+ * Layout: a brand header with the waiting total, search, one filter chip per
+ * kind that has rows (counts follow the search), pull-to-refresh, a skeleton
+ * on first load, and error / empty / no-match states with a visible action.
+ * The row card and styles live in ApprovalsInboxParts.tsx.
  *
- * The screen only reads. Opening a row is the host's job (`onSelectApproval`).
+ * Farmer payouts awaiting their second (Super Admin) approval come from
+ * GET /admin/payouts?status=PENDING_APPROVAL (payout.view + payout.approve_above_10k).
+ *
+ * The screen only reads. Opening a row is the host's job (`onSelectApproval`):
+ * every row carries its entity `id` and `type`, which is all a host needs to
+ * open that entity's detail screen.
  */
 import React, { useMemo, useState } from 'react';
-import {
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { RefreshControl, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 
-import { adminColors, adminRadius, adminSpacing, adminType } from '../../theme';
-import { BackArrowIcon, ChevronDownIcon, FilterSlidersIcon, SearchIcon } from '../../components/AdminIcons';
-import { OverviewApprovalCard } from '../../components/OverviewSuperAdminCards';
+import { adminColors, adminSpacing } from '../../theme';
+import {
+  BackArrowIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  FilterSlidersIcon,
+  InboxTrayIcon,
+  SearchIcon,
+  WarningTriangleIcon,
+} from '../../components/AdminIcons';
 import { useAdminQuery } from '../../api/hooks';
 import { adminKeys } from '../../api/queryKeys';
 import { listAdminListings, type AdminListingDto } from '../../api/listings';
@@ -37,12 +44,14 @@ import { listPromotionRequests, type PromotionRequestDto } from '../../api/promo
 import { listStockAdjustments, type StockAdjustmentDto } from '../../api/stockAdjustments';
 import { listWarehouseTransfers, TRANSFER_LIST_MAX_PAGE_SIZE, type WarehouseTransferSummaryDto } from '../../api/transfers';
 import { listAllWarehouses } from '../../api/warehouseList';
+import { listPayouts, PAYOUT_AWAITING_STATUS, type PayoutListItemDto } from '../../api/payouts';
 import { formatKg, parseKgToGrams } from '../../money/quantity';
 import type { Can } from '../../permissions/can';
 import { t } from '../../i18n';
 import { formatAdminDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { moneyText } from './saOverviewFormat';
+import { FilterChip, HIT_SLOP, ICON_SIZE, InboxCard, LoadingCards, styles } from './ApprovalsInboxParts';
 
 export interface ApprovalItem {
   id: string;
@@ -65,9 +74,6 @@ const MODULE = 'saApprovals';
 const PAGE_SIZE = 100;
 const HOUR_MS = 60 * 60 * 1000;
 const HOURS_PER_DAY = 24;
-const BACK_SIZE = adminSpacing.xxl + adminSpacing.xs;
-const CONTROL_SIZE = adminSpacing.xxxl - adminSpacing.xs;
-const ICON_SIZE = adminSpacing.lg + adminSpacing.xs;
 
 type ApprovalType = ApprovalItem['type'];
 
@@ -117,6 +123,26 @@ function signedKg(qty: string): string {
 function gradeText(grade: string): string {
   const digits = grade.replace(/\D/g, '');
   return digits === '' ? ADMIN_NO_VALUE : t('saApprovals.listing.grade', { value: digits });
+}
+
+/** A payout waiting for its second (Super Admin) approval, BR-31. `requestedBy` is the requester's name. */
+export function payoutItem(dto: PayoutListItemDto, now: Date): ApprovalItem {
+  return {
+    id: dto.id,
+    type: 'payout',
+    category: t(TYPE_LABEL.payout),
+    statusText: t('saApprovals.status.highValue'),
+    statusTone: 'info',
+    title: t('approvalDetail.inbox.payoutTitle', {
+      code: dto.payoutNumber,
+      farmer: dto.farmerName === '' ? ADMIN_NO_VALUE : dto.farmerName,
+      value: moneyText(dto.amount),
+    }),
+    meta: t('saApprovals.meta.requested', {
+      who: dto.requestedBy === '' ? ADMIN_NO_VALUE : dto.requestedBy,
+      waiting: waitingText(dto.requestedAt, now),
+    }),
+  };
 }
 
 export function transferItem(dto: WarehouseTransferSummaryDto, names: ReadonlyMap<string, string>, now: Date): ApprovalItem {
@@ -199,11 +225,26 @@ export function matchesSearch(item: ApprovalItem, query: string): boolean {
   return [item.title, item.category, item.meta].some((s) => s.toLowerCase().includes(q));
 }
 
+export type ApprovalFilter = 'All' | ApprovalType;
+
+/** The kinds in the order the inbox lists them (and the chips show them). */
+export const APPROVAL_TYPE_ORDER: readonly ApprovalType[] = ['payout', 'transfer', 'promotion', 'stock', 'farmer_application', 'listing'];
+
+/** Rows per kind; only kinds that have rows appear, in APPROVAL_TYPE_ORDER. */
+export function countByType(items: readonly ApprovalItem[]): { type: ApprovalType; count: number }[] {
+  return APPROVAL_TYPE_ORDER.map((type) => ({ type, count: items.filter((i) => i.type === type).length })).filter((c) => c.count > 0);
+}
+
+/** The rows a filter + search leave. */
+export function applyFilters(items: readonly ApprovalItem[], filter: ApprovalFilter, query: string): ApprovalItem[] {
+  return items.filter((item) => (filter === 'All' || item.type === filter) && matchesSearch(item, query));
+}
+
 interface InboxData {
   items: ApprovalItem[];
   isLoading: boolean;
   hasError: boolean;
-  refetch: () => void;
+  refetch: () => Promise<void>;
 }
 
 function useInboxData(can: Can | undefined): InboxData {
@@ -213,6 +254,7 @@ function useInboxData(can: Can | undefined): InboxData {
   const stockOn = has('inventory.stock_adjustment.create') && has('inventory.stock_adjustment.approve');
   const applicationsOn = has('farmer.application.list_pending') && has('farmer.application.approve');
   const listingsOn = has('listing.queue.view_pending') && has('listing.approve');
+  const payoutsOn = has('payout.view') && has('payout.approve_above_10k');
   const namesOn = has('warehouse.all.view') && (transfersOn || stockOn);
 
   const transfers = useAdminQuery(
@@ -240,6 +282,11 @@ function useInboxData(can: Can | undefined): InboxData {
     (signal) => listAdminListings({ status: 'PENDING_APPROVAL', limit: PAGE_SIZE }, signal),
     { enabled: listingsOn },
   );
+  const payouts = useAdminQuery(
+    adminKeys.scoped(MODULE, undefined, { resource: 'payouts' }),
+    (signal) => listPayouts({ status: PAYOUT_AWAITING_STATUS, limit: PAGE_SIZE }, signal),
+    { enabled: payoutsOn },
+  );
   const warehouses = useAdminQuery(
     adminKeys.scoped(MODULE, undefined, { resource: 'warehouses' }),
     (signal) => listAllWarehouses({}, signal),
@@ -250,15 +297,17 @@ function useInboxData(can: Can | undefined): InboxData {
     const now = new Date();
     const names = new Map<string, string>((warehouses.data ?? []).map((w) => [w.id, w.name]));
     return [
+      ...(payouts.data?.items ?? []).map((d) => payoutItem(d, now)),
       ...(transfers.data?.items ?? []).map((d) => transferItem(d, names, now)),
       ...(promotions.data?.items ?? []).map((d) => promotionItem(d, now)),
       ...(adjustments.data?.items ?? []).map((d) => adjustmentItem(d, names, now)),
       ...(applications.data?.items ?? []).map((d) => applicationItem(d, now)),
       ...(listings.data?.items ?? []).map((d) => listingItem(d, now)),
     ];
-  }, [transfers.data, promotions.data, adjustments.data, applications.data, listings.data, warehouses.data]);
+  }, [payouts.data, transfers.data, promotions.data, adjustments.data, applications.data, listings.data, warehouses.data]);
 
   const sources = [
+    { on: payoutsOn, q: payouts },
     { on: transfersOn, q: transfers },
     { on: promotionsOn, q: promotions },
     { on: stockOn, q: adjustments },
@@ -269,32 +318,54 @@ function useInboxData(can: Can | undefined): InboxData {
     items,
     isLoading: sources.some((s) => s.on && s.q.isPending),
     hasError: sources.some((s) => s.on && s.q.isError),
-    refetch: () => {
-      for (const s of sources) if (s.on) void s.q.refetch();
+    refetch: async () => {
+      const reads: Promise<unknown>[] = sources.filter((s) => s.on).map((s) => s.q.refetch());
+      if (namesOn) reads.push(warehouses.refetch());
+      await Promise.all(reads);
     },
   };
 }
 
 export function ApprovalsInboxScreen({ can, onBack, onSelectApproval }: ApprovalsInboxScreenProps) {
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedFilter, setSelectedFilter] = useState<'All' | ApprovalType>('All');
+  const [selectedFilter, setSelectedFilter] = useState<ApprovalFilter>('All');
+  const [chipsOpen, setChipsOpen] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const data = useInboxData(can);
 
-  const filteredItems = data.items.filter(
-    (item) => (selectedFilter === 'All' || item.type === selectedFilter) && matchesSearch(item, searchQuery),
-  );
+  // Chip counts follow the search, so a chip never promises rows the list will not show.
+  const searched = applyFilters(data.items, 'All', searchQuery);
+  const counts = countByType(searched);
+  const filteredItems = applyFilters(data.items, selectedFilter, searchQuery);
+  const filtersActive = selectedFilter !== 'All' || searchQuery.trim() !== '';
 
-  // The pill steps through "All" and each kind that currently has rows.
+  // The count line steps through "All" and each kind that currently has rows.
   const cycle = (): void => {
     const kinds = Array.from(new Set(data.items.map((i) => i.type)));
-    const order: ('All' | ApprovalType)[] = ['All', ...kinds];
+    const order: ApprovalFilter[] = ['All', ...kinds];
     const at = order.indexOf(selectedFilter);
     setSelectedFilter(order[(at + 1) % order.length] ?? 'All');
+  };
+  const clearFilters = (): void => {
+    setSelectedFilter('All');
+    setSearchQuery('');
+  };
+  const onRefresh = (): void => {
+    setRefreshing(true);
+    void data.refetch().finally(() => setRefreshing(false));
   };
   const countLabel =
     selectedFilter === 'All'
       ? t('saApprovals.allCount', { count: filteredItems.length })
       : t('saApprovals.typeCount', { type: t(TYPE_LABEL[selectedFilter]), count: filteredItems.length });
+  const total = data.items.length;
+  const subtitle =
+    total === 0
+      ? t('saApprovals.subtitle.none')
+      : total === 1
+        ? t('saApprovals.subtitle.one')
+        : t('saApprovals.subtitle.other', { count: total });
+  const firstLoad = data.isLoading && data.items.length === 0;
 
   return (
     <SafeAreaView style={styles.root}>
@@ -308,14 +379,31 @@ export function ApprovalsInboxScreen({ can, onBack, onSelectApproval }: Approval
           activeOpacity={0.7}
           accessibilityRole="button"
           accessibilityLabel={t('saApprovals.back')}
+          hitSlop={HIT_SLOP}
         >
           <BackArrowIcon size={ICON_SIZE + adminSpacing.xs} color={adminColors.onBrand} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{t('saApprovals.title')}</Text>
+        <View style={styles.headerText}>
+          <Text style={styles.headerTitle} numberOfLines={1} accessibilityRole="header">
+            {t('saApprovals.title')}
+          </Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            {firstLoad ? t('saApprovals.loading') : subtitle}
+          </Text>
+        </View>
       </View>
 
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Search Bar */}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[adminColors.brand]} tintColor={adminColors.brand} />
+        }
+        testID="saApprovals.scroll"
+      >
+        {/* Search + filter toggle */}
         <View style={styles.searchBarRow}>
           <View style={styles.searchBox}>
             <SearchIcon size={ICON_SIZE} color={adminColors.muted} />
@@ -326,21 +414,65 @@ export function ApprovalsInboxScreen({ can, onBack, onSelectApproval }: Approval
               placeholderTextColor={adminColors.placeholder}
               value={searchQuery}
               onChangeText={setSearchQuery}
+              returnKeyType="search"
               accessibilityLabel={t('saApprovals.searchPlaceholder')}
             />
+            {searchQuery === '' ? null : (
+              <TouchableOpacity
+                testID="saApprovals.search.clear"
+                onPress={() => setSearchQuery('')}
+                style={styles.searchClear}
+                accessibilityRole="button"
+                accessibilityLabel={t('saApprovals.clearFilters')}
+                hitSlop={HIT_SLOP}
+              >
+                <CloseIcon size={ICON_SIZE - adminSpacing.xs} color={adminColors.muted} />
+              </TouchableOpacity>
+            )}
           </View>
           <TouchableOpacity
             testID="saApprovals.filter"
-            style={styles.filterBtn}
+            style={[styles.filterBtn, (chipsOpen || selectedFilter !== 'All') && styles.filterBtnActive]}
             activeOpacity={0.7}
+            onPress={() => setChipsOpen((open) => !open)}
             accessibilityRole="button"
             accessibilityLabel={t('saApprovals.filter')}
+            accessibilityState={{ expanded: chipsOpen }}
           >
             <FilterSlidersIcon size={ICON_SIZE} color={adminColors.brand} />
           </TouchableOpacity>
         </View>
 
-        {/* Count & Filter Row */}
+        {/* Type chips with counts */}
+        {chipsOpen ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.chipScroll}
+            contentContainerStyle={styles.chipRow}
+            testID="saApprovals.chips"
+          >
+            <FilterChip
+              id="All"
+              label={t('saApprovals.filterAll')}
+              count={searched.length}
+              active={selectedFilter === 'All'}
+              onPress={() => setSelectedFilter('All')}
+            />
+            {counts.map((c) => (
+              <FilterChip
+                key={c.type}
+                id={c.type}
+                label={t(TYPE_LABEL[c.type])}
+                count={c.count}
+                active={selectedFilter === c.type}
+                onPress={() => setSelectedFilter(c.type)}
+              />
+            ))}
+          </ScrollView>
+        ) : null}
+
+        {/* Count line (tap steps through the kinds) + clear */}
         <View style={styles.filterCountRow}>
           <TouchableOpacity
             testID="saApprovals.count"
@@ -350,41 +482,67 @@ export function ApprovalsInboxScreen({ can, onBack, onSelectApproval }: Approval
             accessibilityRole="button"
             accessibilityLabel={countLabel}
           >
-            <Text style={styles.filterCountText}>{countLabel}</Text>
+            <Text style={styles.filterCountText} numberOfLines={1}>
+              {countLabel}
+            </Text>
             <ChevronDownIcon size={adminSpacing.lg - adminSpacing.xs / 2} color={adminColors.muted} />
           </TouchableOpacity>
+          {filtersActive && filteredItems.length > 0 ? (
+            <TouchableOpacity
+              testID="saApprovals.clear"
+              style={styles.clearLink}
+              onPress={clearFilters}
+              accessibilityRole="button"
+              activeOpacity={0.7}
+            >
+              <Text style={styles.clearLinkText}>{t('saApprovals.clearFilters')}</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
-        {/* Approvals List */}
+        {/* Approvals list */}
         <View style={styles.approvalsList} testID="saApprovals.list">
           {data.hasError ? (
-            <View style={styles.stateBox}>
-              <Text style={styles.stateText}>{t('saApprovals.error')}</Text>
-              <TouchableOpacity testID="saApprovals.retry" onPress={data.refetch} accessibilityRole="button" activeOpacity={0.7}>
+            <View style={[styles.stateBox, styles.errorBox]} accessibilityRole="alert">
+              <View style={[styles.stateIcon, { backgroundColor: adminColors.danger.bg }]}>
+                <WarningTriangleIcon size={ICON_SIZE + adminSpacing.xs} color={adminColors.danger.text} />
+              </View>
+              <Text style={styles.stateTitle}>{t('saApprovals.error')}</Text>
+              <Text style={styles.stateText}>{t('saApprovals.errorHint')}</Text>
+              <TouchableOpacity
+                testID="saApprovals.retry"
+                onPress={() => void data.refetch()}
+                style={styles.retryBtn}
+                accessibilityRole="button"
+                activeOpacity={0.8}
+              >
                 <Text style={styles.retryText}>{t('saApprovals.retry')}</Text>
               </TouchableOpacity>
             </View>
           ) : null}
-          {data.isLoading && data.items.length === 0 ? (
-            <View style={styles.stateBox}>
-              <Text style={styles.stateText}>{t('saApprovals.loading')}</Text>
-            </View>
-          ) : null}
+          {firstLoad ? <LoadingCards /> : null}
           {!data.isLoading && filteredItems.length === 0 ? (
             <View style={styles.stateBox} testID="saApprovals.empty">
-              <Text style={styles.stateText}>{t('saApprovals.empty')}</Text>
+              <View style={[styles.stateIcon, { backgroundColor: adminColors.brandTint }]}>
+                <InboxTrayIcon size={ICON_SIZE + adminSpacing.sm} color={adminColors.brand} />
+              </View>
+              <Text style={styles.stateTitle}>{t(filtersActive ? 'saApprovals.noMatchTitle' : 'saApprovals.emptyTitle')}</Text>
+              <Text style={styles.stateText}>{t(filtersActive ? 'saApprovals.noMatch' : 'saApprovals.empty')}</Text>
+              {filtersActive ? (
+                <TouchableOpacity
+                  testID="saApprovals.empty.clear"
+                  onPress={clearFilters}
+                  style={styles.secondaryBtn}
+                  accessibilityRole="button"
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.secondaryBtnText}>{t('saApprovals.clearFilters')}</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           ) : null}
           {filteredItems.map((item) => (
-            <OverviewApprovalCard
-              key={`${item.type}:${item.id}`}
-              category={item.category}
-              badgeLabel={item.statusText}
-              statusTone={item.statusTone}
-              title={item.title}
-              meta={item.meta}
-              onPress={() => onSelectApproval(item)}
-            />
+            <InboxCard key={`${item.type}:${item.id}`} item={item} onPress={() => onSelectApproval(item)} />
           ))}
         </View>
       </ScrollView>
@@ -392,108 +550,3 @@ export function ApprovalsInboxScreen({ can, onBack, onSelectApproval }: Approval
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: adminColors.canvas,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: adminColors.brand,
-    paddingHorizontal: adminSpacing.md,
-    paddingVertical: adminSpacing.md,
-    gap: adminSpacing.sm,
-  },
-  backButton: {
-    width: BACK_SIZE,
-    height: BACK_SIZE,
-    borderRadius: adminRadius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerTitle: {
-    ...adminType.title,
-    color: adminColors.onBrand,
-    fontWeight: '700',
-  },
-  scroll: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: adminSpacing.md,
-  },
-  searchBarRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: adminSpacing.sm,
-    marginBottom: adminSpacing.sm,
-  },
-  searchBox: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: adminColors.card,
-    borderRadius: adminRadius.full,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    paddingHorizontal: adminSpacing.md,
-    height: CONTROL_SIZE,
-    gap: adminSpacing.xs,
-  },
-  searchInput: {
-    flex: 1,
-    ...adminType.body,
-    color: adminColors.ink,
-    paddingVertical: 0,
-  },
-  filterBtn: {
-    width: CONTROL_SIZE,
-    height: CONTROL_SIZE,
-    borderRadius: adminRadius.md,
-    backgroundColor: adminColors.card,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  filterCountRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: adminSpacing.md,
-  },
-  filterDropdownPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: adminSpacing.xs,
-    paddingVertical: adminSpacing.xs,
-  },
-  filterCountText: {
-    ...adminType.body,
-    color: adminColors.muted,
-    fontWeight: '500',
-  },
-  approvalsList: {
-    gap: adminSpacing.sm,
-    paddingBottom: adminSpacing.xl,
-  },
-  stateBox: {
-    backgroundColor: adminColors.card,
-    borderRadius: adminRadius.lg,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    padding: adminSpacing.lg,
-    alignItems: 'center',
-    gap: adminSpacing.sm,
-  },
-  stateText: {
-    ...adminType.body,
-    color: adminColors.muted,
-    textAlign: 'center',
-  },
-  retryText: {
-    ...adminType.body,
-    color: adminColors.brandDeep,
-    fontWeight: '700',
-  },
-});

@@ -28,6 +28,8 @@ import {
 } from '../../theme';
 import { type Can } from '../../permissions/can';
 import { t } from '../../i18n';
+import { SwitchArrowsIcon } from '../../components/AdminIcons';
+import { switchableDashboards } from './dashboard-switch/dashboardSwitchModel';
 
 export interface SuperAdminMoreScreenProps {
   can?: Can | undefined;
@@ -49,6 +51,8 @@ export interface SuperAdminMoreScreenProps {
   onNavigateSettings?: () => void;
   onNavigateZoneManagement?: () => void;
   onLogout?: (() => void) | undefined;
+  /** "Switch dashboard": open another admin dashboard in view-as mode. Drawn only when a dashboard is available. */
+  onSwitchDashboard?: (() => void) | undefined;
 }
 
 // ─── SVG Icons ────────────────────────────────────────────────────────────────
@@ -261,6 +265,7 @@ export function SuperAdminMoreScreen({
   onNavigateSettings,
   onNavigateZoneManagement,
   onLogout,
+  onSwitchDashboard,
 }: SuperAdminMoreScreenProps): React.JSX.Element {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const allGroups: MoreMenuGroup[] = [
@@ -381,6 +386,17 @@ export function SuperAdminMoreScreen({
           actionKey: 'reports',
           gateCode: 'report.export.file',
         },
+        // The rbac codes of each dashboard decide (switchableDashboards), not a role name.
+        ...(onSwitchDashboard !== undefined && switchableDashboards(can).length > 0
+          ? [
+              {
+                id: 'switch_dashboard',
+                label: t('dashboardSwitch.menuRow'),
+                icon: <SwitchArrowsIcon size={20} color={adminColors.brand} />,
+                actionKey: 'switch_dashboard',
+              },
+            ]
+          : []),
         {
           id: 'settings',
           label: 'Settings & Profile',
@@ -444,6 +460,8 @@ export function SuperAdminMoreScreen({
       onNavigateSettings();
     } else if (actionKey === 'zone_management' && onNavigateZoneManagement) {
       onNavigateZoneManagement();
+    } else if (actionKey === 'switch_dashboard' && onSwitchDashboard) {
+      onSwitchDashboard();
     } else if (actionKey === 'logout') {
       handleLogout();
     }

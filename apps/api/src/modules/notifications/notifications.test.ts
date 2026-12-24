@@ -44,6 +44,7 @@ function mockNotificationsRepo(): NotificationsRepo & {
   notifications: NotificationRow[];
   templates: NotificationTemplateRow[];
   deviceTokens: DeviceTokenRow[];
+  labels: Array<{ labelSet: string; code: string; locale: 'en' | 'ta'; label: string }>;
 } {
   const templates: NotificationTemplateRow[] = [
     {
@@ -77,11 +78,13 @@ function mockNotificationsRepo(): NotificationsRepo & {
 
   const notifications: NotificationRow[] = [];
   const deviceTokens: DeviceTokenRow[] = [];
+  const labels: Array<{ labelSet: string; code: string; locale: 'en' | 'ta'; label: string }> = [];
 
   return {
     notifications,
     templates,
     deviceTokens,
+    labels,
     listByUserId: async (_db, userId, options) => {
       let filtered = notifications.filter((n) => n.user_id === userId && n.channel === 'IN_APP');
       if (options.unreadOnly) {
@@ -133,9 +136,12 @@ function mockNotificationsRepo(): NotificationsRepo & {
         body: params.body,
         locale: params.locale ?? 'en',
         data: params.data ?? {},
-        status: 'DELIVERED',
+        // Mirrors the real repo (BR-322): an IN_APP row is delivered when written; every other
+        // channel starts QUEUED unless the caller states the outcome (e.g. SKIPPED).
+        status: params.status ?? (params.channel === undefined || params.channel === 'IN_APP' ? 'DELIVERED' : 'QUEUED'),
+        error: params.error ?? null,
         provider_message_id: params.dedupeKey ?? null,
-        sent_at: new Date(),
+        sent_at: (params.channel ?? 'IN_APP') === 'IN_APP' ? new Date() : null,
         read_at: null,
         created_at: new Date(),
         updated_at: null,
@@ -163,6 +169,10 @@ function mockNotificationsRepo(): NotificationsRepo & {
         ) ?? null
       );
     },
+    findLabel: async (_db, labelSet, code, locale) =>
+      labels.find((l) => l.labelSet === labelSet && l.code === code && l.locale === locale)?.label ??
+      labels.find((l) => l.labelSet === labelSet && l.code === code && l.locale === 'en')?.label ??
+      null,
     getUserPreferredLocale: async () => 'en',
     getUserMobile: async () => '+919876543210',
     getUserVerifiedEmail: async () => null,
@@ -224,6 +234,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
         eventBus.publish('farmer.application.approved', {
           userId: IDS.userFarmer,
           applicationId: 'APP-1001',
+          applicationCode: 'APP-2026-0001',
           tohfaFarmerId: 'TOHFA-F-2026-0001',
         }),
       ).resolves.toBeUndefined();
@@ -257,6 +268,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       const res = await service.handleDomainEvent('farmer.application.approved', {
         userId: IDS.userFarmer,
         applicationId: 'APP-1001',
+        applicationCode: 'APP-2026-0001',
         tohfaFarmerId: 'TOHFA-F-2026-0001',
       });
 
@@ -272,6 +284,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       const eventPayload = {
         userId: IDS.userFarmer,
         applicationId: 'APP-1001',
+        applicationCode: 'APP-2026-0001',
         tohfaFarmerId: 'TOHFA-F-2026-0001',
       };
 
@@ -283,8 +296,10 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       expect(second).toBeNull(); // Deduplicated
     });
 
-    it('all 16 domain events have a defined template code mapping', () => {
-      expect(Object.keys(EVENT_TEMPLATE_MAP)).toHaveLength(16);
+    it('all 17 domain events have a defined template code mapping', () => {
+      expect(Object.keys(EVENT_TEMPLATE_MAP)).toHaveLength(17);
+      expect(EVENT_TEMPLATE_MAP['payout.paid']).toBe('PAYOUT_PAID'); // BR-320
+      expect(EVENT_TEMPLATE_MAP['order.cancelled']).toBe('ORDER_CANCELLED'); // BR-163
       expect(EVENT_TEMPLATE_MAP['goods.receipt.short']).toBe('GOODS_RECEIPT_SHORT'); // BR-321
       expect(EVENT_TEMPLATE_MAP['wallet.debited']).toBe('WALLET_DEBITED'); // BR-150h sender
       expect(EVENT_TEMPLATE_MAP['farmer.application.approved']).toBe('FARMER_APP_APPROVED');
@@ -337,11 +352,15 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
   });
 
   describe('S-50: Push Transports & Deep Link Registry', () => {
-    it('all 11 notification types have table-driven deep link resolvers', () => {
+    it('all 17 notification types have table-driven deep link resolvers', () => {
+      // One resolver per mapped event; the count is the real map size, so a new event without a
+      // resolver fails here instead of being skipped.
+      expect(Object.keys(EVENT_TEMPLATE_MAP)).toHaveLength(17);
       for (const [eventName, templateCode] of Object.entries(EVENT_TEMPLATE_MAP)) {
         const link = resolveDeepLink(templateCode, {
           orderId: 'ORD-1',
           listingId: 'LIST-1',
+          listingNumber: 'LST-2026-0001',
           payoutId: 'PAY-1',
           grnNumber: 'GRN-1',
         });
@@ -362,6 +381,15 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       expect(orderDelivered?.app).toBe('customer-mobile');
       expect(orderDelivered?.screen).toBe('OrderHistory');
       expect(orderDelivered?.url).toBe('tohfa-customer://app/order-history?orderId=ORD-99');
+
+      // goods.receipt.short opens the same place as goods.received (the farmer's Listings tab, this GRN).
+      expect(resolveDeepLink('GOODS_RECEIPT_SHORT', { grnNumber: 'GRN-2026-000022' })).toEqual(
+        resolveDeepLink('GOODS_RECEIVED', { grnNumber: 'GRN-2026-000022' }),
+      );
+      // payout.paid opens the same payout as the other payout notifications.
+      expect(resolveDeepLink('PAYOUT_PAID', { payoutId: 'PAY-7' })).toEqual(
+        resolveDeepLink('PAYOUT_RELEASED', { payoutId: 'PAY-7' }),
+      );
     });
 
     it('Mock Push transport records dispatched pushes with deep links', async () => {
@@ -480,11 +508,13 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       await service.handleDomainEvent('farmer.application.approved', {
         userId: IDS.userFarmer,
         applicationId: 'APP-01',
+        applicationCode: 'APP-2026-0001',
         tohfaFarmerId: 'TOHFA-01',
       });
       await service.handleDomainEvent('farmer.application.approved', {
         userId: IDS.userFarmer,
         applicationId: 'APP-02',
+        applicationCode: 'APP-2026-0001',
         tohfaFarmerId: 'TOHFA-02',
       });
       await service.handleDomainEvent('order.confirmed', {
@@ -513,6 +543,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       await service.handleDomainEvent('farmer.application.approved', {
         userId: IDS.userFarmer,
         applicationId: 'APP-01',
+        applicationCode: 'APP-2026-0001',
         tohfaFarmerId: 'TOHFA-01',
       });
 
@@ -529,11 +560,13 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       await service.handleDomainEvent('farmer.application.approved', {
         userId: IDS.userFarmer,
         applicationId: 'APP-01',
+        applicationCode: 'APP-2026-0001',
         tohfaFarmerId: 'TOHFA-01',
       });
       await service.handleDomainEvent('farmer.application.approved', {
         userId: IDS.userFarmer,
         applicationId: 'APP-02',
+        applicationCode: 'APP-2026-0001',
         tohfaFarmerId: 'TOHFA-02',
       });
       await service.handleDomainEvent('order.confirmed', {
@@ -677,6 +710,8 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
     const counterOffer = {
       userId: IDS.userFarmer,
       listingId: 'LIST-1',
+      listingNumber: 'LST-2026-0001',
+      counterOfferId: 'OFFER-1',
       offerPrice: '40.00',
       originalPrice: '45.00',
     };
@@ -712,6 +747,13 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
 
     it('BR-52: an enabled category still delivers, and a disabled one only affects its own user and events', async () => {
       const repo = repoWithCategoryTemplates();
+      // BR-322: a push is only dispatched to a configured provider and a registered device.
+      await repo.registerDeviceToken(null as unknown as Executor, {
+        userId: IDS.userFarmer,
+        token: 'fcm-token-br52',
+        platform: 'android',
+        app: 'farmer-mobile',
+      });
       const service = createNotificationsService(
         repo,
         // MARKETING off for a DIFFERENT user; PAYROLL off for this user.
@@ -719,6 +761,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
           { userId: IDS.customer, category: 'MARKETING' },
           { userId: IDS.userFarmer, category: 'PAYROLL' },
         ]),
+        { pushProviderConfigured: () => true },
       );
 
       const res = await service.handleDomainEvent('counter_offer.received', counterOffer);
@@ -739,6 +782,7 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       const res = await service.handleDomainEvent('farmer.application.approved', {
         userId: IDS.userFarmer,
         applicationId: 'APP-1001',
+        applicationCode: 'APP-2026-0001',
         tohfaFarmerId: 'TOHFA-F-2026-0001',
       });
 
@@ -771,6 +815,573 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       );
       spy.mockRestore();
       updateSpy.mockRestore();
+    });
+  });
+
+  describe('BR-319: dedupe identifies an occurrence, not an entity (mocked repo)', () => {
+    function repoWithOccurrenceTemplates() {
+      const repo = mockNotificationsRepo();
+      repo.templates.push(
+        {
+          id: '88888888-8888-8888-8888-888888888881',
+          code: 'COUNTER_OFFER_RECEIVED',
+          channel: 'IN_APP',
+          locale: 'en',
+          subject: 'Counter-offer received',
+          body_template: 'TOHFA offered ₹{{offerPrice}} for listing {{listingId}}.',
+          is_active: true,
+        },
+        {
+          id: '88888888-8888-8888-8888-888888888882',
+          code: 'FARMER_APP_INFO_REQUESTED',
+          channel: 'IN_APP',
+          locale: 'en',
+          subject: 'More information needed',
+          body_template: 'Please update application {{applicationId}}: {{message}}',
+          is_active: true,
+        },
+        {
+          id: '88888888-8888-8888-8888-888888888883',
+          code: 'COUNTER_OFFER_EXPIRING',
+          channel: 'IN_APP',
+          locale: 'en',
+          subject: 'Offer expiring',
+          body_template: 'The offer on {{listingId}} expires in {{hoursRemaining}} hours.',
+          is_active: true,
+        },
+      );
+      return repo;
+    }
+    const inApp = (repo: { notifications: NotificationRow[] }) =>
+      repo.notifications.filter((n) => n.channel === 'IN_APP');
+
+    const round = (counterOfferId: string, offerPrice: string) => ({
+      userId: IDS.userFarmer,
+      listingId: 'LIST-319',
+      listingNumber: 'LST-2026-0001',
+      counterOfferId,
+      offerPrice,
+      originalPrice: '30.00',
+    });
+
+    it('BR-319a: a second and third counter-offer on the same listing each notify; replaying one offer notifies nobody again', async () => {
+      const repo = repoWithOccurrenceTemplates();
+      const service = createNotificationsService(repo);
+
+      expect(await service.handleDomainEvent('counter_offer.received', round('offer-r1', '26.00'))).not.toBeNull();
+      expect(await service.handleDomainEvent('counter_offer.received', round('offer-r3', '27.00'))).not.toBeNull();
+      // Replay of round 3 (double publish): deduplicated on every channel.
+      const before = repo.notifications.length;
+      expect(await service.handleDomainEvent('counter_offer.received', round('offer-r3', '27.00'))).toBeNull();
+      expect(repo.notifications).toHaveLength(before);
+
+      expect(inApp(repo).map((n) => n.provider_message_id)).toEqual([
+        `in_app:counter_offer.received:${IDS.userFarmer}:offer-r1`,
+        `in_app:counter_offer.received:${IDS.userFarmer}:offer-r3`,
+      ]);
+      expect(inApp(repo).map((n) => n.body)).toEqual([
+        'TOHFA offered ₹26.00 for listing LIST-319.',
+        'TOHFA offered ₹27.00 for listing LIST-319.',
+      ]);
+    });
+
+    it('BR-319b: a second info request on the same application notifies; a replay does not', async () => {
+      const repo = repoWithOccurrenceTemplates();
+      const service = createNotificationsService(repo);
+      const request = (infoRequestId: string, message: string) => ({
+        userId: IDS.userFarmer,
+        applicationId: 'APP-319',
+        applicationCode: 'APP-2026-0001',
+        infoRequestId,
+        steps: [4],
+        items: ['AADHAAR'],
+        message,
+      });
+
+      expect(await service.handleDomainEvent('farmer.application.info_requested', request('audit-1', 'first'))).not.toBeNull();
+      expect(await service.handleDomainEvent('farmer.application.info_requested', request('audit-2', 'second'))).not.toBeNull();
+      expect(await service.handleDomainEvent('farmer.application.info_requested', request('audit-2', 'second'))).toBeNull();
+      expect(inApp(repo).map((n) => n.provider_message_id)).toEqual([
+        `in_app:farmer.application.info_requested:${IDS.userFarmer}:audit-1`,
+        `in_app:farmer.application.info_requested:${IDS.userFarmer}:audit-2`,
+      ]);
+    });
+
+    it('BR-319b: events without an occurrence discriminator keep their earlier dedupe key', async () => {
+      const repo = repoWithOccurrenceTemplates();
+      const service = createNotificationsService(repo);
+      await service.handleDomainEvent('farmer.application.approved', {
+        userId: IDS.userFarmer,
+        applicationId: 'APP-1001',
+        applicationCode: 'APP-2026-0001',
+        tohfaFarmerId: 'TOHFA-F-2026-0001',
+      });
+      await service.handleDomainEvent('order.confirmed', {
+        userId: IDS.customer,
+        orderId: 'ORD-1',
+        orderNumber: 'TOH-1',
+        totalAmount: '10.00',
+      });
+      expect(inApp(repo).map((n) => n.provider_message_id)).toEqual([
+        `in_app:farmer.application.approved:${IDS.userFarmer}:APP-1001`,
+        `in_app:order.confirmed:${IDS.customer}:ORD-1`,
+      ]);
+    });
+
+    it('BR-319d: counter_offer.expiring is keyed per offer: one reminder per offer, a later offer on the same listing gets its own', async () => {
+      const repo = repoWithOccurrenceTemplates();
+      const service = createNotificationsService(repo);
+      const expiring = (counterOfferId: string, hoursRemaining: number) => ({
+        userId: IDS.userFarmer,
+        listingId: 'LIST-319',
+        listingNumber: 'LST-2026-0001',
+        counterOfferId,
+        hoursRemaining,
+      });
+      expect(await service.handleDomainEvent('counter_offer.expiring', expiring('offer-r1', 4))).not.toBeNull();
+      // The next sweep 15 minutes later, fewer hours left: still the same occurrence.
+      expect(await service.handleDomainEvent('counter_offer.expiring', expiring('offer-r1', 3))).toBeNull();
+      expect(await service.handleDomainEvent('counter_offer.expiring', expiring('offer-r3', 4))).not.toBeNull();
+      expect(inApp(repo).map((n) => n.provider_message_id)).toEqual([
+        `in_app:counter_offer.expiring:${IDS.userFarmer}:offer-r1`,
+        `in_app:counter_offer.expiring:${IDS.userFarmer}:offer-r3`,
+      ]);
+    });
+  });
+
+  describeIfDatabase('BR-319: occurrence dedupe against PostgreSQL (real repo, committed rows removed afterwards)', () => {
+    let ready = false;
+    let userId = '';
+
+    beforeAll(async () => {
+      ready = await databaseReady('notifications');
+      if (!ready) return;
+      const { pool } = await import('../../db/pool.js');
+      userId = newId();
+      await pool.query(
+        `INSERT INTO users (id, mobile, full_name, user_type, status) VALUES ($1, $2, 'BR-319 Farmer', 'FARMER', 'ACTIVE')`,
+        [userId, `+9192${Math.floor(10000000 + Math.random() * 89999999)}`],
+      );
+    });
+
+    afterAll(async () => {
+      if (!ready || !userId) return;
+      const { pool } = await import('../../db/pool.js');
+      await pool.query(`DELETE FROM notifications WHERE user_id = $1`, [userId]);
+      await pool.query(`DELETE FROM users WHERE id = $1`, [userId]);
+    });
+
+    it('BR-319a: distinct counter-offers on one listing are two in-app rows, a replay adds none; distinct info requests likewise', async (ctx) => {
+      if (!ready) return ctx.skip();
+      const { pool } = await import('../../db/pool.js');
+      const service = createNotificationsService();
+      const listingId = newId();
+      const [offer1, offer3] = [newId(), newId()];
+      const offer = (counterOfferId: string, offerPrice: string) => ({
+        userId,
+        listingId,
+        listingNumber: 'LST-2026-0001',
+        counterOfferId,
+        offerPrice,
+        originalPrice: '30.00',
+      });
+
+      await service.handleDomainEvent('counter_offer.received', offer(offer1, '26.00'));
+      await service.handleDomainEvent('counter_offer.received', offer(offer3, '27.00'));
+      await service.handleDomainEvent('counter_offer.received', offer(offer3, '27.00'));
+
+      const applicationId = newId();
+      const [request1, request2] = [newId(), newId()];
+      const info = (infoRequestId: string, message: string) => ({
+        userId,
+        applicationId,
+        applicationCode: 'APP-2026-0001',
+        infoRequestId,
+        steps: [4],
+        items: ['AADHAAR'],
+        message,
+      });
+      await service.handleDomainEvent('farmer.application.info_requested', info(request1, 'first request'));
+      await service.handleDomainEvent('farmer.application.info_requested', info(request2, 'second request'));
+      await service.handleDomainEvent('farmer.application.info_requested', info(request2, 'second request'));
+
+      const rows = await pool.query<{ provider_message_id: string }>(
+        `SELECT provider_message_id FROM notifications WHERE user_id = $1 AND channel = 'IN_APP' ORDER BY created_at, provider_message_id`,
+        [userId],
+      );
+      expect(rows.rows.map((r) => r.provider_message_id).sort()).toEqual(
+        [
+          `in_app:counter_offer.received:${userId}:${offer1}`,
+          `in_app:counter_offer.received:${userId}:${offer3}`,
+          `in_app:farmer.application.info_requested:${userId}:${request1}`,
+          `in_app:farmer.application.info_requested:${userId}:${request2}`,
+        ].sort(),
+      );
+    });
+  });
+
+  describe('BR-322: channel rows state what actually happened (mocked repo)', () => {
+    const order = { userId: IDS.customer, orderId: 'ORD-322', orderNumber: 'TOH-2026-000322', totalAmount: '10.00' };
+    const rowOf = (repo: { notifications: NotificationRow[] }, channel: string) =>
+      repo.notifications.find((n) => n.channel === channel);
+    const enqueuedFor = (channel: string) =>
+      vi.mocked(enqueue).mock.calls.filter(([, payload]) => (payload as { channel: string }).channel === channel);
+    const withCustomerToken = async () => {
+      const repo = mockNotificationsRepo();
+      await repo.registerDeviceToken(null as unknown as Executor, {
+        userId: IDS.customer,
+        token: 'fcm-token-322',
+        platform: 'android',
+        app: 'customer-mobile',
+      });
+      return repo;
+    };
+
+    beforeEach(() => {
+      vi.mocked(enqueue).mockClear();
+    });
+
+    it('BR-322a: with no push provider configured the PUSH row is SKIPPED provider_not_configured, never DELIVERED, and no push job is queued; the IN_APP row is DELIVERED', async () => {
+      const repo = await withCustomerToken();
+      const service = createNotificationsService(repo, undefined, { pushProviderConfigured: () => false });
+
+      const inApp = await service.handleDomainEvent('order.confirmed', order);
+
+      expect(inApp?.status).toBe('DELIVERED');
+      expect(rowOf(repo, 'PUSH')).toMatchObject({ status: 'SKIPPED', error: 'provider_not_configured', sent_at: null });
+      expect(enqueuedFor('PUSH')).toEqual([]);
+    });
+
+    it('BR-322b: a user with no registered device token gets a PUSH row SKIPPED no_device_token and no push job', async () => {
+      const repo = mockNotificationsRepo();
+      const service = createNotificationsService(repo, undefined, { pushProviderConfigured: () => true });
+
+      await service.handleDomainEvent('order.confirmed', order);
+
+      expect(rowOf(repo, 'PUSH')).toMatchObject({ status: 'SKIPPED', error: 'no_device_token', sent_at: null });
+      expect(enqueuedFor('PUSH')).toEqual([]);
+    });
+
+    it('BR-322c: with a provider and a device token the PUSH row is QUEUED with no sent time and exactly one push job; SMS is QUEUED too', async () => {
+      const repo = await withCustomerToken();
+      const service = createNotificationsService(repo, undefined, { pushProviderConfigured: () => true });
+
+      await service.handleDomainEvent('order.confirmed', order);
+
+      expect(rowOf(repo, 'PUSH')).toMatchObject({ status: 'QUEUED', sent_at: null });
+      expect(rowOf(repo, 'SMS')).toMatchObject({ status: 'QUEUED', sent_at: null });
+      expect(enqueuedFor('PUSH')).toHaveLength(1);
+    });
+
+    it('BR-322d: the in-app list does not depend on the push outcome', async () => {
+      const repo = mockNotificationsRepo();
+      const service = createNotificationsService(repo, undefined, { pushProviderConfigured: () => false });
+      await service.handleDomainEvent('order.confirmed', order);
+
+      const list = (await service.listMyNotifications(anActor({ userId: IDS.customer }), { limit: 10, unreadOnly: false })) as {
+        items: Array<{ channel: string; body: string }>;
+        unreadCount: number;
+      };
+      expect(list.items).toEqual([expect.objectContaining({ channel: 'IN_APP', body: 'Order #TOH-2026-000322 confirmed for ₹10.00.' })]);
+      expect(list.unreadCount).toBe(1);
+    });
+
+    it('BR-322e: the dispatcher marks a PUSH SKIPPED provider_not_configured when only the mock transport exists, even with a device token', async () => {
+      const { notificationDispatch } = await import('../../jobs/worker.js');
+      const { notificationsRepo } = await import('./notifications.repo.js');
+      const tokens = vi.spyOn(notificationsRepo, 'findActiveDeviceTokens').mockResolvedValue([
+        {
+          id: 'dev-1',
+          user_id: IDS.customer,
+          token: 'fcm-token-322e',
+          platform: 'android',
+          app: 'customer-mobile',
+          locale: 'en',
+          last_seen: new Date(),
+          revoked: false,
+          created_at: new Date(),
+          updated_at: null,
+        },
+      ]);
+      const update = vi.spyOn(notificationsRepo, 'updateNotificationDelivery').mockResolvedValue(null as never);
+      try {
+        await notificationDispatch(
+          { notificationId: '00000000-0000-0000-0000-000000000322', userId: IDS.customer, channel: 'PUSH', title: 't', body: 'b' },
+          { attemptsMade: 0, opts: {} } as never,
+        );
+        expect(update).toHaveBeenCalledWith(
+          expect.anything(),
+          '00000000-0000-0000-0000-000000000322',
+          expect.objectContaining({ status: 'SKIPPED', error: 'provider_not_configured' }),
+        );
+        expect(update).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ status: 'DELIVERED' }));
+      } finally {
+        tokens.mockRestore();
+        update.mockRestore();
+      }
+    });
+  });
+
+  describe('BR-321: notification text uses human codes and localised labels (mocked repo)', () => {
+    it('BR-321a: a coded field is shown through its localised label, never the raw code; an unknown code falls back to the code', async () => {
+      const repo = mockNotificationsRepo();
+      repo.templates.push(
+        {
+          id: '99999999-9999-9999-9999-999999999321',
+          code: 'GOODS_RECEIPT_SHORT',
+          channel: 'IN_APP',
+          locale: 'en',
+          subject: 'Delivery received short',
+          body_template: '{{grnNumber}}: short by {{shortfallKg}} kg (reason: {{reasonLabel}}).',
+          is_active: true,
+        },
+        {
+          id: '99999999-9999-9999-9999-999999999322',
+          code: 'ORDER_CANCELLED',
+          channel: 'IN_APP',
+          locale: 'en',
+          subject: 'Order Cancelled',
+          body_template: 'Order #{{orderNumber}} has been cancelled. {{cancelledByLabel}}',
+          is_active: true,
+        },
+      );
+      repo.labels.push(
+        { labelSet: 'SHORTFALL_REASON', code: 'TRANSIT_LOSS', locale: 'en', label: 'lost in transit' },
+        { labelSet: 'ORDER_CANCEL_SOURCE', code: 'ADMIN', locale: 'en', label: 'TOHFA cancelled this order.' },
+      );
+      const service = createNotificationsService(repo, undefined, { pushProviderConfigured: () => false });
+
+      const short = await service.handleDomainEvent('goods.receipt.short', {
+        userId: IDS.userFarmer,
+        grnNumber: 'GRN-2026-000022',
+        produceName: 'Cabbage',
+        shortfallKg: '5.000',
+        reasonCode: 'TRANSIT_LOSS',
+      });
+      const cancelled = await service.handleDomainEvent('order.cancelled', {
+        userId: IDS.customer,
+        orderId: 'ORD-321',
+        orderNumber: 'TOH-2026-000010',
+        cancelledBy: 'ADMIN',
+      });
+      const unknown = await service.handleDomainEvent('goods.receipt.short', {
+        userId: IDS.userFarmer,
+        grnNumber: 'GRN-2026-000023',
+        produceName: 'Cabbage',
+        shortfallKg: '1.000',
+        reasonCode: 'NEW_REASON',
+      });
+
+      expect(short?.body).toBe('GRN-2026-000022: short by 5.000 kg (reason: lost in transit).');
+      expect(cancelled?.body).toBe('Order #TOH-2026-000010 has been cancelled. TOHFA cancelled this order.');
+      expect(unknown?.body).toBe('GRN-2026-000023: short by 1.000 kg (reason: NEW_REASON).');
+    });
+  });
+
+  describeIfDatabase('BR-163 / BR-320 / BR-321 / BR-322: shipped templates and rows against PostgreSQL (committed rows removed afterwards)', () => {
+    let ready = false;
+    let userId = '';
+
+    beforeAll(async () => {
+      ready = await databaseReady('notifications');
+      if (!ready) return;
+      const { pool } = await import('../../db/pool.js');
+      userId = newId();
+      await pool.query(
+        `INSERT INTO users (id, mobile, full_name, user_type, status) VALUES ($1, $2, 'BR-321 User', 'FARMER', 'ACTIVE')`,
+        [userId, `+9193${Math.floor(10000000 + Math.random() * 89999999)}`],
+      );
+    });
+
+    afterAll(async () => {
+      if (!ready || !userId) return;
+      const { pool } = await import('../../db/pool.js');
+      await pool.query(`DELETE FROM notifications WHERE user_id = $1`, [userId]);
+      await pool.query(`DELETE FROM users WHERE id = $1`, [userId]);
+    });
+
+    it('BR-321b: every mapped event has an active IN_APP template in en and in ta', async (ctx) => {
+      if (!ready) return ctx.skip();
+      const { pool } = await import('../../db/pool.js');
+      const res = await pool.query<{ code: string; locale: string }>(
+        `SELECT code, locale FROM notification_templates WHERE channel = 'IN_APP' AND is_active`,
+      );
+      const have = new Set(res.rows.map((r) => `${r.code}/${r.locale}`));
+      const missing = Object.values(EVENT_TEMPLATE_MAP)
+        .flatMap((code) => [`${code}/en`, `${code}/ta`])
+        .filter((key) => !have.has(key));
+      expect(missing).toEqual([]);
+    });
+
+    it('BR-321b: a channel-specific (PUSH/EMAIL) template that exists in en also exists in ta', async (ctx) => {
+      if (!ready) return ctx.skip();
+      const { pool } = await import('../../db/pool.js');
+      const res = await pool.query<{ code: string; channel: string }>(
+        `SELECT en.code, en.channel::text AS channel
+           FROM notification_templates en
+          WHERE en.locale = 'en' AND en.is_active
+            AND NOT EXISTS (SELECT 1 FROM notification_templates ta
+                             WHERE ta.code = en.code AND ta.channel = en.channel AND ta.locale = 'ta' AND ta.is_active)`,
+      );
+      expect(res.rows).toEqual([]);
+    });
+
+    it('BR-321c / BR-163 / BR-320: the shipped texts show human codes and labels, never a UUID, a doubled GRN or a raw reason code', async (ctx) => {
+      if (!ready) return ctx.skip();
+      const { pool } = await import('../../db/pool.js');
+      const service = createNotificationsService(undefined, undefined, { pushProviderConfigured: () => false });
+      const listingId = newId();
+      const applicationId = newId();
+      const uuidPattern = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+      const bodies = [
+        await service.handleDomainEvent('counter_offer.received', {
+          userId,
+          listingId,
+          listingNumber: 'LST-2026-9321',
+          counterOfferId: newId(),
+          offerPrice: '26.00',
+          originalPrice: '30.00',
+        }),
+        await service.handleDomainEvent('counter_offer.expiring', {
+          userId,
+          listingId,
+          listingNumber: 'LST-2026-9321',
+          counterOfferId: newId(),
+          hoursRemaining: 3,
+        }),
+        await service.handleDomainEvent('farmer.application.info_requested', {
+          userId,
+          applicationId,
+          applicationCode: 'APP-2026-9321',
+          infoRequestId: newId(),
+          steps: [4],
+          items: ['AADHAAR'],
+          message: 'Send aadhaar copy',
+        }),
+        await service.handleDomainEvent('farmer.application.rejected', {
+          userId,
+          applicationId,
+          applicationCode: 'APP-2026-9321',
+          reason: 'Documents unreadable',
+        }),
+        await service.handleDomainEvent('farmer.application.approved', {
+          userId,
+          applicationId: newId(),
+          applicationCode: 'APP-2026-9322',
+          tohfaFarmerId: 'TOHFA-F-2026-9321',
+        }),
+        await service.handleDomainEvent('goods.received', {
+          userId,
+          grnNumber: 'GRN-2026-009321',
+          produceName: 'Cabbage',
+          quantityKg: 35,
+        }),
+        await service.handleDomainEvent('goods.receipt.short', {
+          userId,
+          grnNumber: 'GRN-2026-009321',
+          produceName: 'Cabbage',
+          shortfallKg: '5.000',
+          reasonCode: 'TRANSIT_LOSS',
+        }),
+      ].map((row) => row?.body ?? '<no row>');
+
+      expect(bodies).toEqual([
+        'A counter-offer of ₹26.00/kg was received for your listing LST-2026-9321 (original: ₹30.00/kg).',
+        'Counter-offer for listing LST-2026-9321 expires in 3 hours.',
+        'Additional information requested for application APP-2026-9321: Send aadhaar copy.',
+        'Your registration application APP-2026-9321 was not approved. Reason: Documents unreadable.',
+        'Welcome to TOHFA! Your farmer registration APP-2026-9322 has been approved with ID TOHFA-F-2026-9321.',
+        'Goods receipt GRN-2026-009321 recorded for 35 kg of Cabbage.',
+        'GRN-2026-009321: your Cabbage delivery was short by 5.000 kg (reason: lost in transit).',
+      ]);
+      for (const body of bodies) {
+        expect(body).not.toMatch(uuidPattern);
+        expect(body).not.toContain('GRN GRN');
+      }
+
+      const approved = await service.handleDomainEvent('payout.released', {
+        userId,
+        payoutId: newId(),
+        amount: '500.00',
+        reference: 'PO-2026-009321',
+      });
+      const paid = await service.handleDomainEvent('payout.paid', {
+        userId,
+        payoutId: newId(),
+        amount: '500.00',
+        reference: 'PO-2026-009322',
+      });
+      expect([approved?.title, approved?.body]).toEqual([
+        'Payout Approved',
+        'Your payout PO-2026-009321 of ₹500.00 has been approved and is being processed to your bank account.',
+      ]);
+      expect([paid?.title, paid?.body]).toEqual([
+        'Payout Paid',
+        'Your payout PO-2026-009322 of ₹500.00 has been paid to your bank account.',
+      ]);
+
+      const byCustomer = await service.handleDomainEvent('order.cancelled', {
+        userId,
+        orderId: newId(),
+        orderNumber: 'TOH-2026-009321',
+        cancelledBy: 'CUSTOMER',
+      });
+      expect([byCustomer?.title, byCustomer?.body]).toEqual([
+        'Order Cancelled',
+        'Order #TOH-2026-009321 has been cancelled. You cancelled this order.',
+      ]);
+
+      // Tamil: the template AND the label follow the user's locale.
+      await pool.query(`UPDATE users SET preferred_locale = 'ta' WHERE id = $1`, [userId]);
+      const byAdminTa = await service.handleDomainEvent('order.cancelled', {
+        userId,
+        orderId: newId(),
+        orderNumber: 'TOH-2026-009322',
+        cancelledBy: 'ADMIN',
+      });
+      const shortTa = await service.handleDomainEvent('goods.receipt.short', {
+        userId,
+        grnNumber: 'GRN-2026-009322',
+        produceName: 'Cabbage',
+        shortfallKg: '2.000',
+        reasonCode: 'WEIGHING_DIFFERENCE',
+      });
+      const rejectedTa = await service.handleDomainEvent('payout.rejected', {
+        userId,
+        payoutId: newId(),
+        amount: '11000.00',
+        reference: 'PO-2026-009323',
+        reason: 'QA',
+      });
+      expect(byAdminTa?.locale).toBe('ta');
+      expect(byAdminTa?.body).toBe('ஆர்டர் #TOH-2026-009322 ரத்து செய்யப்பட்டது. TOHFA இந்த ஆர்டரை ரத்து செய்தது.');
+      expect(shortTa?.body).toContain('(காரணம்: எடை வேறுபாடு)');
+      expect(rejectedTa?.locale).toBe('ta');
+      expect(rejectedTa?.title).toBe('பணம் நிராகரிக்கப்பட்டது');
+    });
+
+    it('BR-322: the real repo writes PUSH, SMS and EMAIL rows QUEUED with no sent time and IN_APP rows DELIVERED', async (ctx) => {
+      if (!ready) return ctx.skip();
+      const { notificationsRepo } = await import('./notifications.repo.js');
+      const { pool } = await import('../../db/pool.js');
+      const rows = [];
+      for (const channel of ['IN_APP', 'PUSH', 'SMS', 'EMAIL'] as const) {
+        rows.push(
+          await notificationsRepo.createNotification(pool, {
+            userId,
+            channel,
+            body: `BR-322 ${channel}`,
+            dedupeKey: `br322:${channel}:${newId()}`,
+          }),
+        );
+      }
+      expect(rows.map((r) => [r?.channel, r?.status, r?.sent_at === null])).toEqual([
+        ['IN_APP', 'DELIVERED', false],
+        ['PUSH', 'QUEUED', true],
+        ['SMS', 'QUEUED', true],
+        ['EMAIL', 'QUEUED', true],
+      ]);
     });
   });
 

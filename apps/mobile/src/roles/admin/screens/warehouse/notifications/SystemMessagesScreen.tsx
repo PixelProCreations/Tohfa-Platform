@@ -9,11 +9,10 @@
  * draws them. The sheet looks the open message up in `messages` by id, so the
  * read state it shows is the refetched one, not a stale copy.
  *
- * Live: title, body, the IST start day and the time window (startsAt / endsAt)
- * and the viewer's read state. The design's "Message Type" and "Message ID"
- * are drawn with the dash: a SystemMessage has no type or category and no
- * human message number, only a uuid (BR-82 keeps admin categories as stored
- * preferences only, so none is inferred either).
+ * Live: title, body, the IST start day and the time window (startsAt / endsAt),
+ * the viewer's read state, the localised SystemMessage.type (BR-134) and the
+ * id (short on the card, the full uuid in the sheet: there is no human message
+ * number). D-16: these used to be drawn as the dash.
  */
 import React, { useState } from 'react';
 import { ActivityIndicator, FlatList, Modal, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -21,7 +20,6 @@ import { ActivityIndicator, FlatList, Modal, RefreshControl, StyleSheet, Text, T
 import { adminErrorKey } from '../../../api/errors';
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
-import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
 import { InfoCard, StatusBadge, WalletButton, WalletScreen } from '../wallet-cashtopup/WalletParts';
@@ -80,8 +78,8 @@ export function SystemMessagesScreen({
           {item.message}
         </Text>
         <Text style={styles.cardDate}>{item.date}</Text>
-        <Text style={styles.cardDate}>{t('systemMessages.field.type')}: {ADMIN_NO_VALUE}</Text>
-        <Text style={styles.cardDate}>{t('systemMessages.field.id')}: {ADMIN_NO_VALUE}</Text>
+        <Text style={styles.cardDate}>{t('systemMessages.field.type')}: {item.typeLabel}</Text>
+        <Text style={styles.cardDate}>{t('systemMessages.field.id')}: {item.shortId}</Text>
       </View>
     </TouchableOpacity>
   );
@@ -154,10 +152,9 @@ function MessageSheet({
                   { label: t('systemMessages.field.date'), value: message.date },
                   { label: t('systemMessages.field.time'), value: message.window },
                 ],
-                [
-                  { label: t('systemMessages.field.type'), value: ADMIN_NO_VALUE },
-                  { label: t('systemMessages.field.id'), value: ADMIN_NO_VALUE },
-                ],
+                [{ label: t('systemMessages.field.type'), value: message.typeLabel }],
+                // The full uuid on its own row: it is what support searches by.
+                [{ label: t('systemMessages.field.id'), value: message.id }],
               ]}
             />
             <View style={styles.statusRow}>

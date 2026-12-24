@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Modal } from 'react-native';
 import type { ScrollViewInstance } from 'react-native';
 import { useTheme, authPalette as P } from '../../theme';
@@ -14,7 +14,7 @@ import { s4 } from './step4Documents/i18n';
 import { styles, HIT_SLOP_8 } from './step4Documents/styles';
 import { DocUploadRow } from './step4Documents/DocUploadRow';
 import { pickAndUpload } from './step4Documents/pickAndUpload';
-import { makeEmptyDoc, type DocState, type SubTypeRowKind } from './step4Documents/types';
+import { makeEmptyDoc, restoredDocState, isUploadedFileUrl, type DocState, type SubTypeRowKind } from './step4Documents/types';
 
 interface Step4Props {
   /** The application this step belongs to -- documents are signed and uploaded against it via
@@ -24,9 +24,11 @@ interface Step4Props {
   initialData?: Step4DocumentsData | undefined;
   onSave: (data: Step4DocumentsData) => void;
   onBack: () => void;
+  /** Receives the step's uploads as they happen, so Back does not lose them. */
+  onDraftChange?: ((data: Step4DocumentsData) => void) | undefined;
 }
 
-export const Step4Documents: React.FC<Step4Props> = ({ applicationId, initialData, onSave, onBack }) => {
+export const Step4Documents: React.FC<Step4Props> = ({ applicationId, initialData, onSave, onBack, onDraftChange }) => {
   const theme = useTheme();
   const { colors } = theme;
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -42,27 +44,11 @@ export const Step4Documents: React.FC<Step4Props> = ({ applicationId, initialDat
     });
   };
 
-  // Restore already-uploaded URLs from draft so re-entering the step doesn't lose work
-  const [idProof, setIdProof] = useState<DocState>(() => {
-    const saved = initialData?.documents?.find((d) => d.docType === 'ID_PROOF');
-    return saved?.fileUrl && saved.fileUrl !== 'placeholder-not-yet-wired'
-      ? { file: null, fileUrl: saved.fileUrl, uploading: false, progress: 100, error: null }
-      : makeEmptyDoc();
-  });
-
-  const [farmDoc, setFarmDoc] = useState<DocState>(() => {
-    const saved = initialData?.documents?.find((d) => d.docType === 'FARM_DOC');
-    return saved?.fileUrl && saved.fileUrl !== 'placeholder-not-yet-wired'
-      ? { file: null, fileUrl: saved.fileUrl, uploading: false, progress: 100, error: null }
-      : makeEmptyDoc();
-  });
-
-  const [certDoc, setCertDoc] = useState<DocState>(() => {
-    const saved = initialData?.documents?.find((d) => d.docType === 'CERTIFICATE');
-    return saved?.fileUrl
-      ? { file: null, fileUrl: saved.fileUrl, uploading: false, progress: 100, error: null }
-      : makeEmptyDoc();
-  });
+  // Restore already-uploaded URLs from draft so re-entering the step doesn't lose work. Only a
+  // real uploaded URL restores as "uploaded" (see `restoredDocState`).
+  const [idProof, setIdProof] = useState<DocState>(() => restoredDocState(initialData, 'ID_PROOF'));
+  const [farmDoc, setFarmDoc] = useState<DocState>(() => restoredDocState(initialData, 'FARM_DOC'));
+  const [certDoc, setCertDoc] = useState<DocState>(() => restoredDocState(initialData, 'CERTIFICATE'));
 
   // Which specific document each gated row is -- e.g. "Aadhaar Card" for ID Proof, "Patta" for
   // Farm Documents. Restored from the draft so re-entering the step doesn't force a re-pick.
@@ -103,32 +89,30 @@ export const Step4Documents: React.FC<Step4Props> = ({ applicationId, initialDat
         : '';
   const subTypePickerSelected = subTypePickerFor === 'ID_PROOF' ? idProofSubType : farmDocSubType;
 
-  function handleContinue() {
+  function collectDocuments(): Step4DocumentsData['documents'] {
     const documents: Step4DocumentsData['documents'] = [];
+    const add = (docType: 'ID_PROOF' | 'FARM_DOC' | 'CERTIFICATE', doc: DocState, fallbackName: string, docSubType?: string) => {
+      if (!isUploadedFileUrl(doc.fileUrl)) return;
+      documents.push({
+        docType,
+        fileUrl: doc.fileUrl,
+        fileName: doc.file?.name ?? doc.savedFileName ?? fallbackName,
+        ...(docSubType !== undefined ? { docSubType } : {}),
+      });
+    };
+    add('ID_PROOF', idProof, 'id_proof.pdf', idProofSubType);
+    add('FARM_DOC', farmDoc, 'farm_doc.pdf', farmDocSubType);
+    add('CERTIFICATE', certDoc, 'certificate.pdf');
+    return documents;
+  }
 
-    if (idProof.fileUrl) {
-      documents.push({
-        docType: 'ID_PROOF',
-        fileUrl: idProof.fileUrl,
-        fileName: idProof.file?.name ?? 'id_proof.pdf',
-        docSubType: idProofSubType,
-      });
-    }
-    if (farmDoc.fileUrl) {
-      documents.push({
-        docType: 'FARM_DOC',
-        fileUrl: farmDoc.fileUrl,
-        fileName: farmDoc.file?.name ?? 'farm_doc.pdf',
-        docSubType: farmDocSubType,
-      });
-    }
-    if (certDoc.fileUrl) {
-      documents.push({
-        docType: 'CERTIFICATE',
-        fileUrl: certDoc.fileUrl,
-        fileName: certDoc.file?.name ?? 'certificate.pdf',
-      });
-    }
+  // Bug 1: an upload made on this step survives Back / reopening even before Continue.
+  useEffect(() => {
+    onDraftChange?.({ documents: collectDocuments() });
+  }, [idProof.fileUrl, farmDoc.fileUrl, certDoc.fileUrl, idProofSubType, farmDocSubType]);
+
+  function handleContinue() {
+    const documents = collectDocuments();
 
     const errors: Record<string, string> = {};
     if (!idProof.fileUrl) {
@@ -159,8 +143,9 @@ export const Step4Documents: React.FC<Step4Props> = ({ applicationId, initialDat
   }
 
   function handleSkip() {
-    // Allow skipping only if at least id+farm placeholders exist from initial data
-    onSave({ documents: initialData?.documents ?? [] });
+    // Skip keeps only real uploads -- never a placeholder or empty URL from an old draft, which
+    // the review screen would then report as a document the farmer has.
+    onSave({ documents: collectDocuments() });
   }
 
   const anyUploading = idProof.uploading || farmDoc.uploading || certDoc.uploading;
@@ -195,7 +180,7 @@ export const Step4Documents: React.FC<Step4Props> = ({ applicationId, initialDat
         </View>
       </View>
 
-      <ScrollView ref={scrollRef} style={styles.scrollArea} contentContainerStyle={styles.scrollContent}>
+      <ScrollView ref={scrollRef} style={styles.scrollArea} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         {/* ID Proof */}
         <DocUploadRow
           label={s4('idProofLabel')}

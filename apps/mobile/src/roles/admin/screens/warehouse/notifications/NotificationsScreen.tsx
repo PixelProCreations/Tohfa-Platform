@@ -56,6 +56,10 @@ export interface NotificationsScreenProps extends WarehouseScreenBaseProps {
   onOpenTarget?: ((target: NotificationTarget, item: NotificationItem) => void) | undefined;
   /** Opens System Messages (M13-04); absent = no entry (the host decides on the code). */
   onOpenSystemMessages?: (() => void) | undefined;
+  /** Opens the viewer's assigned tasks (D-17); absent = no entry (the host checks task.own.view). */
+  onOpenTasks?: (() => void) | undefined;
+  /** Subtitle of the tasks entry (the open count; mappers.taskEntrySubtitle). */
+  tasksSubtitle?: string | undefined;
   /** First load in flight (nothing to show yet). */
   isLoading?: boolean | undefined;
   /** The last fetch failed (null/undefined when it did not). */
@@ -81,6 +85,8 @@ export function NotificationsScreen({
   onSelectNotification,
   onOpenTarget,
   onOpenSystemMessages,
+  onOpenTasks,
+  tasksSubtitle,
   isLoading = false,
   error,
   onRetry,
@@ -244,6 +250,23 @@ export function NotificationsScreen({
           <View style={styles.contentCol}>
             <Text style={styles.itemTitle}>{t('systemMessages.entry.title')}</Text>
             <Text style={styles.itemTimestamp}>{t('systemMessages.entry.subtitle')}</Text>
+          </View>
+          <ChevronRightIcon />
+        </TouchableOpacity>
+      ) : null}
+
+      {onOpenTasks !== undefined ? (
+        <TouchableOpacity
+          style={styles.systemEntry}
+          onPress={onOpenTasks}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel={t('notifications.tasks.entry.title')}
+        >
+          <CategoryBadge category="order" />
+          <View style={styles.contentCol}>
+            <Text style={styles.itemTitle}>{t('notifications.tasks.entry.title')}</Text>
+            <Text style={styles.itemTimestamp}>{tasksSubtitle ?? t('notifications.tasks.entry.subtitle')}</Text>
           </View>
           <ChevronRightIcon />
         </TouchableOpacity>

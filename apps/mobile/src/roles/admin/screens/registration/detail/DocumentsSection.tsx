@@ -4,17 +4,17 @@
  *
  * A card whose document has a file opens it with Preview in the shared in-app
  * viewer (images and PDFs in-app, any other type offered to another app from
- * inside the viewer). A supplied document without a file opens the sheet that
+ * inside the viewer), through its signed readUrl (BR-215e). A supplied document without a file opens the sheet that
  * says so, with its review action.
  */
 import React, { useState } from 'react';
 import { Modal, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { API_BASE_URL } from '../../../../../shell/api/client';
-import { REJECT_REASON_MAX, REJECT_REASON_MIN } from '../../../api/farmerApplications';
+import { getFarmerApplication, REJECT_REASON_MAX, REJECT_REASON_MIN } from '../../../api/farmerApplications';
 import { useReviewApplicationDocument } from '../../../api/farmerHooks';
 import type { ApplicationDetailView, ApplicationDocumentView } from '../../../api/farmerTypes';
 import { t, type TranslationKey } from '../../../i18n';
 import { adminColors } from '../../../theme';
+import { freshDocumentReadUrl, readUrlOfApplicationDocument } from '../../../utils/documentPreview';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
 import { CheckCircleIcon, DocumentPdfIcon, StepHeader } from '../applications/ApplicationParts';
@@ -48,13 +48,6 @@ function fileNames(documents: readonly ApplicationDocumentView[]): string {
 function fileFormat(fileName: string | null): string {
   const match = fileName === null ? null : /\.([A-Za-z0-9]{1,6})$/.exec(fileName);
   return match === null || match[1] === undefined ? ADMIN_NO_VALUE : match[1].toUpperCase();
-}
-
-function resolveFileUrl(url: string): string {
-  if (url.startsWith('http://localhost:3000/')) {
-    return url.replace('http://localhost:3000', API_BASE_URL);
-  }
-  return url;
 }
 
 function DocumentCard({
@@ -203,15 +196,34 @@ export function DocumentsSection({
     onFailed: (err) => setPreviewProblem(t(applicationErrorKey(err))),
   });
 
-  /** A file opens in the viewer; a supplied document without one opens the sheet that says so. */
+  /**
+   * A file opens in the viewer; a supplied document without one opens the sheet that says so.
+   * BR-215e: the viewer gets the document's signed readUrl, minted by re-reading the detail on
+   * each tap (it lives 15 minutes). Never the stored fileUrl: the read route refuses it (BR-54c).
+   * A document the server minted no readUrl for lands on onNoDocument.
+   */
   const openPreview = (card: DocumentCardView) => {
-    const fileUrl = card.documents[0]?.fileUrl ?? null;
+    const primary = card.documents[0];
+    const fileUrl = primary?.fileUrl ?? null;
+    const documentKey = primary?.documentKey ?? null;
     setPreviewProblem(null);
-    if (fileUrl === null || fileUrl === '') {
+    if (fileUrl === null || fileUrl === '' || documentKey === null || documentKey === '') {
       setPreview(card);
       return;
     }
-    filePreview.open({ key: card.key, source: { url: resolveFileUrl(fileUrl) }, title: cardTitle(card.key) });
+    const id = applicationId ?? app.id;
+    filePreview.open({
+      key: card.key,
+      source: {
+        getUrl: (signal) =>
+          freshDocumentReadUrl(
+            async (sig) => ({ items: (await getFarmerApplication(id, sig)).documents ?? [] }),
+            (items) => readUrlOfApplicationDocument(items, documentKey),
+            signal,
+          ),
+      },
+      title: cardTitle(card.key),
+    });
   };
 
   const reviewDoc = useReviewApplicationDocument(canVerifyDocument ? (applicationId ?? app.id) : undefined);

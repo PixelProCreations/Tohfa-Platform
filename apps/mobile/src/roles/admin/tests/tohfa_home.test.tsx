@@ -224,7 +224,14 @@ describe('TohfaHomeScreen: design controls', () => {
   it('maps Manage retail prices and Create HORECA & B2B Order to their rbac codes', () => {
     const byId = Object.fromEntries(TOHFA_QUICK_ACTIONS.map((d) => [d.id, d.gate.code]));
     expect(byId['retailPrices']).toBe('pricing.retail_price.view');
-    expect(byId['channelOrder']).toBe('sales.sale.create');
+    // Bug sheet #18: the tile opens the HORECA channel screen (creating HORECA orders is 501, BR-13),
+    // so it is gated on the code that screen needs, not on sales.sale.create.
+    expect(byId['channelOrder']).toBe('sales.horeca.view');
+  });
+
+  it('bug sheet #17: Produce list opens the produce listings, not the listing approval queue', () => {
+    const produceList = TOHFA_QUICK_ACTIONS.find((d) => d.id === 'produceList');
+    expect(produceList?.gate).toEqual({ callback: 'onOpenProduceListings', code: 'listing.queue.view_pending' });
   });
 
   it('renders the search bar, its filter button, the date chip and the refresh button', () => {
@@ -604,6 +611,16 @@ describe('TohfaHomeScreen: live backend wiring', () => {
     expect(cbs.onOpenPayouts).toHaveBeenCalledTimes(1);
 
     act(() => byTestId(tree, 'home.warehouse.card')[0]!.props.onPress());
+    expect(cbs.onOpenInventory).toHaveBeenCalledTimes(1);
+
+    // Bug sheet #15: a warehouse row opens that warehouse, not the Inventory tab.
+    const onOpenWarehouse = vi.fn();
+    act(() => tree.update(<TohfaHomeScreen now={NOW} can={allowAll} {...cbs} onOpenWarehouse={onOpenWarehouse} />));
+    const row = tree.root.findAll((n) => typeof n.type === 'string' && String(n.props.testID ?? '').startsWith('home.warehouse.row.') && typeof n.props.onPress === 'function')[0];
+    expect(row).toBeDefined();
+    act(() => row!.props.onPress());
+    expect(onOpenWarehouse).toHaveBeenCalledTimes(1);
+    expect(onOpenWarehouse.mock.calls[0]?.[0]).toBe(String(row!.props.testID).replace('home.warehouse.row.', ''));
     expect(cbs.onOpenInventory).toHaveBeenCalledTimes(1);
 
     // Changing date range updates the API query window.

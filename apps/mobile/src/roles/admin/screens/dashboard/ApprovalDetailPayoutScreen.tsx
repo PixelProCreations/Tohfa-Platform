@@ -2,13 +2,18 @@
  * Approval Detail, Farmer Payout (SA-M2-S06), ported from the Super Admin
  * design (origin/Superadmin-main screens/dashboard/ApprovalDetailPayoutScreen.tsx).
  *
- * Every section, row, banner, note box and both action buttons are drawn. The
- * API has no payout read (docs/openapi.yaml has only create, approve and a CSV
- * export), so no row has a value to show and each carries the dash. The two
- * buttons are live only when the host passes `onApprove` / `onReject` and the
- * caller holds the approve code; nothing here calls the money-moving approve
- * endpoint itself, because the approval needs an Idempotency-Key owned by the
- * host's mutation.
+ * Reads GET /admin/payouts/{id} (payout.view) and draws every design section
+ * from it; a value the API did not send is the dash. The BR-31 banner and the
+ * "Approval" row come from the server's `requiresDualApproval` and recorded
+ * approvals, never from comparing the amount to a threshold here.
+ *
+ * Decisions go to the API directly, through the shared payout hooks:
+ *   Approve  POST /admin/payouts/{id}/approve  payout.approve_above_10k (BR-31, BR-72)
+ *   Reject   POST /admin/payouts/{id}/reject   payout.reject            (BR-228, reason 5-500)
+ * Both send an Idempotency-Key that survives a retry (root CLAUDE.md 2.4). The
+ * outcome shown is the server's answer (`status`): one approval of a
+ * dual-approval payout leaves it PENDING_APPROVAL and the screen says so. A
+ * failure (SAME_ACTOR_APPROVAL, FORBIDDEN, 409, ...) is shown, not swallowed.
  */
 import React, { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
@@ -19,27 +24,40 @@ import { BackArrowIcon } from '../../components/AdminIcons';
 import type { Can } from '../../permissions/can';
 import { t, type TranslationKey } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { adminErrorKey } from '../../api/errors';
+import { APPROVE_NOTE_MAX, REJECT_REASON_MAX, REJECT_REASON_MIN, type PayoutDetailDto, type PayoutDto } from '../../api/payouts';
+import { useApprovePayout, usePayoutDetail, useRejectPayout } from '../../api/payoutsHooks';
+import {
+  isPayoutId,
+  PAYOUT_APPROVE_CODE,
+  PAYOUT_REJECT_CODE,
+  PAYOUT_VIEW_CODE,
+  payoutAuditLine,
+  payoutDecisionState,
+  payoutRowValues,
+  payoutStatusLabel,
+} from './approvalPayoutModel';
 
 export interface ApprovalDetailPayoutScreenProps {
   payoutId?: string | undefined;
+  /** Permission check from /auth/me. Missing denies the read and both decisions (fail closed). */
   can?: Can | undefined;
   onBack: () => void;
-  onApprove?: ((reason?: string) => void) | undefined;
-  onReject?: ((reason?: string) => void) | undefined;
+  /** After the server answered an approve or reject: its `Payout`. The host usually returns to its list. */
+  onDecided?: ((payout: PayoutDto) => void) | undefined;
 }
 
-/** docs/rbac.json: the second (Super Admin) approval of a payout above the high-value threshold (BR-31). */
-const APPROVE_CODE = 'payout.approve_above_10k';
 const BACK_SIZE = adminSpacing.xxl + adminSpacing.xs;
 const BACK_ICON_SIZE = adminSpacing.lg + adminSpacing.xs + adminSpacing.xs;
 const NOTE_MIN_HEIGHT = adminSpacing.xxxl + adminSpacing.md;
 const BOTTOM_SPACER = adminSpacing.xxxl + adminSpacing.xl + adminSpacing.sm;
 
+/** Both approvals are in: the payout has left for the gateway (api/payouts.ts). */
+const FULLY_APPROVED: readonly string[] = ['APPROVED', 'PROCESSING', 'PAID'];
+
 interface RowDef {
   id: string;
   label: TranslationKey;
-  /** Static text the design itself shows (not a value that comes from a payout); every other row is the dash. */
-  fixed?: TranslationKey;
 }
 
 interface SectionDef {
@@ -57,7 +75,7 @@ const SECTIONS: readonly SectionDef[] = [
     rows: [
       { id: 'farmerId', label: 'saApprovals.payout.row.farmerId' },
       { id: 'farmerName', label: 'saApprovals.payout.row.farmerName' },
-      { id: 'contact', label: 'saApprovals.payout.row.contact', fixed: 'saApprovals.payout.contactHidden' },
+      { id: 'contact', label: 'saApprovals.payout.row.contact' },
       { id: 'account', label: 'saApprovals.payout.row.account' },
     ],
   },
@@ -112,53 +130,90 @@ const SECTIONS: readonly SectionDef[] = [
   },
 ];
 
-export function ApprovalDetailPayoutScreen({ payoutId, can, onBack, onApprove, onReject }: ApprovalDetailPayoutScreenProps) {
-  const [approvalNote, setApprovalNote] = useState('');
-  const [isProcessing, setIsProcessing] = useState(false);
+export function ApprovalDetailPayoutScreen({ payoutId, can, onBack, onDecided }: ApprovalDetailPayoutScreenProps) {
+  const has = (code: string): boolean => typeof can === 'function' && can(code);
+  const validId = isPayoutId(payoutId) ? payoutId : undefined;
+  const canView = has(PAYOUT_VIEW_CODE);
+  const canApprove = has(PAYOUT_APPROVE_CODE);
+  const canReject = has(PAYOUT_REJECT_CODE);
 
-  const canApprove = typeof can === 'function' && can(APPROVE_CODE);
-  const approveEnabled = canApprove && onApprove !== undefined && !isProcessing;
-  const rejectEnabled = canApprove && onReject !== undefined && !isProcessing;
+  const detail = usePayoutDetail(validId, { enabled: canView });
+  const approve = useApprovePayout({ enabled: canApprove });
+  const reject = useRejectPayout({ enabled: canReject });
+
+  const [note, setNote] = useState('');
+  const [rejecting, setRejecting] = useState(false);
+  // The server's answer to our decision; until then the payout as loaded.
+  const [result, setResult] = useState<PayoutDto | undefined>(undefined);
+
+  const dto = detail.detail;
+  const busy = approve.isPending || reject.isPending || result !== undefined;
+  const decision = payoutDecisionState(dto, { approve: canApprove, reject: canReject }, busy);
+  const values = payoutRowValues(dto, new Date());
+  const value = (id: string) => values[id] ?? ADMIN_NO_VALUE;
+  const trimmedNote = note.trim();
+  const reasonValid = trimmedNote.length >= REJECT_REASON_MIN && trimmedNote.length <= REJECT_REASON_MAX;
+
+  const finishDecision = (answer: PayoutDto, titleKey: TranslationKey, bodyKey: TranslationKey) => {
+    setResult(answer);
+    Alert.alert(t(titleKey), t(bodyKey, { code: answer.payoutNumber }), [
+      { text: t('approvalDetail.ok'), onPress: () => onDecided?.(answer) },
+    ]);
+  };
 
   const handleApprove = () => {
-    if (!canApprove) {
-      Alert.alert(t('saApprovals.payout.denied.title'), t('saApprovals.payout.denied.body'));
-      return;
-    }
-    if (onApprove === undefined) return;
-    setIsProcessing(true);
+    if (!decision.approve || dto === undefined) return;
     Alert.alert(t('saApprovals.payout.approveConfirm.title'), t('saApprovals.payout.approveConfirm.body'), [
-      { text: t('saApprovals.payout.cancel'), style: 'cancel', onPress: () => setIsProcessing(false) },
+      { text: t('saApprovals.payout.cancel'), style: 'cancel' },
       {
         text: t('saApprovals.payout.approve'),
         onPress: () => {
-          onApprove(approvalNote);
-          setIsProcessing(false);
-          onBack();
+          reject.finish();
+          const body = trimmedNote === '' ? {} : { note: trimmedNote };
+          approve.run(dto.id, body, (answer) => {
+            const fully = FULLY_APPROVED.includes(answer.status);
+            finishDecision(
+              answer,
+              fully ? 'approvalDetail.payout.approved.title' : 'approvalDetail.payout.recorded.title',
+              fully ? 'approvalDetail.payout.approved.body' : 'approvalDetail.payout.recorded.body',
+            );
+          });
         },
       },
     ]);
   };
 
   const handleReject = () => {
-    if (onReject === undefined) return;
+    if (!decision.reject || dto === undefined) return;
+    // First press opens the reason field (the API requires one); the second sends.
+    if (!rejecting) {
+      setRejecting(true);
+      return;
+    }
+    if (!reasonValid) return;
     Alert.alert(t('saApprovals.payout.rejectConfirm.title'), t('saApprovals.payout.rejectConfirm.body'), [
       { text: t('saApprovals.payout.cancel'), style: 'cancel' },
       {
         text: t('saApprovals.payout.reject'),
         style: 'destructive',
         onPress: () => {
-          onReject(approvalNote);
-          onBack();
+          approve.finish();
+          reject.run(dto.id, { reason: trimmedNote }, (answer) =>
+            finishDecision(answer, 'approvalDetail.payout.rejected.title', 'approvalDetail.payout.rejected.body'),
+          );
         },
       },
     ]);
   };
 
+  const actionError = approve.error ?? reject.error;
+  const status = result?.status ?? dto?.status;
+  const headerId = dto?.payoutNumber ?? ADMIN_NO_VALUE;
+  const rejectEnabled = decision.reject && (!rejecting || reasonValid);
+
   return (
     <SafeAreaView style={styles.root}>
       <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
-      {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
           testID="saPayout.back"
@@ -170,10 +225,26 @@ export function ApprovalDetailPayoutScreen({ payoutId, can, onBack, onApprove, o
         >
           <BackArrowIcon size={BACK_ICON_SIZE} color={adminColors.onBrand} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{t('saApprovals.payout.headerTitle', { id: payoutId ?? ADMIN_NO_VALUE })}</Text>
+        <Text style={styles.headerTitle}>{t('saApprovals.payout.headerTitle', { id: headerId })}</Text>
       </View>
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {!canView ? (
+          <StateBox testID="saPayout.noAccess" text={t('approvalDetail.noAccess')} />
+        ) : validId === undefined ? (
+          <StateBox testID="saPayout.notFound" text={t('approvalDetail.notFound')} />
+        ) : detail.isLoading ? (
+          <StateBox testID="saPayout.loading" text={t('approvalDetail.loading')} />
+        ) : detail.error ? (
+          <StateBox testID="saPayout.loadError" text={t(adminErrorKey(detail.error))} onRetry={detail.refresh} />
+        ) : null}
+
+        {status !== undefined ? (
+          <Text style={styles.statusLine} testID="saPayout.status">
+            {t('approvalDetail.payout.statusLine', { status: payoutStatusLabel(status), amount: value('net') })}
+          </Text>
+        ) : null}
+
         {SECTIONS.map((section) => (
           <React.Fragment key={section.id}>
             <Text style={styles.sectionHeader}>{t(section.title)}</Text>
@@ -183,53 +254,66 @@ export function ApprovalDetailPayoutScreen({ payoutId, can, onBack, onApprove, o
                   {index > 0 ? <View style={styles.divider} /> : null}
                   <View style={styles.keyValueRow} testID={`saPayout.row.${row.id}`}>
                     <Text style={styles.labelCol}>{t(row.label)}</Text>
-                    <Text style={styles.valueCol}>{row.fixed !== undefined ? t(row.fixed) : ADMIN_NO_VALUE}</Text>
+                    <Text style={styles.valueCol}>{value(row.id)}</Text>
                   </View>
                 </React.Fragment>
               ))}
             </View>
-            {section.caption === true ? (
-              <Text style={styles.auditMetaText} testID="saPayout.audit">
-                {t('saApprovals.payout.audit', { when: ADMIN_NO_VALUE, who: ADMIN_NO_VALUE, event: ADMIN_NO_VALUE })}
-              </Text>
-            ) : null}
+            {section.caption === true ? <AuditCaption dto={dto} /> : null}
           </React.Fragment>
         ))}
 
-        {/* BR-31 Requirement Warning Banner */}
-        <View style={styles.warningBox} testID="saPayout.warning">
-          <Text style={styles.warningText}>{t('saApprovals.payout.warning')}</Text>
-        </View>
+        {/* BR-31: only when the server says this payout needs a second Super Admin. */}
+        {dto?.requiresDualApproval === true ? (
+          <View style={styles.warningBox} testID="saPayout.warning">
+            <Text style={styles.warningText}>{t('saApprovals.payout.warning')}</Text>
+          </View>
+        ) : null}
 
-        {/* Approval Reason Note */}
-        <Text style={styles.sectionHeader}>{t('saApprovals.payout.noteHeading')}</Text>
+        <Text style={styles.sectionHeader}>
+          {t(rejecting ? 'approvalDetail.payout.reasonHeading' : 'saApprovals.payout.noteHeading')}
+        </Text>
         <View style={styles.noteBox}>
           <TextInput
             testID="saPayout.note"
             style={styles.noteInput}
-            placeholder={t('saApprovals.payout.notePlaceholder')}
+            placeholder={t(rejecting ? 'approvalDetail.payout.reasonPlaceholder' : 'saApprovals.payout.notePlaceholder')}
             placeholderTextColor={adminColors.placeholder}
-            value={approvalNote}
-            onChangeText={setApprovalNote}
+            value={note}
+            onChangeText={setNote}
+            maxLength={rejecting ? REJECT_REASON_MAX : APPROVE_NOTE_MAX}
+            editable={result === undefined}
             multiline
           />
         </View>
+        {rejecting && !reasonValid ? (
+          <Text style={styles.hintText} testID="saPayout.reasonHint">
+            {t('approvalDetail.payout.reasonHint', { min: REJECT_REASON_MIN })}
+          </Text>
+        ) : null}
+
+        {actionError ? (
+          <View style={styles.errorBox} testID="saPayout.actionError">
+            <Text style={styles.errorText}>{t(adminErrorKey(actionError))}</Text>
+          </View>
+        ) : null}
 
         <View style={styles.bottomSpacer} />
       </ScrollView>
 
-      {/* Bottom Actions Bar */}
       <View style={styles.bottomBar}>
         <TouchableOpacity
           testID="saPayout.approve"
-          style={[styles.approveBtn, !approveEnabled && styles.btnDisabled]}
+          style={[styles.approveBtn, !decision.approve && styles.btnDisabled]}
           onPress={handleApprove}
-          disabled={!approveEnabled}
+          disabled={!decision.approve}
           activeOpacity={0.8}
           accessibilityRole="button"
-          accessibilityState={{ disabled: !approveEnabled }}
+          accessibilityState={{ disabled: !decision.approve, busy: approve.isPending }}
         >
-          <Text style={styles.approveBtnText}>{t('saApprovals.payout.approve')}</Text>
+          <Text style={styles.approveBtnText}>
+            {t(approve.isPending ? 'approvalDetail.working' : 'saApprovals.payout.approve')}
+          </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -239,12 +323,36 @@ export function ApprovalDetailPayoutScreen({ payoutId, can, onBack, onApprove, o
           disabled={!rejectEnabled}
           activeOpacity={0.7}
           accessibilityRole="button"
-          accessibilityState={{ disabled: !rejectEnabled }}
+          accessibilityState={{ disabled: !rejectEnabled, busy: reject.isPending }}
         >
-          <Text style={styles.rejectBtnText}>{t('saApprovals.payout.reject')}</Text>
+          <Text style={styles.rejectBtnText}>
+            {t(reject.isPending ? 'approvalDetail.working' : rejecting ? 'approvalDetail.payout.confirmReject' : 'saApprovals.payout.reject')}
+          </Text>
         </TouchableOpacity>
       </View>
     </SafeAreaView>
+  );
+}
+
+/** The design's audit line: the latest audit event, or dashes. */
+function AuditCaption({ dto }: { dto: PayoutDetailDto | undefined }) {
+  return (
+    <Text style={styles.auditMetaText} testID="saPayout.audit">
+      {t('saApprovals.payout.audit', payoutAuditLine(dto, new Date()))}
+    </Text>
+  );
+}
+
+function StateBox({ text, testID, onRetry }: { text: string; testID: string; onRetry?: (() => void) | undefined }) {
+  return (
+    <View style={styles.stateBox} testID={testID}>
+      <Text style={styles.stateText}>{text}</Text>
+      {onRetry !== undefined ? (
+        <TouchableOpacity testID="saPayout.retry" onPress={onRetry} accessibilityRole="button" activeOpacity={0.7}>
+          <Text style={styles.retryText}>{t('approvalDetail.retry')}</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
   );
 }
 
@@ -278,6 +386,12 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: adminSpacing.md,
+  },
+  statusLine: {
+    ...adminType.body,
+    color: adminColors.ink,
+    fontWeight: '700',
+    marginBottom: adminSpacing.xs,
   },
   sectionHeader: {
     ...adminType.sectionHead,
@@ -343,13 +457,49 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: adminColors.border,
     padding: adminSpacing.md,
-    marginBottom: adminSpacing.md,
+    marginBottom: adminSpacing.xs,
   },
   noteInput: {
     ...adminType.body,
     color: adminColors.ink,
     minHeight: NOTE_MIN_HEIGHT,
     textAlignVertical: 'top',
+  },
+  hintText: {
+    ...adminType.caption,
+    color: adminColors.muted,
+    marginBottom: adminSpacing.sm,
+  },
+  errorBox: {
+    backgroundColor: adminColors.danger.bg,
+    borderRadius: adminRadius.md,
+    padding: adminSpacing.md,
+    marginVertical: adminSpacing.sm,
+  },
+  errorText: {
+    ...adminType.body,
+    color: adminColors.danger.text,
+    fontWeight: '600',
+  },
+  stateBox: {
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.lg,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    padding: adminSpacing.lg,
+    alignItems: 'center',
+    gap: adminSpacing.sm,
+    marginBottom: adminSpacing.sm,
+  },
+  stateText: {
+    ...adminType.body,
+    color: adminColors.muted,
+    textAlign: 'center',
+  },
+  retryText: {
+    ...adminType.body,
+    color: adminColors.brandDeep,
+    fontWeight: '700',
   },
   bottomSpacer: {
     height: BOTTOM_SPACER,
