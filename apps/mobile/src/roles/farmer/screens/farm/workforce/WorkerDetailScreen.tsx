@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { Skeleton, SafeAreaView } from '@tohfa/mobile-ui';
+import { t } from '../../../../../i18n/farmer';
 import { authPalette as P, colors, typography } from '../../../theme';
 import { formatErrorMessage } from '../../../../../shell/api/client';
 import { getFarms } from '../../../api/farms';
@@ -22,6 +23,7 @@ import {
   type WorkerPayout,
 } from '../../../api/workforce';
 import { loadFarmCropEntries } from '../crops/cropItems';
+import { periodBounds, periodLabel, recentMonths } from './payrollPeriod';
 
 // ── SVG Icons ────────────────────────────────────────────────────────────────
 
@@ -182,41 +184,16 @@ function activityType(raw: string | null | undefined): DayActivity['type'] {
 
 // ── Period helpers ───────────────────────────────────────────────────────────
 
-const MONTHS_FULL = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-] as const;
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 
-/** The last 6 calendar months (this one first) as `{value: "YYYY-MM", label}` --
- * a client-side option list is fine here (per this feature's brief), it just
- * needs to be real months instead of a fixed "July/June/May 2026". */
+/** How many months (this one first) the period picker lists. A list length
+ * for the picker, not a business rule: nothing on the server limits it. */
+const MONTH_PICKER_COUNT = 6;
+
+/** This month and the ones before it as `{value: "YYYY-MM", label}`, named in
+ * the farmer's language (periodLabel, shared with Payroll). Never a future month. */
 function monthOptions(): { value: string; label: string }[] {
-  const now = new Date();
-  const opts: { value: string; label: string }[] = [];
-  for (let i = 0; i < 6; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    opts.push({
-      value: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`,
-      label: `${MONTHS_FULL[d.getMonth()]} ${d.getFullYear()}`,
-    });
-  }
-  return opts;
-}
-
-function periodLabel(period: string): string {
-  const [y, m] = period.split('-');
-  const idx = m ? parseInt(m, 10) - 1 : NaN;
-  return y && MONTHS_FULL[idx] ? `${MONTHS_FULL[idx]} ${y}` : period;
-}
-
-function periodBounds(period: string): { start: string; end: string } {
-  const [yStr, mStr] = period.split('-');
-  const year = Number(yStr);
-  const month = Number(mStr); // 1-indexed
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const lastDay = new Date(year, month, 0).getDate();
-  return { start: `${year}-${pad(month)}-01`, end: `${year}-${pad(month)}-${pad(lastDay)}` };
+  return recentMonths(MONTH_PICKER_COUNT).map((value) => ({ value, label: periodLabel(value) }));
 }
 
 function formatShortDate(iso: string): string {
@@ -622,9 +599,8 @@ export function WorkerDetailScreen({
                   </View>
                 ))}
               </View>
-
-              {/* Bottom Footer Caption */}
-              <Text style={styles.footerCaption}>6 more days this month</Text>
+              {/* The old "6 more days this month" footer was a fixed mock
+                  number, wrong for every month and worker; removed. */}
             </>
           )}
         </ScrollView>
@@ -644,7 +620,7 @@ export function WorkerDetailScreen({
             onPress={() => setIsMonthPickerOpen(false)}
           >
             <View style={styles.modalCard}>
-              <Text style={styles.modalTitle}>Select Period</Text>
+              <Text style={styles.modalTitle}>{t('farmer.workforce.worker.selectPeriod')}</Text>
               {months.map((m) => (
                 <TouchableOpacity
                   key={m.value}
@@ -975,13 +951,6 @@ const styles = StyleSheet.create({
   rowDivider: {
     height: 1,
     backgroundColor: P.twGray100,
-  },
-  footerCaption: {
-    fontSize: typography.bodySmall,
-    fontWeight: '500',
-    color: P.twGray400,
-    textAlign: 'center',
-    marginTop: 18,
   },
   modalOverlay: {
     flex: 1,

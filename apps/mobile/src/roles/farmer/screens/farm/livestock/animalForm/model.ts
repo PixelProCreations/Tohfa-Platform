@@ -132,6 +132,23 @@ export function parseDisplayDate(str: string): Date {
   return isNaN(fallback.getTime()) ? new Date() : fallback;
 }
 
+/**
+ * The form's "02 Jun 2026" string as a local date, or null when it is not a real calendar day
+ * ("31 Feb 2026", "abc", ""). Unlike `parseDisplayDate` it never falls back to today or rolls an
+ * impossible day into the next month — used before sending, so a bad date is refused, not replaced.
+ */
+export function parseDisplayDateStrict(str: string): Date | null {
+  const match = /^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$/.exec(str.trim());
+  if (!match) return null;
+  const day = parseInt(match[1] ?? '', 10);
+  const monthIdx = MONTHS_SHORT.findIndex((m) => m.toLowerCase() === (match[2] ?? '').toLowerCase());
+  const year = parseInt(match[3] ?? '', 10);
+  if (monthIdx === -1) return null;
+  const date = new Date(year, monthIdx, day);
+  if (date.getFullYear() !== year || date.getMonth() !== monthIdx || date.getDate() !== day) return null;
+  return date;
+}
+
 export function formatDisplayDate(d: Date): string {
   const day = String(d.getDate()).padStart(2, '0');
   const month = MONTHS_SHORT[d.getMonth()];

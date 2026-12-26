@@ -11,23 +11,21 @@ import { useTreatmentSchedule } from './treatmentSchedule/useTreatmentSchedule';
 
 export interface TreatmentScheduleScreenProps {
   /**
-   * Threaded down from PestManagementScreen when reached via the hub; resolved
-   * locally (first farm + first zone) when this screen is opened directly, the
-   * same "no plot picker in this mock's UI" fallback UploadNewSoilTestScreen.tsx
-   * uses -- there is no zone selector drawn anywhere in this screen either.
+   * The farm chosen on the Pest Management hub. Opened directly (no farmId) the
+   * screen uses the primary farm, else the first (soil/soilFarmChoice.ts). The
+   * list covers every zone of the farm; there is no zone picker in this design
+   * (see useTreatmentSchedule for where a new reminder is saved).
    */
   farmId?: string | undefined;
-  plotId?: string | undefined;
   onBack?: () => void;
 }
 
 export function TreatmentScheduleScreen({
   farmId,
-  plotId,
   onBack,
 }: TreatmentScheduleScreenProps): React.JSX.Element {
   const { state, patch, dispatch, linkedDetectionLabel, handleSaveReminder, handleToggleReminderStatus, handleApplyDate } =
-    useTreatmentSchedule(farmId, plotId);
+    useTreatmentSchedule(farmId);
 
   const filteredReminders = state.reminders.filter((r) => r.status === state.activeTab);
   const upcomingCount = state.reminders.filter((r) => r.status === 'Upcoming').length;

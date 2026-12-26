@@ -107,7 +107,9 @@ function reducer(state: LogPestTreatmentFormState, action: Action): LogPestTreat
     case 'defaultCrop':
       return { ...state, selectedCrop: action.crop };
     case 'contextStart':
-      return { ...state, contextLoading: true, contextError: null };
+      // The old target is dropped until the new one is known, so a save can
+      // never go to the previous crop's zone while the lookup is in flight.
+      return { ...state, resolvedFarmId: '', resolvedPlotId: '', contextLoading: true, contextError: null };
     case 'contextFailed':
       return { ...state, contextError: action.message };
     case 'contextResolved':
@@ -168,6 +170,21 @@ function reducer(state: LogPestTreatmentFormState, action: Action): LogPestTreat
   }
 }
 
+/**
+ * The farm that owns a zone, looked up on the farmer's own farms (a farmer can
+ * have land in several places, so the zone's farm is not "the first farm").
+ * Null when none of the farmer's farms has that zone. Also used by Report New
+ * Detection (pestManagement/useReportForm.ts) for the same reason.
+ */
+export async function findFarmOwningPlot(plotIdToFind: string): Promise<string | null> {
+  const farms = await getFarms();
+  for (const farm of farms) {
+    const plots = await getPlots(farm.id);
+    if (plots.some((p) => p.id === plotIdToFind)) return farm.id;
+  }
+  return null;
+}
+
 export interface UseLogPestTreatmentFormArgs {
   crop: CropItem | null | undefined;
   farmId: string | undefined;
@@ -225,38 +242,39 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
 
   // Selected crop -- picked from the farmer's real GROWING crops (cropItems.ts):
   // a treatment is applied to a crop in the ground, and a PLANNED crop is not
-  // planted yet (BR-254). It is display/filter context only and is not sent as
-  // a `farmCropId` on the create body below.
-  const { items: cropOptions } = useActiveCropItems({ statuses: IN_GROUND_CROP_STATUSES });
+  // planted yet (BR-254). The treatment is saved on THIS crop's zone, and its
+  // id goes out as `farmCropId` so the server checks the crop is on that zone.
+  const { items: cropOptions, loading: cropsLoading } = useActiveCropItems({ statuses: IN_GROUND_CROP_STATUSES });
   const { selectedCrop } = state;
   useEffect(() => {
-    if (!selectedCrop && cropOptions[0]) dispatch({ type: 'defaultCrop', crop: cropOptions[0] });
-  }, [cropOptions, selectedCrop]);
+    if (selectedCrop) return;
+    // Opened for a zone (a reminder's "Log now"): only a crop on that zone is
+    // preselected. A crop on another zone would silently move the treatment.
+    const fallback = plotId ? cropOptions.find((c) => c.plotId === plotId) : cropOptions[0];
+    if (fallback) dispatch({ type: 'defaultCrop', crop: fallback });
+  }, [cropOptions, selectedCrop, plotId]);
 
+  // Where the treatment is saved. Its interval and pre-harvest wait (PHI) are
+  // on the same record, so they feed pre-harvest safety for exactly this zone.
+  // It is never guessed: no "first farm / first zone" fallback.
+  //  - a crop with a known zone  -> that zone, on the farm that owns it;
+  //  - no crop, opened for a zone -> that zone (the reminder's own zone);
+  //  - otherwise nothing, and Save asks the farmer to choose a crop.
+  const cropPlotId = selectedCrop?.plotId;
+  const hasCrop = selectedCrop !== null;
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       dispatch({ type: 'contextStart' });
       try {
-        let fid = farmId;
-        if (!fid) {
-          const farms = await getFarms();
-          fid = farms[0]?.id;
+        if (cropPlotId) {
+          const fid = farmId && plotId === cropPlotId ? farmId : await findFarmOwningPlot(cropPlotId);
+          if (cancelled) return;
+          if (fid) dispatch({ type: 'contextResolved', farmId: fid, plotId: cropPlotId });
+          else dispatch({ type: 'contextFailed', message: tr('error.cropZoneNotFound') });
+        } else if (!hasCrop && farmId && plotId) {
+          dispatch({ type: 'contextResolved', farmId, plotId });
         }
-        if (!fid) {
-          if (!cancelled) dispatch({ type: 'contextFailed', message: tr('error.noFarm') });
-          return;
-        }
-        let pid = plotId;
-        if (!pid) {
-          const plots = await getPlots(fid);
-          pid = plots[0]?.id;
-        }
-        if (!pid) {
-          if (!cancelled) dispatch({ type: 'contextFailed', message: tr('error.noZone') });
-          return;
-        }
-        if (!cancelled) dispatch({ type: 'contextResolved', farmId: fid, plotId: pid });
       } catch (err) {
         if (!cancelled) dispatch({ type: 'contextFailed', message: formatErrorMessage(err, tr('error.loadFarm')) });
       } finally {
@@ -266,7 +284,7 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
     return () => {
       cancelled = true;
     };
-  }, [farmId, plotId]);
+  }, [cropPlotId, hasCrop, farmId, plotId]);
 
   // Pest / disease options, filtered to the selected crop -- listPestLibrary's
   // `crop` query already does a case-insensitive exact match against the
@@ -348,8 +366,26 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
 
   const handleSave = async () => {
     if (!validation.validateAll().valid) return;
-    const { selectedPest, resolvedFarmId, resolvedPlotId, photo, intervalDays, phiDays, category, severity, treatment } =
-      state;
+    const {
+      selectedCrop: crop,
+      selectedPest,
+      resolvedFarmId,
+      resolvedPlotId,
+      contextLoading,
+      photo,
+      intervalDays,
+      phiDays,
+      category,
+      severity,
+      treatment,
+    } = state;
+    // A chosen crop whose zone is not known, or no crop and no zone at all:
+    // the farmer picks a crop (whose zone is known) rather than the app guessing.
+    if ((crop !== null && !crop.plotId) || (crop === null && !resolvedPlotId && !contextLoading)) {
+      appAlert(tr('alert.requiredTitle'), tr('alert.selectCropZone'), undefined, { tone: 'error' });
+      dispatch({ type: 'open', modal: 'crop' });
+      return;
+    }
     if (!selectedPest) {
       appAlert(tr('alert.requiredTitle'), tr('alert.selectPest'), undefined, { tone: 'error' });
       return;
@@ -366,12 +402,16 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
     dispatch({ type: 'saveStart' });
     try {
       let photoUploadId: string | undefined;
+      let photoFailed = false;
       if (photo) {
         try {
           const uploaded = await uploadPestPhoto(photo.uri, photo.name, photo.type);
           photoUploadId = uploaded.uploadId;
         } catch {
-          // Non-fatal: the treatment log itself is still worth saving.
+          // Non-fatal: the treatment log itself is still worth saving. But the
+          // farmer is told the photo is not on it (see the alert below), rather
+          // than "saved successfully" for a record missing what they attached.
+          photoFailed = true;
         }
       }
 
@@ -379,6 +419,9 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
       const phiNum = phiDays.trim() ? Number(phiDays) : undefined;
 
       const body: CreatePestTreatmentLogInput = {
+        // Only when the crop is on the zone being saved to (always so for a
+        // crop with a known zone; the server rejects a crop on another zone).
+        ...(crop?.plotId && crop.plotId === resolvedPlotId ? { farmCropId: crop.id } : {}),
         pestLibraryId: selectedPest.id,
         pestName: selectedPest.name,
         category,
@@ -395,7 +438,7 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
 
       appAlert(
         tr('alert.loggedTitle'),
-        tr('alert.loggedMessage', { treatment, pest: selectedPest.name }),
+        tr(photoFailed ? 'alert.loggedNoPhotoMessage' : 'alert.loggedMessage', { treatment, pest: selectedPest.name }),
         [
           {
             text: tr('alert.ok'),
@@ -408,7 +451,7 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
             },
           },
         ],
-        { tone: 'success' },
+        { tone: photoFailed ? 'warning' : 'success' },
       );
     } catch (err) {
       dispatch({ type: 'saveFailed', message: formatErrorMessage(err, tr('error.saveFailed')) });
@@ -427,6 +470,7 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
     dispatch,
     validation,
     cropOptions,
+    cropsLoading,
     treatmentOptions,
     retryGuides,
     handlePickPhoto,

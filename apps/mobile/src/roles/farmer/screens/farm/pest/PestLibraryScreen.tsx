@@ -28,9 +28,9 @@ import { usePestLibrary } from './pestLibrary/usePestLibrary';
 
 export interface PestLibraryScreenProps {
   /**
-   * Threaded down from PestManagementScreen when reached via the hub; resolved
-   * locally (first farm, via `getFarms()`) when this screen is opened directly --
-   * needed only for the Pest Analytics card/modal, which is farm-scoped.
+   * The farm chosen on the Pest Management hub; opened directly (no farmId) the
+   * primary farm, else the first (soil/soilFarmChoice.ts) -- needed only for the
+   * Pest Analytics card/modal, which is farm-scoped.
    */
   farmId?: string | undefined;
   onBack?: () => void;

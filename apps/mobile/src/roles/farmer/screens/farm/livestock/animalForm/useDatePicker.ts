@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useReducer } from 'react';
 import { parseDisplayDate } from './model';
 
-/** The date fields the calendar modal can edit. */
-export type DateField = 'dob' | 'purchaseDate';
+/** The date fields the calendar modal can edit ('eventDate' is SaleTransferCullScreen's date). */
+export type DateField = 'dob' | 'purchaseDate' | 'eventDate';
 
 export interface DatePickerState {
   isOpen: boolean;
@@ -72,7 +72,7 @@ function reducer(state: DatePickerState, action: Action): DatePickerState {
   }
 }
 
-/** Calendar modal state for RegisterAnimalScreen's date-of-birth / purchase-date fields. */
+/** Calendar modal state for the livestock date fields (Register / Edit animal, Sale / Transfer / Cull). */
 export function useDatePicker(initialValue: string) {
   const [state, dispatch] = useReducer(reducer, initialValue, (value): DatePickerState => {
     const parsed = parseDisplayDate(value);
@@ -104,3 +104,13 @@ export function useDatePicker(initialValue: string) {
 }
 
 export type DatePicker = ReturnType<typeof useDatePicker>;
+
+/** Writes a picked day into the animal form; the Sale / Transfer / Cull 'eventDate' is not an animal form field. */
+export function applyAnimalDate(
+  setField: (field: 'dob' | 'purchaseDate', value: string) => void,
+  field: DateField,
+  value: string,
+): void {
+  if (field === 'eventDate') return;
+  setField(field, value);
+}

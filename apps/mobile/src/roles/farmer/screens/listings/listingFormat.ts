@@ -9,10 +9,13 @@ import { formatMoneyAmount } from '../../api/wallet';
 import {
   computeRemainingTime,
   countdownParts,
+  DELIVERY_REJECTION_REASON_LABEL_KEY,
   formatKg,
   GRADE_LABEL_KEY,
   LISTING_STATUS_LABEL_KEY,
   listingDateParts,
+  listingTimeParts,
+  type DeliveryRejectionReason,
   type Grade,
   type ListingStatus,
 } from '../../api/listings';
@@ -61,6 +64,21 @@ export function fullDateLabel(iso: string): string {
     month: t(tk(parts.monthKey)),
     year: parts.year,
   });
+}
+
+/** "25 Dec 2026, 4:00 PM" */
+export function dateTimeLabel(iso: string): string {
+  const time = listingTimeParts(iso);
+  if (time === null) return t('farmer.listings.common.dash');
+  const values = { date: fullDateLabel(iso), hour: time.hour, minute: time.minute };
+  return time.isPm ? t('farmer.listings.common.dateTimePm', values) : t('farmer.listings.common.dateTimeAm', values);
+}
+
+/** BR-335: the rejection reason in words; text that is not a known code is shown as it was written. */
+export function rejectionReasonLabel(reason: string): string {
+  return reason in DELIVERY_REJECTION_REASON_LABEL_KEY
+    ? t(tk(DELIVERY_REJECTION_REASON_LABEL_KEY[reason as DeliveryRejectionReason]))
+    : reason;
 }
 
 /** "22h 30m" until a server `expiresAt` (BR-10: the window is the server's, not the device's). */

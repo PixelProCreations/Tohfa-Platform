@@ -9,6 +9,8 @@ export interface VideoItem {
   bgColor: string;
   isFeatured?: boolean;
   description?: string;
+  /** The server's video link, or null when it sent none. Opened by the video screen's Play. */
+  videoUrl: string | null;
 }
 
 export interface BlogArticle {

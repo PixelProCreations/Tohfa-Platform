@@ -11,7 +11,9 @@ export type ListingStatus =
   | 'ACCEPTED'
   | 'REJECTED'
   | 'WITHDRAWN'
-  | 'EXPIRED';
+  | 'EXPIRED'
+  /** BR-335: delivered, checked and bought. */
+  | 'FULFILLED';
 
 export type CounterOfferStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'COUNTERED' | 'LAPSED';
 
@@ -52,6 +54,41 @@ export interface Listing {
   version: number;
   createdAt: string;
   updatedAt: string | null;
+}
+
+/** BR-335: why kilograms were rejected at the warehouse check (docs/openapi.yaml). */
+export type DeliveryRejectionReason =
+  | 'BELOW_GRADE'
+  | 'PHYSICAL_DAMAGE'
+  | 'SPOILAGE'
+  | 'PEST_OR_DISEASE'
+  | 'MOISTURE_OUT_OF_RANGE'
+  | 'FOREIGN_MATTER'
+  | 'WRONG_CROP'
+  | 'OTHER';
+
+/** BR-335: the delivery of an accepted offer, as `GET /listings/{id}` returns it. */
+export interface FarmerDelivery {
+  status: 'AWAITING_DELIVERY' | 'EXPIRED' | 'DELIVERED' | 'CHECKED' | 'RETURNED';
+  /** Only while it can still be used; null once it was used or ran out. */
+  token: string | null;
+  expiresAt: string;
+  warehouseName: string;
+  agreedQuantityKg: string;
+  agreedPricePerKg: string;
+  receivedQtyKg: string | null;
+  shortfallQtyKg: string | null;
+  shortfallReason: string | null;
+  passedQtyKg: string | null;
+  rejectedQtyKg: string | null;
+  rejectionReasonCode: DeliveryRejectionReason | null;
+  /** BR-335.13: why the goods are given back; only while `status` is RETURNED. */
+  returnReasonCode: DeliveryRejectionReason | null;
+}
+
+/** `GET /listings/{id}`: the listing with its delivery; null before both sides agree. */
+export interface ListingDetail extends Listing {
+  delivery: FarmerDelivery | null;
 }
 
 export interface FairPriceCeiling {
@@ -323,6 +360,11 @@ export async function getMyListings(
   return await api.get<ListingListResponse>(`/listings?${parts.join('&')}`, signal);
 }
 
+/** BR-335: one of the caller's own listings with its delivery (token, warehouse, check result). */
+export async function getListing(id: string, signal?: AbortSignal): Promise<ListingDetail> {
+  return await api.get<ListingDetail>(`/listings/${id}`, signal);
+}
+
 /**
  * Updates a pending produce listing.
  */
@@ -474,6 +516,18 @@ export const LISTING_STATUS_LABEL_KEY: Record<ListingStatus, string> = {
   REJECTED: 'farmer.listings.status.REJECTED',
   WITHDRAWN: 'farmer.listings.status.WITHDRAWN',
   EXPIRED: 'farmer.listings.status.EXPIRED',
+  FULFILLED: 'farmer.listings.status.FULFILLED',
+};
+
+export const DELIVERY_REJECTION_REASON_LABEL_KEY: Record<DeliveryRejectionReason, string> = {
+  BELOW_GRADE: 'farmer.listings.detail.delivery.reason.BELOW_GRADE',
+  PHYSICAL_DAMAGE: 'farmer.listings.detail.delivery.reason.PHYSICAL_DAMAGE',
+  SPOILAGE: 'farmer.listings.detail.delivery.reason.SPOILAGE',
+  PEST_OR_DISEASE: 'farmer.listings.detail.delivery.reason.PEST_OR_DISEASE',
+  MOISTURE_OUT_OF_RANGE: 'farmer.listings.detail.delivery.reason.MOISTURE_OUT_OF_RANGE',
+  FOREIGN_MATTER: 'farmer.listings.detail.delivery.reason.FOREIGN_MATTER',
+  WRONG_CROP: 'farmer.listings.detail.delivery.reason.WRONG_CROP',
+  OTHER: 'farmer.listings.detail.delivery.reason.OTHER',
 };
 
 /** Which of the design's badge / card-accent colour sets a status uses. */
@@ -486,6 +540,7 @@ export function listingStatusTone(status: ListingStatus): ListingStatusTone {
     case 'PENDING_APPROVAL':
       return 'waiting';
     case 'ACCEPTED':
+    case 'FULFILLED':
       return 'approved';
     case 'REJECTED':
       return 'rejected';
@@ -750,6 +805,15 @@ export function listingDateParts(iso: string): { day: string; monthKey: string; 
     monthKey: `farmer.listings.common.month.${MONTH_KEYS[d.getUTCMonth()] ?? 'jan'}`,
     year: d.getUTCFullYear(),
   };
+}
+
+/** Hour (1 to 12) and two-digit minute of a server timestamp in IST. Null for an unparseable value. */
+export function listingTimeParts(iso: string): { hour: number; minute: string; isPm: boolean } | null {
+  const ms = parseServerTime(iso);
+  if (Number.isNaN(ms)) return null;
+  const d = new Date(ms + IST_OFFSET_MS);
+  const hour24 = d.getUTCHours();
+  return { hour: hour24 % 12 === 0 ? 12 : hour24 % 12, minute: String(d.getUTCMinutes()).padStart(2, '0'), isPm: hour24 >= 12 };
 }
 
 /** "22h 30m" parts for a remaining-time figure; never negative. */

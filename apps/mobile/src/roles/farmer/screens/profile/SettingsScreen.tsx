@@ -11,7 +11,7 @@ import {
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { Skeleton, ScreenStatusBar, SafeAreaView, ModalSafeArea, appAlert } from '@tohfa/mobile-ui';
 import { hex } from '@tohfa/design-tokens';
-import { setLocale, t, type Locale } from '../../../../i18n/farmer';
+import { getLocale, setLocale, t, type Locale } from '../../../../i18n/farmer';
 import { MIN_TOUCH_TARGET, authPalette as P, colors, typography } from '../../theme';
 import { logout } from '../../api/auth';
 import { useFieldValidation } from '../../utils/validation';
@@ -432,8 +432,14 @@ export function SettingsScreen({
     try {
       const [profileRes, farms] = await Promise.all([getMyFarmerProfile(), getFarms()]);
       setFarmerProfile(profileRes);
-      setSelectedLocale(profileRes.preferredLocale ?? 'en');
-      setLocale(profileRes.preferredLocale ?? 'en');
+      // A language the server holds wins. A profile without one keeps the app's current language: since
+      // setLocale also saves it on the phone, falling back to 'en' here would permanently turn Tamil into English.
+      if (profileRes.preferredLocale) {
+        setSelectedLocale(profileRes.preferredLocale);
+        setLocale(profileRes.preferredLocale);
+      } else {
+        setSelectedLocale(getLocale());
+      }
       const primary = farms.find((f) => f.isPrimary) ?? farms[0] ?? null;
       setPrimaryFarmName(primary?.name ?? '');
       setPrimaryFarmLocation(primary ? (primary.village ? `${primary.village}, ${primary.district}` : primary.district) : '');
