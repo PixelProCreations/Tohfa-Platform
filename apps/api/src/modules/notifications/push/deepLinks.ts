@@ -6,6 +6,12 @@ export type NotificationTemplateCode =
   | 'COUNTER_OFFER_EXPIRING'
   | 'GOODS_RECEIVED'
   | 'GOODS_RECEIPT_SHORT'
+  | 'LISTING_OFFER_ACCEPTED'
+  | 'LISTING_TOKEN_EXPIRING'
+  | 'LISTING_TOKEN_EXPIRED'
+  | 'LISTING_QUALITY_PASSED'
+  | 'LISTING_QUALITY_REJECTED'
+  | 'LISTING_GOODS_RETURNED'
   | 'PAYOUT_RELEASED'
   | 'PAYOUT_REJECTED'
   | 'PAYOUT_INTIMATED'
@@ -25,11 +31,28 @@ export interface DeepLinkMapping {
 
 export type DeepLinkResolver = (data: Record<string, unknown>) => DeepLinkMapping;
 
+/** BR-335: the listings tab, where the farmer opens the listing named in `params`. */
+const farmerListing: DeepLinkResolver = (data) => {
+  const listingId = String(data['listingId'] ?? '');
+  return {
+    app: 'farmer-mobile',
+    screen: 'MainTabs',
+    url: `tohfa-farmer://app/main-tabs?tab=Listings&listingId=${encodeURIComponent(listingId)}`,
+    params: { tab: 'Listings', listingId },
+  };
+};
+
 /**
  * Table-driven registry of deep links for all notification template types.
  * Typed as Record<NotificationTemplateCode, ...> so any missing template code is a compile error.
  */
 export const NOTIFICATION_DEEP_LINKS: Record<NotificationTemplateCode, DeepLinkResolver> = {
+  LISTING_OFFER_ACCEPTED: farmerListing,
+  LISTING_TOKEN_EXPIRING: farmerListing,
+  LISTING_TOKEN_EXPIRED: farmerListing,
+  LISTING_QUALITY_PASSED: farmerListing,
+  LISTING_QUALITY_REJECTED: farmerListing,
+  LISTING_GOODS_RETURNED: farmerListing,
   FARMER_APP_APPROVED: () => ({
     app: 'farmer-mobile',
     screen: 'ApplicationStatus',

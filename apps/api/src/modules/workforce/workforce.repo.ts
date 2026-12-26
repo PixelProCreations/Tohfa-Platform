@@ -283,6 +283,8 @@ export interface InsertAdvanceParams {
   amountPaise: number;
   givenOn: string;
   notes: string | null;
+  /** NULL when the client sent no Idempotency-Key (0272, BR-41f). */
+  idempotencyKey: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -424,7 +426,9 @@ export interface WorkforceRepo {
   listAttendanceForFarmCrop(db: Executor, farmId: string, farmCropId: string): Promise<CropAttendanceRow[]>;
 
   listAdvances(db: Executor, workerId: string): Promise<WorkerAdvance[]>;
-  insertAdvance(db: Executor, params: InsertAdvanceParams): Promise<WorkerAdvance>;
+  findAdvanceByIdempotencyKey(db: Executor, idempotencyKey: string): Promise<WorkerAdvance | null>;
+  /** Returns null when the idempotency key already holds a row (see insertPayout). */
+  insertAdvance(db: Executor, params: InsertAdvanceParams): Promise<WorkerAdvance | null>;
   /** Raw rows for several workers with `given_on` in [from, to]. */
   listAdvancesForWorkers(db: Executor, workerIds: string[], from: string, to: string): Promise<WorkerAdvance[]>;
   /**
@@ -671,16 +675,25 @@ export const workforceRepo: WorkforceRepo = {
     return result.rows.map(toWorkerAdvance);
   },
 
-  async insertAdvance(db, params) {
+  async findAdvanceByIdempotencyKey(db, idempotencyKey) {
     const result = await db.query<AdvanceRow>(
-      `INSERT INTO worker_advances (worker_id, amount_paise, given_on, notes)
-       VALUES ($1, $2, $3, $4)
-       RETURNING ${ADVANCE_COLUMNS}`,
-      [params.workerId, params.amountPaise, params.givenOn, params.notes],
+      `SELECT ${ADVANCE_COLUMNS} FROM worker_advances WHERE idempotency_key = $1 LIMIT 1`,
+      [idempotencyKey],
     );
     const row = result.rows[0];
-    if (row === undefined) throw new Error('worker_advances insert returned no row');
-    return toWorkerAdvance(row);
+    return row === undefined ? null : toWorkerAdvance(row);
+  },
+
+  async insertAdvance(db, params) {
+    const result = await db.query<AdvanceRow>(
+      `INSERT INTO worker_advances (worker_id, amount_paise, given_on, notes, idempotency_key)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (idempotency_key) DO NOTHING
+       RETURNING ${ADVANCE_COLUMNS}`,
+      [params.workerId, params.amountPaise, params.givenOn, params.notes, params.idempotencyKey],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : toWorkerAdvance(row);
   },
 
   async listAdvancesForWorkers(db, workerIds, from, to) {

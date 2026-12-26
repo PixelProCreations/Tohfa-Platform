@@ -93,6 +93,12 @@ function world(opts: {
       if (cartConverted) return null;
       return { id: cartId, customerId, warehouseId: null, status: 'LOCKED', lockedAt: clock, lockedUntil: new Date(clock.getTime() + 3_600_000), items };
     },
+    async lockCartForCheckout() {
+      return {
+        id: cartId, customerId: '', warehouseId: null, status: cartConverted ? 'CONVERTED' : 'LOCKED',
+        lockedAt: clock, lockedUntil: new Date(clock.getTime() + 3_600_000), items,
+      };
+    },
     async generateOrderNumber() { seq += 1; return `TOH-2026-${String(seq).padStart(6, '0')}`; },
     async findOrderByCartId() { return null; },
     async findOrderByCartOrIdempotencyKey() { writes.push('wallet.replayLookup'); return null; },
@@ -174,6 +180,7 @@ function world(opts: {
       const o = orders.get(p.orderId)!;
       o.payment = { ...o.payment!, gatewayPaymentId: p.gatewayPaymentId, status: 'CAPTURED' };
     },
+    async duplicateCaptureRecorded() { return false; },
     async markOrderRefundDue(_db, orderId) {
       const o = orders.get(orderId)!;
       if (o.record.status !== 'CANCELLED' || o.record.paymentStatus === 'REFUND_DUE') return false;

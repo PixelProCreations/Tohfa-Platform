@@ -162,6 +162,11 @@ describe('GoodsReceiptsService (Unit & Business Rules S-25)', () => {
     findReceiptIntake: async (_tx, poId) =>
       poId === samplePO.id ? { status: 'ISSUED', quantityKg: samplePO.quantityKg, priorGrossQtyKg: '0.000', shortClosed: false } : null,
     setPurchaseOrderStatus: async () => {},
+    // BR-335: these receipts are against an order; delivery-token-br335.db.test.ts covers the token path.
+    lockDeliveredLot: async () => null,
+    findRefusedPrice: async () => null,
+    linkPurchaseOrder: async () => {},
+    closeListing: async () => true,
     findFarmerUserId: async () => null,
     insertQualityCheckWithItems: async (_tx, data) => ({
       id: 'qc-1',

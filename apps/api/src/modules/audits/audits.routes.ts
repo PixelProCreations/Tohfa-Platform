@@ -21,10 +21,12 @@
  * audit id + variant + audience, and expires after 5 minutes.
  */
 import { Router, type RequestHandler, type Response } from 'express';
-import { requireAuth } from '../../auth/requireAuth.js';
+import { requireActor, requireAuth } from '../../auth/requireAuth.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
 import { getValidated, validate } from '../../http/validate.js';
-import { requirePermission, requireScope } from '../../rbac/requirePermission.js';
+import { requirePermission, requireScope, resolveScope } from '../../rbac/requirePermission.js';
+import { inspectionStepBody, inspectionStepParams } from './audit-inspection.schema.js';
+import { auditInspectionService } from './audit-inspection.service.js';
 import {
   auditBulkRescheduleBody,
   auditCancelBody,
@@ -189,6 +191,42 @@ adminAuditsRouter.put(
     const scope = requireScope(req.scope);
     const { id } = getValidated(req, 'params', auditIdParams);
     res.json(await auditsService.setScores(scope, id, getValidated(req, 'body', auditScoresBody)));
+  }),
+);
+
+// GET /v1/admin/audits/:id/inspection — BR-336: the 12 steps and the farm's own data they show
+adminAuditsRouter.get(
+  '/:id/inspection',
+  requireAuth,
+  requirePermission('audit.view'),
+  validate({ params: auditIdParams }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const actor = requireActor(req.actor);
+    const { id } = getValidated(req, 'params', auditIdParams);
+    // BR-336 rule 10: farm data guarded by its own permission elsewhere stays guarded here.
+    const holds = (code: string): boolean => resolveScope(actor, code) !== null;
+    res.json(
+      await auditInspectionService.get(scope, id, {
+        contact: holds('farmer.profile.view_all'),
+        documents: holds('farmer.document.view'),
+        certifications: holds('certification.view'),
+        soilTests: holds('farmer.soil.view'),
+      }),
+    );
+  }),
+);
+
+// PUT /v1/admin/audits/:id/inspection/steps/:step — BR-336: save one of steps 1-11 as a draft
+adminAuditsRouter.put(
+  '/:id/inspection/steps/:step',
+  requireAuth,
+  requirePermission('audit.conduct'),
+  validate({ params: inspectionStepParams, body: inspectionStepBody }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { id, step } = getValidated(req, 'params', inspectionStepParams);
+    res.json(await auditInspectionService.saveStep(scope, id, step, getValidated(req, 'body', inspectionStepBody)));
   }),
 );
 

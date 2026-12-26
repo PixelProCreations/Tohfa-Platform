@@ -17,6 +17,38 @@ Sources: Requirements v1.0 (Chapters 2, 5, 6, and the FR-* lists) and Role & Fea
 
 ---
 
+## Reused rule numbers
+
+Each number below was given to more than one rule. The code and tests cite the plain number, so the numbers stay; the headings carry `[rule 1 of 2]`. When you cite one of these, add its title. Never give a new rule a number that is already used.
+
+| Number | Rule | Title |
+|---|---|---|
+| BR-40 | 1 of 2 | Farm diary is own-data only |
+| BR-40 | 2 of 2 | Soil parameter classification bands are server-configured, not client-literal |
+| BR-41 | 1 of 2 | Farm diary is never customer-visible |
+| BR-41 | 2 of 2 | Workforce pay is computed, never stored; hours and rates are always valid Money |
+| BR-142 | 1 of 3 | Produce Control Calendar read-only views, scope, allow-list, and recorded-events tracking |
+| BR-142 | 2 of 3 | A certificate's document is read only through a short-lived signed URL, issued to the farmer who uploaded it |
+| BR-142 | 3 of 3 | A first sign-in by OTP leads to creating a password; afterwards password and OTP both sign in |
+| BR-150 | 1 of 2 | Crop taxonomy screen parity fields and unique code generation |
+| BR-150 | 2 of 2 | Customer-to-customer wallet transfers are enabled, capped, idempotent, audited and double-entry |
+| BR-151 | 1 of 2 | Admin Order Cancellation lifecycle, status history, audit log, idempotency, and RBAC |
+| BR-151 | 2 of 2 | Search history is per-customer and capped; trending is k-anonymous |
+| BR-152 | 1 of 2 | Reporting an issue against an order |
+| BR-152 | 2 of 2 | Home banners and curated sections are admin-managed, time-windowed, audit-logged and farm-anonymous |
+| BR-153 | 1 of 2 | Admin Order Detail response parity and item identification |
+| BR-153 | 2 of 2 | Customers sign in (and sign up) with mobile + OTP; no password required |
+| BR-160 | 1 of 2 | Customer Creation, Profile Management, Role Merging, and GSTIN Governance |
+| BR-160 | 2 of 2 | A customer's profile, addresses and account are their own; deletion anonymises, never erases ledgers |
+| BR-161 | 1 of 2 | Zone Reference Surface and Farmer Admin Geographic Scoping |
+| BR-161 | 2 of 2 | Checkout offers pickup and home delivery; totals are integer paise with GST from system_config |
+| BR-162 | 1 of 2 | Market Day Schedule Management |
+| BR-162 | 2 of 2 | Reorder rebuilds the cart from an own past order, subject to today's availability |
+| BR-163 | 1 of 2 | Order Queue Summary Breakdown |
+| BR-163 | 2 of 2 | Customers are notified of order confirmation, dispatch, handover and wallet credits, after commit |
+
+---
+
 ### BR-01 — Expired certificate blocks market listings
 | | |
 |---|---|
@@ -141,9 +173,9 @@ Sources: Requirements v1.0 (Chapters 2, 5, 6, and the FR-* lists) and Role & Fea
 
 **Rule.** Farm rating totals 100 points across exactly 10 named categories (Certification, Soil & Land, Farming Practices, Environmental, Produce Quality, Traceability, Social & Labor, Financial, Market Relations, Innovation), each capped at 10. A rating with a missing category is incomplete, not zero.
 
-**Source of the rating (product decision, 2026-10-01 — supersedes the manual scoring endpoint).** The farm rating is derived from completed INTERNAL audits ONLY. There is no manual rating entry: `PUT /admin/farmers/{id}/rating` and the `farmer.rating.edit` permission were removed (this departs from reqs 6.1's Farmer-Admin own-zone edit; recorded in `docs/rbac.json` `conflicts`). When an INTERNAL audit is completed, the same transaction creates a new `COMPLETE` farm rating: the audit's 10 category scores (and remarks) copied to `farm_rating_scores`, `total_score` = direct sum, tier from `rating_tier_config` (BR-04), `rated_by`/`scored_by` = the completing admin, `period_label` = `<fiscalYear> Q<quarter>`, linked by `source_audit_id` (unique: one audit, at most one rating). If the rating cannot be written the audit is not completed. EXTERNAL audits create no rating; red-flag, cancel and reschedule never touch ratings. The newest rating is the current one (and the `farmers.overall_rating` cache); every earlier rating — including legacy manual `CYCLE-n` rows, which read back as `source: MANUAL` — is kept unchanged as history.
+**Source of the rating (product decision, 2026-10-01 — supersedes the manual scoring endpoint).** The farm rating is derived from completed INTERNAL audits ONLY. Manual rating entry was removed here and reinstated on 2026-11-09, see below (this departs from reqs 6.1's Farmer-Admin own-zone edit; recorded in `docs/rbac.json` `conflicts`). When an INTERNAL audit is completed, the same transaction creates a new `COMPLETE` farm rating: the audit's 10 category scores (and remarks) copied to `farm_rating_scores`, `total_score` = direct sum, tier from `rating_tier_config` (BR-04), `rated_by`/`scored_by` = the completing admin, `period_label` = `<fiscalYear> Q<quarter>`, linked by `source_audit_id` (unique: one audit, at most one rating). If the rating cannot be written the audit is not completed. EXTERNAL audits create no rating; red-flag, cancel and reschedule never touch ratings. The newest rating is the current one (and the `farmers.overall_rating` cache); every earlier rating — including legacy manual `CYCLE-n` rows, which read back as `source: MANUAL` — is kept unchanged as history.
 
-**Manual rating edit reinstated (owner decision 2026-11-09; status: reinstated by owner decision, details open).** The 2026-10-01 removal above is superseded in part: the permission `farmer.rating.edit` exists again in `docs/rbac.json`, granted to SUPER_ADMIN and TOHFA_ADMIN (`all`) and to no other role (FARMER_ADMIN stays `none`). Owner words: "Edit Rating: super admin and tohfa admin can edit." Which values can be edited, whether a reason is mandatory, audit logging (BR-35) and the interaction with the audit-derived rating are NOT decided; see *Open contradictions* #36. Until they are decided, no behaviour is specified beyond the grant. No endpoint exists yet; the mobile Save is not wired.
+**Manual rating edit reinstated (owner decision 2026-11-09; status: reinstated by owner decision, details open).** The 2026-10-01 removal above is superseded in part: the permission `farmer.rating.edit` exists again in `docs/rbac.json`, granted to SUPER_ADMIN and TOHFA_ADMIN (`all`) and to no other role (FARMER_ADMIN stays `none`). Owner words: "Edit Rating: super admin and tohfa admin can edit." Which values can be edited, whether a reason is mandatory, audit logging (BR-35) and the interaction with the audit-derived rating were not decided by the owner; see *Open contradictions* #36. As built: `PUT /admin/farmers/{id}/rating` takes the category scores and a mandatory `reason`, creates a new `MANUAL` rating (which becomes the current one) and writes an audit row; the mobile admin app has the edit screen.
 
 **Failure mode if unenforced.** Ratings become incomparable between farms and the tier assignment derived from them is meaningless.
 
@@ -152,7 +184,7 @@ Sources: Requirements v1.0 (Chapters 2, 5, 6, and the FR-* lists) and Role & Fea
 - `BR-06b` The 10 categories are seeded reference data; a rating referencing an 11th category id (or missing or repeating one) is rejected.
 - `BR-06c` Completing an INTERNAL audit creates a `COMPLETE` rating with the audit's 10 scores, the direct-sum total and the config tier, linked by `source_audit_id`, with an `audit_log` row in the same transaction.
 - `BR-06d` Completing an EXTERNAL audit creates no rating; red-flag, clear, cancel and reschedule never touch ratings.
-- `BR-06e` No manual path exists: `PUT /admin/farmers/{id}/rating` is 404 and `docs/rbac.json` has no farm-rating write permission; the read endpoints still work for admins (zone-scoped) and farmers (own only).
+- `BR-06e` The manual path (`PUT /admin/farmers/{id}/rating`) needs `farmer.rating.edit` (SUPER_ADMIN and TOHFA_ADMIN only) and a reason, and is audited; the read endpoints still work for admins (zone-scoped) and farmers (own only).
 - `BR-06f` A second INTERNAL completion adds a new current rating and leaves earlier rating rows and scores unchanged (history).
 - `BR-06g` Atomicity: if creating the rating fails, the audit stays `IN_PROGRESS` and nothing partial is written.
 
@@ -168,7 +200,7 @@ Sources: Requirements v1.0 (Chapters 2, 5, 6, and the FR-* lists) and Role & Fea
 
 **Rule.** A produce listing's asking price per kg MUST be less than or equal to the fair price ceiling in effect for that crop and grade. The ceiling row used for validation is stored on the listing.
 
-**Failure mode if unenforced.** The platform's core price-fairness promise is void; customers are charged above the association's own ceiling and the ceiling becomes advisory.
+**Failure mode if unenforced.** The platform's core price-fairness promise is void; farmers sell above the association's own ceiling and the ceiling becomes advisory.
 
 **Test contract.**
 - `BR-07a` Ceiling Rs 100/kg, listing at Rs 100.01 → `POST /listings` returns 422, `code: PRICE_ABOVE_CEILING`.
@@ -198,24 +230,28 @@ Sources: Requirements v1.0 (Chapters 2, 5, 6, and the FR-* lists) and Role & Fea
 
 ---
 
-### BR-09 — Retail price must be at or below the ceiling
+### BR-09 — Retail price is set by the Super Admin and may exceed the ceiling
 | | |
 |---|---|
-| **Source** | Requirements v1.0 §6.1, FR-A02 ("based on fair price ceiling set by SA"); owner decision 2026-11-10 (only Super Admin sets the price) |
-| **Status** | DERIVED |
+| **Source** | Requirements v1.0 §6.1, FR-A02 ("based on fair price ceiling set by SA"); owner decision 2026-11-10 (only Super Admin sets the price); owner decision 2026-12-23 (retail may exceed the ceiling) |
+| **Status** | DERIVED, AMENDED 2026-12-23. **The code does not follow the amendment yet** |
 | **Layer** | Server-side, retail-price write path |
 | **Scope** | Track 1 |
 
-**Rule.** Only SUPER_ADMIN sets the customer-facing retail price (owner decision 2026-11-10; TOHFA_ADMIN may read retail prices but not set them). It MUST NOT exceed the fair price ceiling for that crop and grade in effect on the price's start date.
+**Rule.** Only SUPER_ADMIN sets the customer-facing retail price (owner decision 2026-11-10; TOHFA_ADMIN may read retail prices but not set them). The fair price ceiling limits only the farmer's price (BR-07); the customer price may exceed it.
 
-**Failure mode if unenforced.** TOHFA resells above the ceiling it imposes on farmers — an indefensible position for a farmers' association.
+**Price formula (owner decision 2026-12-23, NOT BUILT).** Entered by the Super Admin per crop and grade: retail = market ceiling + markup % + freight + loading + unloading; final customer price = retail - discount.
+
+**Until the pricing work is done,** `pricing.service.ts` still refuses a retail price above the ceiling (422 `PRICE_ABOVE_CEILING`) and has no freight, loading, unloading or discount entry. Change the check, its tests and `docs/openapi.yaml` together, never the check alone.
+
+**Failure mode if unenforced.** Someone other than the Super Admin sets what customers pay, or costs are left out of the price.
 
 **Test contract.**
-- `BR-09a` Ceiling Rs 100, retail price Rs 120 → 422, `code: PRICE_ABOVE_CEILING`.
+- `BR-09a` SUPERSEDED 2026-12-23, still tested until the pricing work: ceiling Rs 100, retail price Rs 120 → 422, `code: PRICE_ABOVE_CEILING`.
 - `BR-09b` Lowering a ceiling below an active retail price surfaces the affected retail rows in the response; it does not silently leave them live.
   - Note (owner decision D5 pending confirmation): applies to both `POST /fair-prices` and `POST /fair-prices/bulk`.
 
-**Note (owner decision 2026-12-11).** With no retail price the customer pays the ceiling; with neither, the product is not sold and the API never invents a price. See BR-283.
+**Note (owner decision 2026-12-11).** With no retail price the customer pays the ceiling; with neither, the product is not sold and the API never invents a price. See BR-283. **Not decided:** whether customers still pay the plain ceiling now that retail is ceiling plus costs (BR-09); keep the current behaviour until the owner answers.
 
 ---
 
@@ -236,7 +272,7 @@ Sources: Requirements v1.0 (Chapters 2, 5, 6, and the FR-* lists) and Role & Fea
 - `BR-10b` The expiry job transitions untouched offers to `expired` and is idempotent when re-run.
 - `BR-10` (quality counter-offer at goods receipt, `POST /admin/goods-receipts/{id}/counter-offer`, `apps/api/src/modules/goods-receipts/goods-receipts.counter-offer.test.ts`, real PostgreSQL) The offer is written on the listing behind the receipt's purchase order (`listing_id`, `actor = ADMIN`, `actor_user_id`, `goods_receipt_id`) and returns the documented `CounterOffer` body; `expires_at` follows `system_config.counter_offer_window_hours` (changed to 6 inside the test transaction → 6 hours) and an invalid value is a 500 with nothing written; the round continues the listing's rounds and is 409 `COUNTER_LIMIT_REACHED` when all 4 are used (BR-11); a second offer while one is PENDING is 409 `CONFLICT`; a listing that is not ACCEPTED is 409 `INVALID_STATE_TRANSITION`; the receipt keeps its quantities and rejection reason; the farmer can accept, reject or counter it through the listing endpoints; a farmer reject or an expiry returns a listing that has a purchase order to ACCEPTED, while a listing without one still returns to PENDING_APPROVAL.
 
-**Note (2026-10-11, UNCONFIRMED default, owner decision pending).** "Quality counter-offer at goods receipt" is listed under Rules NOT enforced in Track 1 as a second counter-offer surface. Its endpoint existed but could never run: its INSERT named columns `counter_offers` does not have. It was repaired with the smallest behaviour that fits this rule and BR-11 instead of a new rule: the quality counter-offer is one more round of the listing negotiation (same `system_config` window, same round ceiling, one PENDING offer per listing), linked to its receipt by the nullable `counter_offers.goods_receipt_id` (db/migrations/0058). "Prior state" is read as ACCEPTED for a listing that already has a purchase order. Not decided and not built: whether the quality round should have its own budget instead of sharing the listing's 4 rounds; what an accepted, rejected or lapsed quality offer does to the goods receipt status (it stays COUNTER_OFFERED, which keeps it out of payout dues), the purchase order price and the payout; and any limit on the offered price or quantity. (Amended 2026-10-14: the STOCK side is now decided, see BR-106: an accepted quality offer stocks a receipt that is not stocked yet; a reject or a lapse stocks nothing.)
+**Note (2026-10-11, UNCONFIRMED default, owner decision pending).** "Quality counter-offer at goods receipt" is listed under Rules NOT enforced in Track 1 as a second counter-offer surface. Its endpoint existed but could never run: its INSERT named columns `counter_offers` does not have. It was repaired with the smallest behaviour that fits this rule and BR-11 instead of a new rule: the quality counter-offer is one more round of the listing negotiation (same `system_config` window, same round ceiling, one PENDING offer per listing), linked to its receipt by the nullable `counter_offers.goods_receipt_id` (db/migrations/0058). "Prior state" is read as ACCEPTED for a listing that already has a purchase order. **What happens after the farmer answers is now decided and built for deliveries made with a token: see BR-335.** The rest of this note is history. Not decided then: whether the quality round should have its own budget instead of sharing the listing's 4 rounds; what an accepted, rejected or lapsed quality offer does to the goods receipt status (it stays COUNTER_OFFERED, which keeps it out of payout dues), the purchase order price and the payout; and any limit on the offered price or quantity. (Amended 2026-10-14: the STOCK side is now decided, see BR-106: an accepted quality offer stocks a receipt that is not stocked yet; a reject or a lapse stocks nothing.)
 
 ---
 
@@ -367,6 +403,8 @@ Sources: Requirements v1.0 (Chapters 2, 5, 6, and the FR-* lists) and Role & Fea
 
 **Amendment note (2026-12-15).** Before the amendment every non-wallet method was refused with 501 ("WALLET only, Track 1"). UPI / CARD / NETBANKING are now accepted by `POST /orders` and `POST /orders/quote`; CASH is refused with 422 `PAYMENT_METHOD_DISABLED`. The WALLET path (debit, invoice, `order.confirmed`, replay) is unchanged.
 
+**Amended 2026-12-23 by BR-338.** One cart makes at most one order and one charge, also when two checkouts with different keys arrive together.
+
 **Failure mode if unenforced.** Orders confirm against money that does not exist; the wallet ledger and order ledger diverge and reconciliation becomes manual forever.
 
 **Test contract.**
@@ -431,6 +469,7 @@ Sources: Requirements v1.0 (Chapters 2, 5, 6, and the FR-* lists) and Role & Fea
 **Test contract.**
 - `BR-20a` Wrong OTP → 422, `code: OTP_INVALID`; order status unchanged.
 - `BR-20b` The fulfilment response payload never contains the OTP value; only its verification outcome.
+- **Delivery of the code (owner decision 2026-12-23, NOT BUILT).** The code goes to the customer by SMS and as an in-app notification when the order is ready. WhatsApp is on hold. Today only its hash is stored and nothing sends it.
 - `BR-20c` Note for review: FR-C05 says the OTP is "shared with warehouse staff", which defeats the check. Implemented as customer-held; flagged in *Open contradictions*.
 
 ---
@@ -443,17 +482,18 @@ Sources: Requirements v1.0 (Chapters 2, 5, 6, and the FR-* lists) and Role & Fea
 | **Layer** | Server-side, order-create and fulfilment paths |
 | **Scope** | Track 1 (dual fulfilment) |
 
+**AMENDED: warehouse pickup only (owner decision 2026-12-26; replaces the decision of 2026-11-16).** Customers are not offered home delivery. Do not build or extend delivery, dispatch, delivery slots or delivery partner features. The existing delivery code stays in place, switched off, so it can be offered again later. **Two switches, both needed to turn it on:** `system_config.home_delivery_enabled` (set to `false` by migration 0274; a missing setting also means off) and `HOME_DELIVERY_OFFERED` in the mobile app (`roles/customer/state/checkoutDraft.ts`). Everything below about delivery describes that existing code.
+
 **Rule.** Every order MUST offer warehouse pickup or home delivery as a fulfilment option (Dual Fulfilment, resolved 2026-11-16). Warehouse pickup orders transition from `PACKED` to `READY_FOR_PICKUP` via empty dispatch payload, while delivery orders require a delivery partner assignment and transition from `PACKED` to `OUT_FOR_DELIVERY`.
 
 **Failure mode if unenforced.** Either the whole delivery fleet capability is built against a client who wanted pickup only, or customers are promised a delivery slot no one can serve, or pickup orders are dispatched to drivers.
 
 **Test contract.**
 - `BR-21a` Every order created in Track 1 has `fulfilment_type = PICKUP` or `DELIVERY` with a `warehouse_id`.
+- `BR-21c` As shipped, home delivery is 501 at the quote and at checkout with nothing written, a missing setting means off, pickup works, and the customer cart offers pickup only.
 - `BR-21b` Dual fulfilment: `POST /admin/orders/{id}/dispatch` accepts `{ deliveryPartnerId, slot }` and transitions a `PACKED` delivery order to `OUT_FOR_DELIVERY`, persisting partner assignment, history, and audit log. Any attempt to dispatch an order whose fulfilment type is `PICKUP` with delivery parameters or to `OUT_FOR_DELIVERY` is refused with 409 `INVALID_STATE_TRANSITION` and writes nothing.
 
-**Change (2026-11-16, owner decision).** Pickup AND home delivery are both offered at checkout; `BR-21a` is superseded by BR-161 (a delivery order is `fulfilment_type = DELIVERY` with the customer's own address, a date and a slot; every order still names a `warehouse_id`). `BR-21b` is unchanged: no driver assignment and no `OUT_FOR_DELIVERY` transition is built. Payment stays wallet-only (BR-17).
-
-**Change (2026-11-16, owner decision).** Pickup AND home delivery are both offered at checkout; `BR-21a` is superseded by BR-161 (a delivery order is `fulfilment_type = DELIVERY` with the customer's own address, a date and a slot; every order still names a `warehouse_id`). `BR-21b` is unchanged: no driver assignment and no `OUT_FOR_DELIVERY` transition is built. Payment stays wallet-only (BR-17).
+**Change (2026-11-16, owner decision).** Pickup AND home delivery are both offered at checkout; `BR-21a` is superseded by BR-161 (a delivery order is `fulfilment_type = DELIVERY` with the customer's own address, a date and a slot; every order still names a `warehouse_id`). `BR-21b` is built in the backend (dispatch with a delivery partner). Payment methods are BR-17 as amended.
 
 ---
 
@@ -519,7 +559,7 @@ See also BR-66.
 | **Source** | Requirements v1.0 §2.4; Assumption 1 (5 admins including standby) |
 | **Status** | DERIVED |
 | **Layer** | Server-side, `user_roles.warehouse_id` NOT NULL when role = SUB_WH_ADMIN |
-| **Scope** | Deferred (modelled, no staffing UI) |
+| **Scope** | Built: creation and list under BR-81, disabling under BR-110 |
 
 **Rule.** A SUB_WH_ADMIN assignment MUST name exactly one warehouse. An assignment without a warehouse is invalid.
 
@@ -582,6 +622,7 @@ See also BR-66.
 **Test contract.**
 - `BR-28a` Table-driven test over all 5 target roles x all 5 actor roles (25 cases) asserting exactly the 8 allowed pairs and 17 denials with 403.
 - `BR-28b` MAIN_WH_ADMIN creating a SUPER_ADMIN → 403 and an audit log row recording the attempt.
+- `BR-28c` Bootstrap (added 2026-12-24, owner request): on a database where no Super Admin has ever existed, the operator script `pnpm first-admin` creates exactly one, with a SYSTEM audit row and no creator. It refuses if any SUPER_ADMIN assignment exists, even an ended one or one of a disabled account. There is no HTTP endpoint for it.
 
 ---
 
@@ -792,7 +833,7 @@ See also BR-66.
 
 **Test contract.**
 - `BR-38a` No scheduled job in Track 1 writes farmer-facing advisory content.
-- `BR-38b` The six scheduled jobs in `JOB_REGISTRY` (`certificate-expiry-sweep`, `counter-offer-expiry-sweep`, `daily-cash-reconciliation`, `cart-lock-reaper`, `market-schedule-executor`, `payout-settlement-poll`) are the only scheduled jobs, asserted against the job registry.
+- `BR-38b` The eight scheduled jobs in `JOB_REGISTRY` (`certificate-expiry-sweep`, `counter-offer-expiry-sweep`, `delivery-token-expiry-sweep`, `daily-cash-reconciliation`, `cart-lock-reaper`, `order-payment-expiry-sweep`, `market-schedule-executor`, `payout-settlement-poll`) are the only scheduled jobs, asserted against the job registry.
 
 ---
 
@@ -802,7 +843,7 @@ See also BR-66.
 | **Source** | Product decision, 2026-09-17 (OAuth social-login Phase 1 spec — no Requirements v1.0 or Matrix section covers this; the whole platform is phone-first by design: OTP (BR-32), SMS, and farmer Aadhaar-linked KYC all hang off the mobile number) |
 | **Status** | LOCKED |
 | **Layer** | Server-side, `apps/api/src/modules/auth/`; `oauth_identities` has a database-level `UNIQUE (provider, provider_subject_id)` constraint, not just a service-side check |
-| **Scope** | Track 1 (backend only; no farmer/customer app UI in this phase) |
+| **Scope** | Track 1 (backend; the farmer app has social sign-in on its login screen) |
 
 **Rule.** Google/Facebook OAuth is an alternate login method for an already mobile-verified account, or a data-prefill convenience during first-time registration. It is NEVER a way to create or activate a TOHFA account without proving a real phone number via mobile+OTP. `POST /auth/oauth/{provider}` only ever does one of two things: (1) an OAuth identity already linked to a user logs that user in exactly like `/auth/login`, including the multi-role-selection behaviour; or (2) an unlinked identity gets back a `NOT_LINKED` profile and a short-lived, single-use, server-signed `linkToken` — never a token pair, never a created account. The client then completes the normal mobile+OTP challenge and passes `linkToken` to `POST /auth/otp/verify` to complete the link, atomically, in the same transaction as the OTP-driven user lookup/creation: an existing mobile number gets the identity linked to that account; a brand-new mobile number gets the account created (status goes straight to `ACTIVE`, since the OTP that proves the phone number just succeeded in the same call) and then linked. One provider identity (`provider`, `provider_subject_id`) maps to exactly one TOHFA account, enforced by a unique constraint, not only application logic; linking an identity already linked elsewhere is rejected rather than silently reassigned.
 
@@ -818,7 +859,7 @@ See also BR-66.
 
 ---
 
-### BR-40 — Farm diary is own-data only
+### BR-40 [rule 1 of 2] — Farm diary is own-data only
 | | |
 |---|---|
 | **Source** | Matrix P8 (extends BR-36) |
@@ -835,7 +876,7 @@ See also BR-66.
 
 ---
 
-### BR-41 — Farm diary is never customer-visible
+### BR-41 [rule 1 of 2] — Farm diary is never customer-visible
 | | |
 |---|---|
 | **Source** | Requirements v1.0 §2.3, FR-F08; Matrix P2 (extends BR-16) |
@@ -977,7 +1018,7 @@ See also BR-66.
 
 ---
 
-### BR-40 — Soil parameter classification bands are server-configured, not client-literal
+### BR-40 [rule 2 of 2] — Soil parameter classification bands are server-configured, not client-literal
 | | |
 |---|---|
 | **Source** | Requirements FR-F06 (soil diary); `db/migrations/0021_soil_management.sql` |
@@ -995,7 +1036,7 @@ See also BR-66.
 
 ---
 
-### BR-41 — Workforce pay is computed, never stored; hours and rates are always valid Money
+### BR-41 [rule 2 of 2] — Workforce pay is computed, never stored; hours and rates are always valid Money
 | | |
 |---|---|
 | **Source** | Product decision, 2026-09-29 (Farm Workforce backend, stage 1 of 3 — no Requirements v1.0 or Role & Feature Matrix section covers worker roster/attendance/payroll; the feature exists today only as six farmer-app mobile mockups). Follows from root `CLAUDE.md` §2.2 (money is never a float), BR-36 (own-data ownership) and BR-38 (no automated processes); see `db/migrations/0025_workforce.sql`. |
@@ -1011,8 +1052,10 @@ See also BR-66.
 - `BR-41a` Creating a worker with a non-integer or non-positive `payRatePaise` is rejected; the database CHECK on `workers.pay_rate_paise` rejects a value that somehow bypasses service-layer validation.
 - `BR-41b` An attendance upsert with `hoursWorked` equal to `0`, negative, or greater than `24` is rejected; `hoursWorked` of exactly `24` and any value just above `0` are accepted. The database CHECK on `worker_attendance.hours_worked` enforces this independent of the service layer.
 - `BR-41c` The gross/net pay figures returned by the workforce summary, payroll summary and crop-hours summary endpoints for the same worker and period are identical, asserted by calling more than one of those endpoints and comparing; no `SELECT` in the codebase reads a stored gross/net column, because none exists.
-- `BR-41d` No scheduled job in the job registry writes to `worker_attendance` or `worker_payouts` — both are reachable only through a farmer-initiated request, asserted the same way `BR-38b` asserts the job registry is limited to the three enforcement jobs.
+- `BR-41d` No scheduled job in the job registry writes to `worker_attendance` or `worker_payouts` — both are reachable only through a farmer-initiated request, asserted the same way `BR-38b` asserts the job registry is limited to the named scheduled jobs.
 - `BR-41e` Farmer A requests Farmer B's worker, attendance row, advance or payout by id (or lists them under Farmer B's farm id) → 404 with empty body, never 403, matching `BR-36a`.
+- `BR-41f` (2026-12-23) `POST …/advances` with an `Idempotency-Key` records the advance once: the same key and identical request returns the original advance with no second row or audit entry; a different worker, amount, day or note is 409 `IDEMPOTENCY_KEY_REUSED`; a key that is not a UUID is 400. The header is optional on this endpoint, and without it each request records an advance, as before. Payouts still require it.
+- `BR-41g` (owner decision 23 Dec 2026) An advance has no amount limit: one above what the worker has earned is recorded. (`amount_paise` is a database `integer`, so ₹2,14,74,836.47 is the largest single value it can hold.) A `givenOn` after today in Asia/Kolkata is 422 `VALIDATION_FAILED` on `body.givenOn` and writes nothing; today and any earlier day are recorded.
 
 ---
 
@@ -1024,7 +1067,7 @@ See also BR-66.
 | **Layer** | Database, `db/migrations/0032_notification_preferences.sql` (sparse `notification_preferences`, no row = enabled); server-side gate on the PUSH branch of `handleDomainEvent` in `apps/api/src/modules/notifications/notifications.service.ts` (`EVENT_CATEGORY_MAP`); API `GET /notification-preferences`, `PATCH /notification-preferences/{category}` under `notification.own.view` |
 | **Scope** | Track 1 |
 
-**Rule.** Each user holds one preference per category — `WEATHER`, `FARM`, `MARKETING`, `PAYROLL`, `COMMUNITY` — defaulting to enabled; a category with no stored row is enabled. When a domain event is mapped to a category and that category is disabled for the event's recipient, `handleDomainEvent` MUST NOT create the PUSH `notifications` row for that event and MUST NOT enqueue its PUSH `notification-dispatch` job. The IN_APP row (which feeds the Notifications Center, its badges and unread count) and the SMS row are created exactly as they would be with the category enabled — the toggle stops push alerts only, as the spec's own copy promises. Mapped today: `counter_offer.received` and `counter_offer.expiring` → `MARKETING`; `payout.released` and `wallet.credited` → `PAYROLL`. Every event that is not mapped (farmer application status, `goods.received`, customer `order.*`) is always pushed and never consults preferences. `WEATHER`, `FARM` and `COMMUNITY` are stored and toggleable but have no producing events yet. A user reads and writes only their own preferences (the user id comes from the resolved scope, never the request). Turning a category off never alters the underlying listing, payout, reminder or due-date it would have announced.
+**Rule.** Each user holds one preference per category — `WEATHER`, `FARM`, `MARKETING`, `PAYROLL`, `COMMUNITY` — defaulting to enabled; a category with no stored row is enabled. When a domain event is mapped to a category and that category is disabled for the event's recipient, `handleDomainEvent` MUST NOT create the PUSH `notifications` row for that event and MUST NOT enqueue its PUSH `notification-dispatch` job. The IN_APP row (which feeds the Notifications Center, its badges and unread count) and the SMS row are created exactly as they would be with the category enabled — the toggle stops push alerts only, as the spec's own copy promises. Mapped today: `counter_offer.received` and `counter_offer.expiring` → `MARKETING`; `payout.released`, `payout.rejected`, `payout.intimated`, `wallet.credited` and `wallet.debited` → `PAYROLL`. Every event that is not mapped (farmer application status, `goods.received`, customer `order.*`) is always pushed and never consults preferences. `WEATHER`, `FARM` and `COMMUNITY` are stored and toggleable but have no producing events yet. A user reads and writes only their own preferences (the user id comes from the resolved scope, never the request). Turning a category off never alters the underlying listing, payout, reminder or due-date it would have announced.
 
 **Failure mode if unenforced.** A farmer who switched Marketing updates off keeps getting counter-offer push alerts, so the toggle is a lie. Over-enforcing is a failure too: suppressing the IN_APP row would silently empty the Notifications Center and its badges for that category, contradicting the sheet's own copy.
 
@@ -1356,7 +1399,7 @@ See also BR-66.
 **Rule.** A farmer browses published articles, videos, training workshops, and community groups. Farmers can enroll/unenroll in trainings and join/leave community groups.
 1. **Public/Farmer Content Browsing:** Published articles, videos, and trainings are accessible to all authenticated farmers with optional language filter (`en` / `ta`) and pagination (`BR-59a`). The article list returns the snippet, never the full content (`BR-59f`). Unpublished articles and trainings are invisible to farmers: 404 on a direct read or enrolment, absent from lists (`BR-59k`, `BR-59b`).
 2. **Training Capacity & Enrollment:** Farmers can enroll in published training sessions. If training has a capacity limit, enrollments cannot exceed capacity (409 `TRAINING_FULL`), including under concurrent enrolments for the last seat: exactly one succeeds, the other is 409, never 500 (`BR-59g`). Farmers can cancel their enrollment (`BR-59b`). An admin cannot lower the capacity below the enrolled count: 409 `CONFLICT` (equal is allowed) (`BR-59h`).
-3. **Community Group Membership:** Farmers can join and leave community groups. Duplicate membership requests are idempotent (`BR-59c`). Replayed enrol, join, unenrol and leave are idempotent: they return the existing state and are not audited again (`BR-59i`). No in-app chat or messaging in v1.
+3. **Community Group Membership:** Farmers can join and leave community groups. Duplicate membership requests are idempotent (`BR-59c`). Replayed enrol, join, unenrol and leave are idempotent: they return the existing state and are not audited again (`BR-59i`). No private messaging in v1; Q&A discussions are item 12 (`BR-59u`).
 4. **Admin Content Management:** Only authorized administrators (`SUPER_ADMIN`, `TOHFA_ADMIN`, via `learning.admin.manage`) can create, update, or remove articles, videos, trainings, and community groups, with full audit logging (BR-35) (`BR-59d`). Authorization of the admin routes is covered by `apps/api/src/rbac/rbac.test.ts`.
 5. **Participation is farmer-only:** A non-farmer actor cannot enrol in a training or join a group (403) (`BR-59e`).
 6. **Request validation:** `videoUrl` must be `https`, `trainingDate` a real calendar date, and free-text fields are length-bounded; violations are 422 (`BR-59j`).
@@ -1622,7 +1665,7 @@ See also BR-66.
 | **Layer** | Server-side, `apps/api/src/http/idempotency.ts` over `idempotency_keys` (`0045_listing_idempotency.sql`), used by `listings.service.ts` and `counter-offers.service.ts` |
 | **Scope** | Track 1 |
 
-**Rule.** `POST /listings`, `POST /listings/{id}/withdraw` and the farmer counter-offer responses (`accept`, `reject`, `counter`) require an `Idempotency-Key`. A missing or blank key is 422 `VALIDATION_FAILED`. Replaying a key with the same request by the same user returns the original response and writes no second row, audit row or notification. The same key with a different request (different body, target or operation) is 409 `IDEMPOTENCY_KEY_REUSED`. Keys are scoped to the acting user, so two users may use the same key string. The claim is made in the same transaction as the operation, so a refused or failed attempt leaves no claim and parallel requests with one key run the operation once. Keys are retained 24 hours (the spec's figure). The admin listing operations (`approve`, `reject`, `counter-offers`) are not covered yet: their only client, admin-web, sends no key.
+**Rule.** `POST /listings`, `POST /listings/{id}/withdraw` and the farmer counter-offer responses (`accept`, `reject`, `counter`) require an `Idempotency-Key`. A missing or blank key is 422 `VALIDATION_FAILED`. Replaying a key with the same request by the same user returns the original response and writes no second row, audit row or notification. The same key with a different request (different body, target or operation) is 409 `IDEMPOTENCY_KEY_REUSED`. Keys are scoped to the acting user, so two users may use the same key string. The claim is made in the same transaction as the operation, so a refused or failed attempt leaves no claim and parallel requests with one key run the operation once. Keys are retained 24 hours (the spec's figure). The admin counter-offer operations require a key too (`counter-offers.routes.ts`).
 
 **Failure mode if unenforced.** A mobile retry after a dropped response creates a duplicate listing or counter round, or turns a successful withdraw/accept into a spurious 409 the farmer reads as failure.
 
@@ -1935,7 +1978,7 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 | **Layer** | Server-side, `apps/api/src/modules/warehouse-ops/` (sub-admin routes, service, repo); `system_config.sub_wh_admin_max_per_warehouse`, `admin_profiles`, `user_roles` (`0054_sub_wh_admin_staffing.sql`) |
 | **Scope** | Track 1 |
 
-**Rule.** `POST /admin/sub-warehouse-admins` and `GET` (`admin.sub_wh_admin.create`: Super Admin, TOHFA Admin and Main, matching `creationRules`) create only a `SUB_WH_ADMIN` bound to exactly one existing active warehouse: a missing warehouse is 422 `WAREHOUSE_REQUIRED` (BR-25a); a warehouse outside the caller's scope is 404; a taken mobile is 409 and never echoed. The cap is `system_config.sub_wh_admin_max_per_warehouse` live admins (default 5; UNCONFIRMED reading of BR-25 "5 incl. standby", contradiction 24; disabled admins do not count; the warehouse row is locked against concurrent creates; over the cap is 409). The account is created `ACTIVE` with NO password (the admin sets one through forgot-password), with an `admin_profiles` code `SWA-001...` and a `user_roles` row. Account, profile, assignment and one masked audit row (role, warehouse, code; no name or mobile) are one transaction. The list shows live assignments only and never a mobile number. Deactivation of a Sub Warehouse Admin is NOT built (no permission defines who may).
+**Rule.** `POST /admin/sub-warehouse-admins` and `GET` (`admin.sub_wh_admin.create`: Super Admin, TOHFA Admin and Main, matching `creationRules`) create only a `SUB_WH_ADMIN` bound to exactly one existing active warehouse: a missing warehouse is 422 `WAREHOUSE_REQUIRED` (BR-25a); a warehouse outside the caller's scope is 404; a taken mobile is 409 and never echoed. The cap is `system_config.sub_wh_admin_max_per_warehouse` live admins (default 5; UNCONFIRMED reading of BR-25 "5 incl. standby", contradiction 24; disabled admins do not count; the warehouse row is locked against concurrent creates; over the cap is 409). The account is created `ACTIVE` with NO password (the admin sets one through forgot-password), with an `admin_profiles` code `SWA-001...` and a `user_roles` row. Account, profile, assignment and one masked audit row (role, warehouse, code; no name or mobile) are one transaction. The list shows live assignments only and never a mobile number. Disabling a Sub Warehouse Admin is BR-110 (`admin.account.disable`), not these routes.
 
 **Failure mode if unenforced.** A Sub admin exists with no warehouse and therefore wide scope, a warehouse accumulates unlimited admins under concurrent creates, or a mobile number leaks.
 
@@ -2404,7 +2447,7 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 | **Layer** | Server-side, `orders/fulfilment` module: `GET /admin/orders/{orderId}`, permission `order.list.view_all` (existing code); scope predicate in SQL (`warehouseScopeFilter`); allow-list serializer plus a strict response schema |
 | **Scope** | Track 1 |
 
-**Rule.** `GET /admin/orders/{orderId}` returns one order of any channel (`ONLINE`, `DIRECT`, `MARKET`, `HORECA`, `B2B`). The warehouse scope is an explicit SQL predicate: scope `all` (SUPER_ADMIN, TOHFA_ADMIN, MAIN_WH_ADMIN) sees every warehouse; `own` for a Sub Warehouse Admin sees only its warehouse; an order at another warehouse returns the same 404 `problem+json` as an unknown id, never 403 (BR-30). A scope that carries a customer or farmer id fails closed (404) on this admin route, so a CUSTOMER, whose `order.list.view_all` grant is `own`, gets 404 here and keeps using `/orders/{id}`. The response is built by an allow-list (`AdminOrderDetail`): order identity, channel, status, fulfilment type, payment method and status, warehouse `{id, name}`, buyer (customer id, code, name, or the walk-in name) with the mobile masked to its last four digits for every scope (BR-92; like `Sale`, this response never carries a full mobile), lines (crop name, grade, kg to 3 decimals, unit price, GST rate and amount, line total), totals as `Money` strings read from the stored order (never recomputed), the latest invoice reference `{id, invoiceNumber, status}` or null, delivery date and slot, `otpRequired` and `otpVerifiedAt`, a timeline of status changes and times, and `placedAt`, `packedAt`, `completedAt`, `cancelledAt`. Never returned, at any depth: `farmerId`, `sourceFarmerId`, farm, village, GPS, FMB, batch or allocation ids or codes (implementer's choice, consistent with `GET /admin/sales/{saleId}`: no batch identifiers at all), the delivery OTP, its hash or the attempt count (BR-20), the delivery address (customer PII, BR-92, except for the narrow dual fulfilment exception below), and the history note or actor (free text can name a farmer). Narrow exception (owner decision 2026-11-16 Dual Fulfilment, P0-70): `deliveryAddress` is returned on `AdminOrderDetail` ONLY when `fulfilment_type = 'DELIVERY'`, and ONLY to a caller within warehouse scope. Pickup orders continue returning null/no address. List endpoints never return addresses. Masked customer mobile rules under BR-92 remain strictly enforced. The read writes no audit row (BR-35 covers mutations).
+**Rule.** `GET /admin/orders/{orderId}` returns one order of any channel (`ONLINE`, `DIRECT`, `MARKET`, `HORECA`, `B2B`). The warehouse scope is an explicit SQL predicate: scope `all` (SUPER_ADMIN, TOHFA_ADMIN, MAIN_WH_ADMIN) sees every warehouse; `own` for a Sub Warehouse Admin sees only its warehouse; an order at another warehouse returns the same 404 `problem+json` as an unknown id, never 403 (BR-30). A scope that carries a customer or farmer id fails closed (404) on this admin route, and a CUSTOMER, whose `order.list.view_all` grant is `none`, gets 403 here (BR-101) and keeps using `/orders/{id}`. The response is built by an allow-list (`AdminOrderDetail`): order identity, channel, status, fulfilment type, payment method and status, warehouse `{id, name}`, buyer (customer id, code, name, or the walk-in name) with the mobile masked to its last four digits for every scope (BR-92; like `Sale`, this response never carries a full mobile), lines (crop name, grade, kg to 3 decimals, unit price, GST rate and amount, line total), totals as `Money` strings read from the stored order (never recomputed), the latest invoice reference `{id, invoiceNumber, status}` or null, delivery date and slot, `otpRequired` and `otpVerifiedAt`, a timeline of status changes and times, and `placedAt`, `packedAt`, `completedAt`, `cancelledAt`. Never returned, at any depth: `farmerId`, `sourceFarmerId`, farm, village, GPS, FMB, batch or allocation ids or codes (implementer's choice, consistent with `GET /admin/sales/{saleId}`: no batch identifiers at all), the delivery OTP, its hash or the attempt count (BR-20), the delivery address (customer PII, BR-92, except for the narrow dual fulfilment exception below), and the history note or actor (free text can name a farmer). Narrow exception (owner decision 2026-11-16 Dual Fulfilment, P0-70): `deliveryAddress` is returned on `AdminOrderDetail` ONLY when `fulfilment_type = 'DELIVERY'`, and ONLY to a caller within warehouse scope. Pickup orders continue returning null/no address. List endpoints never return addresses. Masked customer mobile rules under BR-92 remain strictly enforced. The read writes no audit row (BR-35 covers mutations).
 
 **Failure mode if unenforced.** A Sub admin reads another warehouse's orders, or learns by a 403 which order ids exist; a counter screen or support agent sees the farmer behind a lot, or the handover OTP that proves delivery.
 
@@ -2432,6 +2475,8 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 
 **Rule.** A DIRECT sale decrements the batch (`qty_available`, through the ledger) but no allocation row, so an allocation's stored `available_qty` (allocated − consumed − reserved) can count stock that is no longer on the shelf. Every read that presents ONLINE or LIVE_MARKET allocation availability therefore uses the **effective** figure: `effective = max(0, min(allocation.available_qty, shelf_free(batch)))`, where `shelf_free(batch) = max(0, qty_available − Σ reserved_qty of all the batch's allocation rows (cart holds, BR-22) − stock held by pending UPI DIRECT and MARKET sales on the batch (BR-94))`. Because one batch carries one row per channel (`UNIQUE (batch_id, channel)`), the per-row cap is the per-batch cap for one channel; a figure summed over channels of one batch (the cart's total-availability breakdown) is capped per batch by `shelf_free`, so the sum never exceeds the shelf. Sites: the customer catalog (`availableQty` in list, detail, search, featured), the cart reservation (it row-locks the batch as well as the ONLINE allocation, and reserves only when the requested quantity is within the effective figure), the cart's 409 breakdown, the admin allocation dashboard (`availableQtyKg`; the stored allocated/consumed/reserved figures are returned unchanged) and the market-day `remainingQtyKg`. BR-12c stands: online availability is ONLINE-bucket stock only, never Reserve; a request above the ONLINE bucket itself is still 409 `INSUFFICIENT_ALLOCATION`, and a request within the bucket but above the effective figure is 409 `STOCK_UNAVAILABLE`. Write semantics are unchanged: no allocation row is written by a read, and a DIRECT sale still writes no allocation row. With no DIRECT sale (and no other ledger movement outside the allocations) the effective figure equals the stored `available_qty`.
 
+**Amended 2026-12-23 by BR-337.** An expired batch has no sellable shelf: its effective figure is 0 everywhere this rule applies.
+
 **Failure mode if unenforced.** The catalog and cart offer stock a counter sale already took; customers reserve it and build a cart that fails 409 `STOCK_UNAVAILABLE` at checkout; the dashboard and market-day screens tell staff there is stock that is not on the shelf.
 
 **Test contract.**
@@ -2452,7 +2497,7 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 | **Layer** | Server-side, `orders/fulfilment` module: `GET /admin/orders` (`order.list.view_all`) filters in SQL with `warehouseScopeFilter` on the resolved scope; the action routes (`assign-warehouse`, `pack`, `dispatch`, `verify-otp`) also apply `warehouseVisible` after loading the order |
 | **Scope** | Track 1 |
 
-**Rule.** `docs/rbac.json` grants CUSTOMER `none` on `order.list.view_all` (customers view their own orders via `/orders` through `order.view_own`), so a CUSTOMER token gets `403 FORBIDDEN` from `requirePermission` on `GET /admin/orders` and detail. In addition, the list is confined by the resolved scope: even if granted or scoped, a scope whose winning role is not warehouse admin or higher fails closed (`FALSE` filter, 404 on detail). Scope `all` (SUPER_ADMIN, TOHFA_ADMIN, MAIN_WH_ADMIN) sees every warehouse; `own` for a Sub Warehouse Admin sees only its warehouse. A `warehouseId` filter only narrows the scope: naming another warehouse (or an unknown id) returns `200` with an empty page, never 403 (BR-30; this replaces the earlier 403 `WAREHOUSE_SCOPE_VIOLATION`). CUSTOMER, FARMER and FARMER_ADMIN hold `none` on the action permissions and get 403 from `requirePermission`; the action services additionally treat a customer- or farmer-owned scope as 404 with nothing written, so a future grant cannot open them. A list item carries only `id`, `orderNumber`, `status`, `channel`, `fulfillmentType`, `warehouseId`, `itemCount`, `totalAmount`, `paymentStatus`, `deliveryDate`, `placedAt`, `customerName` and `customerMobileMasked`: no farm identity (no `farmerId`, farm name, farm location, GPS or FMB, BR-16) and no other buyer PII (no customer id, full mobile, e-mail, address or OTP). `customerName` and `customerMobileMasked` describe the BUYER exactly as the order detail does (BR-99 `buyer.name` / `buyer.mobileMasked`): the registered customer's name and mobile, or the walk-in buyer's for a counter sale with no customer; the mobile is masked to its last four digits for every scope by the same masker as the detail (BR-92 format); either is `null` when the order carries none. They are read in the list query itself (a LEFT JOIN, no per-row lookup). The customer-facing `/orders` routes (`order.view_own` and the rest) are unchanged.
+**Rule.** `docs/rbac.json` grants CUSTOMER `none` on `order.list.view_all` (customers view their own orders via `/orders` through `order.view_own`), so a CUSTOMER token gets `403 FORBIDDEN` from `requirePermission` on `GET /admin/orders` and detail. In addition, the list is confined by the resolved scope: even if granted or scoped, a scope whose winning role is not warehouse admin or higher fails closed (`FALSE` filter, 404 on detail). Scope `all` (SUPER_ADMIN, TOHFA_ADMIN, MAIN_WH_ADMIN) sees every warehouse; `own` for a Sub Warehouse Admin sees only its warehouse. A `warehouseId` filter only narrows the scope: naming another warehouse (or an unknown id) returns `200` with an empty page, never 403 (BR-30; this replaces the earlier 403 `WAREHOUSE_SCOPE_VIOLATION`). CUSTOMER, FARMER and FARMER_ADMIN hold `none` on the action permissions and get 403 from `requirePermission`; the action services additionally treat a customer- or farmer-owned scope as 404 with nothing written, so a future grant cannot open them. A list item carries only `id`, `orderNumber`, `status`, `channel`, `fulfillmentType`, `warehouseId`, `itemCount`, `totalAmount`, `paymentStatus`, `deliveryDate`, `placedAt`, `customerName` and `customerMobileMasked`: no farm identity (no `farmerId`, farm name, farm location, GPS or FMB, BR-16) and no other buyer PII (no customer id, full mobile, e-mail, address or OTP). `customerName` and `customerMobileMasked` describe the BUYER exactly as the order detail does (BR-99 `buyer.name` / `buyer.mobileMasked`): the registered customer's name and mobile, or the walk-in buyer's for a counter sale with no customer; the mobile is masked to its last four digits for every scope by the same masker as the detail (BR-92 format); either is `null` when the order carries none. `buyerName` is also returned (BR-153, admin order detail). They are read in the list query itself (a LEFT JOIN, no per-row lookup). The customer-facing `/orders` routes (`order.view_own` and the rest) are unchanged.
 
 **Owner amendment 2026-10-23.** The admin mobile order queue needs to show who the order is for. The owner amended this rule to allow exactly two buyer fields on the list item, `customerName` and the masked mobile `customerMobileMasked` (BR-92). Nothing else changes: the scope confinement, the CUSTOMER/FARMER/FARMER_ADMIN 403s, the empty-not-403 filter and every farm-identity prohibition stand as before.
 
@@ -2607,6 +2652,8 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 6. **Counter-offer timing (decision 5).** Sending a quality counter-offer (`POST /admin/goods-receipts/{id}/counter-offer`) stocks nothing. The batch is created when the farmer ACCEPTS that offer (`POST /listings/{id}/counter-offers/{offerId}/accept`), in the accept's own transaction, with the grade, expiry and storage location of the receipt's quality check and the offer quantity capped at the receipt's gross quantity (UNCONFIRMED: an offer is not validated against what arrived, and stock may never exceed it). The audit row is `actor_type = SYSTEM` (the farmer's acceptance is audited separately as the farmer's action) and names the offer. A farmer reject or a lapse stocks nothing. A replayed `Idempotency-Key` stocks nothing again. The farmer's response stays the `Listing`; the batch is read on the receipt (`GoodsReceipt.batchId` / `batchCode`).
 7. **One batch per receipt.** A receipt is stocked at most once, whichever path gets there first: the services lock the receipt row and check, and the partial unique index is the backstop (a quality check on an already-stocked receipt is 409 `CONFLICT` and nothing is written). So an accepted quality counter-offer on a receipt its quality check already stocked adds nothing.
 8. **Atomicity.** Any failure while stocking rolls back the decision that accepted the goods (the quality check, the receipt status and their audit rows; or the farmer's acceptance) with it.
+
+**Amended 2026-12-23 by BR-335.** For a delivery made with a token the ordering conflict below is resolved: the quality check itself carries the counter-offer, so nothing is stocked or ordered until the farmer agrees; the order is then raised at the new price, which is therefore the batch cost (item 2 reads the order's price as before), for the accepted quantity (not the offer quantity capped at gross, item 6), and the receipt takes its quality outcome. Receipts of orders raised before BR-335 keep every item as written.
 
 **Not decided and not built (UNCONFIRMED).**
 - **Ordering conflict with decision 5.** The Sub Warehouse Admin app records the quality check FIRST and offers "Propose Counter-Offer" afterwards, on the recorded lot, for the accepted quantity. Item 1 stocks an accepted check at once, because the server cannot know a counter-offer will follow; so in that flow the batch already exists (and is sellable) while the offer is open, and item 6 only stocks a lot whose check accepted nothing (`REJECTED`) or none was stocked. Honouring decision 5 for the app's flow needs an owner choice: a QC flag or outcome that defers stocking, refusing a counter-offer on a stocked lot, or holding the batch unsellable while an offer is open.
@@ -3392,66 +3439,24 @@ Every other place that adds a role creates a brand-new account in the same trans
 - **Decision 2 — month of a PLANNED planting.** `farm_crops` has no planned/expected sowing date (only `planted_on`, `expected_harvest_on`, `actual_harvest_on`); `farm_crop_milestones.target_date` is derived from `planted_on` and is NULL whenever it is. So a planting with no `planted_on` still counts in the unfiltered summary but matches no month (`BR-136k`); behaviour unchanged. Inferring a sowing month from `expected_harvest_on` minus a crop duration was rejected as a guess. Adding a planned-sowing column is a schema change for the owner to request. Default chosen, owner may revise.
 - **Decision 3 — privacy.** Rules 7 and 8, `other` without a crop count, `totals.crops` counting named rows only, and `totals.farmers` withheld when one subtraction would isolate a group below k. Default chosen, owner may revise.
 
-**Not built.** The screen's "Customer wishlist demand" list: no wishlist table or module exists, so no endpoint is offered for it rather than fabricating demand from another source; the mobile section, whose static rows were invented placeholder figures, is hidden (`SHOW_STATIC_WISHLIST_DEMAND = false`) until a data source exists. Residual risk to put to the owner: rule 8 closes single-step differencing of one group against the same group in a coarser slice, and rule 3 closes "farmer total minus one group"; multi-step attacks across responses whose released crop sets differ (for example combining `other` from two slices, or inclusion-exclusion over several totals) are not provably closed, and the region gate and both checks only count farmers, so they assume farmers are the unit to protect. Closing them fully would need noise or fixed, coarser slices.
+**Not built.** The screen's "Customer wishlist demand" list: customer wishlists now exist (migration 0100, `modules/wishlist/`), but no endpoint gives farmers their demand, rather than fabricating demand from another source; the mobile section, whose static rows were invented placeholder figures, is hidden (`SHOW_STATIC_WISHLIST_DEMAND = false`) until a data source exists. Residual risk to put to the owner: rule 8 closes single-step differencing of one group against the same group in a coarser slice, and rule 3 closes "farmer total minus one group"; multi-step attacks across responses whose released crop sets differ (for example combining `other` from two slices, or inclusion-exclusion over several totals) are not provably closed, and the region gate and both checks only count farmers, so they assume farmers are the unit to protect. Closing them fully would need noise or fixed, coarser slices.
 
 **Failure mode if unenforced.** A crop grown by one farmer in one taluk publishes that farmer's planting and expected yield to every other farmer; or the threshold silently falls back to a literal and groups of one ship.
 
 **Test contract.** (`apps/api/src/modules/community-planting/community-planting.test.ts`)
 - `BR-136a` A crop below k is not listed; a crop at exactly k is; small crops fold into `other` only when together they reach k.
 - `BR-136b` Totals cover released groups only (a suppressed crop's quantity appears nowhere); a farmer in several released crops is counted once.
-- `BR-136c` k comes from `system_config`; changing it changes what is released; a missing or unusable value (absent, null, 0, 1, 2.5, a string, a boolean, an object) is 503 `COMMUNITY_PLANTING_NOT_CONFIGURED` and no planting data is read; against PostgreSQL no migration or seed ships the key, so both endpoints fail closed.
+- `BR-136c` k comes from `system_config`; changing it changes what is released; a missing or unusable value (absent, null, 0, 1, 2.5, a string, a boolean, an object) is 503 `COMMUNITY_PLANTING_NOT_CONFIGURED` and no planting data is read; migration 0213 ships k = 5.
 - `BR-136d` With identifiers injected into repo rows, the response key sets are exactly the documented ones and the serialized response contains none of them.
 - `BR-136e` The crop, month and region filters reach the repo and are echoed; against PostgreSQL harvested, failed, soft-deleted and unapproved-farmer plantings are excluded, month is the month of `planted_on`, and the region matches trimmed and case-insensitively.
 - `BR-136f` Filter options list the 12 months, the active crops, and only regions at or above k.
-- `BR-136g` Both routes are 401 without a token and 403 for every role (the permission exists in `docs/rbac.json` and is granted to none); the query schemas reject a bad month, a non-UUID crop, an empty region or an unknown parameter.
+- `BR-136g` Both routes are 401 without a token and 403 for every role except FARMER (granted `all` on 2026-12-02); the query schemas reject a bad month, a non-UUID crop, an empty region or an unknown parameter.
 - `BR-136h` A region below k and a region that does not exist return identical summaries (apart from `generatedAt`) and no planting is read; a region at exactly k is queried; no region filter skips the gate; against PostgreSQL an under-k region answers like the same name with no farms.
 - `BR-136i` `other` has no `crops` key and `totals.crops` equals `byCrop.length`; a crop (or the folded `other` group) is withheld from a month/region slice when the outside-the-slice farmers of any coarser slice number 1..k-1 (including a farmer with plantings both inside and outside), and released when that set is empty or >= k; `totals.farmers` is null when the total minus one released group is 1..k-1; against PostgreSQL a crop grown by one farmer in another taluk, or by one farmer in another month, is withheld from the region or month slice.
 - `BR-136j` (PostgreSQL) A farm with a NULL or blank taluk falls back to `farmers.taluk` in both the summary and the filter options; a farm taluk, when present, wins over the profile taluk.
 - `BR-136k` (PostgreSQL) A PLANNED planting with no `planted_on` counts in the unfiltered summary and matches none of the 12 months.
 
 **See also BR-290 (2026-12-10).** The TOHFA Calendar crop detail shows a crop's community figure only as this endpoint releases it (its own `byCrop` row); it never derives a withheld figure, and k is unchanged.
-
-### BR-142 — Produce Control Calendar read-only views, scope, allow-list, and recorded-events tracking
-| | |
-|---|---|
-| **Source** | Derived rule (added 2026-11-10): mobile `TohfaAdminDashboardScreen.tsx` (T:1143-2778) and `FarmerAdminDashboardScreen.tsx` (FA:2061-2160) Produce Control Calendar screens; `docs/rbac.json` `produce.calendar.view_consolidated`; aligns with BR-108a (farmer directory scope) and BR-57 (milestone tracking) |
-| **Status** | DERIVED (owner-approved scope pattern P1 / BR-108a; see open contradiction 36) |
-| **Layer** | Server-side: `apps/api/src/modules/admin-produce/` (`adminProduceRepo`, `adminProduceService`, `adminProduceRoutes`); no schema change |
-| **Scope** | Track 1 |
-
-
-**Extended 2026-12-07 by BR-255.** The calendar day events gain an `ACTIVITY` type (one per farm diary entry, with its category and sub-activity), every event item gains `activity` (null for the other types), and each month day gains an `activity` count. The day-events order gains a tie-breaker id. Records, totals and detail are unchanged.
-**Rule.** `GET /v1/admin/produce/records`, `GET /v1/admin/produce/records/{id}`, `GET /v1/admin/produce/calendar`, `GET /v1/admin/produce/calendar/events`, and `GET /v1/admin/produce/filter-options` provide scoped, read-only produce and crop planting data for the admin Produce Control Calendar.
-1. **Permission and grants.** Gated by `produce.calendar.view_consolidated`: SUPER_ADMIN `all`, TOHFA_ADMIN `all`, FARMER_ADMIN `view`, MAIN_WH_ADMIN `view`, SUB_WH_ADMIN `view`. FARMER and CUSTOMER roles have no grant (403). Unauthenticated requests are 401.
-2. **Scope (BR-108a pattern).** A crop record is visible to the caller exactly when its farmer is visible to the caller in `GET /admin/farmers`:
-   - SUPER_ADMIN, TOHFA_ADMIN, and MAIN_WH_ADMIN see all active, undeleted records.
-   - FARMER_ADMIN sees only records belonging to farmers whose current `farmers.zone_id` matches one of the caller's assigned zones (`scope.zoneIds`).
-   - SUB_WH_ADMIN sees only records belonging to farmers whose current `farmers.zone_id` belongs to zones associated with the caller's warehouse (`zones.warehouse_id = scope.warehouseId`).
-   - Reuses `farmerScopeFilter` (shared with `admin-farmers`) so scoping logic is identical across admin modules.
-3. **Row visibility.** A crop record is visible only when `farm_crops`, its `plots`, its `farms`, and the associated `farmers` all have `deleted_at IS NULL`, and the farmer is within the caller's scope.
-4. **Absent, not forbidden.** An `id` outside the caller's scope, soft-deleted, or nonexistent returns 404 `NOT_FOUND` on detail reads (`GET /admin/produce/records/{id}`). In list queries, filter parameters (`farmerId`, `zoneId`) specifying an entity outside the caller's scope return an empty result (`items: []`, `total: 0`), never 403.
-5. **Read-only and no auto-initialisation.** All endpoints are strictly read-only. No row is written to `farm_crop_milestones`, `audit_log`, or any other table. In particular, `GET /admin/produce/records/{id}` does not auto-initialize milestone templates (unlike farmer-facing crop detail, BR-57 rule 2); if no milestone rows exist, it returns `stages: []`.
-6. **Field allow-list.** Response objects are explicitly mapped and parsed through strict Zod schemas. Sensitive farmer PII (mobile, email, Aadhaar, address), GPS coordinates (centroid_lat/lng, farm boundary, plot boundary), storage keys, and diary photos are never returned.
-7. **Recorded events only.** Calendar month markers (`GET /admin/produce/calendar`) and calendar day events (`GET /admin/produce/calendar/events`) count and list only recorded historical events:
-   - `planting`: `farm_crops.planted_on = date`
-   - `growthStage`: `farm_crop_milestones.status = 'COMPLETED' AND completed_on = date` (only COMPLETED milestones count towards progress, BR-57 rule 3; PENDING and SKIPPED milestones are never counted even if they carry a date)
-   - `harvest`: `farm_crops.actual_harvest_on = date`
-   - `expected_harvest_on` is a forecast and is NEVER counted as a harvest or shown as an event marker (binding design footnote T:1391).
-8. **Filter options.** `GET /admin/produce/filter-options` returns active, undeleted `zones` within the caller's visibility scope (all for SA/TA/Main; assigned zones for Farmer Admin; warehouse zones for Sub WH Admin) and active, undeleted `crop_master` rows.
-
-**Failure mode if unenforced.** A Farmer Admin could inspect crop plantings and harvest schedules of farmers outside their assigned zones; forecasts could be presented as confirmed harvests; or sensitive farmer PII and GPS boundary data could leak through admin produce endpoints.
-
-**Test contract.** (`apps/api/src/modules/admin-produce/admin-produce.test.ts`)
-- `BR-142a` Farmer Admin sees only records of farmers in its assigned zones in records list, calendar month summary, day events, and filter-options; another zone's record id in detail read returns 404; filtering by another zone or out-of-scope farmerId returns empty list / zero total, not 403.
-- `BR-142b` Sub WH Admin sees only records in its warehouse's zones; Super Admin, Tohfa Admin, and Main WH Admin see all; FARMER and CUSTOMER roles receive 403; unauthenticated requests receive 401.
-- `BR-142c` `page.total` (when `includeTotal=true`) equals the exact count of records visible to the caller's scope and filters; out-of-scope records are never counted.
-- `BR-142d` Soft-deleted `farm_crops`, `plots`, `farms`, `farmers`, and milestone rows are excluded from all lists, calendar markers, day events, and detail lookups.
-- `BR-142e` Detail read on a record without milestones returns `stages: []` and writes 0 rows to `farm_crop_milestones` and `audit_log`.
-- `BR-142f` Calendar month grid and day events count only recorded events (planting via `planted_on`, completed milestone via `completed_on`, harvest via `actual_harvest_on`); expected harvests produce no marker and no event; PENDING or SKIPPED milestones are excluded.
-- `BR-142g` Allow-list enforcement: injected extra fields (mobile, email, centroid, boundaries) do not appear in serialized responses and key sets match documented specification.
-- `BR-142h` Input validation: invalid month format, invalid date format, invalid UUIDs, invalid statuses, limit < 1 or > 100, and unknown query parameters return 422 `VALIDATION_FAILED`.
-
----
 
 ### BR-137 — Animal records are owner-scoped and farm-side only
 | | |
@@ -3569,7 +3574,7 @@ Every other place that adds a role creates a brand-new account in the same trans
 - `BR-141b` The list carries `spaceStandard.minIndoorSqFtPerAnimal` from `system_config` and changing it changes the verdicts; the response schema requires `spaceStandard` (object or null) and `meetsIndoorSpaceStandard` (boolean or null) on every item; an empty or foreign page still carries `spaceStandard`.
 - `BR-141c` A missing or unusable value (absent, `null`, `"11"`, `true`, `{}`, `[11]`, 0, 0.00, -1, 11.005) gives 200 with the records, `spaceStandard: null` and a null verdict on every item (no number invented), also for a foreign animal; the value is read on every list and never on create; against PostgreSQL the key is absent after migration (so no verdict), a configured JSON number is honoured, and a deleted key or a string value returns to no verdict.
 
-### BR-142 — Produce Control Calendar read-only views, scope, allow-list, and recorded-events tracking
+### BR-142 [rule 1 of 3] — Produce Control Calendar read-only views, scope, allow-list, and recorded-events tracking
 | | |
 |---|---|
 | **Source** | Derived rule (added 2026-11-10): mobile `TohfaAdminDashboardScreen.tsx` (T:1143-2778) and `FarmerAdminDashboardScreen.tsx` (FA:2061-2160) Produce Control Calendar screens; `docs/rbac.json` `produce.calendar.view_consolidated`; aligns with BR-108a (farmer directory scope) and BR-57 (milestone tracking) |
@@ -3630,7 +3635,7 @@ Every other place that adds a role creates a brand-new account in the same trans
    a. If `body.zoneId` is provided, validate it exists and is active (422 `VALIDATION_FAILED` if not).
    b. Else if `farmer_applications.zone_id` is set, use it.
    c. Else attempt to resolve from `farmer_applications.taluk` via `zone_taluks`.
-   d. If STILL no zone is resolved, reject approval with 422 `ZONE_NOT_RESOLVED` and detail "Farmer address taluk '{taluk}' cannot be mapped to a zone. Please provide zoneId in the approval request." Do NOT create the `farmers` row with `zone_id = NULL`.
+   d. If STILL no zone is resolved, reject approval with 422 `ZONE_NOT_FOUND` (BR-145) and detail "Farmer address taluk '{taluk}' cannot be mapped to a zone. Please provide zoneId in the approval request." Do NOT create the `farmers` row with `zone_id = NULL`.
    e. The resolved `zone_id` is written onto `farmers.zone_id`.
 4. **Scope confinement.** Admin application list and detail (`GET /admin/farmer-applications`, `GET /admin/farmer-applications/{id}`) are scoped by `zone_id`:
    - A Farmer Admin sees only applications whose `zone_id` matches their assigned zone;
@@ -3774,7 +3779,7 @@ Admin profile creation generates unique `admin_code` identifiers (`SWA-` for Sub
 
 ---
 
-### BR-150 — Crop taxonomy screen parity fields and unique code generation
+### BR-150 [rule 1 of 2] — Crop taxonomy screen parity fields and unique code generation
 | | |
 |---|---|
 | **Source** | Code review 2026-11-16 (Batch 6 / P0-51) |
@@ -3801,7 +3806,7 @@ Crop master entities maintain screen parity with the admin Crop Data management 
 
 ---
 
-### BR-151 — Admin Order Cancellation lifecycle, status history, audit log, idempotency, and RBAC
+### BR-151 [rule 1 of 2] — Admin Order Cancellation lifecycle, status history, audit log, idempotency, and RBAC
 | | |
 |---|---|
 | **Source** | Code review 2026-11-16 (Batch 7 / P0-60) |
@@ -3821,6 +3826,12 @@ An authorized administrator can cancel an order via `POST /admin/orders/{id}/can
 **Test contract.**
 - `BR-151a`: Cancelling an order updates status to `CANCELLED`, records `cancellation_reason`, status history, and audit log.
 - `BR-151b`: Sub Warehouse Admin is confined to own warehouse (other warehouse is 404).
+
+---
+
+### BR-152 [rule 1 of 2] — Reporting an issue against an order
+| | |
+|---|---|
 | **Source** | Code review 2026-11-16 (Batch 7 / P0-60) |
 | **Status** | ENFORCED |
 | **Layer** | Server-side: `apps/api/src/modules/orders/`, `apps/api/src/modules/warehouse-ops/` |
@@ -3830,7 +3841,7 @@ An authorized administrator can cancel an order via `POST /admin/orders/{id}/can
 Reporting an issue against an order via `POST /admin/orders/{id}/issues`:
 1. Requires `warehouse.issue.manage` permission within caller's warehouse scope.
 2. Accepts `{ lineItemIds?: string[], issueType: string, description: string }`.
-3. Records an issue directly in `warehouse_issues` linked to the order (`order_id`, `order_line_ids`), auto-generates a sequential `issue_number` (`ISS-xxxx`), and sets category (`QUALITY` or `OTHER`).
+3. Records an issue directly in `warehouse_issues` linked to the order (`order_id`, `order_line_ids`), auto-generates a sequential `issue_number` (`ISS-xxxx`; issues raised elsewhere use `WI-000001`, BR-103), and sets category (`QUALITY` or `OTHER`).
 4. Writes an audit log row and returns `{ id, issueNumber, status }` so the admin screen can navigate directly to `M4S09`.
 5. Honours `Idempotency-Key`: Replaying returns the stored response without creating a second issue.
 
@@ -3841,7 +3852,7 @@ Reporting an issue against an order via `POST /admin/orders/{id}/issues`:
 
 ---
 
-### BR-153 — Admin Order Detail response parity and item identification
+### BR-153 [rule 1 of 2] — Admin Order Detail response parity and item identification
 | | |
 |---|---|
 | **Source** | Code review 2026-11-16 (Batch 7 / P0-61) |
@@ -3853,7 +3864,7 @@ Reporting an issue against an order via `POST /admin/orders/{id}/issues`:
 The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 1. Exposes `pickupType` (`'WAREHOUSE_PICKUP'` or `'HOME_DELIVERY'`) and `notes` (`cancellation_reason` or notes text).
 2. Each item in `items[]` exposes `id` (`order_items.id`), enabling client-side reconciliation with RMA return items without array-position matching.
-3. Each event in `timeline[]` exposes `actor` (`users.full_name`) and `note` (`order_status_history.note`).
+3. Each event in `timeline[]` carries only `fromStatus`, `toStatus` and `at`. The actor name and note are NOT returned: free text can name a farmer (BR-99).
 4. `GET /admin/orders` list items expose both `buyerName` and `customerName`, and `packedAt`.
 
 **Test contract.**
@@ -3991,7 +4002,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-160 — Customer Creation, Profile Management, Role Merging, and GSTIN Governance
+### BR-160 [rule 1 of 2] — Customer Creation, Profile Management, Role Merging, and GSTIN Governance
 | | |
 |---|---|
 | **Source** | Owner decision 2026-11-16 (Batch 9 / Add Customer form & GSTIN enablement) |
@@ -4035,7 +4046,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-161 — Zone Reference Surface and Farmer Admin Geographic Scoping
+### BR-161 [rule 1 of 2] — Zone Reference Surface and Farmer Admin Geographic Scoping
 | | |
 |---|---|
 | **Source** | Owner decision 2026-11-17 (Batch 10 / Zones Priority 1) |
@@ -4065,7 +4076,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-162 — Market Day Schedule Management
+### BR-162 [rule 1 of 2] — Market Day Schedule Management
 | | |
 |---|---|
 | **Source** | Owner decision 2026-11-17 (Batch 11 / Antigravity Gap 8) |
@@ -4084,7 +4095,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-163 — Order Queue Summary Breakdown
+### BR-163 [rule 1 of 2] — Order Queue Summary Breakdown
 | | |
 |---|---|
 | **Source** | Owner decision 2026-11-17 (Batch 11 / Antigravity Gap 7) |
@@ -4155,7 +4166,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-142 — A certificate's document is read only through a short-lived signed URL, issued to the farmer who uploaded it
+### BR-142 [rule 2 of 3] — A certificate's document is read only through a short-lived signed URL, issued to the farmer who uploaded it
 | | |
 |---|---|
 | **Source** | Specification gap, 2026-11-11: the farmer app's Certifications "View" opened the certificate's `documentUrl`, the permanent storage URL from `POST /uploads/sign`, which is not readable (private container; in dev nothing served `/storage/*`, so every View was a 404). Extends BR-36 and BR-54's signed-URL doctrine (BR-54c) to every certificate, not only the first one shown in `GET /farmers/me/documents`. |
@@ -4183,7 +4194,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-142 — A first sign-in by OTP leads to creating a password; afterwards password and OTP both sign in
+### BR-142 [rule 3 of 3] — A first sign-in by OTP leads to creating a password; afterwards password and OTP both sign in
 | | |
 |---|---|
 | **Source** | Product decision, 2026-11-10 (owner): "A first-time user does not have a password. They log in with OTP, are then taken to Create password, and from then on may sign in with password or OTP. A returning user who already has a password and signs in with OTP is not asked again." Extends BR-32 (OTP), BR-81a / BR-112c (accounts created with no password) |
@@ -4195,7 +4206,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 1. **Whether a password exists.** `GET /auth/me` (and the `PATCH /auth/me` answer, which is the same shape) carries `hasPassword: boolean`, true exactly when `users.password_hash` is not null. It is derived from the existing column; there is no new column and the hash itself never leaves the server.
 2. **Setting the first password.** `POST /auth/me/set-password` `{ newPassword }` (permission `auth.password.change_own`, the caller's own account only, user id from the token) stores a bcrypt hash of `newPassword` only while the account has no password. If one is already set it is 409 `PASSWORD_ALREADY_SET` and nothing is written: changing a password still needs the current one (`/auth/me/change-password`) or an OTP reset (`/auth/reset-password`). The write is a single conditional `UPDATE ... WHERE password_hash IS NULL`, so two concurrent requests set it once and the loser gets the 409. The length policy is the one reset and change already use (10 to 128 characters, 422 otherwise). No session is revoked: the caller has just proved the mobile number by OTP and there was no earlier credential that could have leaked. One `audit_log` row (`auth.password.set_initial`, entity `user`, no password material) is written in the same transaction.
 3. **Password login is unchanged.** `POST /auth/login` for an account with no password stays 401 `UNAUTHENTICATED` with the same detail as an unknown mobile or a wrong password, so the response never reveals that an account exists or has no password. The mobile Login screen shows, for every `UNAUTHENTICATED`, a message that also points to OTP sign-in.
-4. **Client routing.** Whenever the mobile app resolves a signed-in account from `/auth/me` (after an OTP verify, on session restore from Splash, after a social login) and `hasPassword` is `false`, it opens Create Password before any role shell. The screen has no back or skip control; it starts a fresh back stack, so Android back leaves the app instead of reaching the shell, and the next cold start (Splash, same `/auth/me`) opens it again. When `hasPassword` is `true`, or absent (an older server), the account goes straight to its role route. After a successful set the app reloads `/auth/me` and continues through the normal role routing.
+4. **Client routing.** Whenever the mobile app resolves a signed-in account from `/auth/me` (after an OTP verify, on session restore from Splash, after a social login) and `hasPassword` is `false`, it opens Create Password (except for a customer-only account, which is passwordless: BR-153, customer OTP sign-in) before any role shell. The screen has no back or skip control; it starts a fresh back stack, so Android back leaves the app instead of reaching the shell, and the next cold start (Splash, same `/auth/me`) opens it again. When `hasPassword` is `true`, or absent (an older server), the account goes straight to its role route. After a successful set the app reloads `/auth/me` and continues through the normal role routing.
 5. **Unknown number.** `POST /auth/otp/verify` for a mobile with no account answers `{ verified: true, mobile, purpose }` with no tokens (unchanged). The OTP screen shows that no account uses this number and does not call `/auth/me`; no account is created.
 6. **Unknown number at send (owner decision 2026-12-11).** The login OTP send for farmer/admin tells the user to check the number; the customer OTP endpoint (BR-142.3/BR-153g) stays uniform. `POST /auth/otp/send` with `purpose: LOGIN` for a mobile with no account and no live farmer application is 404 `NOT_FOUND`, detail "Please check the mobile number. No TOHFA account was found for it.", before any challenge is created or SMS sent; a number with a live farmer application still gets its OTP; other purposes are unchanged. This deliberately differs from item 3 and BR-153g (no account-existence answer): the farmer/admin send now reveals whether a number is registered, accepted by the owner. `POST /auth/customer/otp/send` is not affected.
 
@@ -4214,7 +4225,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-150 — Customer-to-customer wallet transfers are enabled, capped, idempotent, audited and double-entry
+### BR-150 [rule 2 of 2] — Customer-to-customer wallet transfers are enabled, capped, idempotent, audited and double-entry
 | | |
 |---|---|
 | **Source** | `apps/mobile/src/roles/customer/screens/CustomerSendMoneyScreen.tsx` (Send Money UI; the Figma screens show Send Money in the customer app only); no requirement text. Enabled 2026-11-17 by product-owner decision. Peer-to-peer movement of stored value still raises anti-money-laundering / KYC questions (see **Open**) |
@@ -4223,6 +4234,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | **Scope** | Track 1 |
 
 **Rule.**
+0. **Extended by BR-327:** confirming a transfer needs an OTP, the receiver can be given by wallet ID, and a configured fee applies.
 1. **Flag.** Unless `wallet_transfer.enabled` is the JSON boolean `true`, lookup and send are 403 `WALLET_TRANSFER_DISABLED` and nothing moves (`BR-150a`). 0150 sets it to `true`; ops may set it back to `false` at any time without a deploy.
 2. **Double entry.** A transfer writes, in ONE transaction, exactly one `TRANSFER_OUT` DEBIT on the sender's wallet, one `TRANSFER_IN` CREDIT on the recipient's wallet (created on demand) and one `wallet_transfers` row referencing both; balances change only through the ledger triggers (BR-36, `BR-150b`). Overdraft is 402 `WALLET_INSUFFICIENT` with nothing written (`BR-150c`).
 3. **Idempotency.** `Idempotency-Key` is required (422 without); it is claimed first in the same transaction; a replay returns the original 201 and moves nothing; the key with a different body is 409 `IDEMPOTENCY_KEY_REUSED` (`BR-150d`).
@@ -4251,7 +4263,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-151 — Search history is per-customer and capped; trending is k-anonymous
+### BR-151 [rule 2 of 2] — Search history is per-customer and capped; trending is k-anonymous
 | | |
 |---|---|
 | **Source** | `apps/mobile/src/roles/customer/screens/SearchScreen.tsx` ("Recent searches", "Trending Produce"); spec gap 2026-11-16, no requirement text |
@@ -4276,7 +4288,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-152 — Home banners and curated sections are admin-managed, time-windowed, audit-logged and farm-anonymous
+### BR-152 [rule 2 of 2] — Home banners and curated sections are admin-managed, time-windowed, audit-logged and farm-anonymous
 | | |
 |---|---|
 | **Source** | `apps/mobile/src/roles/customer/screens/HomeScreen.tsx` (hero banner, curated rails), `apps/mobile/src/roles/customer/api/catalog.ts` (`heroBanners`); spec gap 2026-11-16 |
@@ -4302,7 +4314,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-153 — Customers sign in (and sign up) with mobile + OTP; no password required
+### BR-153 [rule 2 of 2] — Customers sign in (and sign up) with mobile + OTP; no password required
 | | |
 |---|---|
 | **Source** | Product decision, 2026-11-17 (owner-approved customer passwordless login). Extends BR-32 (OTP), BR-142 (accounts with no password) |
@@ -4351,7 +4363,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-160 — A customer's profile, addresses and account are their own; deletion anonymises, never erases ledgers
+### BR-160 [rule 2 of 2] — A customer's profile, addresses and account are their own; deletion anonymises, never erases ledgers
 | | |
 |---|---|
 | **Source** | Derived rule (added 2026-11-16): customer app profile, address book and delete-account screens; owner decision 2026-11-16 (pickup AND home delivery). `docs/rbac.json` `customer.profile.edit`, `customer.gst_details.manage` (existing) and `customer.address.manage_own`, `customer.account.delete_own` (new spec-gap codes, CUSTOMER `own` only); migration 0090 |
@@ -4359,27 +4371,29 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | **Layer** | `customer-profile` and `customer-addresses` services, mounted at `/customers/me` and `/customers/me/addresses` |
 | **Scope** | Track 1 |
 
-**Rule.** Every read and write is keyed on the resolved scope's customer id; a scope without one, another customer's or a deleted address is 404, never 403 (BR-36). Addresses: soft delete; the first address becomes the default; exactly one live default per customer, changed in one transaction that clears the old one first and keeps `customers.default_address_id` in step; deleting the default leaves none. Profile: name, age, gender, harvest preferences and photo key are editable; email changes only after verifying a code sent to the new address (stored hashed, expiry `email_otp_ttl_minutes`, lock after `otp_max_attempts` wrong tries, length `otp_length`; an email held by another live user is 409; no email provider exists yet, so the send is 501 in production). GST details (`customer.gst_details.manage`) are validated (GSTIN format; business name for B2B/HORECA), un-verify a changed GSTIN and are audited. Delete account (`customer.account.delete_own`) is refused with 409 while the wallet balance is non-zero or an order is still open; otherwise users/customers PII is blanked (mobile replaced by an unassignable `+999…` placeholder), addresses are blanked and soft-deleted, sessions revoked, and an audit row without PII is written, all in one transaction. Orders, wallet transactions, status history and the audit log are untouched (CLAUDE.md 2.3).
+**Rule.** Every read and write is keyed on the resolved scope's customer id; a scope without one, another customer's or a deleted address is 404, never 403 (BR-36). Addresses: soft delete; the first address becomes the default; exactly one live default per customer, changed in one transaction that clears the old one first and keeps `customers.default_address_id` in step; deleting the default leaves none. Profile: name, age, gender, harvest preferences and photo key are editable; email changes only after verifying a code sent to the new address (stored hashed, expiry `email_otp_ttl_minutes`, lock after `otp_max_attempts` wrong tries, length `otp_length`; an email held by another live user is 409; when no email provider is configured the send is 503 `EMAIL_NOT_CONFIGURED`, BR-184). GST details (`customer.gst_details.manage`) are validated (GSTIN format; business name for B2B/HORECA), un-verify a changed GSTIN and are audited. Delete account (`customer.account.delete_own`) is refused with 409 while the wallet balance is non-zero or an order is still open; otherwise users/customers PII is blanked (mobile replaced by an unassignable `+999…` placeholder), addresses are blanked and soft-deleted, sessions revoked, and an audit row without PII is written, all in one transaction. Orders, wallet transactions, status history and the audit log are untouched (CLAUDE.md 2.3).
 
 **Test contract.** `customer-addresses.test.ts`, `customer-profile.test.ts`: one default; cross-customer 404 on every address operation; soft delete clears the default; email set only after the OTP verifies; wrong codes lock; GST validated and audited; deletion refused with money or an open order; deletion anonymises and audits.
 
 ---
 
-### BR-161 — Checkout offers pickup and home delivery; totals are integer paise with GST from system_config
+### BR-161 [rule 2 of 2] — Checkout offers pickup and home delivery; totals are integer paise with GST from system_config
 | | |
 |---|---|
-| **Source** | Owner decision 2026-11-16 (pickup AND home delivery; payment stays wallet-only, BR-17); amends BR-21; applies BR-98's GST formula to online orders |
+| **Source** | Owner decision 2026-11-16 (pickup AND home delivery; payment methods are BR-17 as amended); amends BR-21; applies BR-98's GST formula to online orders |
 | **Status** | DERIVED |
-| **Layer** | `orders` service checkout; `system_config.home_delivery_enabled` (migration 0090, default true), `delivery_fee`, `free_delivery_threshold`, `retail_gst_rate_percent` |
+| **Layer** | `orders` service checkout; `system_config.home_delivery_enabled` (migration 0090; `false` since 0274), `delivery_fee`, `free_delivery_threshold`, `retail_gst_rate_percent` |
 | **Scope** | Track 1 |
 
-**Rule.** `PICKUP`/`WAREHOUSE_PICKUP` and `HOME_DELIVERY`/`DELIVERY` are client aliases of the `fulfilment_type` values `PICKUP` and `DELIVERY`; responses carry the stored value. A delivery order needs `home_delivery_enabled` (else 501), the caller's own live address (else 404), a date of today or later in Asia/Kolkata and a slot (422), and a slot row that is active and not full (409; a date/slot with no slot row is not capacity-limited). A pickup order stores no address, date or slot. Totals in integer paise: subtotal = sum of cart lines; delivery fee only for delivery below the free threshold; GST = round_half_up(subtotal x rate% / 100) once per order (BR-98; missing/invalid rate falls back to 0 and logs, BR-98i); discount 0; total = subtotal + fee + GST. The wallet comparison and shortfall use the Money helpers, never `Number()`.
+**Pickup only since 2026-12-26 (BR-21).** The delivery parts below describe existing code, switched off with `home_delivery_enabled = false` (migration 0274).
+
+**Rule.** `PICKUP`/`WAREHOUSE_PICKUP` and `HOME_DELIVERY`/`DELIVERY` are client aliases of the `fulfilment_type` values `PICKUP` and `DELIVERY`; responses carry the stored value. A delivery order needs `home_delivery_enabled` (else 501), the caller's own live address (else 404), a date of today or later in Asia/Kolkata and a slot (422), and a slot row that is active and not full (409; a date/slot with no slot row is not capacity-limited). A pickup order stores no address, date or slot. Totals in integer paise: subtotal = sum of cart lines; delivery fee only for delivery below the free threshold; GST = round_half_up(subtotal x rate% / 100) once per order (BR-98; missing/invalid rate falls back to 0 and logs, BR-98i); discount 0; total = subtotal + delivery fee + handling fee (BR-200) + GST. The wallet comparison and shortfall use the Money helpers, never `Number()`.
 
 **Test contract.** `orders.pricing.test.ts` (`BR-98a`/`b`/`c`/`d`, fee threshold, aliases, Kolkata date); `orders.test.ts` `BR-21a` (delivery checkout with own address, fee, slot booking).
 
 ---
 
-### BR-162 — Reorder rebuilds the cart from an own past order, subject to today's availability
+### BR-162 [rule 2 of 2] — Reorder rebuilds the cart from an own past order, subject to today's availability
 | | |
 |---|---|
 | **Source** | Requirements FR-C05 (reorder); `docs/rbac.json` `order.reorder_own` |
@@ -4392,7 +4406,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
-### BR-163 — Customers are notified of order confirmation, dispatch, handover and wallet credits, after commit
+### BR-163 [rule 2 of 2] — Customers are notified of order confirmation, dispatch, handover and wallet credits, after commit
 | | |
 |---|---|
 | **Source** | Derived rule (added 2026-11-16); `apps/api/src/events/bus.ts`, notification templates `ORDER_CONFIRMED`, `ORDER_DISPATCHED`, `ORDER_DELIVERED`, `WALLET_CREDITED` |
@@ -4469,7 +4483,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | **Status** | DERIVED |
 | **Layer** | catalog serializer, crop_master (0141), admin crop PATCH |
 
-**Rule.** `crop_master` carries nullable tasteNotes, harvestSeason, originRegion (a generic region such as Nilgiris, never a farm, farmer or village: BR-16), farmingType (ORGANIC/NATURAL/CONVENTIONAL), packSize + packUnit (KG/G/PIECE/BUNCH/DOZEN/PACK, set together, sales-unit label only: `unit` stays kg and orders stay in kg), compareAtPrice (MRP per kg) and the flags isComingSoon, comingTomorrow, isUnsalable; shelfLifeDays already existed. `discountPercent = floor((MRP - price) * 100 / MRP)` computed in integer paise, null unless MRP > price; it is display only and the order discount stays 0. ratingAverage / ratingCount aggregate `order_review_items` per product; farm ratings are untouched (BR-06). `sort=just_arrived` orders by most recently allocated to ONLINE. Set through the existing admin crop PATCH (`admin.crop_taxonomy.manage`, audited). The Product serializer stays a positive allow-list.
+**Rule.** `crop_master` carries nullable tasteNotes, harvestSeason, originRegion (a generic region such as Nilgiris, never a farm, farmer or village: BR-16), farmingType (ORGANIC/NATURAL/CONVENTIONAL), packSize + packUnit (KG/G/PIECE/BUNCH/DOZEN/PACK, set together, sales-unit label only: `unit` stays kg and orders stay in kg), compareAtPrice (MRP per kg) and the flags isComingSoon, comingTomorrow, isUnsalable; shelfLifeDays already existed. `discountPercent = floor((MRP - price) * 100 / MRP)` computed in integer paise, null unless MRP > price; it is display only and the order discount stays 0. (Owner decision 2026-12-23, NOT BUILT: a discount entered per crop and grade will lower the final price, see BR-09.) ratingAverage / ratingCount aggregate `order_review_items` per product; farm ratings are untouched (BR-06). `sort=just_arrived` orders by most recently allocated to ONLINE. Set through the existing admin crop PATCH (`admin.crop_taxonomy.manage`, audited). The Product serializer stays a positive allow-list.
 
 **Test contract.** `catalog.test.ts` (BR-181 cases, BR-16b key list).
 
@@ -4483,7 +4497,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | **Status** | DERIVED |
 | **Layer** | orders service (orders.display.ts) |
 
-**Rule.** Order detail/checkout responses carry `paymentMethod`, `paymentMethodLabel` (e.g. Wallet) and, for PICKUP orders, `pickupCode` = `PICKUP-` + the last four digits of the order-number sequence (null for DELIVERY). The code is a quotable reference, not a secret and not the handover OTP (BR-20: hashed, shown once, verified by staff). Order share links are out of scope.
+**Rule.** Order detail/checkout responses carry `paymentMethod`, `paymentMethodLabel` (e.g. Wallet) and, for PICKUP orders, `pickupCode` = `PICKUP-` + the last four digits of the order-number sequence (null for DELIVERY). The code is a quotable reference, not a secret and not the handover OTP (BR-20: only its hash is stored, sent to the customer by SMS and in-app once built, verified by staff). Order share links are out of scope.
 
 **Test contract.** `orders.display.test.ts`; detail assertion in `orders.test.ts`.
 
@@ -4709,6 +4723,8 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Rule.** `POST /orders/quote` takes the checkout body (no `Idempotency-Key`) and returns what `POST /orders` would charge for the caller's cart right now: the cart lines, `subtotal`, `deliveryFee`, `handlingFee`, `gstRateBasisPoints`, `gstAmount`, `discount` (0), `totalAmount`, `freeDeliveryThreshold`, `walletBalance`, `walletSufficient` and `shortfall` (total − balance when insufficient, else `0.00`, the same figure as the BR-192 problem member), the cart lock (`lockExpiresAt`, `lockExpired`) and, for a delivery, the chosen slot (BR-201). Quote and checkout call ONE pricing path (`priceCart` → `computeCheckoutTotals`) with the same inputs, so `quote.totalAmount` equals the placed order's `totalAmount` by construction. `total = subtotal + delivery + handling + gst − discount`, integer paise: delivery = `system_config.delivery_fee` for a DELIVERY order below `free_delivery_threshold`, else 0; handling = `system_config.handling_fee` (default `0.00`, pickup and delivery alike, outside the GST base; a missing, malformed or negative value is 0); GST per BR-98. The handling fee is stored on the order (`orders.handling_fee`, migration 0170). A quote reserves, debits, books and creates nothing (it reads the wallet balance without creating a wallet). It fails like checkout does (403 without a customer id per BR-187, 404 without a cart, 404 for a foreign address, 422 for a past date or missing slot, 501 for a non-wallet method or disabled delivery, 409 `SLOT_FULL`), except that an expired lock is reported (`lockExpired: true`), not refused. Permission: `order.place`.
 
+**Amended 2026-12-23 by BR-337.** A cart line whose batch has expired is 409 `STOCK_UNAVAILABLE` at the quote too, as at checkout.
+
 **Test contract.** `apps/api/src/modules/orders/orders.quote.test.ts` (`BR-200a` property test over 300 random carts and configs: quote totals equal what checkout writes, and a quote calls no write method; `BR-200b`..`BR-200d`), `orders.pricing.test.ts` (`BR-200` handling fee and wallet coverage), `orders.quote.db.test.ts` (quote changes no allocation, wallet, cart, slot or order row; the order then placed has the quoted total).
 
 ### BR-201 — Delivery slot availability is readable and a full slot is refused with SLOT_FULL
@@ -4731,7 +4747,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | **Status** | DERIVED |
 | **Layer** | `apps/api/src/modules/catalog/` |
 
-**Rule.** `GET /catalog/products/{id}` keeps every existing field (the lowest sellable grade, unchanged) and adds `variants[]`: one entry per sellable grade of the crop, sorted by grade, each `{grade, pricePerKg, availableKg, compareAtPrice, discountPercent, flags{isComingSoon, comingTomorrow, isUnsalable}}`, computed by the same pooled, shelf-capped (BR-100) aggregate as the detail and serialized through the BR-16 allow-list. List rows keep their (id, grade) identity. `ratingAverage`/`ratingCount` (product reviews only; farm ratings untouched, BR-06) are on list items and on the detail. The crop master has no variety grouping field, so no `variety` is exposed; `farm_crops.seed_variety` is farm-side data and never reaches a customer (BR-16).
+**Rule.** `GET /catalog/products/{id}` keeps every existing field (the lowest sellable grade, unchanged) and adds `variants[]`: one entry per sellable grade of the crop, sorted by grade, each `{grade, pricePerKg, availableKg, compareAtPrice, discountPercent, flags{isComingSoon, comingTomorrow, isUnsalable}}`, computed by the same pooled, shelf-capped (BR-100) aggregate as the detail and serialized through the BR-16 allow-list. List rows keep their (id, grade) identity. `ratingAverage`/`ratingCount` (product reviews only; farm ratings untouched, BR-06) are on list items and on the detail. The crop master's `variety` (BR-257) is not exposed here; `farm_crops.seed_variety` is farm-side data and never reaches a customer (BR-16).
 
 **Test contract.** `apps/api/src/modules/catalog/catalog.variants.test.ts` (`BR-202a`..`BR-202d`, BR-16 no-farm-field, HTTP integration).
 
@@ -4744,6 +4760,8 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | **Layer** | `apps/api/src/modules/cart/`, `apps/api/src/db/shelfAvailability.ts` |
 
 **Rule.** Every line of a cart response (`GET`/`PUT /cart`, `POST /cart/items`) carries `availability` and `availableKg`. `backed` = the part of the line's hold still on its batch's shelf (`qty_available` − all claims ≥ 0 means fully backed; a batch that is not `ACTIVE` backs nothing); `more` = the further effective ONLINE availability (BR-100) of the same product and grade at the line's warehouse. `UNAVAILABLE` when backed < line quantity (checkout would 409), else `LOW_STOCK` when more < `system_config.cart_low_stock_threshold_kg` (default 2), else `OK`. `availableKg = backed + more`. Computed in integer grams; read-only.
+
+**Amended 2026-12-23 by BR-337.** A batch past its expiry date backs nothing and adds nothing to `more`.
 
 **Test contract.** `apps/api/src/modules/cart/cart.availability.test.ts` (`BR-203a`..`BR-203d` and the HTTP integration: OK, LOW_STOCK, then UNAVAILABLE once the batch leaves the shelf).
 
@@ -5049,7 +5067,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | **Scope** | Track 1 |
 
 **Rule.**
-1. **Same transaction.** Every successful `POST /orders` (channel `ONLINE`) issues exactly one `SALE_RETAIL` invoice, status `ISSUED`, inside the checkout transaction, after the wallet debit, the order and its `SALE` stock ledger rows. If the invoice cannot be issued the whole checkout rolls back (no debit, no order, no stock movement). The order's money is unchanged: the invoice is built from the stored order.
+1. **Same transaction.** (Wallet orders. A UPI, card or net banking order gets its invoice when the payment is confirmed: BR-315, BR-316.) Every successful `POST /orders` (channel `ONLINE`) issues exactly one `SALE_RETAIL` invoice, status `ISSUED`, inside the checkout transaction, after the wallet debit, the order and its `SALE` stock ledger rows. If the invoice cannot be issued the whole checkout rolls back (no debit, no order, no stock movement). The order's money is unchanged: the invoice is built from the stored order.
 2. **Number.** From the existing gap-free `R` series counter (migration 0062): `TOH/<fiscal year>/R/<seq>`.
 3. **Lines.** One line per order item: description `<crop_master.name> - <grades.name>` (product and grade only), qty, unit (`crop_master.default_unit`), unit price and line total as stored on the order item, HSN from `crop_master.hsn_code` when set (else the existing `0709` default). A delivery fee and a handling fee, when charged, are one line each (qty 1, no HSN, GST rate 0: fees are not taxed, BR-200).
 4. **GST.** The goods lines carry the rate checkout priced with, `system_config.retail_gst_rate_percent` (BR-98, default 0, never a constant); the invoice GST is the order's `gst_amount` (once per invoice on the goods subtotal), split CGST/SGST to the paisa. Lines + GST must equal the order total exactly in integer paise; an order that does not add up (e.g. a non-zero discount, which an invoice line cannot carry) is refused, never invoiced with a different amount.
@@ -5379,7 +5397,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 2. A crop is eligible for `RESTOCKING_SOON` only when it is active (`is_active`, not deleted), its category is active, and it is not flagged `isUnsalable` (BR-181). A crop with stock is never also returned as `RESTOCKING_SOON`.
 3. A `RESTOCKING_SOON` product has `grade` null, `pricePerKg` null (no stock means no sale price to quote; the retail price can change before restock, so none is shown), `availableQty` `0.000`, `compareAtPrice` and `discountPercent` null, `warehouseIds` empty and the detail's `variants` empty. Crop-level display metadata (BR-181: name, photo icon, taste notes, season, region, flags, rating) is shown as for any product.
 4. `GET /catalog/products` and `GET /catalog/search` list `IN_STOCK` items first (in the requested sort), then `RESTOCKING_SOON` items by name, within the same `limit`. Restocking items fill only a page that has no further in-stock rows (`hasMore` false); a `grade` filter returns `IN_STOCK` only. `GET /catalog/products/{id}` of such a crop is 200 with `availability: RESTOCKING_SOON` instead of 404; an unknown, inactive, deleted or unsalable crop stays 404. `featured` on the home stays `IN_STOCK` only; curated rails (BR-152) may show restocking items.
-5. Not purchasable, enforced server-side: a cart add for a crop with no ONLINE stock is refused by the existing cart path (404 `NOT_FOUND` when no retail price exists for the grade, else 409 `STOCK_UNAVAILABLE`, nothing reserved; BR-12c / BR-100b), so no cart line and no order can carry it. No new error code.
+5. Not purchasable, enforced server-side: a cart add for a crop with no ONLINE stock is refused by the existing cart path (404 `NOT_FOUND` when neither a retail price nor a ceiling exists for the grade, BR-283, else 409 `STOCK_UNAVAILABLE`, nothing reserved; BR-12c / BR-100b), so no cart line and no order can carry it. No new error code.
 6. BR-16 holds: the `RESTOCKING_SOON` row is built from `crop_master` and `categories` only (never a listing, batch, farm or farmer table) and serialized through the same positive allow-list as every Product.
 
 **Failure mode if unenforced.** Customers see an empty shop until farmers list (the reported problem), or a restocking item shows a fabricated price (the old `50.00` fallback) or a buy button, or the "coming soon" query joins farm data and leaks the source farm.
@@ -5511,7 +5529,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 2. **API.** `POST /admin/crop-master` accepts optional `supportedGrades` (absent = `[]`); `PATCH /admin/crop-master/{id}` accepts `supportedGrades`, which REPLACES the whole set (`[]` clears it, absent leaves it, `null` is refused). Values are accepted in any order with repeats; they are stored and returned de-duplicated in the canonical order `GRADE_1, GRADE_2, GRADE_3`. `REJECT`, an unknown value (`GRADE_A`, `A`, lower case, free text) or a non-array is 422 `VALIDATION_FAILED` keyed under `body.supportedGrades`, and nothing is written. Every `CropMaster` response (admin `GET/POST/PATCH /admin/crop-master`, farmer `GET /farmers/me/crop-master`) carries `supportedGrades` (`[]` when none), read canonically whatever order was stored.
 3. **Backward compatibility.** `crop_master.grade_system` and the `gradeSystem` field stay (accepted, stored, returned) and are marked DEPRECATED in `docs/openapi.yaml`. Migration 0229 backfills `supported_grades` from `grade_system` where the text mentions G1 / G2 / G3 (also `Grade 1`, `GRADE_2`; a standalone 1-3, so `G12` is not G1), e.g. `Grade (G1), Grade (G2)` -> `{GRADE_1, GRADE_2}`; every other row keeps `{}`.
 4. **Audit.** Unchanged mechanism (one `crop_taxonomy.crop_master.create` / `.update` row in the same transaction); before/after carry `supportedGrades`, and a changed set is in `changed_fields`.
-5. **Not enforced anywhere yet (deliberate).** Nothing checks listings, pricing, retail prices or goods receipts against a crop's `supportedGrades`; whether and where to enforce it is an owner decision still to be made, so enforcement is a deliberate follow-up, not an omission.
+5. **Enforced only in bulk fair pricing (BR-281).** Nothing else checks listings, retail prices or goods receipts against a crop's `supportedGrades`; whether and where to enforce it is an owner decision still to be made, so enforcement is a deliberate follow-up, not an omission.
 
 **Failure mode if unenforced.** The grades a crop supports stay free text that no query can use, typed differently by every admin; a crop declares `REJECT` as something it sells; the same grade is stored twice or in a random order and every screen shows it differently; or an old client that still sends `gradeSystem` breaks.
 
@@ -5925,7 +5943,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 - `BR-290g` The calendar screen's month picker, category chips, three sections, errors, refresh and navigation; the community section unchanged.
 - `BR-290h` The crop detail: season strip, stages, prices per grade, community released / not released / unavailable, own plantings; `BR-290h: never derives a withheld community figure`.
 
-**Open owner items.** D1 (the meaning of `season_months`, and the research disputes the stored months of pear, potato and passion fruit, `docs/crop-data-sources.md`), D5–D14 (month-view sections, community on the month view, month range, layout, price rows, colours, names, stages, own plantings, days text) are implemented as the recommended defaults and await the owner. New Crop's `DEFAULT_MATURITY_DAYS = 75` still sets every crop's expected harvest to planted + 75 days instead of the crop's `duration_days` (follow-up, not done here).
+**Open owner items.** D1 (the meaning of `season_months`, and the research disputes the stored months of pear, potato and passion fruit, `docs/crop-data-sources.md`), D5–D14 (month-view sections, community on the month view, month range, layout, price rows, colours, names, stages, own plantings, days text) are implemented as the recommended defaults and await the owner. New Crop's fixed 75-day harvest was removed by BR-301.
 
 ### BR-291 — The TOHFA Calendar month also lists the TOHFA platform events for that month, read from the existing farmer calendar endpoint
 
@@ -6695,6 +6713,8 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 - The line-order hand-out of item 3.
 - **Reassigned orders.** Only stock set aside at the order's CURRENT warehouse counts. An order reassigned after checkout (`POST /admin/orders/{id}/assign-warehouse`, BR-27) keeps its `SALE` rows at the original warehouse, so at the new warehouse it reads short unless that warehouse's free shelf covers it. This follows the owner's wording ("from that warehouse's batches"); the dev data of 2026-12-15 has two such orders (placed at Kotagiri, reassigned to Ooty, already past packing). Whether a reassignment should move the set-aside is an owner question.
 
+**Amended 2026-12-23 by BR-337.** The free shelf counts unexpired batches only, and while an order is `CONFIRMED` stock set aside from a batch that has since expired is not counted in `setAsideKg`.
+
 **Failure mode if unenforced.** Warehouse staff see shortages for orders whose stock is already set aside (and the dashboard inflates the count), chase stock that is not missing or hold up packing; or, read the other way, an order without its stock is packed as if covered.
 
 **Test contract.** `apps/api/src/modules/orders/fulfilment.stockcheck.test.ts` (unit: `BR-320: …` covered by set-aside; free shelf fills the gap; real shortage; cancelled/restocked netting; exact grams; same crop+grade lines; summary counts only CONFIRMED orders with a shortage; out-of-scope order 404 and out-of-scope summary filter 0), `apps/api/src/modules/orders/fulfilment.stockcheck.db.test.ts` (PostgreSQL, rolled back: the shared SQL on a real ledger, ORDER_CANCEL netting, summary agrees with the single-order check), `apps/mobile/src/roles/admin/tests/orders_stock_check.test.ts` (mappers and wiring).
@@ -6728,6 +6748,8 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 - Close short has no Idempotency-Key (no money moves; a repeat is the 409) and does not notify the farmer.
 
 **Failure mode if unenforced.** A short farmer delivery leaves no record of how much was missing or why, the purchase order still looks fully open, the farmer never learns the warehouse received less, and an order whose balance will never come sits in the incoming queue forever; or a client-side figure decides the shortfall.
+
+**Amended 2026-12-23 by BR-335.** On a delivery made with a token there is no order yet: `expectedKg` is the agreed quantity, the reason rules are the same, and the shortfall is final (one token is one delivery), so rules 4 and 5 (`PARTIALLY_RECEIVED`, close short) apply only to orders raised before BR-335.
 
 **Test contract.** `apps/api/src/modules/goods-receipts/goods-receipts.shortfall.test.ts` (unit, `BR-321: …`: server-computed shortfall from the outstanding quantity including a second receipt on the same order, exact grams, missing reason 422, OTHER needs a note, reason ignored when not short, closed-short order 409, audit carries the purchase-order move, notification after commit with the code and never the note, notification failure does not fail the receipt), `apps/api/src/modules/purchase-orders/purchase-orders.close-short.test.ts` (unit: close moves to RECEIVED with an audit row, 409 from any other status, out-of-scope 404, audit failure rolls back, body rules), `apps/api/src/rbac/rbac.test.ts` (grant rows), `apps/mobile/src/roles/admin/tests/receiving_shortfall.test.ts` (mappers and wiring). The SQL runs only against a database with 0264 applied (the existing DATABASE_URL-gated goods-receipt suites exercise it).
 
@@ -6884,7 +6906,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 4. Opening a row uses the existing `GET /admin/customers/{customerId}/support-tickets/{ticketId}`; replying uses the existing double-gated `POST .../replies` (BR-97d), unchanged.
 5. App: the central entry ("Support Tickets") is drawn on the customers list of the shared customer flow (Main, Sub and Tohfa hosts) and as a quick action on the Customers Management hub (Super / Tohfa), only when the signed-in admin holds `customer.support_history.view`; it is therefore hidden for Farmer Admin. A row opens the existing ticket detail for that row's customer. The detail now offers a reply box only when the admin holds BOTH `customer.support_history.view` and `support.ticket.respond` and the ticket is not `CLOSED` (BR-97i); a server refusal (422 naming a farmer, 409 closed) is shown under the box. A sent reply refreshes the thread, that customer's ticket list and the inbox. Strings are in English and Tamil.
 
-**UNCONFIRMED defaults (owner to confirm).** (a) Sort is by creation time, not last activity; (b) the inbox has no ticket-summary counts (none exist in the API); (c) the farmer helpdesk screen (`AdminSupportScreen`, farmer tickets) is left unchanged and is not the entry point: it is not reachable from any admin navigation today; (d) the reply composer has no approved design yet (shared card / input / button styles); (e) a CANCELLED ticket (BR-196) still takes a reply, as the server allows (BR-97i refuses only CLOSED).
+**UNCONFIRMED defaults (owner to confirm).** (a) Sort is by creation time, not last activity; (b) the inbox has no ticket-summary counts (none exist in the API); (c) the farmer helpdesk screen (`AdminSupportScreen`, farmer tickets) is left unchanged and is not the entry point: it is not reachable from any admin navigation today. **Owner decision 2026-12-23, NOT BUILT:** the farmer's "Help & Support" and the admin's "Disputes" are the same thing (BR-331); how the two are joined is still to be planned; (d) the reply composer has no approved design yet (shared card / input / button styles); (e) a CANCELLED ticket (BR-196) still takes a reply, as the server allows (BR-97i refuses only CLOSED).
 
 **Failure mode if unenforced.** A warehouse admin reads tickets of customers never seen at their warehouse; a Farmer Admin reads customer tickets; one customer's farmer or contact data leaks into another row through a merged redaction list; tickets go unanswered because nobody opens every customer.
 
@@ -6940,19 +6962,299 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 ---
 
+### BR-331 — A farmer dispute is mediated in the admin's own zone, never by the farmer who raised it; only TOHFA or Super Admin pays, once, up to the claim
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-23 (D1 own zone, D2 no payment by a Farmer Admin, D3 payment capped at the claim, D6 design-only fields left out of version 1) |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/disputes/`. Permissions `dispute.farmer.mediate` (FARMER_ADMIN narrowed from `all` to `own`), `dispute.farmer.settle` (new: SUPER_ADMIN and TOHFA_ADMIN `all`, others `none`), `dispute.farmer.manage_own`. No migration, no new error code |
+| **Scope** | Track 1 (farmer disputes) |
+
+**Rule.**
+1. **Zone.** A Farmer Admin lists, reads, mediates and notes only disputes of farmers in an assigned zone. Any other dispute is left out of the list and is the same 404 as an unknown id, never 403.
+2. **Own dispute.** Nobody mediates or adds a note to a dispute raised by their own farmer account (matched on the user id or the farmer id), under any role: 403 `SELF_APPROVAL_FORBIDDEN`, with a `DENIED` audit row that is committed. Because the admin view carries internal notes, an own dispute is 404 on the admin detail and left out of the admin list; the farmer reads it on the farmer route.
+3. **Steps.** `OPEN` → `UNDER_MEDIATION`, `ESCALATED`, `DISMISSED`; `UNDER_MEDIATION` → `RESOLVED`, `ESCALATED`, `DISMISSED`; `ESCALATED` → `RESOLVED`, `DISMISSED`. `RESOLVED` and `DISMISSED` are final. Any other step is 409 `INVALID_STATE_TRANSITION`. The dispute row is locked while the step is decided.
+4. **Escalated.** Deciding an escalated dispute needs `dispute.farmer.settle`; without it 403 `FORBIDDEN`, audited as `DENIED`.
+5. **Money.** `resolutionAmount` is accepted only with `resolve` (else 422) and only from a holder of `dispute.farmer.settle` (else 403, audited as `DENIED`). It may not exceed `claimAmount`, and a dispute with no claim takes no positive amount (422 `VALIDATION_FAILED`). A Farmer Admin may resolve without an amount. The credit is one `wallet_transactions` row in the same transaction, at most one per dispute.
+6. **Idempotency.** `Idempotency-Key` is required. The same actor, key, dispute and body returns the first result, also after a later step; the same key with another dispute or body is 409 `IDEMPOTENCY_KEY_REUSED`. Zone and own-dispute checks run before the replay. After the key retention window (`idempotency.retention_hours`) the step rules still prevent a second payment.
+7. **History.** A later step never clears an earlier `resolution_amount`, payment reference or summary.
+8. **Raising.** `purchaseOrderId` must be the farmer's own purchase order. `orderId` is a customer order, which has no farmer of its own: it is accepted only when a `SALE` stock movement of that order drew on a batch grown by the farmer (BR-24b). Otherwise 404, the same as an unknown id. Raising a dispute writes an audit row in the same transaction.
+9. `resolutionSummary` is required for `resolve`, `escalate` and `dismiss`, and optional for `start_mediation`.
+
+**Failure mode if unenforced.** An elected farmer credits their own wallet, a resolved dispute is paid again with a new key, a payment exceeds the claim, or an admin reads and settles disputes of zones they do not serve.
+
+**Test contract.** `apps/api/src/modules/disputes/disputes.mediation.db.test.ts` (real PostgreSQL, real router); grants in `apps/api/src/rbac/rbac.test.ts`.
+- `BR-331a` Other zone → absent from the list; 404 on detail, mediate and notes; nothing written.
+- `BR-331b` Own dispute → 403 on mediate and notes for every role, by user id or farmer id, with `DENIED` audit rows; 404 on the admin detail and absent from the admin list.
+- `BR-331c` Every action from every status: the listed steps succeed, all others → 409.
+- `BR-331d` Farmer Admin on an escalated dispute → 403, audited; Super Admin → accepted.
+- `BR-331e` Farmer Admin with an amount → 403, no credit; without one → resolved. An amount on another action → 422.
+- `BR-331f` Over the claim, or no claim → 422; equal to the claim → credited.
+- `BR-331g` Second resolve with a new key → 409; two concurrent resolves → one credit.
+- `BR-331h` Replay (also concurrent, also after a later step) → first result, one credit; other dispute or body → 409; out-of-zone replay → 404.
+- `BR-331i` A later step keeps the settled amount; a paid dispute is never paid again.
+- `BR-331j` Another farmer's purchase order, or an order with none of the farmer's produce → 404, same body as unknown.
+- `BR-331k` Raising a dispute → one audit row.
+- `BR-331l` `start_mediation` without a summary → accepted; the other actions → 422.
+
+---
+
+### BR-332 — A Farmer Admin decides only on listings of their own zone, the produce goes to that zone's warehouse, and approval closes at the farmer's own counter price
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-23 (D4 warehouse, D5 price; zone rule per `docs/rbac.json` `scopeFilters[FARMER_ADMIN]`). Extends BR-07, BR-10, BR-29 |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/listings/counter-offers.{schema,service,repo}.ts` (`requireListingInScope`, `resolveDestinationWarehouse`, `approvalTerms`). No new permission or error code, no migration |
+| **Scope** | Track 1 (listing approval queue) |
+
+**Rule.**
+1. **Zone.** Approve, reject, counter-offer, the queue and the detail read reach a listing only when its farmer's zone is one of the zones assigned to the Farmer Admin. Any other listing, including one whose farmer has no zone, is the same 404 as an unknown id and nothing is written. A Farmer Admin with no zone reaches nothing. The check runs before the BR-29 check and before an idempotent replay, so a replay never returns a listing that has left the actor's zones.
+2. **Own listing.** In the actor's zone it stays 403 `SELF_APPROVAL_FORBIDDEN` with auto-routing (BR-29). In another zone it is 404: nothing is decided and nothing is routed, because the listing was never in this admin's queue.
+3. **Warehouse.** For a Farmer Admin the server sets the destination to the warehouse of the farmer's zone (`zones.warehouse_id`). `warehouseId` may be left out; a different one is 422 `VALIDATION_FAILED`. A zone that is retired, has no warehouse, or whose warehouse is inactive or deleted is 422 `WAREHOUSE_REQUIRED`; no other warehouse is guessed. Every other role must name a warehouse that exists, is active and is not deleted (422 `VALIDATION_FAILED`).
+4. **Price (every role that may approve).** When the live offer is the farmer's own counter, its price and quantity together become the final terms and the offer is `ACCEPTED`. Otherwise the asking terms apply: an admin offer the farmer has not answered is never the price, and an offer past its window (BR-10) is not live even before the sweep marks it. The purchase order carries the same terms as the listing.
+5. **Ceiling.** A farmer counter above the ceiling in effect on the day of approval is 422 `PRICE_ABOVE_CEILING` (BR-07).
+6. **Race.** If the offer is answered while the approval runs, the approval is 409 `CONFLICT` and rolls back.
+7. A listing that already has a purchase order (warehouse quality counter-offer, BR-10 note) is outside rule 4: approving it raises no order and agrees no new price.
+
+**Amended 2026-12-23 by BR-335.** Approval no longer raises the purchase order. Where this rule and its tests say "on the purchase order", the warehouse, price and quantity are now those stored with the acceptance (`listing_acceptances`); the order follows the quality check. Rule 7 still holds for an order raised before BR-335; approving a lot already delivered on a token closes it as BR-335 rule 9 says.
+
+**Failure mode if unenforced.** A Farmer Admin decides on another zone's produce by its id, sends it to a warehouse that does not serve the farmer, or approves a farmer's lower counter and has the platform pay the higher asking price.
+
+**Test contract.** `apps/api/src/modules/listings/counter-offers-br332.db.test.ts` (real PostgreSQL, real router).
+- `BR-332a` Approve, reject and counter-offer on another zone's listing → 404 with the body of an unknown id, nothing written; the same for a farmer with no zone and for an admin with no zone; queue and detail stay in the zone at `own` and `view`.
+- `BR-332b` A replayed key → 404 once the listing is outside the actor's zones.
+- `BR-332c` Own listing in the own zone → 403 and one routing row for each verb; own listing in another zone → 404, nothing written.
+- `BR-332d` No `warehouseId` → the zone's warehouse on the purchase order; the zone's warehouse named → accepted; another one → 422, nothing written.
+- `BR-332e` Zone warehouse missing, inactive or deleted → 422 `WAREHOUSE_REQUIRED`, nothing written.
+- `BR-332f` SUPER_ADMIN and TOHFA_ADMIN: missing, unknown, inactive or deleted warehouse → 422; any live warehouse → accepted.
+- `BR-332g` Farmer's live counter → its price and quantity on the listing and the purchase order; the offer is `ACCEPTED`.
+- `BR-332h` Unanswered admin offer, or an expired farmer counter → asking terms.
+- `BR-332i` Farmer counter above the current ceiling → 422 `PRICE_ABOVE_CEILING`, nothing written.
+- `BR-332j` Offer answered during the approval → 409, everything rolled back.
+
+---
+
+### BR-334 — A farmer accepting an admin's counter-offer raises the purchase order, to the warehouse of the farmer's zone
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-23 (D4), extended to acceptance |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/listings/counter-offers.service.ts` (`respondAccept`, `sendCounterOffer`, `requireZoneWarehouse`), `apps/api/src/modules/purchase-orders/purchase-orders.service.ts` (`createForListing`, `issuedBy`). No new permission or error code, no migration. Extends BR-10, BR-68, BR-332 |
+| **Scope** | Track 1 (listing negotiation) |
+
+**Rule.**
+1. **Order.** When a farmer accepts an admin's listing counter-offer, the purchase order is raised in the same transaction as the acceptance, at the offer's price and quantity, through the same path as an approval. Before this rule the listing became `ACCEPTED` with no order, and approval then refused it, so the produce could never be bought.
+2. **Warehouse.** The destination is the warehouse of the farmer's zone (`zones.warehouse_id`, active and not deleted), whichever admin role sent the offer. No other warehouse is guessed.
+3. **No dead offers.** Sending a listing counter-offer is 422 `WAREHOUSE_REQUIRED`, for every role, when the farmer's zone has no usable warehouse (no zone, retired zone, no warehouse, warehouse inactive or deleted), so a farmer is never offered terms they cannot accept. If the warehouse becomes unusable after the offer, the accept is 422 `WAREHOUSE_REQUIRED` and nothing is written.
+4. **Quality offers.** A quality counter-offer sent at goods receipt (`goods_receipt_id` set), or any offer on a listing that already has a purchase order, raises no second order, and rule 3 does not apply to it (BR-10 note, BR-106).
+5. **Replay.** A replayed `Idempotency-Key` returns the first response and raises exactly one order (BR-68).
+6. **Who.** `purchase_orders.issued_by` is the admin whose offer was accepted: that admin committed the platform to buy, and a farmer never issues an order to themselves. The `purchase.order.create` audit row names the farmer who accepted (actor and role), because that request caused the order to exist.
+7. **Response.** The farmer's response stays their `Listing`. No warehouse, order or admin data is added to it.
+
+**Amended 2026-12-23 by BR-335.** Rules 1, 5 and 6 are replaced as to timing: accepting stores the agreed terms, the zone's warehouse and the committing admin, and raises NO order; exactly one acceptance is stored on a replay. The order is raised after the quality check, still `issued_by` that admin, and its `purchase.order.create` audit row names whoever caused it then. Rules 2, 3 and 7 are unchanged. Rule 4 holds for orders raised before BR-335.
+
+**Failure mode if unenforced.** A farmer accepts an offer and the produce can never be bought (approve is 409 on an accepted listing), or the order goes to a warehouse that does not serve the farmer, or a replay raises two orders.
+
+**Test contract.** `apps/api/src/modules/listings/counter-offers-br334.db.test.ts` (real PostgreSQL, real router) and `apps/api/src/modules/listings/counter-offers.test.ts` (quality offer with a goods receipt).
+- `BR-334a` Accepting a Farmer Admin's or a TOHFA Admin's offer → one order at the offer's price and quantity, to the zone's warehouse; the offer is `ACCEPTED`; a later approve is 409 and no second order appears.
+- `BR-334b` `issued_by` is the offer's admin; the `purchase.order.create` audit row names the farmer and the `FARMER` role.
+- `BR-334c` Sending a counter-offer when the zone warehouse is missing, inactive or deleted, or the farmer has no zone → 422 `WAREHOUSE_REQUIRED` for a Farmer Admin and a TOHFA Admin, nothing written.
+- `BR-334d` The zone warehouse deactivated, deleted or unlinked after the offer → accept is 422 `WAREHOUSE_REQUIRED`, nothing written.
+- `BR-334e` A listing that already has an order, or a quality offer with a goods receipt → no second order, accepted even when the zone has no warehouse.
+- `BR-334f` A replayed key, also five in parallel → one order.
+- `BR-334g` The accept response has exactly the `Listing` keys it had before, and carries no warehouse, order or admin id.
+
+---
+
+### BR-335 — An accepted offer gives the farmer a delivery token; the purchase order is raised only for the kilograms that pass the quality check
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-23 |
+| **Status** | DERIVED (the flow, the 48 hours, "one listing, one token, one delivery, one order" and "a rejected quantity always needs a reason" are the owner's; every default under *Not covered* is an UNCONFIRMED implementer default) |
+| **Layer** | API: `apps/api/src/modules/listings/` (`counter-offers.service.ts`, `listing-acceptances.{service,repo}.ts`, `deliveryToken.ts`, `GET /listings/{id}`), `apps/api/src/modules/goods-receipts/` (`POST /admin/goods-receipts/token-lookup`, `createGoodsReceipt`, `recordQualityCheck`, `settleDeliveredLot`, `buyAtAgreedPrice`, `returnToFarmer`), job `delivery-token-expiry-sweep`; `db/migrations/0270_listing_delivery_token.sql`, `0273_listing_goods_returned_template.sql`. Client: farmer listing detail, admin Goods Receiving. No new permission or error code. Amends BR-332, BR-334, BR-321, BR-106, BR-10 (note) |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Acceptance raises no order.** When both sides agree (an admin approves, or a farmer accepts an admin's counter-offer) the listing becomes `ACCEPTED` and NO purchase order is raised. The same transaction stores the agreed quantity, price and destination warehouse, and the admin who committed the platform, in `listing_acceptances`. The zone and warehouse checks of BR-332 and BR-334 are unchanged.
+2. **Token.** The same transaction creates one 6-digit token for the listing, unique among the open tokens of its warehouse, for a single use. Only its keyed digest is stored: the digits are derived from a server key when they are shown, as the pickup QR is (BR-194). Only the owning farmer can read it, on `GET /listings/{id}`, while it is open. It is never in a list, an admin response, an audit row, a log line, an event, a notification or an error, and an idempotency record is bound to its digest.
+3. **Expiry.** The token expires `system_config.delivery_token_ttl_hours` (48) after acceptance, or after the start (Asia/Kolkata) of the listing's `available_from` day when that is later. The second part is the REVIEWER'S READING of the owner's "two days", not the owner's words: a farmer whose produce is ready next week could otherwise never use the token. The server clock is checked on every use, whether or not the job has run.
+4. **Lookup.** `POST /admin/goods-receipts/token-lookup` (`inventory.goods_receipt.record`, confined to the caller's warehouses, BR-30) returns only what the receiving screen needs. An unknown, used, expired or closed token, and another warehouse's, are the same 422 `OTP_INVALID`. Wrong tokens are counted per admin, on the lookup and on the receipt together: at `otp_max_attempts` within `delivery_token_lock_minutes` every token, the right one included, is 429 `OTP_LOCKED` (as BR-32). A correct lookup does not reset the count; a recorded delivery does.
+5. **One delivery.** `POST /admin/goods-receipts` takes either `purchaseOrderId` (an order that already exists) or `listingId` with `deliveryToken`, never both. The token is consumed under a lock in the receipt's transaction, so two requests at once make one receipt. What was expected is the agreed quantity: a short delivery needs a reason as in BR-321 and is final, the balance is not expected later. A token whose delivery is recorded never expires.
+6. **Existing orders.** An order raised before this rule keeps the receiving path it had until it is finished. No row is rewritten.
+7. **Quality check of a token delivery.** `acceptedQtyKg` + `rejectedQtyKg` must equal the received quantity, `outcome` must match them, and any rejected quantity needs `rejectionReasonCode` (BR-120). In the same transaction: the purchase order is raised for the accepted quantity at the agreed price, `RECEIVED`, with the committing admin as `issued_by`; it is linked to the receipt; the batch is stocked (BR-106); the listing becomes `FULFILLED`.
+8. **Everything rejected.** No order and no batch: the receipt is `REJECTED` and the listing is closed as `REJECTED` with the reason code.
+9. **Quality counter-offer.** The check may carry `counterOffer { pricePerKg, message? }` (also needs `inventory.quality.counter_offer`): the accepted quantity is offered at a new price and nothing is ordered or stocked. The order is raised, at the price then agreed and for the accepted quantity, only when the farmer accepts or an admin approves the farmer's counter. Rounds and window are BR-10 and BR-11. An offer on such a lot must be for exactly the accepted quantity. A refusal or a lapse returns the listing to `ACCEPTED` with no order.
+10. **Payout.** A payout needs the order, so a receipt without one is in no payout, due or purchase total (BR-144).
+11. **Expiry job.** `delivery-token-expiry-sweep` closes a listing whose token ran out as `EXPIRED`, with one audit row, and is idempotent. The farmer may then create a new listing.
+12. **Farmer notices** (in-app, after commit, best effort): offer accepted (says to open the listing, never the token), one day before expiry, on expiry, and the quality result with passed kg, rejected kg and the reason code, never the admin's note.
+13. **A refused quality price (amended, owner decision 23 Dec 2026).** Until then the fate of the goods was undecided, and approving the listing answered 409 once the offer was refused or had lapsed. When the farmer refuses the new price, or lets it lapse, the receipt stays `COUNTER_OFFERED` with no order and the warehouse admin (`inventory.quality.counter_offer`, confined to their warehouses, BR-30) chooses exactly one of:
+    a. **buy at the originally agreed price** (`POST /admin/goods-receipts/{id}/buy-at-agreed-price`): the order is raised for the accepted kilograms as in item 7, at the price of the acceptance, `issued_by` the admin who committed to it;
+    b. **send another offer** (`POST /admin/goods-receipts/{id}/counter-offer`): item 9, BR-10 and BR-11 unchanged;
+    c. **return the goods** (`POST /admin/goods-receipts/{id}/return-to-farmer`), with a required `reasonCode` and an optional internal `note`: no order, batch or payout. In one transaction the receipt becomes `REJECTED` with nothing accepted (the quality check keeps what had passed), the listing `REJECTED` with the reason code, and one audit row is written. The farmer is notified and reads `delivery.status = RETURNED` with the reason code, never the note.
+    Each write takes an `Idempotency-Key`. The choice is made under the lock of the listing and the receipt, so parallel requests make one result; every later choice is 409 `INVALID_STATE_TRANSITION`, also while an offer waits for the farmer.
+
+**Not covered — UNCONFIRMED implementer defaults.**
+- The lock window (15 minutes).
+- Passed kilograms above the agreed quantity are ordered at the agreed price, as today's over-deliveries are paid.
+- While the farmer's own counter-price is open, an admin with `listing.approve` answers it by approving the listing (it closes at the farmer's price), or by sending the next round; the three choices of item 13 wait for the refusal or the lapse.
+- The reason codes of a return are those of the quality check (BR-120). None says "no price was agreed"; `OTHER` covers it, and no note is forced.
+- Returning the goods is recorded when the admin decides it. When the farmer collects them, and by when, is not tracked.
+- `poNumber` of a receipt with no order carries the listing number, because the admin website shows one or the other and fails on neither; `purchaseOrderId` is null.
+- Changing the server secret makes open tokens unreadable; they then expire.
+
+**Failure mode if unenforced.** The platform owes a farmer for produce that never arrived or failed inspection; or a guessed, reused or leaked token records a delivery that did not happen.
+
+**Test contract.** `apps/api/src/modules/listings/delivery-token-br335.db.test.ts` (real PostgreSQL, real router).
+- `BR-335a` Approving, and accepting an offer, raise no order; the agreed terms and warehouse are stored.
+- `BR-335b` The farmer reads a 6-digit token on their own listing; another farmer gets 404; the list, the admin reads and responses, the audit log, notifications, idempotency records and the stored row never hold it.
+- `BR-335c` Lookup returns the offer; unknown, used, expired, closed and other-warehouse tokens give one identical answer.
+- `BR-335d` Wrong attempts lock the admin, the right token included; wrong receipts count too; parallel guesses cannot exceed the limit.
+- `BR-335e` A delivery is recorded without an order; a replay and parallel requests make one receipt; the token is used up.
+- `BR-335f` A short delivery needs its reason and is final.
+- `BR-335g` An existing order is received as before.
+- `BR-335h` 100 delivered, 80 passed: an order for 80 at the agreed price, linked, stocked, payable; the farmer sees 80, 20 and the reason.
+- `BR-335i` Accepted plus rejected must equal received; a rejected quantity without a reason code is refused; nothing written.
+- `BR-335j` Everything rejected: no order, no batch, listing closed with the reason; no payout.
+- `BR-335k` A quality counter-offer raises the order only on acceptance, at the new price; a refusal raises none; an admin approval of the farmer's counter closes at that price.
+- `BR-335l` Expiry: 48 hours from acceptance or from the available day; refused by the clock before the job; the job closes once, never a delivered listing; the farmer can list again.
+- `BR-335m` Reads of a receipt with no order (list, search, detail, document) work.
+- `BR-335n` Notices: accepted, reminder once, expired, quality result; none holds the token or the note.
+- `BR-335o` After a refusal, and after a lapse, buying at the agreed price raises one order for the accepted kg, linked, stocked and payable; a replay returns the same order.
+- `BR-335p` Returning the goods closes receipt and listing with the reason, one audit row and one notice; no order, batch or payout; the farmer reads `RETURNED` and never the note; a reason is required.
+- `BR-335q` Once one choice is made the others are 409; before a refusal, before the check and on an ordinary receipt all are 409.
+- `BR-335r` Parallel choices make one result.
+- `BR-335t` The receipt read carries `priceDecision` only while the choice is open: the agreed price, the offered one, how the offer ended and whether a round is left (BR-11).
+- `BR-335s` Another warehouse's admin gets 404; an admin without the permission 403; a missing key 422.
+
+### BR-336 — A farm audit is inspected in 12 steps, each saved as a draft with a version; the inspection never changes the farmer's own records
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-23 |
+| **Status** | DERIVED (the 12 steps, their fields and the score out of 100 are the owner's; every default under *Not covered* is an UNCONFIRMED implementer default) |
+| **Layer** | API: `apps/api/src/modules/audits/` (`audit-inspection.{schema,repo,service}.ts`, `GET /admin/audits/{id}/inspection`, `PUT /admin/audits/{id}/inspection/steps/{step}`); `db/migrations/0271_audit_inspection_steps.sql`. Client: admin mobile audit hub. No new permission or error code. Builds on BR-03, BR-04a, BR-05, BR-06 |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Steps.** 1 farmer contact, 2 FMB and land, 3 farm details, 4 certification, 5 soil report, 6 water sources, 7 farm practices, 8 documents and findings, 9 assessment, 10 upcoming audit, 11 external audit, 12 farmer rating. Steps 1 to 11 are stored per audit and step with who saved it, when, and a version. Step 12 is the existing score sheet (`PUT /admin/audits/{id}/scores`): ten categories of 0 to 10, summed to 100 (BR-06).
+2. **Who.** Reading needs `audit.view` and follows its scope: another zone's audit, and any audit for a farmer on the admin path, is 404. Saving needs `audit.conduct`; its `SUPPORT_ONLY` predicate refuses a Farmer Admin with 403, as start and complete do.
+3. **When.** A step is saved only while the audit is `IN_PROGRESS`, otherwise 409 `INVALID_STATE_TRANSITION`. A completed audit is read-only.
+4. **Draft.** Every field may be empty. Unknown fields and values outside the fixed codes are 422.
+5. **Conflicts.** A save names the version it was based on (0 for a step never saved). If the stored version differs the save is 409 `CONFLICT` with the current version, and nothing is written. Resending the same content by the same person, when only the answer was lost, returns the stored step.
+6. **The farm's own data.** Crops, plots, certificates, soil tests, documents and the upcoming audit are ids, and a water source is one recorded on the farm; each must belong to the audited farm (or, when the audit names no farm, to one of the farmer's farms), else 422. The read returns those choices from the existing tables.
+7. **No side effect.** Saving a step writes the step and its `audit_log` row in one transaction. It never writes the farmer, farm, plots, certificates, soil tests or documents. The audit row names the step and the changed fields, never their values, because step 1 holds a phone number and an address. Step 11 may attach the agency's report to the audit itself.
+8. **Upcoming audit.** Step 10 links an audit created by `POST /admin/audits`, so BR-03 applies unchanged; it stores no second date.
+9. **Unfinished steps.** The read and every save return the unfinished steps and the empty required fields, for a warning only. Completing still needs the ten scores and nothing else (BR-06).
+10. **Source permissions.** Contact, documents, certificates and soil tests in the read are `null` for a role without the permission that guards that data elsewhere (`farmer.profile.view_all`, `farmer.document.view`, `certification.view`, `farmer.soil.view`).
+
+**Not covered — UNCONFIRMED implementer defaults.**
+- Which steps are mandatory for completing.
+- The required fields are the ones the design marks. For water sources, which the design counts but does not mark, it is the verification of each source.
+- The design has no field for a measured water pH, so none is stored.
+- Files for steps 2, 5, 7 and 8: no upload purpose exists for inspection evidence.
+
+**Failure mode if unenforced.** One auditor silently overwrites another's inspection; an audit describes crops or certificates the farm does not have; or an inspection quietly rewrites the farmer's profile.
+
+**Test contract.** `apps/api/src/modules/audits/audit-inspection-br336.db.test.ts` (real PostgreSQL, real router).
+- `BR-336a` Each of steps 1 to 11 is saved as a draft and read back with who, when and version.
+- `BR-336b` Saving before start, after completion or after cancellation → 409, nothing written.
+- `BR-336c` A Farmer Admin reads an audit of their zone and gets 403 on save; another zone's is 404 on both; a farmer gets 404 on read and 403 on save.
+- `BR-336d` A stale version → 409 with the current one, nothing overwritten; two first saves at once make one version 1; an identical resend returns the stored step.
+- `BR-336e` An unknown field, an unknown code, an impossible date and step 12 or 0 → 422.
+- `BR-336f` A crop, plot, water source, certificate, soil test, document or upcoming audit of another farm → 422, nothing written.
+- `BR-336g` Saving every step leaves the farmer, farm, plot, certificate, soil test and document rows unchanged.
+- `BR-336h` One audit row per save, without the phone number or address; a failed save leaves none.
+- `BR-336i` The unfinished steps shrink as steps are saved; completing with ten scores and unfinished steps still works.
+- `BR-336j` Contact, certificates, soil tests and documents come from the real tables, and are null without the source permission.
+- `BR-336k` Step 10 links an audit made by the existing endpoint; a second one in that quarter is refused by BR-03a.
+- `BR-336l` Step 11 attaches only the caller's own `AUDIT_REPORT` upload.
+- `BR-336m` The read returns the tier the ten saved scores fall in, equal to the completed audit's tier, and null before all ten.
+- `BR-336n` The compliance summary counts the fiscal year's scheduled, in-progress and completed audits.
+
+### BR-337 — Produce past its expiry date is not stock: it is never listed, reserved, quoted, checked out or counted for picking
+
+| | |
+|---|---|
+| **Source** | Launch blocker found in review 2026-12-23: the counter sale refused expired batches (BR-89e, BR-95d) but online sale never looked at the date |
+| **Status** | DERIVED (the meaning of "expired" is BR-89e's; the items under *Not covered* are UNCONFIRMED implementer defaults) |
+| **Layer** | Server-side SQL, one shared condition `notExpiredSql` (`apps/api/src/db/shelfAvailability.ts`) used by the counter sale, catalogue, cart, checkout, allocation dashboard, market-day view and order stock check; `orders.service.ts` `assertNothingExpired`. No schema change, permission or error code. Extends BR-22, BR-100, BR-200, BR-203, BR-261, BR-320 |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Meaning.** A batch is expired when its `expiry_on` is before today in Asia/Kolkata. It is sold up to and including that day. A batch with no expiry date never expires.
+2. **Catalogue.** Only unexpired batches count in list, search, detail, variants and featured. A crop left with none is shown as `RESTOCKING_SOON` (BR-261).
+3. **Cart.** An expired batch is never reserved. A held line whose batch has since expired is `UNAVAILABLE` (BR-203).
+4. **Quote and checkout.** Such a line is 409 `STOCK_UNAVAILABLE` for every payment method; checkout checks again under the cart lock (BR-338). Nothing is written.
+5. **One line, one allocation.** When an add finds stock on another batch than the line's own, the line's hold moves with it: the old hold is given back and the whole quantity is reserved on the new batch, or the add is refused and nothing changes.
+6. **Staff figures.** The allocation dashboard's `availableQtyKg` and the market-day `remainingQtyKg` are 0 for an expired batch; the stored allocated, consumed and reserved figures are unchanged.
+7. **Picking.** In the stock check (BR-320) expired batches are not free shelf, and while the order is `CONFIRMED` stock set aside for it from a batch that has since expired covers nothing. A packed order's figures do not change afterwards.
+8. **Physical stock is unchanged.** Expired goods stay on the shelf until written off (BR-37), so the inventory overview, stock counts, adjustments, transfers and the near-expiry alert still show them.
+
+**Not covered — UNCONFIRMED implementer defaults.**
+- An order placed while its batch was good stands when its payment is captured after midnight, as a counter UPI sale's confirm does. The stock check then reports it short.
+- Produce is not checked against the delivery date: a batch that expires today can be ordered today for delivery tomorrow.
+- Packing is not blocked by a short stock check (as before, BR-320).
+
+**Failure mode if unenforced.** A customer pays for food the warehouse must throw away, or is sent it.
+
+**Test contract.** `apps/api/src/modules/cart/expired-produce-br337.db.test.ts` (real PostgreSQL, real router); `BR-337g` in `apps/api/src/modules/orders/one-cart-one-order-br338.db.test.ts`.
+- `BR-337a` A product whose only batch expired is offered nowhere in the catalogue.
+- `BR-337b` Only unexpired kilograms count; the expiry day itself and a batch with no date still sell.
+- `BR-337c` The cart reserves nothing from an expired batch and takes the good one when there is one.
+- `BR-337d` A line that expires while held is `UNAVAILABLE`; quote, wallet and gateway checkout are 409 with nothing written; sending the lines again recovers.
+- `BR-337e` Dashboard, channel check and market-day figures count no expired stock.
+- `BR-337f` Expired stock covers nothing at pick time; a packed order's record does not change.
+- `BR-337g` An order placed before expiry is confirmed when the payment lands after it.
+- `BR-337h` Adding to an expired line moves the whole line and its hold.
+
+### BR-338 — One cart becomes at most one order, and one order is charged at most once
+
+| | |
+|---|---|
+| **Source** | Launch blocker found in review 2026-12-23: two checkouts of one cart at the same moment, with different keys, both succeeded and both charged. Extends BR-17, BR-22, BR-315, BR-316 |
+| **Status** | DERIVED |
+| **Layer** | `apps/api/src/modules/orders/` (`orders.service.ts` `claimCart`, `orders.repo.ts` `lockCartForCheckout`, `orders.payment.service.ts` `recordSecondCapture`), `apps/api/src/modules/cart/` (`findActiveCart` with `lock`). No schema change, permission or error code |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **The cart is claimed first.** Every order transaction, whatever the payment method, starts by locking the cart row and reading it again. It goes on only if the cart is still `LOCKED`, its hold is live and its lines are exactly those that were priced.
+2. **The second checkout** of a cart that already became an order is 409 `CONFLICT` with nothing written: no debit, payment, stock movement or invoice. It is not `CART_LOCK_EXPIRED`, because clients answer that code by reserving the same lines again. If the first has already finished, there is no cart any more and the answer is 404 `NOT_FOUND`, as before.
+3. **The same key** sent twice at once answers both requests with the one order.
+4. **A cart that changed** between pricing and placing is 409 `CONFLICT`; the customer sees the new cart and total first.
+5. **Cart writes take the same lock first**, so an add that was on its way when the order was placed goes to a new cart and never reopens the old one.
+6. **One captured charge.** An order has one gateway payment row, or one wallet debit, never both. If the gateway reports a second captured payment for an order already charged, the first is kept, and the second is written once to `audit_log` (`order.payment.duplicate_capture`) and the error log for a person to refund.
+
+**Not covered.** Refunding that second payment is manual, like every gateway order refund (BR-317, open owner item 1).
+
+**Failure mode if unenforced.** A double tap or a second device makes two orders and two charges for one basket, and takes the stock twice.
+
+**Test contract.** `apps/api/src/modules/orders/one-cart-one-order-br338.db.test.ts` (real PostgreSQL, real parallel connections).
+- `BR-338a` Two overlapping checkouts with different keys (wallet/wallet, wallet/UPI, UPI/card) make one order and one charge; the other is 409 `CONFLICT`.
+- `BR-338b` The same key twice at once answers both with the one order.
+- `BR-338c` A cart changed after pricing is refused.
+- `BR-338d` A cart that became an order is never reopened.
+- `BR-338e` Adds and a checkout at once neither deadlock nor lose a reservation.
+- `BR-338f` A second captured payment is audited once and never replaces the first.
+
+---
+
 ## Open contradictions — DO NOT GUESS
 
 | # | Topic | Requirements v1.0 says | Role & Feature Matrix v1.0 says | Codebase default | Status |
 |---|---|---|---|---|---|
 | 1 | Audit scoring scale (BR-04) | §2.1: "max 100 points" and tiers `<650 / 650-700 / 700-749 / 750+` in the same bullet | §9 repeats both verbatim | `rating_tier_config` now carries a second, later-`effective_from` generation with the client-confirmed 0-100 bands (`POOR`<50, `MODERATE` 50-69, `GOOD` 70-84, `EXCELLENT`>=85); the 2025-01-01 placeholder rows are kept as history, not read by `resolveTierForScore` any more | resolved for Farm Rating (BR-06), recorded for completeness |
-| 2 | Automation (BR-38) | FR-F06/FR-F07: auto-reminders, system-suggested treatments, weather risk indicators; §2.2 automatic B2B/Horeca allocation | Principle 5: "All data is entered manually... No automated processes" | No advisory automation; only the three rule-enforcement jobs | requires client confirmation |
-| 3 | Fulfilment model (BR-21) | §2.3 doorstep OTP at delivery hub, FR-C04 delivery slots + out-for-delivery, FR-A04 driver performance, module 14 drivers | Principle 9: "All orders fulfilled via warehouse pickup"; no driver or fleet feature anywhere | Pickup + 4-digit OTP only; delivery slot fields modelled but unused; no driver entity | **Partly resolved 2026-11-16** (owner): pickup AND home delivery with address + slot are offered (BR-161); drivers / out-for-delivery remain unbuilt (BR-21b) |
+| 2 | Automation (BR-38) | FR-F06/FR-F07: auto-reminders, system-suggested treatments, weather risk indicators; §2.2 automatic B2B/Horeca allocation | Principle 5: "All data is entered manually... No automated processes" | No advisory automation; only the scheduled jobs of BR-38b | requires client confirmation |
+| 3 | Fulfilment model (BR-21) | §2.3 doorstep OTP at delivery hub, FR-C04 delivery slots + out-for-delivery, FR-A04 driver performance, module 14 drivers | Principle 9: "All orders fulfilled via warehouse pickup"; no driver or fleet feature anywhere | Pickup and home delivery, both with the 4-digit OTP; dispatch names a delivery partner (BR-21b, BR-159) | **Resolved 2026-12-26** (owner): warehouse pickup only (BR-21). Earlier, 2026-11-16: pickup AND home delivery with address + slot are offered (BR-161); dispatch and `OUT_FOR_DELIVERY` are built in the backend (BR-21b); driver routing is not |
 | 4 | Audit log scope for Main Warehouse Admin | §6.4: `View audit logs` MW = `Own` | §15: `View system audit logs` MW = `View` (all) | MAIN_WH_ADMIN = `own` (Ch.6 precedence), meaning ONLY its assigned warehouse: a Main admin with no assigned warehouse sees an empty list, and an entry with no warehouse never matches `own` (`apps/api/src/modules/audit-log/`, BR-30, BR-35) | **Resolved 2026-10-23** (owner decision: the assigned warehouse only, not all four) |
 | 5 | Set warehouse capacity | §6.2: SA = Y, TA = Y, MW = Y | §7: SUPER_ADMIN only; TA = N, MW = N | SA/TA/MW may set (Ch.6 precedence); matrix is stricter. MW = all; the new capacity is not checked against current stock (BR-66) | requires client confirmation |
 | 6 | Wallet write authority for MW/SW | §6.3 `Wallet management (customers)`: MW = Y, SW = Own | §8: manual credit/debit is SA/TA only; MW/SW get view | MW = all, SW = own (Ch.6 precedence) — the loosest reading of a money-moving grant | requires client confirmation, priority |
 | 7 | Bank refunds for MW/SW | §6.3 `Process returns (RMA)`: MW = Y, SW = Y (blanket) | §6: bank refund SA/TA only; MW/SW limited to wallet refunds | Bank refund restricted to SA/TA (matrix adds detail Ch.6 omits) | requires client confirmation |
 | 8 | Integration keys and raw DB export | §6.4 + FR-A01: SUPER_ADMIN manages integration keys and has emergency raw DB export, audit-logged | §15 + Principle 11: both are infra-level (EXT); no role manages them in-app | Permissions retained SA-only; no admin UI built | requires client confirmation |
-| 9 | COD vs wallet-first (BR-17) | §2.3 wallet-first; FR-C04 payment methods include COD; Ch.11 open decision 17 asks whether COD is supported at all | Principle: wallet-first checkout enforcement; no COD row | Wallet-first only; COD not implemented (unchanged by the Sub Warehouse sales work of 2026-10-11, BR-85 to BR-98: a counter CASH sale is not COD) | requires client confirmation |
+| 9 | COD vs wallet-first (BR-17) | §2.3 wallet-first; FR-C04 payment methods include COD; Ch.11 open decision 17 asks whether COD is supported at all | Principle: wallet-first checkout enforcement; no COD row | Wallet, UPI, card and net banking (BR-17 as amended, BR-315); COD not implemented (unchanged by the Sub Warehouse sales work of 2026-10-11, BR-85 to BR-98: a counter CASH sale is not COD) | requires client confirmation |
 | 10 | B2B/Horeca allocation source (BR-13) | §2.2: automatic from consolidated inventory | §7: `Manage B2B/Horeca Manual allocation`, SA/TA full | Neither; B2B/Horeca order paths return 501 | requires client confirmation |
 | 11 | Pickup OTP disclosure (BR-20) | FR-C05: "4-digit OTP shared with warehouse staff" | §6: `OTP shared with warehouse staff` = F for MW/SW and CU | OTP is customer-held; the verifying admin never receives it | requires client confirmation |
 | 12 | Farmer application approval by Farmer Admin | §6.1 `Approve farmer applications`: FA = View | §2: `Approve farmer application` FA = N, with a separate view-only queue row | FA has read-only access, no approval path (behaviourally identical) | resolved, recorded for completeness |
@@ -6964,7 +7266,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | 19 | Revenue definition (BR-63) | No definition of "revenue" for finance reports | No definition | Orders with `payment_status = PAID`, `status IN (DELIVERED, PICKED_UP)` and `completed_at` not null, dated by the Asia/Kolkata day of `completed_at`; the database `order_status` enum has no `COMPLETED` value | requires client confirmation |
 | 20 | Interim permission codes (BR-64, BR-65) | Not stated | No dedicated codes for these reads | Receiving report gated by `inventory.goods_receipt.record`; cash top-up report by `wallet.cash_topup.process`; system messages by `notification.own.view` / `notification.own.mark_read` | requires client confirmation |
 | 21 | Sales report order statuses (BR-64) | Not stated | Not stated | The sales report counts every order status; it does not filter to completed or paid orders (unlike revenue, BR-63) | requires client confirmation |
-| 24 | Sub Warehouse Admin cap and deactivation (BR-25, BR-81) | BR-25: "5 incl. standby" | Not stated | Read as 5 live admins per warehouse (`sub_wh_admin_max_per_warehouse`), not 5 platform-wide. No permission defines who may deactivate a Sub Warehouse Admin, so deactivation is not built | requires owner confirmation |
+| 24 | Sub Warehouse Admin cap and deactivation (BR-25, BR-81) | BR-25: "5 incl. standby" | Not stated | Read as 5 live admins per warehouse (`sub_wh_admin_max_per_warehouse`), not 5 platform-wide. Disabling is BR-110 (#30) | cap: requires owner confirmation |
 | 25 | Task/alert thresholds and gating (BR-77, BR-78) | Not stated | Not stated | `alert_batch_expiry_days` 7, `alert_capacity_utilization_percent` 90 (and `alert_snooze_max_hours` 168) seeded by `0052` are placeholders. `task.own.view` / `alert.own.view` are not gated per source: a user sees a task even if their role cannot act on it | requires owner values and decision |
 | 26 | Export permission for Main and CSV layout (BR-76) | Not stated | `report.export.file` MW = `view` | `view` is allowed to export, while SPEC_GAPS #11 says the screens hide Export for `view`. The CSV column layout (long format, sections for aggregates) is the implementer's choice | requires owner confirmation |
 | 27 | New permission codes (BR-74, BR-77, BR-79, BR-80, BR-82, BR-83, BR-84) | Not stated | No such rows | Added to `docs/rbac.json` as spec gaps pending owner approval (12 codes; `finance.expense.approve` and `finance.expense_category.manage` were removed on 2026-10-11 with BR-73): `finance.cash_close.manage`, `task.own.view`, `alert.own.view`, `warehouse.storage_location.manage`, `warehouse.profile.edit`, `auth.profile.edit_own`, `notification.own.admin_preferences`, `help.article.view`, `help.article.manage`, `admin.staff.manage`, `admin.staff.attendance.view`, `admin.staff.attendance.mark`. **Update 2026-12-11 (owner instruction, OWNER-APPROVED: confirmed by the owner in review, Dec 2026):** a 13th code `admin.staff.attendance.correct` (Super all, Main own, everyone else none) was added, and SUB_WH_ADMIN was changed from none to `own` on `admin.staff.list_view`, `admin.staff.attendance.view` and `admin.staff.attendance.mark` (overturning the owner decision of 2026-10-11), so a Sub Warehouse Admin marks its own warehouse's attendance, today only (BR-84q, BR-84r); new error code `ATTENDANCE_PAST_DAY_LOCKED` (403). Later on 2026-12-11 (user instruction) the same code also gates correcting a recorded mark of today (BR-84t, new error code `ATTENDANCE_CORRECTION_LOCKED`, 403); no grant changed | requires owner approval (the 2026-12-11 Sub change needs explicit sign-off) |
@@ -6974,12 +7276,12 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | 31 | Admin promotion workflow (BR-114) | §5.3 FR-A01 (via rbac.json): SUPER_ADMIN approves or rejects a warehouse admin promotion; no workflow, eligibility, or who may request | §10 `admin.promotion.approve` SA only; no create/list/reject rows | Owner decision 2026-10-23: create the request table. Implemented: `promotion_requests` (migration 0074), approve (BR-114) and, on the owner request of 2026-10-23 for a create path, create/list/read/reject (BR-117) with new spec-gap codes `admin.promotion.request` and `admin.promotion.view` (SUPER_ADMIN and TOHFA_ADMIN `all`) and `admin.promotion.reject` (SUPER_ADMIN only, mirroring approve). UNCONFIRMED defaults: who may request (SA and TA); target roles limited to SUPER_ADMIN, TOHFA_ADMIN, MAIN_WH_ADMIN (a FARMER_ADMIN needs a zone, a SUB_WH_ADMIN a warehouse, which a request does not carry); `fromRole` derived as the target's highest live role (a tie is 409); a LOWER_ROLES_ONLY check against the requester's own level; `reason` required; the old role is ended, not kept; the target's sessions are revoked on approval; self-request and self-decision are refused; decision notes are optional | requires owner confirmation (who may request, target roles, the defaults listed) |
 | 32 | Admin customer list filters (BR-115) | Not stated | Not stated | The mobile asks for grade, crop, date and sort filters on the customer list. `customers` has no grade column, so `grade`, `crop` and `from`/`to` are read as "bought produce of this grade / this crop / in this window" on one purchase line (non-cancelled, non-unpaid order). `sort` offers name, registration date, lifetime value and order count. Issues are return requests, tickets are support tickets | requires owner confirmation (whether a customer grade or tier was meant) |
 | 33 | Two admin roles on one account (BR-135) | Not stated | Not stated | The owner rule of 2026-11-02 said only FARMER_ADMIN may hold two roles and left open whether an admin role may be combined with another (the dev user `multirole@tohfa.test` held TOHFA_ADMIN + FARMER_ADMIN), whether FARMER_ADMIN may be combined with CUSTOMER and whether FARMER may be combined with CUSTOMER. Implemented now: one role per account except any combination of FARMER, FARMER_ADMIN and CUSTOMER (`docs/rbac.json` `allowedRoleCombinations`); admin + admin and the four staff admins with any other role are refused (migration 0083); `multirole@` is removed from the dev seed | **Resolved 2026-11-03** (owner decision: only FARMER + FARMER_ADMIN, FARMER + CUSTOMER and FARMER_ADMIN + CUSTOMER may be held together, hence all three; nothing else, so TOHFA_ADMIN + FARMER_ADMIN is not allowed) |
-| 34 | Community planting aggregate for farmers (BR-136 vs BR-36) | Not available in this repository (no Ch.6 row for a cross-farmer view) | P8 / BR-36: "no cross-user visibility in either app, in any direction"; no community-view row | Built as an anonymised k-anonymous aggregate only (BR-136), now ENABLED: `farmer.community.view_planting_summary` is granted to FARMER with `all` scope (`docs/rbac.json`), and `system_config.community_planting_min_farmers` is shipped as k=5 (migration 0213, owner-approved default). The k-anonymity threshold suppresses any crop with fewer than 5 distinct farmers, so no individual farmer identity crosses (BR-136d) and BR-36 is satisfied. The TOHFA Calendar / Produce Calendar screen calls the endpoints and renders real aggregate data. UNCONFIRMED implementer defaults inside the aggregate: active = `PLANNED`/`GROWING`; quantity = expected yield; month = month of `planted_on` (not growing-season overlap); approved farmers only; region = normalised farm taluk. Residual risk: differencing across overlapping slices (e.g. all regions minus one region) is not prevented. The screen's "Customer wishlist demand" list is NOT built: no wishlist table exists, and the section is hidden rather than showing invented figures | **Resolved 2026-12-02** (owner decision: the view is allowed under BR-36 because the k-anonymous aggregate reveals no individual farmer; FARMER gets the permission with `all` scope; k=5; the implementer defaults listed are unconfirmed; wishlist data source is still open) |
-| 35 | Crop nutrient requirement targets and status bands (BR-56f, NPK Contribution screen) | Not stated | Not stated | `GET /farmers/me/crops/:farmCropId/npk-contribution` returns only the cumulative N, P and K applied (kg); no table, `system_config` key or endpoint holds a per-crop nutrient requirement (kg per area), nor the bands that would colour a nutrient as low / medium / met or raise a "running low" alert. The design shows "REQUIREMENT MET" percentages ("16 of 40 kg/ha"), coloured bars and an "N of 5 nutrients running low" alert (also Magnesium and Sulphur, which the API does not total); the rejected PR #160 hard-coded per-crop targets (carrot 40/30/50, tomato 65/45/70, cabbage 55/35/60 kg) and 50% / 80% bands in the screen. Implemented now: no targets are invented; the screen shows the real N/P/K totals and contributing inputs, and the requirement section is a neutral "targets are not set" note with no percentage, band, alert, Magnesium or Sulphur. It is also unconfirmed whether the phosphorus and potassium totals are P₂O₅ / K₂O (as the screen labels them) or elemental P / K | requires owner to supply per-crop targets (unit, per-area basis, which nutrients) and the band thresholds, to be stored in `system_config` or a reference table |
-| 36 | Manual farmer rating edit (BR-06, BR-04, BR-35) | Reqs 6.1 (via rbac.json `conflicts`): SUPER_ADMIN all, TOHFA_ADMIN all, FARMER_ADMIN own zone | Not separately stated | `farmer.rating.edit` reinstated 2026-11-09 by owner decision ("Edit Rating: super admin and tohfa admin can edit"): SUPER_ADMIN and TOHFA_ADMIN `all`, every other role `none` (reqs 6.1's FARMER_ADMIN own-zone grant is NOT restored). Status: reinstated by owner decision, details open. No endpoint exists yet; the mobile Save is not wired. UNDECIDED, none of it implemented or assumed: (a) which values are editable (the 10 category scores, the overall score, or something else); (b) whether a reason is mandatory; (c) whether each edit is audit-logged (BR-35); (d) how an edit interacts with the rating computed from completed INTERNAL audits (BR-04/BR-06): whether it overrides the computed rating, and for how long | requires owner decision (a to d) |
+| 34 | Community planting aggregate for farmers (BR-136 vs BR-36) | Not available in this repository (no Ch.6 row for a cross-farmer view) | P8 / BR-36: "no cross-user visibility in either app, in any direction"; no community-view row | Built as an anonymised k-anonymous aggregate only (BR-136), now ENABLED: `farmer.community.view_planting_summary` is granted to FARMER with `all` scope (`docs/rbac.json`), and `system_config.community_planting_min_farmers` is shipped as k=5 (migration 0213, owner-approved default). The k-anonymity threshold suppresses any crop with fewer than 5 distinct farmers, so no individual farmer identity crosses (BR-136d) and BR-36 is satisfied. The TOHFA Calendar / Produce Calendar screen calls the endpoints and renders real aggregate data. UNCONFIRMED implementer defaults inside the aggregate: active = `PLANNED`/`GROWING`; quantity = expected yield; month = month of `planted_on` (not growing-season overlap); approved farmers only; region = normalised farm taluk. Residual risk: differencing across overlapping slices (e.g. all regions minus one region) is not prevented. The screen's "Customer wishlist demand" list is NOT built: wishlists exist, but no farmer endpoint reads them, and the section is hidden rather than showing invented figures | **Resolved 2026-12-02** (owner decision: the view is allowed under BR-36 because the k-anonymous aggregate reveals no individual farmer; FARMER gets the permission with `all` scope; k=5; the implementer defaults listed are unconfirmed; wishlist data source is still open) |
+| 35 | Crop nutrient requirement targets and status bands (BR-56f, NPK Contribution screen) | Not stated | Not stated | `GET /farmers/me/crops/:farmCropId/npk-contribution` returns only the cumulative N, P and K applied (kg); BR-307 now stores a recommended N, P and K (kg per hectare) per crop, but this screen does not use it; nothing holds the bands that would colour a nutrient as low / medium / met or raise a "running low" alert. The design shows "REQUIREMENT MET" percentages ("16 of 40 kg/ha"), coloured bars and an "N of 5 nutrients running low" alert (also Magnesium and Sulphur, which the API does not total); the rejected PR #160 hard-coded per-crop targets (carrot 40/30/50, tomato 65/45/70, cabbage 55/35/60 kg) and 50% / 80% bands in the screen. Implemented now: no targets are invented; the screen shows the real N/P/K totals and contributing inputs, and the requirement section is a neutral "targets are not set" note with no percentage, band, alert, Magnesium or Sulphur. It is also unconfirmed whether the phosphorus and potassium totals are P₂O₅ / K₂O (as the screen labels them) or elemental P / K | requires owner to supply per-crop targets (unit, per-area basis, which nutrients) and the band thresholds, to be stored in `system_config` or a reference table |
+| 36 | Manual farmer rating edit (BR-06, BR-04, BR-35) | Reqs 6.1 (via rbac.json `conflicts`): SUPER_ADMIN all, TOHFA_ADMIN all, FARMER_ADMIN own zone | Not separately stated | `farmer.rating.edit` reinstated 2026-11-09 by owner decision ("Edit Rating: super admin and tohfa admin can edit"): SUPER_ADMIN and TOHFA_ADMIN `all`, every other role `none` (reqs 6.1's FARMER_ADMIN own-zone grant is NOT restored). Status: reinstated by owner decision. Built by the implementer as: 10 category scores, mandatory reason, audited, the new rating becomes the current one. Still to be confirmed by the owner: (a) which values are editable (the 10 category scores, the overall score, or something else); (b) whether a reason is mandatory; (c) whether each edit is audit-logged (BR-35); (d) how an edit interacts with the rating computed from completed INTERNAL audits (BR-04/BR-06): whether it overrides the computed rating, and for how long | requires owner decision (a to d) |
 | 37 | Produce calendar permission scope (BR-142 vs rbac.json description) | produce.calendar.view_consolidated description says "across all farmers" | Docs / BR-108a scope confinement | The permission description in docs/rbac.json says "across all farmers" (matrix §3), but the admin screens show farmer names and the endpoint scope follows BR-108a (owner decision: Farmer Admin sees only farmers in its own assigned zones; Sub WH Admin only its warehouse's zones; Main WH, Tohfa Admin and Super Admin see all). Farmer and Customer roles have no grant (403). The rbac.json description text is left unchanged | **Resolved 2026-11-10** (owner decision, P1 of the Produce Calendar API prompt: scope follows the BR-108a pattern) |
 | 38 | First-password creation scope (BR-142 vs BR-81a, BR-112c) | Not stated | Not stated | The owner's rule (2026-11-10) speaks of first-time users. Implemented for every account whose `/auth/me` says `hasPassword: false`, whatever its role and however it signed in: OTP, session restore, or a social login of an OAuth-only account. BR-81a and BR-112c say an admin created with no password "signs in only after the forgot-password flow"; `POST /auth/otp/verify` (unchanged, pre-existing) already issues tokens to any existing account for an OTP challenge, so such an admin can now sign in by OTP and is sent to Create Password. Setting the first password reuses `auth.password.change_own` (granted to every role) instead of a new permission code, and revokes no session. The password policy is the existing one (10 to 128 characters, no complexity rule) | requires owner confirmation (whether admins and OAuth-only accounts should be routed to Create Password, whether OTP sign-in should be allowed for admin roles at all, and the password policy) |
-| 39 | Warehouse staff personal details (BR-295) | Not stated | Not stated | Implemented defaults pending owner sign-off: (a) NO staff government ID number is stored (only type and name on the ID): should one be stored, and if so masked like Aadhaar (BR-33)? (b) date of birth and every other detail are visible in the detail read to anyone with `admin.staff.list_view` (SA, TA, Main) — should it be narrower? (c) personal data stays on the row after deactivation (soft delete keeps everything): what retention / erasure applies? (d) the older follow-up routes still store a full bank account number (`POST`/`PUT .../bank-account`) and a plaintext `document_number` (`POST .../documents`), unlike BR-53 / BR-33 | requires owner decision |
+| 39 | Warehouse staff personal details (BR-295) | Not stated | Not stated | Implemented defaults pending owner sign-off: (a) the last 4 characters of the staff ID number are stored (BR-298); (b) who sees the personal details: see BR-295 item 7; (c) personal data stays on the row after deactivation (soft delete keeps everything): what retention / erasure applies? (d) the older follow-up routes still store a full bank account number (`POST`/`PUT .../bank-account`) and a plaintext `document_number` (`POST .../documents`), unlike BR-53 / BR-33 | requires owner decision |
 | 40 | Admin login account details (BR-297) | Not stated | Not stated | Implemented defaults pending owner sign-off: (a) the user chose to collect the admin's ID proof NUMBER (and dropped the name on the ID); only its last 4 characters are stored and shown, as BR-33 / BR-53 do, the full number is validated by type and discarded: owner to confirm whether full storage, encrypted storage, or no storage at all is required, and whether format-only validation (no Aadhaar checksum) is enough; (b) "email for login": the email is stored (unique among live users, lower-cased) but sign-in and password reset stay by mobile + SMS OTP; should `POST /auth/login` / `POST /auth/forgot-password` accept an email, and must the email first be verified (an OTP to the address, as BR-160 does for customers)? (c) the details are visible in `GET /admin/accounts/{id}` to every holder of `admin.staff.list_view` or `role.definition.view`: narrower? (d) should the emergency number be refused when equal to the account's own mobile? (e) the API keeps `email` optional (older callers); should it be required for every admin login? | requires owner decision |
 
 ---
@@ -6992,24 +7294,24 @@ Chapter 2 contains roughly 33 discrete client-locked rules. Track 1 enforces 14 
 |---|---|---|---|---|
 | 1 | 4 audits per year, one per quarter | §2.1 | BR-03 | Moved into Track 1 on 2026-10-01 (Audit module; see BR-03) — row kept for history |
 | 2 | Major violation red-flag threshold | §2.1 | BR-05 | Count and manual flag are stored (Track 1, 2026-10-01); the automatic red-flag rule stays deferred because the rule as written is inverted |
-| 3 | Farmer-side certification entry, renewal tracking, expiry countdown | §2.1 | BR-01/BR-02 | Enforcement is server-side in Track 1, but the farmer-facing entry screens ship with the Farmer app (Track 2) |
+| 3 | Farmer-side certification entry, renewal tracking, expiry countdown | §2.1 | BR-01/BR-02 | Enforcement is server-side in Track 1, and the farmer app has the add, edit and list screens. Row kept for history |
 | 4 | B2B/Horeca allocation from consolidated inventory | §2.2 | BR-13 | Only the Online channel is in scope; source contradiction unresolved |
 | 5 | Four sales channels | §2.2 | BR-15 | Amended 2026-10-11 (owner decision D1): Market, and the new Direct channel, are now enforced for the Sub Warehouse Admin through BR-85 and BR-95 (row kept for history). Horeca and B2B creation are still not enforced (501); each needs its own order, pricing and invoicing path |
 | 6 | Farmer subscription Rs 500/year and free-tier limits | §2.2 | BR-14 | Billing module is Phase 2; free-tier limits are undefined in both documents |
-| 7 | Dual fulfilment / home delivery with slots | §2.3 | BR-21 | Since 2026-11-16 delivery checkout with address + slot is enforced (BR-161); driver routing / out-for-delivery still not built |
-| 8 | Live order tracking beyond packed/picked-up | FR-C04 | — | Dispatch and out-for-delivery states belong to the delivery model that is not in scope |
-| 9 | Rate & review, tags, one-tap reorder | FR-C05 | — | Customer app Phase 5 screens; no backend dependency in the golden thread |
-| 10 | RMA issue category taxonomy, customer support-ticket lifecycle | FR-C05, matrix §6 | — | The return/inspect/approve/refund workflow itself is now enforced (BR-61, `apps/api/src/modules/returnRequests/`); a free-text `reason` stands in for a structured issue-category list, and the bank refund is a status + manual hand-off, not a tracked ticket. Issue categories and a support-ticket lifecycle around that are still Phase 2-3 |
-| 11 | Each warehouse has its own Sub Warehouse Admin (5 incl. standby) | §2.4 | BR-25 | Modelled in `user_roles`; no staffing management UI |
+| 7 | Dual fulfilment / home delivery with slots | §2.3 | BR-21 | **Out of scope since 2026-12-26: pickup only.** Existing code: since 2026-11-16 delivery checkout with address + slot is enforced (BR-161); dispatch and out-for-delivery are built in the backend (BR-21b); driver routing is not |
+| 8 | Live order tracking beyond packed/picked-up | FR-C04 | — | Dispatch and `OUT_FOR_DELIVERY` exist (BR-21b); live map tracking does not |
+| 9 | Rate & review, tags, one-tap reorder | FR-C05 | — | Reviews and reorder are built (`modules/reviews/`, `POST /orders/{id}/reorder`) |
+| 10 | RMA issue category taxonomy, customer support-ticket lifecycle | FR-C05, matrix §6 | — | The return/inspect/approve/refund workflow itself is now enforced (BR-61, `apps/api/src/modules/returnRequests/`); a free-text `reason` stands in for a structured issue-category list, and the bank refund is a status + manual hand-off, not a tracked ticket. Support tickets are built (BR-60, BR-328, BR-329); issue categories for returns are not |
+| 11 | Each warehouse has its own Sub Warehouse Admin (5 incl. standby) | §2.4 | BR-25 | Built: BR-81, BR-110, BR-295, BR-297 |
 | 12 | Main Warehouse Admin oversees all 4 warehouses | §2.4 | — | RBAC grants exist; the consolidated MW dashboard is Phase 3 |
-| 13 | Inter-warehouse transfers restricted to MW + SA | §2.4 | BR-26, BR-102 | Backend built 2026-10-12 as DERIVED rule BR-102 (create, high-value approval, dispatch, receive with shortfall, cancel, scoped reads); the high-value threshold and the shortfall handling are UNCONFIRMED defaults. No UI in this scope |
-| 14 | Warehouse capacity limits and quotas/targets | §6.2, FR-A04 | — | Contested authority (contradiction 5); no capacity model until resolved |
+| 13 | Inter-warehouse transfers restricted to MW + SA | §2.4 | BR-26, BR-102 | Backend built 2026-10-12 as DERIVED rule BR-102 (create, high-value approval, dispatch, receive with shortfall, cancel, scoped reads); the high-value threshold and the shortfall handling are UNCONFIRMED defaults. The mobile admin app has the transfer screens |
+| 14 | Warehouse capacity limits and quotas/targets | §6.2, FR-A04 | — | Capacity is built (BR-66), its authority is still contested (contradiction 5); quotas and targets are not built |
 | 15 | Stock verification (physical count vs system) | §6.2 | BR-107 | Moved into Track 1 on 2026-10-14 as DERIVED rule BR-107 (record a count, raise a COUNT_CORRECTION adjustment for the variance, scoped reads); a dispute workflow and a variance report are still not built. Row kept for history |
-| 16 | Quality counter-offer at goods receipt | matrix §7 | BR-10 | Repaired 2026-10-11 as an UNCONFIRMED default: it is a round of the listing negotiation (shares the 4-round limit and the one-PENDING-offer rule); what happens to the receipt, purchase order and payout after the farmer answers is not specified (see the BR-10 note) |
-| 17 | Market day scheduling per warehouse | matrix §5 | — | Belongs to the Market sales channel, which is Phase 3 |
-| 18 | GDPR data export and account deletion requests | matrix §15 | — | Absent from the Requirements document entirely; needs a retention policy first, which no document states |
+| 16 | Quality counter-offer at goods receipt | matrix §7 | BR-10 | Repaired 2026-10-11 as an UNCONFIRMED default: it is a round of the listing negotiation (shares the 4-round limit and the one-PENDING-offer rule); what happens after the farmer answers is specified in BR-335 |
+| 17 | Market day scheduling per warehouse | matrix §5 | — | Built: `modules/market-days/` (see BR-162, market day schedule) |
+| 18 | GDPR data export and account deletion requests | matrix §15 | — | Customer account deletion is built (BR-160, own profile). Data export is not; it needs a retention policy first |
 | 19 | Advisory automation (reminders, treatments, weather risk) | FR-F06/F07 | BR-38 | Blocked on contradiction 2 — do not build either way until the client answers |
 
 Farm rating, 10 categories x 10 points (BR-06), its Farmer-Admin-own-zone edit predicate, and the Farm Rating tier scale (BR-04) moved OUT of this table and into Track 1 on 2026-09-17 — see BR-04 and BR-06 above and `apps/api/src/modules/farm-ratings/`. The Farmer-Admin edit predicate went away on 2026-10-01 with the manual rating edit itself (ratings now come from completed INTERNAL audits only). The manual rating edit was reinstated as a permission for SUPER_ADMIN and TOHFA_ADMIN only on 2026-11-09 (see BR-06 and *Open contradictions* #36); the Farmer-Admin predicate stays removed.
 
-The RMA return/inspect/approve/refund workflow (BR-61) moved OUT of this table and into Track 1 on 2026-10-07 — see BR-61 above and `apps/api/src/modules/returnRequests/`. Row 10 above is narrowed accordingly: issue-category taxonomy and the support-ticket lifecycle remain deferred, the refund workflow does not.
+The RMA return/inspect/approve/refund workflow (BR-61) moved OUT of this table and into Track 1 on 2026-10-07 — see BR-61 above and `apps/api/src/modules/returnRequests/`. Row 10 above is narrowed accordingly: only the issue-category taxonomy remains deferred.

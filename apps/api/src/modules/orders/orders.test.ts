@@ -9,6 +9,7 @@ import {
   databaseReady,
   describeIfDatabase,
   newId,
+  setHomeDeliveryForTests,
 } from '../../test/factories.js';
 import { createOrdersService } from './orders.service.js';
 
@@ -471,6 +472,7 @@ describeIfDatabase('Orders Integration Tests (BR-17, BR-21, BR-15, BR-22)', () =
 
   it('BR-21a: Home delivery enforces address, date, slot capacity, and dynamic fee calculation', async () => {
     if (!ready) return;
+    await setHomeDeliveryForTests(true);
 
     // Ensure delivery slot exists with capacity 1
     const tomorrow = new Date(Date.now() + 86400000).toISOString().split('T')[0]!;
@@ -676,6 +678,7 @@ describeIfDatabase('Orders Integration Tests (BR-17, BR-21, BR-15, BR-22)', () =
   });
 
   afterAll(async () => {
+    if (ready) await setHomeDeliveryForTests(false);
     if (!ready || !warehouseId) return;
     await deleteTestWarehouseAndFixtures(pool, warehouseId);
   });

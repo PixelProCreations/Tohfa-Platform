@@ -9,7 +9,7 @@
  *   orderedKg   = the line's qty_kg;
  *   setAsideKg  = what checkout already took off the shelf for THIS order (its SALE ledger rows, net
  *                 of the RETURN_IN rows a cancellation or refunded return put back, BR-249);
- *   freeShelfKg = what is on the shelf now and claimed by nothing else (BR-100 `shelfFreeSql`);
+ *   freeShelfKg = what is on the shelf now and claimed by nothing else (BR-100), unexpired batches only (BR-337);
  *   coveredKg   = min(orderedKg, setAsideKg + freeShelfKg);
  *   shortageKg  = orderedKg - coveredKg.
  *

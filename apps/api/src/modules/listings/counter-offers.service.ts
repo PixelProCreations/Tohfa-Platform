@@ -1,5 +1,5 @@
 /**
- * Counter-offer state machine (S-22) — BR-10, BR-11, BR-29.
+ * Counter-offer state machine (S-22) — BR-10, BR-11, BR-29, BR-332, BR-334, BR-335.
  *
  * The negotiation in one paragraph: an admin opens with a counter (round 1);
  * the farmer answers within a server-computed window by accepting, rejecting
@@ -22,14 +22,18 @@ import type { Actor } from '../../auth/requireAuth.js';
 import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { beginIdempotent, idempotencyStore, requireIdempotencyKey, type IdempotencyStore } from '../../http/idempotency.js';
 import { eventBus } from '../../events/bus.js';
+import { logger } from '../../logger.js';
 import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
-import { goodsReceiptsService } from '../goods-receipts/goods-receipts.service.js';
+import { goodsReceiptsService, type GoodsReceiptsService } from '../goods-receipts/goods-receipts.service.js';
 import { getTodayKolkata } from '../pricing/pricing.service.js';
+import { kgToGrams } from '../sales/sales.math.js';
+import { listingAcceptancesService, type ListingAcceptancesService } from './listing-acceptances.service.js';
 import { purchaseOrdersService, type PurchaseOrdersService } from '../purchase-orders/purchase-orders.service.js';
 import type { PurchaseOrderResponse } from '../purchase-orders/purchase-orders.schema.js';
 import {
   counterOffersRepo,
+  isZoneConfined,
   type AdminListingView,
   type CounterActor,
   type CounterOfferRow,
@@ -54,6 +58,14 @@ export type QualityOfferAcceptedHook = (tx: Executor, offerId: string) => Promis
 
 const stockAcceptedQualityOffer: QualityOfferAcceptedHook = (tx, offerId) =>
   goodsReceiptsService.stockAcceptedQualityCounterOffer(tx, offerId);
+
+/** BR-335.9: order, link and stock a delivered lot at the price now agreed, on this transaction. */
+export type DeliveredLotSettler = GoodsReceiptsService['settleDeliveredLot'];
+
+const settleDeliveredLot: DeliveredLotSettler = (...args) => goodsReceiptsService.settleDeliveredLot(...args);
+
+/** What the negotiation needs of BR-335 acceptances. */
+export type AcceptanceBook = Pick<ListingAcceptancesService, 'find' | 'record' | 'notify'>;
 
 /** Statuses a listing must be in for the negotiation to act on it. */
 const PENDABLE_STATUSES = ['PENDING_APPROVAL', 'COUNTER_OFFERED'] as const;
@@ -100,6 +112,15 @@ function isOwnListing(scope: ResolvedScope, listing: AdminListingView): boolean 
   );
 }
 
+/** 422 on the approve body's `warehouseId`, keyed as the request schema keys it. */
+function invalidWarehouse(message: string): AppError {
+  return new AppError('VALIDATION_FAILED', {
+    status: 422,
+    detail: `warehouseId: ${message}`,
+    errors: { warehouseId: [message] },
+  });
+}
+
 /** The openapi `CounterOffer` response shape (actor column is named offeredBy there). */
 export interface CounterOfferView {
   id: string;
@@ -115,10 +136,14 @@ export interface CounterOfferView {
   respondedAt: string | null;
 }
 
+/**
+ * BR-335: approving raises no order, so both order fields are null. They are set only when the
+ * approval settles a lot that is already delivered, or the listing had an order before BR-335.
+ */
 export interface ApproveListingResult {
-  purchaseOrderId: string;
+  purchaseOrderId: string | null;
   listing: AdminListingView;
-  purchaseOrder: PurchaseOrderResponse;
+  purchaseOrder: PurchaseOrderResponse | null;
 }
 
 export function toCounterOfferView(row: CounterOfferRow): CounterOfferView {
@@ -137,6 +162,19 @@ export function toCounterOfferView(row: CounterOfferRow): CounterOfferView {
   };
 }
 
+function asOrderListing(listing: AdminListingView): Parameters<PurchaseOrdersService['createForListing']>[3] {
+  return {
+    id: listing.id,
+    farmerId: listing.farmerId,
+    cropId: listing.cropId,
+    grade: listing.grade as Parameters<PurchaseOrdersService['createForListing']>[3]['grade'],
+    quantityKg: listing.quantityKg,
+    askingPricePerKg: listing.askingPricePerKg,
+    finalPricePerKg: listing.finalPricePerKg,
+    finalQuantityKg: listing.finalQuantityKg,
+  };
+}
+
 /** The tx either produced a result or committed a BR-29 denial to re-throw. */
 type TxOutcome<T> = { denied: AppError; result?: undefined } | { denied?: undefined; result: T };
 
@@ -148,6 +186,8 @@ export class CounterOffersService {
     private readonly idempotency: IdempotencyStore = idempotencyStore,
     private readonly onQualityOfferAccepted: QualityOfferAcceptedHook = stockAcceptedQualityOffer,
     private readonly purchaseOrders: PurchaseOrdersService = purchaseOrdersService,
+    private readonly acceptances: AcceptanceBook = listingAcceptancesService,
+    private readonly settleLot: DeliveredLotSettler = settleDeliveredLot,
   ) {}
 
   // ------------------------------------------------------------------ config
@@ -170,6 +210,103 @@ export class CounterOffersService {
       });
     }
     return limit;
+  }
+
+  // ----------------------------------------------------------- BR-332 helpers
+
+  /**
+   * BR-332: the first step of every admin decision, before the BR-29 own-listing check and before
+   * the idempotency replay, so that a listing outside the actor's zones looks exactly like one that
+   * does not exist (no 403, no routing row, no replayed body). An own listing in another zone is
+   * therefore a 404 as well: nothing is decided, which is what BR-29 protects.
+   */
+  private async requireListingInScope(
+    tx: Executor,
+    scope: ResolvedScope,
+    listingId: string,
+  ): Promise<AdminListingView> {
+    const listing = await this.repo.findAdminListing(tx, listingId, scope);
+    if (listing === null) {
+      throw new AppError('NOT_FOUND', { detail: 'Listing not found.' });
+    }
+    return listing;
+  }
+
+  /**
+   * BR-332: where the approved produce goes. A zone-confined admin does not choose: it is the
+   * warehouse of the farmer's zone. Every other role names one, which must be a live warehouse.
+   */
+  private async resolveDestinationWarehouse(
+    tx: Executor,
+    scope: ResolvedScope,
+    listing: AdminListingView,
+    requested: string | undefined,
+  ): Promise<string> {
+    if (isZoneConfined(scope)) {
+      const zoneWarehouseId = await this.requireZoneWarehouse(
+        tx,
+        listing,
+        "This listing's zone has no active warehouse. Ask an admin to link one before approving.",
+      );
+      if (requested !== undefined && requested !== zoneWarehouseId) {
+        throw invalidWarehouse("Must be the warehouse of the listing's zone, or be left out.");
+      }
+      return zoneWarehouseId;
+    }
+    if (requested === undefined) throw invalidWarehouse('Required');
+    if (!(await this.repo.isWarehouseUsable(tx, requested))) {
+      throw invalidWarehouse('Must be an existing, active warehouse.');
+    }
+    return requested;
+  }
+
+  /**
+   * BR-332 / BR-334: the usable warehouse of the farmer's zone, or 422 WAREHOUSE_REQUIRED. No other
+   * warehouse is ever guessed (owner decision D4).
+   */
+  private async requireZoneWarehouse(tx: Executor, listing: AdminListingView, detail: string): Promise<string> {
+    const zoneWarehouseId = await this.repo.findUsableZoneWarehouse(tx, listing.farmerId);
+    if (zoneWarehouseId === null) throw new AppError('WAREHOUSE_REQUIRED', { detail });
+    return zoneWarehouseId;
+  }
+
+  /**
+   * BR-332: the terms an approval closes at. When the offer on the table is the farmer's own live
+   * counter, the admin is agreeing to it, so its price AND quantity apply together (as they do when
+   * a farmer accepts an admin offer). Otherwise the farmer's asking terms: an admin offer the farmer
+   * has not answered is not an agreement, and an offer past its window is nobody's (BR-10).
+   *
+   * A listing that already has a purchase order is a warehouse quality negotiation (BR-10 note): no
+   * order is raised by approving it, so no new price is agreed here either. A lot delivered on a
+   * token has no order yet (BR-335.9): its fallback is the price agreed at acceptance.
+   */
+  private async approvalTerms(
+    tx: Executor,
+    listing: AdminListingView,
+    pending: CounterOfferRow | null,
+    fallback: { pricePerKg: string; quantityKg: string },
+  ): Promise<{ pricePerKg: string; quantityKg: string; acceptedOfferId: string | null }> {
+    if (
+      pending === null ||
+      pending.actor !== 'FARMER' ||
+      pending.expiresAt.getTime() <= Date.now() ||
+      (await this.repo.hasPurchaseOrder(tx, listing.id))
+    ) {
+      return { ...fallback, acceptedOfferId: null };
+    }
+    // BR-07: the ceiling may have been lowered since the farmer countered.
+    const ceiling = await this.repo.findEffectiveFairPrice(tx, listing.cropId, listing.grade, getTodayKolkata());
+    if (ceiling !== null && greaterThan(parseMoney(pending.pricePerKg), parseMoney(ceiling.ceilingPrice))) {
+      throw new AppError('PRICE_ABOVE_CEILING', {
+        status: 422,
+        detail: `The farmer's counter-offer price ₹${pending.pricePerKg} exceeds the fair price ceiling of ₹${ceiling.ceilingPrice}.`,
+        meta: {
+          ceilingPrice: parseMoney(ceiling.ceilingPrice),
+          attemptedPrice: parseMoney(pending.pricePerKg),
+        },
+      });
+    }
+    return { pricePerKg: pending.pricePerKg, quantityKg: pending.quantityKg, acceptedOfferId: pending.id };
   }
 
   // ------------------------------------------------------------ BR-29 helper
@@ -218,10 +355,42 @@ export class CounterOffersService {
    * listing to its prior state. Before approval that is PENDING_APPROVAL, the admin queue. A
    * listing with a purchase order was ACCEPTED until a warehouse quality counter-offer reopened
    * it (goods-receipts module), so it goes back to ACCEPTED and is never approved, priced or
-   * purchased a second time. Quality counter-offer design = UNCONFIRMED default (rules.md BR-10).
+   * purchased a second time. So was one with an acceptance (BR-335), which has no order yet.
+   * Quality counter-offer design = UNCONFIRMED default (rules.md BR-10).
    */
   private async priorListingStatus(tx: Executor, listingId: string): Promise<'ACCEPTED' | 'PENDING_APPROVAL'> {
-    return (await this.repo.hasPurchaseOrder(tx, listingId)) ? 'ACCEPTED' : 'PENDING_APPROVAL';
+    return (await this.wasAccepted(tx, listingId)) ? 'ACCEPTED' : 'PENDING_APPROVAL';
+  }
+
+  /** True once both sides agreed: any later negotiation is about the quality of what was delivered. */
+  private async wasAccepted(tx: Executor, listingId: string): Promise<boolean> {
+    return (await this.repo.hasPurchaseOrder(tx, listingId)) || (await this.acceptances.find(tx, listingId)) !== null;
+  }
+
+  /**
+   * BR-335.9: on a delivered lot only the price is open. `accepted` is the quantity the check
+   * passed, which is what the lot's first quality offer was made for.
+   */
+  private async requireLotQuantity(tx: Executor, listingId: string, quantityKg: string): Promise<void> {
+    if ((await this.acceptances.find(tx, listingId)) === null) return;
+    const accepted = await this.repo.findDeliveredQuantity(tx, listingId);
+    if (accepted === null || kgToGrams(accepted) === kgToGrams(quantityKg)) return;
+    const detail = `The offer must be for the accepted quantity, ${accepted} kg (BR-335).`;
+    throw new AppError('VALIDATION_FAILED', { status: 422, detail, errors: { 'body.quantityKg': [detail] } });
+  }
+
+  /** BR-335.12: after commit, best effort. The text sends the farmer to the listing, never the token. */
+  private async tellAccepted(listing: AdminListingView): Promise<void> {
+    try {
+      const produceName = (await this.repo.findCropName(this.dbPool, listing.cropId)) ?? 'Produce';
+      await this.acceptances.notify('listing.offer_accepted', {
+        listingId: listing.id,
+        ownerUserId: listing.ownerUserId,
+        produceName,
+      });
+    } catch {
+      // The acceptance is committed; a failing notice must not fail it.
+    }
   }
 
   // ---------------------------------------------------------- farmer helpers
@@ -232,7 +401,7 @@ export class CounterOffersService {
     scope: ResolvedScope,
     listingId: string,
   ): Promise<AdminListingView> {
-    const listing = await this.repo.findAdminListing(tx, listingId);
+    const listing = await this.repo.findAdminListing(tx, listingId, null);
     // Cross-scope reads return an empty result set, not a 403 — a 403 would
     // leak the existence of another farmer's listing.
     if (listing === null || scope.farmerId === undefined || listing.farmerId !== scope.farmerId) {
@@ -295,10 +464,7 @@ export class CounterOffersService {
     const key = requireIdempotencyKey(idempotencyKey);
     const outcome = await this.runTx(
       async (tx): Promise<TxOutcome<CounterOfferView>> => {
-        const listing = await this.repo.findAdminListing(tx, listingId);
-        if (listing === null) {
-          throw new AppError('NOT_FOUND', { detail: 'Listing not found.' });
-        }
+        const listing = await this.requireListingInScope(tx, scope, listingId);
 
         if (isOwnListing(scope, listing)) {
           return { denied: await this.routeAwayFromOwner(tx, scope, listing, 'counter_offer') };
@@ -316,6 +482,20 @@ export class CounterOffersService {
           throw new AppError('LISTING_NOT_PENDING', {
             detail: `Counter-offers require a pending listing (current status: ${listing.status}).`,
           });
+        }
+
+        // BR-334: accepting this offer sends the produce to the zone's warehouse, so a farmer
+        // is never offered terms they cannot accept. Every admin role, because the destination does
+        // not depend on who sent the offer. A listing accepted before is a quality negotiation
+        // (BR-10 note, BR-335.9): the goods are already in a warehouse, so there is nothing to check.
+        if (await this.wasAccepted(tx, listingId)) {
+          await this.requireLotQuantity(tx, listingId, body.quantityKg);
+        } else {
+          await this.requireZoneWarehouse(
+            tx,
+            listing,
+            "This listing's zone has no active warehouse, so the farmer could not accept an offer. Ask an admin to link one first.",
+          );
         }
 
         // BR-07d: check price against active ceiling
@@ -409,7 +589,7 @@ export class CounterOffersService {
 
     // After commit, not inside the tx — a slow or failing subscriber must
     // never roll back the business change (S-15 fault isolation).
-    const listing = await this.repo.findAdminListing(this.dbPool, listingId);
+    const listing = await this.repo.findAdminListing(this.dbPool, listingId, null);
     if (listing !== null) {
       await eventBus.publish('counter_offer.received', {
         userId: listing.ownerUserId,
@@ -422,10 +602,12 @@ export class CounterOffersService {
   }
 
   /**
-   * POST /admin/listings/{id}/approve — approval accepts the listing at its
-   * asking price (BR-29 denial + auto-route for the owner). Any offer still
-   * pending is superseded by the decision. The purchase order is created
-   * atomically within the same transaction.
+   * POST /admin/listings/{id}/approve — approval accepts the listing at the
+   * farmer's live counter-offer when there is one, else at its asking terms, and
+   * sends it to the zone's warehouse for a Farmer Admin (BR-332; BR-29 denial +
+   * auto-route for the owner). BR-335: the agreed terms and the farmer's delivery
+   * token are stored in the same transaction; the purchase order follows the
+   * quality check. Approving a lot that is already delivered settles its price.
    */
   async approveListing(
     actor: Actor,
@@ -435,12 +617,10 @@ export class CounterOffersService {
     idempotencyKey?: string,
   ): Promise<ApproveListingResult> {
     const key = requireIdempotencyKey(idempotencyKey);
+    let newlyAccepted: AdminListingView | null = null;
     const outcome = await this.runTx(
       async (tx): Promise<TxOutcome<ApproveListingResult>> => {
-        const listing = await this.repo.findAdminListing(tx, listingId);
-        if (listing === null) {
-          throw new AppError('NOT_FOUND', { detail: 'Listing not found.' });
-        }
+        const listing = await this.requireListingInScope(tx, scope, listingId);
 
         if (isOwnListing(scope, listing)) {
           return { denied: await this.routeAwayFromOwner(tx, scope, listing, 'approve') };
@@ -460,6 +640,20 @@ export class CounterOffersService {
           });
         }
 
+        // BR-335.9: a delivered lot is where it is; only its price is still open.
+        const lot = await this.acceptances.find(tx, listingId);
+        if (lot !== null && body.warehouseId !== undefined && body.warehouseId !== lot.warehouseId) {
+          throw invalidWarehouse('Must be the warehouse that received the goods, or be left out.');
+        }
+        const warehouseId = lot?.warehouseId ?? (await this.resolveDestinationWarehouse(tx, scope, listing, body.warehouseId));
+        const priorPending = await this.repo.findLatestPendingOffer(tx, listingId);
+        const terms = await this.approvalTerms(
+          tx,
+          listing,
+          priorPending,
+          lot ?? { pricePerKg: listing.askingPricePerKg, quantityKg: listing.quantityKg },
+        );
+
         const updated = await this.repo.transitionListingStatus(
           tx,
           listingId,
@@ -467,8 +661,8 @@ export class CounterOffersService {
           [...PENDABLE_STATUSES],
           listing.version,
           {
-            finalPricePerKg: listing.askingPricePerKg,
-            finalQuantityKg: listing.quantityKg,
+            finalPricePerKg: terms.pricePerKg,
+            finalQuantityKg: terms.quantityKg,
             approvedBy: scope.userId,
             approvedAt: new Date(),
           },
@@ -479,11 +673,23 @@ export class CounterOffersService {
           });
         }
 
-        // A live negotiation dies with the decision: supersede the pending
-        // offer so the "one PENDING offer per listing" invariant holds.
-        const priorPending = await this.repo.findLatestPendingOffer(tx, listingId);
+        // A live negotiation dies with the decision: close the pending offer so
+        // the "one PENDING offer per listing" invariant holds. The guard matters
+        // for the price: a farmer's counter-back does not touch the listing's
+        // version, so an offer answered since it was read above shows up only
+        // here, and approving on the stale terms must not go through (BR-332).
         if (priorPending !== null) {
-          await this.repo.transitionOfferStatus(tx, priorPending.id, 'COUNTERED', scope.userId);
+          const closed = await this.repo.transitionOfferStatus(
+            tx,
+            priorPending.id,
+            terms.acceptedOfferId === null ? 'COUNTERED' : 'ACCEPTED',
+            scope.userId,
+          );
+          if (!closed) {
+            throw new AppError('CONFLICT', {
+              detail: 'The counter-offer was answered by another request. Please refresh and try again.',
+            });
+          }
         }
 
         await this.repo.recordAudit(tx, {
@@ -493,36 +699,47 @@ export class CounterOffersService {
           entityType: 'listing',
           entityId: listingId,
           before: { status: listing.status, version: listing.version },
-          after: { status: updated.status, version: updated.version },
+          after: {
+            status: updated.status,
+            version: updated.version,
+            finalPricePerKg: updated.finalPricePerKg,
+            finalQuantityKg: updated.finalQuantityKg,
+            acceptedOfferId: terms.acceptedOfferId,
+          },
           changedFields: ['status', 'version', 'finalPricePerKg', 'finalQuantityKg', 'approvedBy', 'approvedAt'],
         });
 
-        const po = await this.purchaseOrders.createForListing(
-          tx,
-          actor,
-          scope,
-          {
-            id: updated.id,
-            farmerId: updated.farmerId,
-            cropId: updated.cropId,
-            grade: updated.grade as Parameters<PurchaseOrdersService['createForListing']>[3]['grade'],
-            quantityKg: updated.quantityKg,
-            askingPricePerKg: updated.askingPricePerKg,
-            finalPricePerKg: updated.finalPricePerKg,
-            finalQuantityKg: updated.finalQuantityKg,
-          },
-          {
-            warehouseId: body.warehouseId,
+        const approveResult: ApproveListingResult = { purchaseOrderId: null, listing: updated, purchaseOrder: null };
+        if (lot !== null) {
+          const po = await this.settleLot(tx, actor, scope, {
+            listingId,
+            pricePerKg: terms.pricePerKg,
+            issuedBy: scope.userId,
+            counterOfferId: terms.acceptedOfferId,
+          });
+          approveResult.purchaseOrderId = po.id;
+          approveResult.purchaseOrder = po;
+          approveResult.listing = (await this.repo.findAdminListing(tx, listingId, null)) ?? updated;
+        } else if (await this.repo.hasPurchaseOrder(tx, listingId)) {
+          // An order raised before BR-335 (its quality negotiation): createForListing returns it as it is.
+          const po = await this.purchaseOrders.createForListing(tx, actor, scope, asOrderListing(updated), {
+            warehouseId,
             expectedDeliveryDate: body.expectedDeliveryDate ?? null,
             ...(body.note ? { note: body.note } : {}),
-          },
-        );
-
-        const approveResult: ApproveListingResult = {
-          purchaseOrderId: po.id,
-          listing: updated,
-          purchaseOrder: po,
-        };
+          });
+          approveResult.purchaseOrderId = po.id;
+          approveResult.purchaseOrder = po;
+        } else {
+          await this.acceptances.record(tx, {
+            listingId,
+            warehouseId,
+            quantityKg: terms.quantityKg,
+            pricePerKg: terms.pricePerKg,
+            committedBy: scope.userId,
+            expectedDeliveryDate: body.expectedDeliveryDate ?? null,
+          });
+          newlyAccepted = updated;
+        }
         await idem.complete(approveResult);
 
         return {
@@ -532,6 +749,7 @@ export class CounterOffersService {
     );
 
     if (outcome.denied !== undefined) throw outcome.denied;
+    if (newlyAccepted !== null) await this.tellAccepted(newlyAccepted);
     return outcome.result;
   }
 
@@ -549,10 +767,7 @@ export class CounterOffersService {
     const key = requireIdempotencyKey(idempotencyKey);
     const outcome = await this.runTx(
       async (tx): Promise<TxOutcome<AdminListingView>> => {
-        const listing = await this.repo.findAdminListing(tx, listingId);
-        if (listing === null) {
-          throw new AppError('NOT_FOUND', { detail: 'Listing not found.' });
-        }
+        const listing = await this.requireListingInScope(tx, scope, listingId);
 
         if (isOwnListing(scope, listing)) {
           return { denied: await this.routeAwayFromOwner(tx, scope, listing, 'reject') };
@@ -624,9 +839,12 @@ export class CounterOffersService {
    * POST /listings/{id}/counter-offers/{offerId}/accept — accepting fixes the
    * final price and quantity at the offer's terms and moves the listing to
    * ACCEPTED. Refused with 409 COUNTER_OFFER_EXPIRED past the window (BR-10a).
+   * Accepting an admin's negotiation offer stores the agreed terms, the zone's
+   * warehouse (BR-334) and the farmer's delivery token in the same transaction, and
+   * raises no order (BR-335). Accepting the quality offer on a delivered lot raises it.
    */
   async respondAccept(
-    _actor: Actor,
+    actor: Actor,
     scope: ResolvedScope,
     listingId: string,
     offerId: string,
@@ -635,7 +853,8 @@ export class CounterOffersService {
     // BR-68: the key is required, and a replay returns the original result
     // before any state check (a second accept would be LISTING_NOT_PENDING).
     const key = requireIdempotencyKey(idempotencyKey);
-    return this.runTx(async (tx) => {
+    let newlyAccepted = false;
+    const accepted = await this.runTx(async (tx) => {
       const idem = await beginIdempotent<AdminListingView>(this.idempotency, tx, {
         actorUserId: scope.userId,
         key,
@@ -656,6 +875,24 @@ export class CounterOffersService {
           detail: 'You cannot accept your own counter-offer.',
         });
       }
+
+      // BR-335: a negotiation offer closes the deal, so the terms are stored with a delivery token. A
+      // quality offer does not: either the lot was delivered on a token (its order is raised now), or
+      // it has an order from before BR-335 and its receipt is stocked instead. The warehouse is
+      // checked before anything is written, so a zone that lost its warehouse since the offer
+      // refuses with nothing changed (BR-334).
+      const lot = await this.acceptances.find(tx, listingId);
+      const closesDeal =
+        lot === null &&
+        (offer.goodsReceiptId === null || offer.goodsReceiptId === undefined) &&
+        !(await this.repo.hasPurchaseOrder(tx, listingId));
+      const warehouseId = closesDeal
+        ? await this.requireZoneWarehouse(
+            tx,
+            listing,
+            "Your zone has no active warehouse to receive this produce. The offer can't be accepted until an admin links one.",
+          )
+        : null;
 
       const updated = await this.repo.transitionListingStatus(
         tx,
@@ -696,20 +933,49 @@ export class CounterOffersService {
       // farmer agrees, so the batch is created HERE, on this transaction, and only on accept (a
       // reject or a lapse stocks nothing). A replayed key returned above and never reaches this.
       // The response stays the farmer's Listing: the batch is warehouse data, read on the receipt.
-      if (offer.goodsReceiptId !== null && offer.goodsReceiptId !== undefined) {
+      if (lot === null && offer.goodsReceiptId !== null && offer.goodsReceiptId !== undefined) {
         await this.onQualityOfferAccepted(tx, offerId);
       }
 
-      await idem.complete(updated);
-      return updated;
+      // `issued_by` is the admin whose offer committed the platform to buy (a farmer never issues an
+      // order to themselves), stored now for the order raised after the quality check (BR-334.6).
+      if (warehouseId !== null) {
+        await this.acceptances.record(tx, {
+          listingId,
+          warehouseId,
+          quantityKg: offer.quantityKg,
+          pricePerKg: offer.pricePerKg,
+          committedBy: offer.actorUserId,
+          expectedDeliveryDate: null,
+        });
+        newlyAccepted = true;
+      }
+
+      // BR-335.9: the goods passed and only the price was open, so the order is raised here.
+      let result = updated;
+      if (lot !== null) {
+        await this.settleLot(tx, actor, scope, {
+          listingId,
+          pricePerKg: offer.pricePerKg,
+          issuedBy: offer.actorUserId,
+          counterOfferId: offerId,
+        });
+        result = (await this.repo.findAdminListing(tx, listingId, null)) ?? updated;
+      }
+
+      // The response stays the farmer's Listing: the order is warehouse and admin data.
+      await idem.complete(result);
+      return result;
     });
+    if (newlyAccepted) await this.tellAccepted(accepted);
+    return accepted;
   }
 
   /**
    * POST /listings/{id}/counter-offers/{offerId}/reject — the farmer declines
    * the counter; the round closes and the listing returns to the admin queue
-   * for a further decision (BR-10), or to ACCEPTED when it already has a
-   * purchase order (a quality counter-offer; see priorListingStatus).
+   * for a further decision (BR-10), or to ACCEPTED when it was accepted before
+   * (a quality counter-offer; see priorListingStatus).
    */
   async respondReject(
     _actor: Actor,
@@ -811,6 +1077,7 @@ export class CounterOffersService {
         });
       }
       const offer = await this.requireRespondableOffer(tx, listingId, offerId);
+      await this.requireLotQuantity(tx, listingId, body.quantityKg);
 
       const [windowHours, roundLimit] = await Promise.all([
         this.requireWindowHours(tx),
@@ -921,6 +1188,9 @@ export class CounterOffersService {
     let listingsReverted = 0;
 
     // BR-245 (GAP 2b): Notify farmers once when a PENDING admin counter-offer is within 4h of expiry.
+    // "Once" is read from the IN_APP row the notification service writes for this event (its dedupe
+    // key). The push row cannot serve: dispatch replaces its key with the provider's message id, so
+    // without this check every sweep would push again.
     try {
       const expiringRes = await this.runTx((tx) =>
         tx.query<{
@@ -934,13 +1204,14 @@ export class CounterOffersService {
              JOIN produce_listings pl ON pl.id = co.listing_id
              JOIN farmers f ON f.id = pl.farmer_id
             WHERE co.status = 'PENDING'
-              AND co.offered_by = 'ADMIN'
+              AND co.actor = 'ADMIN'
               AND co.expires_at > now()
               AND co.expires_at <= now() + interval '4 hours'
               AND NOT EXISTS (
                 SELECT 1 FROM notifications n
                  WHERE n.user_id = f.user_id
-                   AND n.provider_message_id = 'co-expiring-' || co.id::text
+                   AND n.provider_message_id =
+                       'in_app:counter_offer.expiring:' || f.user_id::text || ':' || co.listing_id::text
               )
             LIMIT $1`,
           [SWEEP_BATCH],
@@ -957,8 +1228,9 @@ export class CounterOffersService {
           hoursRemaining,
         });
       }
-    } catch {
-      // Never block expiry sweep if reminder query fails
+    } catch (err) {
+      // Never block the expiry sweep, but say so: a silent catch hid a broken query here.
+      logger.error({ err }, 'counter-offer expiry reminder failed');
     }
 
     for (const offer of expired) {
@@ -968,7 +1240,7 @@ export class CounterOffersService {
 
         offersLapsed += 1;
 
-        const listing = await this.repo.findAdminListing(tx, offer.listingId);
+        const listing = await this.repo.findAdminListing(tx, offer.listingId, null);
         if (listing !== null && listing.status === 'COUNTER_OFFERED') {
           const reverted = await this.repo.transitionListingStatus(
             tx,

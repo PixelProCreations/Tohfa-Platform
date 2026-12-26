@@ -21,6 +21,7 @@ import { initSentry, reportError } from '../obs/sentry.js';
 
 import { certificationsRepo } from '../modules/certifications/certifications.repo.js';
 import { counterOffersService } from '../modules/listings/counter-offers.service.js';
+import { listingAcceptancesService } from '../modules/listings/listing-acceptances.service.js';
 import { topupRepo } from '../modules/topup/topup.repo.js';
 import { cartRepo } from '../modules/cart/cart.repo.js';
 import { executeDueMarketSchedules } from '../modules/warehouses/market-control.js';
@@ -136,6 +137,59 @@ export const counterOfferExpirySweep: Handler<'counter-offer-expiry-sweep'> = as
         listingsReverted: result.listingsReverted,
       },
       'counter-offer-expiry-sweep: completed',
+    );
+  } catch (error) {
+    if (runId !== undefined) {
+      await pool.query(
+        `UPDATE job_runs
+            SET status = 'FAILED',
+                finished_at = now(),
+                error = $2,
+                updated_at = now()
+          WHERE id = $1`,
+        [runId, (error as Error).message],
+      );
+    }
+    throw error;
+  }
+};
+
+/** BR-335: see listing-acceptances.service sweep. */
+export const deliveryTokenExpirySweep: Handler<'delivery-token-expiry-sweep'> = async (
+  payload,
+) => {
+  logger.info({ batchSize: payload.batchSize }, 'delivery-token-expiry-sweep: starting');
+
+  const runResult = await pool.query<{ id: string }>(
+    `INSERT INTO job_runs (job_name, status, started_at)
+     VALUES ('delivery-token-expiry-sweep', 'RUNNING', now())
+     RETURNING id`,
+  );
+  const runId = runResult.rows[0]?.id;
+
+  try {
+    const result = await listingAcceptancesService.sweep(payload.batchSize);
+
+    if (runId !== undefined) {
+      await pool.query(
+        `UPDATE job_runs
+            SET status = 'SUCCEEDED',
+                finished_at = now(),
+                items_scanned = $2,
+                items_processed = $3,
+                updated_at = now()
+          WHERE id = $1`,
+        [runId, result.scanned, result.expired],
+      );
+    }
+
+    logger.info(
+      {
+        scanned: result.scanned,
+        expired: result.expired,
+        reminded: result.reminded,
+      },
+      'delivery-token-expiry-sweep: completed',
     );
   } catch (error) {
     if (runId !== undefined) {
@@ -558,6 +612,7 @@ export const orderPaymentExpirySweep: Handler<'order-payment-expiry-sweep'> = as
 const HANDLERS: { [N in JobName]: Handler<N> } = {
   'certificate-expiry-sweep': certificateExpirySweep,
   'counter-offer-expiry-sweep': counterOfferExpirySweep,
+  'delivery-token-expiry-sweep': deliveryTokenExpirySweep,
   'daily-cash-reconciliation': dailyCashReconciliation,
   'cart-lock-reaper': cartLockReaper,
   'order-payment-expiry-sweep': orderPaymentExpirySweep,

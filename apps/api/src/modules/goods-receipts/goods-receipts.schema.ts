@@ -114,9 +114,43 @@ export const listGoodsReceiptsQuery = z
   .refine(fromNotAfterTo, fromNotAfterToIssue);
 export type ListGoodsReceiptsQuery = z.infer<typeof listGoodsReceiptsQuery>;
 
+/** BR-335: the farmer's 6-digit token. The message never repeats what was typed. */
+const deliveryToken = z.string().regex(/^\d{6}$/, 'The delivery token is 6 digits');
+
+/** POST /admin/goods-receipts/token-lookup (BR-335). A POST so the token never sits in a URL. */
+export const tokenLookupBody = z
+  .object({
+    token: deliveryToken,
+    warehouseId: z.string().uuid('warehouseId must be a valid UUID').optional(),
+  })
+  .strict();
+export type TokenLookupBody = z.infer<typeof tokenLookupBody>;
+
+/** An allow-list: what the receiving screen shows and sends back, never the token. */
+export const tokenLookupResponse = z
+  .object({
+    listingId: z.string().uuid(),
+    listingNumber: z.string(),
+    warehouseId: z.string().uuid(),
+    warehouseName: z.string(),
+    farmerName: z.string().nullable(),
+    cropId: z.string().uuid(),
+    cropName: z.string(),
+    grade: z.enum(produceGrades),
+    agreedQuantityKg: z.string(),
+    agreedPricePerKg: z.string(),
+    expiresAt: z.string(),
+  })
+  .strict();
+export type TokenLookupResponse = z.infer<typeof tokenLookupResponse>;
+
 export const createGoodsReceiptBody = z
   .object({
-    purchaseOrderId: z.string().uuid('purchaseOrderId must be a valid UUID'),
+    // BR-335: an order that already exists, OR an accepted listing with the farmer's delivery token
+    // (checked below). Never both: a token delivery has no order until its quality check.
+    purchaseOrderId: z.string().uuid('purchaseOrderId must be a valid UUID').optional(),
+    listingId: z.string().uuid('listingId must be a valid UUID').optional(),
+    deliveryToken: deliveryToken.optional(),
     warehouseId: z.string().uuid('warehouseId must be a valid UUID'),
     grossQtyKg: z.string().refine((val) => Number(val) > 0, {
       message: 'grossQtyKg must be greater than 0',
@@ -152,6 +186,16 @@ export const createGoodsReceiptBody = z
   })
   .strict()
   .superRefine((body, ctx) => {
+    const byOrder = body.purchaseOrderId !== undefined;
+    const byToken = body.listingId !== undefined && body.deliveryToken !== undefined;
+    const partOfToken = body.listingId !== undefined || body.deliveryToken !== undefined;
+    if (byOrder ? partOfToken : !byToken) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['purchaseOrderId'],
+        message: 'Send purchaseOrderId, or listingId with deliveryToken',
+      });
+    }
     if (body.packageCount !== undefined && body.packageUnit === undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['packageUnit'], message: 'packageUnit is required with packageCount' });
     }
@@ -181,6 +225,12 @@ export const qualityCheckItemInput = z
   })
   .strict();
 export type QualityCheckItemInput = z.infer<typeof qualityCheckItemInput>;
+
+const counterOfferMoney = /^[0-9]{1,10}(\.[0-9]{1,2})?$/;
+const counterOfferPrice = z
+  .string()
+  .regex(counterOfferMoney, 'pricePerKg must be a decimal string with at most 2 decimal places')
+  .refine((val) => Number(val) > 0, { message: 'pricePerKg must be greater than 0' });
 
 export const qualityCheckCreateBody = z
   .object({
@@ -259,6 +309,15 @@ export const qualityCheckCreateBody = z
       .string()
       .refine(isCalendarDate, { message: 'expiryOn must be a real calendar date in YYYY-MM-DD format' })
       .optional(),
+    // BR-335: token deliveries only: offer the farmer a new price for the accepted quantity instead
+    // of ordering it at the agreed one. The route also requires inventory.quality.counter_offer.
+    counterOffer: z
+      .object({
+        pricePerKg: counterOfferPrice,
+        message: z.string().max(500).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict()
   .superRefine((body, ctx) => {
@@ -285,15 +344,11 @@ export type QualityCheckCreateBody = z.infer<typeof qualityCheckCreateBody>;
  * decimal strings. The regex runs first so `Number` only ever sees a plain decimal for the sign
  * check; the value reaches SQL as the string the client sent, never through a JS float.
  */
-const counterOfferMoney = /^[0-9]{1,10}(\.[0-9]{1,2})?$/;
 const counterOfferQuantity = /^[0-9]{1,9}(\.[0-9]{1,3})?$/;
 
 export const qualityCounterOfferBody = z
   .object({
-    pricePerKg: z
-      .string()
-      .regex(counterOfferMoney, 'pricePerKg must be a decimal string with at most 2 decimal places')
-      .refine((val) => Number(val) > 0, { message: 'pricePerKg must be greater than 0' }),
+    pricePerKg: counterOfferPrice,
     quantityKg: z
       .string()
       .regex(counterOfferQuantity, 'quantityKg must be a decimal string with at most 3 decimal places')
@@ -302,6 +357,19 @@ export const qualityCounterOfferBody = z
   })
   .strict();
 export type QualityCounterOfferBody = z.infer<typeof qualityCounterOfferBody>;
+
+/** BR-335.13: why the goods go back to the farmer (docs/openapi.yaml GoodsReturnToFarmer). */
+export const returnToFarmerBody = z
+  .object({
+    reasonCode: z.enum(qcRejectionReasonCodes),
+    /** Internal: never shown to the farmer. */
+    note: z.string().trim().min(1).max(500).optional(),
+  })
+  .strict();
+export type ReturnToFarmerBody = z.infer<typeof returnToFarmerBody>;
+
+/** BR-335.13: the price and the quantity are the agreed ones, so there is nothing to send. */
+export const buyAtAgreedPriceBody = z.object({}).strict();
 
 /** docs/openapi.yaml CounterOffer, as this endpoint fills it (the listing and receipt are always set). */
 export const qualityCounterOfferResponse = z
@@ -325,7 +393,11 @@ export type QualityCounterOfferResponse = z.infer<typeof qualityCounterOfferResp
 export const goodsReceiptResponse = z.object({
   id: z.string().uuid(),
   grnNumber: z.string(),
-  purchaseOrderId: z.string().uuid(),
+  // BR-335: null on a token delivery until its quality check raises the order.
+  purchaseOrderId: z.string().uuid().nullable(),
+  // BR-335: the accepted listing of a token delivery; null when received against an existing order.
+  listingId: z.string().uuid().nullable().optional(),
+  listingNumber: z.string().nullable().optional(),
   warehouseId: z.string().uuid(),
   farmerId: z.string().uuid(),
   grossQtyKg: z.string(),
@@ -339,6 +411,7 @@ export const goodsReceiptResponse = z.object({
   // BR-119: users.full_name of received_by (admin surface); null when the user row is missing.
   receivedByName: z.string().nullable().optional(),
   receivedAt: z.string(),
+  /** The order's number; the listing's number while there is no order (BR-335). */
   poNumber: z.string().optional(),
   cropName: z.string().optional(),
   grade: z.string().optional(),
@@ -401,10 +474,23 @@ export const qualityCheckResponse = z.object({
 });
 export type QualityCheckResponse = z.infer<typeof qualityCheckResponse>;
 
+/** docs/openapi.yaml RefusedPriceDecision (BR-335.13): what the admin needs to choose, only while there is a choice. */
+export const refusedPriceDecision = z.object({
+  agreedPricePerKg: z.string(),
+  offeredPricePerKg: z.string(),
+  /** How the last offer ended. */
+  lastOffer: z.enum(['REJECTED', 'LAPSED']),
+  /** BR-11: false when the negotiation has used every round. */
+  canOfferAgain: z.boolean(),
+});
+export type RefusedPriceDecision = z.infer<typeof refusedPriceDecision>;
+
 /** docs/openapi.yaml GoodsReceiptDetail: GET /admin/goods-receipts/{id} (BR-119). */
 export const goodsReceiptDetailResponse = goodsReceiptResponse.extend({
   /** The receipt's latest quality check with its items; null before any check. */
   qualityCheck: qualityCheckResponse.nullable(),
+  /** BR-335.13: set while a refused or lapsed price waits for the admin's choice. */
+  priceDecision: refusedPriceDecision.nullable(),
 });
 export type GoodsReceiptDetailResponse = z.infer<typeof goodsReceiptDetailResponse>;
 
@@ -422,7 +508,8 @@ export const goodsReceiptDocumentResponse = z
     goodsReceiptId: z.string().uuid(),
     grnNumber: z.string(),
     status: z.enum(grnStatuses),
-    purchaseOrder: z.object({ id: z.string().uuid(), poNumber: z.string() }).strict(),
+    // BR-335: null while the receipt has no order.
+    purchaseOrder: z.object({ id: z.string().uuid(), poNumber: z.string() }).strict().nullable(),
     warehouse: z.object({ id: z.string().uuid(), code: z.string().nullable(), name: z.string().nullable() }).strict(),
     farmer: documentPerson,
     crop: z.object({ id: z.string().uuid(), name: z.string().nullable() }).strict(),

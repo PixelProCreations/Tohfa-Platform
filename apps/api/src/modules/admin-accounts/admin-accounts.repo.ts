@@ -60,12 +60,15 @@ export interface AdminAccountsRepo {
   findZone(db: Executor, zoneId: string): Promise<{ isActive: boolean } | null>;
   /** ACTIVE ADMIN user with NO password. Throws the raw pg 23505 (`uq_users_mobile_live`) on a taken mobile. */
   insertAdminUser(db: Executor, input: { fullName: string; mobile: string }): Promise<string>;
-  /** Admin profile with a generated `ADM-nnn` code and the accountable creator (BR-28). */
-  insertAdminProfile(db: Executor, input: { userId: string; createdBy: string }): Promise<string>;
+  /**
+   * Admin profile with a generated `ADM-nnn` code and the accountable creator (BR-28).
+   * `createdBy` is null only for the bootstrap Super Admin, who has no creator (BR-28c).
+   */
+  insertAdminProfile(db: Executor, input: { userId: string; createdBy: string | null }): Promise<string>;
   /** One live role assignment; `zoneId` only for FARMER_ADMIN (the table CHECK refuses it otherwise). */
   insertRoleAssignment(
     db: Executor,
-    input: { userId: string; roleCode: string; zoneId: string | null; assignedBy: string },
+    input: { userId: string; roleCode: string; zoneId: string | null; assignedBy: string | null },
   ): Promise<Date>;
 
   /**

@@ -8,8 +8,10 @@ import { LISTING_QUALIFYING_CERT_TYPES } from '../certifications/certifications.
 import type { FarmCropStatus } from '../crops/crops.schema.js';
 import { signCropImage as defaultCropImageSigner, type CropImageSigner } from '../crops/cropImage.js';
 import { listingsRepo, type ListingRollup, type ListingRow } from './listings.repo.js';
+import { listingAcceptancesService, type ListingAcceptancesService } from './listing-acceptances.service.js';
 import type {
   CreateListingBody,
+  FarmerDelivery,
   ListGrowableCropsResponse,
   ListListingsQuery,
   UpdateListingBody,
@@ -59,6 +61,7 @@ export class ListingsService {
     private readonly dbPool: Executor = pool,
     private readonly idempotency: IdempotencyStore = idempotencyStore,
     private readonly signCropImage: CropImageSigner = defaultCropImageSigner,
+    private readonly acceptances: Pick<ListingAcceptancesService, 'farmerDelivery'> = listingAcceptancesService,
   ) {}
 
   private async resolveFarmer(db: Executor, actor: Actor): Promise<{ id: string; userId: string; isMarketBlocked: boolean }> {
@@ -297,6 +300,19 @@ export class ListingsService {
         hasMore: listingsResult.hasMore,
       },
     };
+  }
+
+  /**
+   * BR-335: one of the caller's own listings with its delivery (the token while it is open, the
+   * result after the check). Another farmer's listing is the same 404 as an unknown one.
+   */
+  async getMyListing(actor: Actor, id: string): Promise<ListingRow & { delivery: FarmerDelivery | null }> {
+    const farmer = await this.resolveFarmer(this.dbPool, actor);
+    const listing = await this.repo.findListingById(this.dbPool, id);
+    if (!listing || listing.farmerId !== farmer.id) {
+      throw new AppError('NOT_FOUND', { detail: 'Listing not found.' });
+    }
+    return { ...listing, delivery: await this.acceptances.farmerDelivery(this.dbPool, id) };
   }
 
   async updateListing(

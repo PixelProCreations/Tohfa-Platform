@@ -111,11 +111,11 @@ export const STAGE_B_CROP_DISPLAY: readonly DemoCropDisplaySpec[] = [
 ];
 
 export type ListingOutcome =
-  /** Approved at the asking price -> purchase order -> receipts -> quality checks -> batches. */
+  /** Approved at the asking price -> delivery on the token -> quality check -> purchase order -> batch. */
   | 'STOCKED'
   /** Admin counters, the farmer rejects the counter, the admin then approves at the asking price. */
   | 'NEGOTIATED_STOCKED'
-  /** Admin counters and the farmer accepts (ACCEPTED, no purchase order: see stageB.ts). */
+  /** Admin counters and the farmer accepts (ACCEPTED, waiting for the delivery). */
   | 'COUNTER_ACCEPTED'
   /** Admin counter waiting for the farmer. */
   | 'COUNTER_PENDING'
@@ -135,6 +135,8 @@ export interface DemoDeliverySpec {
   vehicleNumber: string;
   packageCount: number;
   packageUnit: 'CRATE' | 'BAG' | 'SACK' | 'BOX';
+  /** BR-321: required when less than the agreed quantity arrives. */
+  shortfallReason?: 'PARTIAL_HARVEST';
   /** Omitted: the goods are at the dock awaiting their quality check. */
   qc?: DemoQcSpec;
 }
@@ -209,8 +211,8 @@ export const STAGE_B_LISTINGS: readonly DemoListingSpec[] = [
     key: 'kotagiri-carrot-g1-next', farmerKey: 'farmer-kotagiri', cropSlug: 'carrot', grade: 'GRADE_1',
     quantityKg: '150.000', askingPricePerKg: '47.00', warehouseCode: KOTA, outcome: 'PENDING',
   },
-  // Approved, purchase order ISSUED, nothing delivered yet: these are the Kotagiri sub-warehouse's
-  // "incoming shipments" (no `deliveries`, so no goods receipt exists).
+  // Approved, nothing delivered yet: the farmer holds a delivery token for Kotagiri (BR-335; no
+  // `deliveries`, so no goods receipt and no purchase order exists).
   {
     key: 'kotagiri-carrot-g1-incoming', farmerKey: 'farmer-kotagiri', cropSlug: 'carrot', grade: 'GRADE_1',
     quantityKg: '250.000', askingPricePerKg: '47.00', warehouseCode: KOTA, outcome: 'STOCKED',
@@ -227,7 +229,7 @@ export const STAGE_B_LISTINGS: readonly DemoListingSpec[] = [
     key: 'kotagiri-beetroot-g2-incoming', farmerKey: 'farmer-kotagiri', cropSlug: 'beetroot', grade: 'GRADE_2',
     quantityKg: '120.000', askingPricePerKg: '27.00', warehouseCode: KOTA, outcome: 'STOCKED',
   },
-  // Coonoor sub-warehouse incoming shipments: purchase orders ISSUED, nothing delivered yet.
+  // Coonoor sub-warehouse incoming shipments: accepted, nothing delivered yet.
   {
     key: 'coonoor-cauliflower-g1-incoming', farmerKey: 'farmer-coonoor', cropSlug: 'cauliflower', grade: 'GRADE_1',
     quantityKg: '200.000', askingPricePerKg: '41.00', warehouseCode: COON, outcome: 'STOCKED',
@@ -297,8 +299,8 @@ export const STAGE_B_LISTINGS: readonly DemoListingSpec[] = [
   {
     key: 'gudalur-pepper-g1', farmerKey: 'farmer-gudalur', cropSlug: 'pepper', grade: 'GRADE_1',
     quantityKg: '150.000', askingPricePerKg: '480.00', warehouseCode: OOTY, outcome: 'STOCKED',
-    // Partial delivery: 90 of the 150 kg ordered has arrived; the rest is still due.
-    deliveries: [{ grossKg: '90.000', vehicleNumber: 'TN43 G 7782', packageCount: 3, packageUnit: 'SACK',
+    // Short delivery: 90 of the 150 kg agreed arrived, so 90 kg is what gets ordered.
+    deliveries: [{ grossKg: '90.000', shortfallReason: 'PARTIAL_HARVEST', vehicleNumber: 'TN43 G 7782', packageCount: 3, packageUnit: 'SACK',
       qc: { acceptedKg: '90.000', rejectedKg: '0.000' } }],
   },
   {

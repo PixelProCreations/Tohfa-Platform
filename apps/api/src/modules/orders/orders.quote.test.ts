@@ -100,6 +100,9 @@ function harness(world: World, walletBalance = '100000.00') {
     async findCartForCheckout(_db, customerId) {
       return { id: cartId, customerId, warehouseId: null, status: 'LOCKED', lockedAt: new Date(), lockedUntil, items: world.items };
     },
+    async lockCartForCheckout(_db, id) {
+      return { id, customerId: '', warehouseId: null, status: 'LOCKED', lockedAt: new Date(), lockedUntil, items: world.items };
+    },
     async generateOrderNumber() { writes.push('generateOrderNumber'); return 'TOH-2026-000001'; },
     async findOrderByCartId() { return null; },
     async findOrderByCartOrIdempotencyKey() { return null; },

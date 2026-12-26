@@ -32,6 +32,11 @@ export interface JobPayloads {
    */
   'counter-offer-expiry-sweep': { batchSize: number };
   /**
+   * BR-335: closes accepted listings whose delivery token ran out and reminds farmers whose token
+   * soon will. Idempotent: guarded on the token still being OPEN and on reminder_sent_at.
+   */
+  'delivery-token-expiry-sweep': { batchSize: number };
+  /**
    * Daily reconciliation summing yesterday's CASH topups per warehouse against
    * the ledger (wallet_transactions). Idempotent.
    */
@@ -118,6 +123,13 @@ export const JOB_REGISTRY: { [N in JobName]: JobDefinition<N> } = {
       'BR-10b: lapses unanswered counter-offers past their 24h window and returns their listings to the admin queue. Idempotent.',
     defaultPayload: { batchSize: 500 },
     // Every 15 minutes — a lapsed offer must stop blocking a listing promptly.
+    repeat: { pattern: '*/15 * * * *', tz: 'Asia/Kolkata' },
+  },
+  'delivery-token-expiry-sweep': {
+    name: 'delivery-token-expiry-sweep',
+    description:
+      'BR-335: closes accepted listings whose delivery token expired undelivered, and sends the reminder before expiry. Idempotent.',
+    defaultPayload: { batchSize: 500 },
     repeat: { pattern: '*/15 * * * *', tz: 'Asia/Kolkata' },
   },
   'daily-cash-reconciliation': {

@@ -728,8 +728,8 @@ export const listingsRepo = {
       `SELECT
          COUNT(*) FILTER (WHERE status = 'PENDING_APPROVAL')::text AS pending_count,
          COALESCE(SUM(quantity_kg) FILTER (WHERE status = 'PENDING_APPROVAL'), 0)::text AS pending_kg,
-         COUNT(*) FILTER (WHERE status = 'ACCEPTED')::text AS accepted_count,
-         COALESCE(SUM(quantity_kg) FILTER (WHERE status = 'ACCEPTED'), 0)::text AS accepted_kg,
+         COUNT(*) FILTER (WHERE status IN ('ACCEPTED', 'FULFILLED'))::text AS accepted_count,
+         COALESCE(SUM(quantity_kg) FILTER (WHERE status IN ('ACCEPTED', 'FULFILLED')), 0)::text AS accepted_kg,
          COUNT(*) FILTER (WHERE status = 'WITHDRAWN')::text AS withdrawn_count
        FROM produce_listings
        WHERE farmer_id = $1 AND deleted_at IS NULL`,

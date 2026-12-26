@@ -8,9 +8,10 @@
  *                  ceiling gates; every listed crop is planted for its farmer in stage A),
  *                  withdrawListing, counterOffersService.respondAccept / respondReject
  *   TOHFA_ADMIN    counterOffersService.sendCounterOffer / rejectListing / approveListing
- *                  (approval creates the purchase order in the same transaction)
- *   WH admins      goodsReceiptsService.createGoodsReceipt / recordQualityCheck (BR-106: an
- *                  accepted check stocks ONE batch through a RECEIPT stock_ledger row and allocates
+ *                  (BR-335: approval stores the agreed terms and the farmer's delivery token)
+ *   WH admins      goodsReceiptsService.createGoodsReceipt with the farmer's token, then
+ *                  recordQualityCheck (BR-335: the check raises the purchase order for what
+ *                  passed; BR-106: it stocks ONE batch through a RECEIPT stock_ledger row and allocates
  *                  it by allocation_config, BR-12), stockAdjustmentsService.create (receiving
  *                  admin) -> approve (a different admin, BR-37a), an ADJUSTMENT ledger row
  *
@@ -24,10 +25,8 @@
  * never shortens a row someone else set. On an empty database nothing is lowered.
  *
  * What the application cannot do, and therefore this stage does not fake:
- *   - A purchase order never leaves ISSUED and a listing never becomes FULFILLED: no code path sets
- *     PARTIALLY_RECEIVED, RECEIVED or FULFILLED. A partial delivery is shown by its receipts.
- *   - A counter-offer the farmer ACCEPTS leaves the listing ACCEPTED with NO purchase order: only
- *     approveListing creates one, and it refuses an ACCEPTED listing.
+ *   - An accepted listing with no delivery has no purchase order (BR-335), and its token expires
+ *     after system_config.delivery_token_ttl_hours: the "incoming" listings then become EXPIRED.
  *   - inventory_batches.received_on is always the day of the quality check (column default).
  *
  * Re-running is safe: each step reads the state it would produce first and skips when it is there.
@@ -38,6 +37,7 @@ import { cropTaxonomyAdminService } from '../../modules/crops/crops.service.js';
 import type { UpdateCropMasterBody } from '../../modules/crops/crops.schema.js';
 import { goodsReceiptsService } from '../../modules/goods-receipts/goods-receipts.service.js';
 import { counterOffersService } from '../../modules/listings/counter-offers.service.js';
+import { listingAcceptancesService } from '../../modules/listings/listing-acceptances.service.js';
 import { listingsService } from '../../modules/listings/listings.service.js';
 import { pricingService } from '../../modules/pricing/pricing.service.js';
 import { stockAdjustmentsService } from '../../modules/stock-adjustments/stock-adjustments.service.js';
@@ -64,7 +64,7 @@ const key = (entity: string) => demoIdempotencyKey(STAGE, entity);
  *  listing checked on the Asia/Kolkata date both fall inside the window on any hour of the day. */
 const FAIR_PRICE_LEAD_DAYS = 14;
 const RETAIL_PRICE_LEAD_DAYS = 7;
-/** Purchase orders ask for delivery this many days after approval. */
+/** Approvals ask for delivery this many days later. */
 const EXPECTED_DELIVERY_DAYS = 2;
 
 interface StageBActors {
@@ -471,6 +471,14 @@ function receivingAdmin(actors: StageBActors, warehouseCode: string): Actor {
   return warehouseCode === 'WH-KOTA' ? actors.staff['kotagiri-wh-admin'] : actors.staff['main-wh-admin'];
 }
 
+/** The token as the farmer reads it, from their own listing; nobody else can (BR-335.2). */
+async function farmerToken(ctx: DemoSeedContext, lk: Lookups, spec: DemoListingSpec, listingId: string): Promise<string> {
+  const farmer = await loadActor(ctx.db, need(lk.farmerUserIdByKey, spec.farmerKey, 'stage-A farmer'));
+  const token = (await listingsService.getMyListing(farmer, listingId)).delivery?.token ?? null;
+  if (token === null) throw new Error(`demo seed: ${spec.key} has no usable delivery token`);
+  return token;
+}
+
 async function ensureDeliveries(
   ctx: DemoSeedContext,
   actors: StageBActors,
@@ -485,33 +493,43 @@ async function ensureDeliveries(
       [listingId],
     )
   ).rows[0];
-  if (po === undefined) throw new Error(`demo seed: approval of ${spec.key} created no purchase order`);
+  const acceptance = await listingAcceptancesService.find(ctx.db, listingId);
+  if (po === undefined && acceptance === null) throw new Error(`demo seed: ${spec.key} was never accepted`);
   const deliveries = spec.deliveries ?? [];
   const receiver = receivingAdmin(actors, spec.warehouseCode);
 
   const receipts = async () =>
     (
       await ctx.db.query<{ id: string; status: string }>(
-        `SELECT id, status FROM goods_receipts WHERE purchase_order_id = $1 ORDER BY received_at ASC, id ASC`,
-        [po.id],
+        `SELECT id, status FROM goods_receipts WHERE purchase_order_id = $1 OR listing_id = $2 ORDER BY received_at ASC, id ASC`,
+        [po?.id ?? null, listingId],
       )
     ).rows;
 
   let existing = await receipts();
   for (let i = existing.length; i < deliveries.length; i++) {
     const d = deliveries[i]!;
+    // A database seeded before BR-335 holds orders without an acceptance: those keep their old path.
+    const source =
+      acceptance === null
+        ? { purchaseOrderId: po!.id, warehouseId: po!.warehouse_id }
+        : {
+            listingId,
+            deliveryToken: await farmerToken(ctx, lk, spec, listingId),
+            warehouseId: acceptance.warehouseId,
+          };
     await goodsReceiptsService.createGoodsReceipt(
       receiver,
       scopeFor(receiver, 'inventory.goods_receipt.record'),
       {
-        purchaseOrderId: po.id,
-        warehouseId: po.warehouse_id,
+        ...source,
         grossQtyKg: d.grossKg,
         vehicleNumber: d.vehicleNumber,
         photos: [],
         remarks: 'Delivered by the farmer',
         packageCount: d.packageCount,
         packageUnit: d.packageUnit,
+        ...(d.shortfallReason !== undefined ? { shortfallReason: d.shortfallReason } : {}),
       },
       key(`grn:${spec.key}:${i + 1}`),
     );
