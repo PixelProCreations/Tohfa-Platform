@@ -108,7 +108,7 @@ import { InputsPestManagementFlow } from '../inputs';
 import { CommunityKnowledgeFlow } from '../community';
 import { AdminZoneManagementScreen } from '../zones';
 import { AdminAccountsFlow } from './admin-accounts/AdminAccountsFlow';
-import { ApprovalsInboxScreen } from './ApprovalsInboxScreen';
+import { ApprovalsFlow } from './ApprovalsFlow';
 import { ApprovalDetailPayoutScreen } from './ApprovalDetailPayoutScreen';
 import { WorkQueueScreen } from '../work-queue/WorkQueueScreen';
 import { AlertThresholdsScreen } from './AlertThresholdsScreen';
@@ -397,6 +397,7 @@ export function SuperAdminDashboardScreen({
         can={activeCan}
         onBack={() => setActiveSubScreen(null)}
         onNavigateToListingApproval={() => setActiveSubScreen('listings')}
+        onOpenNotifications={() => setActiveSubScreen('notifications')}
       />
     );
   }
@@ -413,7 +414,7 @@ export function SuperAdminDashboardScreen({
   }
 
   if (activeSubScreen === 'zone_management') {
-    return <AdminZoneManagementScreen onBack={() => setActiveSubScreen(null)} />;
+    return <AdminZoneManagementScreen can={adminCan} onBack={() => setActiveSubScreen(null)} />;
   }
 
   if (activeSubScreen === 'produce_control') {
@@ -575,16 +576,7 @@ export function SuperAdminDashboardScreen({
 
   if (activeSubScreen === 'approval_inbox') {
     return (
-      <ApprovalsInboxScreen
-        can={adminCan}
-        onBack={() => setActiveSubScreen(null)}
-        onSelectApproval={(item) => {
-          if (item.type === 'payout') {
-            setSelectedPayoutId(item.id);
-            setActiveSubScreen('approval_payout_detail');
-          }
-        }}
-      />
+      <ApprovalsFlow can={adminCan} onBack={() => setActiveSubScreen(null)} />
     );
   }
 
@@ -733,7 +725,6 @@ export function SuperAdminDashboardScreen({
   if (activeSubScreen === 'finance_flow') {
     return (
       <FinanceManagementFlow
-        role="SUPER_ADMIN"
         can={adminCan}
         onBack={() => setActiveSubScreen(null)}
       />
@@ -920,7 +911,6 @@ export function SuperAdminDashboardScreen({
         <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
         <View style={styles.tabContainer}>
           <FinanceManagementFlow
-            role="SUPER_ADMIN"
             can={adminCan}
             showBackButton={true}
             onBack={() => setActiveTab('Overview')}

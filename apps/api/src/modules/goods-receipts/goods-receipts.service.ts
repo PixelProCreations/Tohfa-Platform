@@ -22,11 +22,21 @@ import { warehouseVisible } from '../../rbac/warehouseScope.js';
 import { allocationsService, type AllocateBatchInput } from '../allocations/allocations.service.js';
 import type { BatchView } from '../inventory/inventory.schema.js';
 import type { ProduceGrade, ShortfallReason } from '../purchase-orders/purchase-orders.schema.js';
-import { confineToAssignedWarehouses, warehouseNotFound } from '../warehouse-ops/scope.js';
+import {
+  listingAcceptancesService,
+  type ListingAcceptancesService,
+  type TokenGate,
+} from '../listings/listing-acceptances.service.js';
+import { purchaseOrdersService, type PurchaseOrdersService } from '../purchase-orders/purchase-orders.service.js';
+import type { PurchaseOrderResponse } from '../purchase-orders/purchase-orders.schema.js';
+import { confineToAssignedWarehouses, visibleWarehouseIds, warehouseNotFound } from '../warehouse-ops/scope.js';
 import { findPlaceableLocation } from '../warehouse-ops/storage-locations.repo.js';
 import {
   goodsReceiptsRepo,
+  type DeliveredLot,
   type GoodsReceiptsRepo,
+  type QualityNegotiationTarget,
+  type ReceiptIntake,
   type StoredQualityCheck,
   type StockingSource,
 } from './goods-receipts.repo.js';
@@ -47,9 +57,41 @@ import {
   type QualityCheckResponse,
   type QualityCounterOfferBody,
   type QualityCounterOfferResponse,
+  type RefusedPriceDecision,
+  type ReturnToFarmerBody,
+  type TokenLookupBody,
+  type TokenLookupResponse,
 } from './goods-receipts.schema.js';
 
+/** BR-335.9: what the lot is settled at, once the two sides agree on a quality counter-offer. */
+export interface SettleDeliveredLotInput {
+  listingId: string;
+  pricePerKg: string;
+  /** The admin who committed the platform to this price: purchase_orders.issued_by. */
+  issuedBy: string;
+  /** The accepted offer; null when an admin settled at the originally agreed price. */
+  counterOfferId: string | null;
+}
+
 export interface GoodsReceiptsService {
+  /**
+   * BR-335.4: the accepted offer behind a farmer's delivery token, confined to the caller's
+   * warehouses. Every token that cannot be used here is the same 422 OTP_INVALID, and counts.
+   */
+  lookupDeliveryToken(actor: Actor, scope: ResolvedScope, input: TokenLookupBody): Promise<TokenLookupResponse>;
+
+  /**
+   * BR-335.9: raise the order for a checked token delivery whose price was renegotiated, link and
+   * stock it, and close the listing. On the caller's transaction, like stockAcceptedQualityCounterOffer.
+   * The listing must already be back to ACCEPTED.
+   */
+  settleDeliveredLot(
+    tx: Executor,
+    actor: Actor,
+    scope: ResolvedScope,
+    input: SettleDeliveredLotInput,
+  ): Promise<PurchaseOrderResponse>;
+
   /** BR-118: `idempotencyKey` is the required Idempotency-Key header (422 when missing). */
   createGoodsReceipt(
     actor: Actor,
@@ -65,6 +107,8 @@ export interface GoodsReceiptsService {
     goodsReceiptId: string,
     input: QualityCheckCreateBody,
     idempotencyKey?: string,
+    /** BR-335.9: whether the caller holds inventory.quality.counter_offer (needed for `counterOffer`). */
+    mayCounterOffer?: boolean,
   ): Promise<QualityCheckResult>;
 
   /**
@@ -84,6 +128,26 @@ export interface GoodsReceiptsService {
     input: QualityCounterOfferBody,
     idempotencyKey?: string,
   ): Promise<QualityCounterOfferResponse>;
+
+  /**
+   * BR-335.13: the farmer refused the new price (or let it lapse); buy the accepted kilograms at the
+   * originally agreed price. `idempotencyKey` is the required Idempotency-Key header.
+   */
+  buyAtAgreedPrice(
+    actor: Actor,
+    scope: ResolvedScope,
+    goodsReceiptId: string,
+    idempotencyKey?: string,
+  ): Promise<PurchaseOrderResponse>;
+
+  /** BR-335.13: the same moment, the other way out: nothing is bought and the goods go back. */
+  returnToFarmer(
+    actor: Actor,
+    scope: ResolvedScope,
+    goodsReceiptId: string,
+    input: ReturnToFarmerBody,
+    idempotencyKey?: string,
+  ): Promise<GoodsReceiptResponse>;
 
   /** BR-119: the receipt with its latest quality check (null before any check). */
   getById(
@@ -123,10 +187,16 @@ export interface GoodsReceiptsService {
   ): Promise<ListGoodsReceiptDiscrepanciesResponse>;
 }
 
-export type QualityCheckResult = { qualityCheck: QualityCheckResponse; batch: BatchView | null };
+/** BR-335: only on a token delivery; both null when everything was rejected. */
+interface TokenDeliveryResult {
+  purchaseOrder?: PurchaseOrderResponse | null;
+  counterOffer?: QualityCounterOfferResponse | null;
+}
+
+export type QualityCheckResult = { qualityCheck: QualityCheckResponse; batch: BatchView | null } & TokenDeliveryResult;
 
 /** What is stored for an idempotent replay (BR-118): the check with storage KEYS, signed per response (BR-314). */
-type StoredQualityCheckResult = { qualityCheck: StoredQualityCheck; batch: BatchView | null };
+type StoredQualityCheckResult = { qualityCheck: StoredQualityCheck; batch: BatchView | null } & TokenDeliveryResult;
 
 export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
 
@@ -138,6 +208,9 @@ const OPERATION = {
   createReceipt: 'inventory.goods_receipt.record',
   qualityCheck: 'inventory.quality_check.perform',
   qualityCounterOffer: 'inventory.quality.counter_offer',
+  // BR-335.13: the choices after a refused price share that permission, so each has its own name.
+  buyAtAgreedPrice: 'inventory.goods_receipt.buy_at_agreed_price',
+  returnToFarmer: 'inventory.goods_receipt.return_to_farmer',
   // Not a permission code: the report shares inventory.quality_check.perform with the quality check,
   // and a key sent to one must never replay the other.
   discrepancy: 'inventory.goods_receipt.discrepancy',
@@ -171,6 +244,12 @@ function isReceiptAlreadyStocked(error: unknown): boolean {
   return pg.code === '23505' && pg.constraint === 'uq_inventory_batches_goods_receipt_id';
 }
 
+function listingChanged(): AppError {
+  return new AppError('CONFLICT', {
+    detail: 'The listing was modified by another request. Please refresh and try again.',
+  });
+}
+
 function receiptAlreadyStocked(goodsReceiptId: string, cause?: unknown): AppError {
   return new AppError('CONFLICT', {
     detail: `Goods receipt "${goodsReceiptId}" has already been stocked as an inventory batch.`,
@@ -190,7 +269,8 @@ interface StockReceiptInput {
   storageLocationId: string | null;
   audit:
     | { trigger: 'quality_check'; actorId: string; actorRole: string; qualityCheckId: string }
-    | { trigger: 'quality_counter_offer.accepted'; counterOfferId: string };
+    | { trigger: 'agreed_price'; actorId: string; actorRole: string }
+    | { trigger: 'quality_counter_offer.accepted'; counterOfferId: string | null };
 }
 
 /*
@@ -234,8 +314,46 @@ export function receiptShortfallGrams(orderedKg: string, priorGrossKg: string, g
   return Math.max(0, outstanding - kgToGrams(grossKg));
 }
 
+/**
+ * BR-335.7: the extra checks of a token delivery, before anything is written. The purchase order is
+ * raised from these figures, so they must account for every kilogram that arrived.
+ */
+function assertTokenDeliveryCheck(input: QualityCheckCreateBody, acceptedGrams: number, rejectedGrams: number, grossGrams: number): void {
+  const refuse = (field: string, detail: string) =>
+    new AppError('VALIDATION_FAILED', { status: 422, detail, errors: { [`body.${field}`]: [detail] } });
+  if (acceptedGrams + rejectedGrams !== grossGrams) {
+    throw refuse('rejectedQtyKg', `Accepted and rejected quantities must add up to the ${gramsToKg(grossGrams)} kg received (BR-335).`);
+  }
+  if (rejectedGrams > 0 && input.rejectionReasonCode === undefined) {
+    throw refuse('rejectionReasonCode', 'A rejected quantity needs a reason (BR-335).');
+  }
+  const outcome = acceptedGrams === 0 ? 'REJECTED' : rejectedGrams === 0 ? 'ACCEPTED' : 'PARTIALLY_ACCEPTED';
+  if (input.outcome !== outcome) {
+    throw refuse('outcome', `These quantities are ${outcome}, not ${input.outcome} (BR-335).`);
+  }
+  if (acceptedGrams > 0 && input.assignedGrade === 'REJECT') {
+    throw refuse('assignedGrade', 'Accepted goods cannot have the grade REJECT (BR-335).');
+  }
+  if (acceptedGrams === 0 && input.counterOffer !== undefined) {
+    throw refuse('counterOffer', 'Nothing was accepted, so there is nothing to offer a price for (BR-335).');
+  }
+}
+
 /** BR-321: the statuses a receipt moves on; RECEIVED and CANCELLED are left as they are. */
 const RECEIVING_PO_STATUSES: ReadonlySet<string> = new Set(['ISSUED', 'PARTIALLY_RECEIVED']);
+
+/** What a delivery is received against: an existing purchase order, or an accepted listing (BR-335). */
+interface ReceiptSource {
+  orderId: string | null;
+  listing: { id: string; number: string } | null;
+  /** The number shown for it: the order's, or the listing's while there is no order. */
+  number: string;
+  farmerId: string;
+  cropName: string;
+  grade: ProduceGrade;
+  /** `status` is null when there is no order to move on. */
+  intake: Pick<ReceiptIntake, 'quantityKg' | 'priorGrossQtyKg'> & { status: ReceiptIntake['status'] | null };
+}
 
 export function createGoodsReceiptsService(
   repo: GoodsReceiptsRepo = goodsReceiptsRepo,
@@ -245,6 +363,8 @@ export function createGoodsReceiptsService(
   idempotency: IdempotencyStore = idempotencyStore,
   qcPhotos: QcPhotoDeps = defaultQcPhotoDeps,
   events: ReceiptEventPublisher = eventBus,
+  acceptances: ListingAcceptancesService = listingAcceptancesService,
+  purchaseOrders: PurchaseOrdersService = purchaseOrdersService,
 ): GoodsReceiptsService {
   /**
    * BR-314: the storage keys of `uploadIds`, in the order given, or 422 on `body.photoUploadIds`
@@ -369,7 +489,8 @@ export function createGoodsReceiptsService(
     // The admin who accepted the goods, or null when the system stocks them after a farmer's
     // acceptance (that acceptance is audited by counter-offers.service as the farmer's own action;
     // the stocking that follows is not a farmer exercising an inventory permission).
-    const adminId = audit.trigger === 'quality_check' ? audit.actorId : null;
+    const admin = 'actorId' in audit ? audit : null;
+    const adminId = admin?.actorId ?? null;
     await repo.insertReceiptMovement(tx, {
       batchId,
       warehouseId: source.warehouseId,
@@ -388,8 +509,8 @@ export function createGoodsReceiptsService(
     // Masked image: ids, codes, grade and quantities; no price and no farmer id.
     await repo.recordAudit(tx, {
       actorId: adminId,
-      actorType: audit.trigger === 'quality_check' ? 'USER' : 'SYSTEM',
-      ...(audit.trigger === 'quality_check' ? { actorRole: audit.actorRole } : {}),
+      actorType: admin === null ? 'SYSTEM' : 'USER',
+      ...(admin === null ? {} : { actorRole: admin.actorRole }),
       actionCode: 'inventory.batch.assign',
       entityType: 'batch',
       entityId: batchId,
@@ -405,14 +526,326 @@ export function createGoodsReceiptsService(
         trigger: audit.trigger,
         ...(audit.trigger === 'quality_check'
           ? { qualityCheckId: audit.qualityCheckId }
-          : { counterOfferId: audit.counterOfferId }),
+          : audit.trigger === 'quality_counter_offer.accepted'
+            ? { counterOfferId: audit.counterOfferId }
+            : {}),
       },
     });
 
     return batch;
   }
 
+  /**
+   * BR-335.7: the accepted part of a token delivery becomes a purchase order (already RECEIVED: the
+   * goods are here), linked to its receipt, stocked as one batch, and its listing is FULFILLED.
+   */
+  async function orderAndStock(
+    tx: Executor,
+    actor: Actor,
+    scope: ResolvedScope,
+    lot: DeliveredLot,
+    terms: { pricePerKg: string; issuedBy: string },
+    check: NonNullable<DeliveredLot['qualityCheck']>,
+    audit: StockReceiptInput['audit'],
+  ): Promise<{ purchaseOrder: PurchaseOrderResponse; batch: BatchView }> {
+    const order = await purchaseOrders.createForListing(
+      tx,
+      actor,
+      scope,
+      {
+        id: lot.listingId,
+        farmerId: lot.farmerId,
+        cropId: lot.cropId,
+        grade: lot.grade,
+        quantityKg: lot.acceptedQtyKg,
+        askingPricePerKg: terms.pricePerKg,
+      },
+      { warehouseId: lot.warehouseId, expectedDeliveryDate: lot.expectedDeliveryDate, issuedBy: terms.issuedBy },
+    );
+    await repo.setPurchaseOrderStatus(tx, order.id, 'RECEIVED');
+    await repo.linkPurchaseOrder(tx, lot.goodsReceiptId, order.id, check.outcome);
+
+    const source = await repo.findStockingSource(tx, lot.goodsReceiptId);
+    if (source === null || source.existingBatchId !== null) throw receiptAlreadyStocked(lot.goodsReceiptId);
+    const batch = await stockReceipt(tx, {
+      source,
+      grade: check.assignedGrade,
+      qtyKg: lot.acceptedQtyKg,
+      expiryOn: check.expiryOn,
+      storageLocation: check.storageLocation,
+      storageLocationId: check.storageLocationId,
+      audit,
+    });
+    if (!(await repo.closeListing(tx, lot, { status: 'FULFILLED' }))) throw listingChanged();
+    return { purchaseOrder: { ...order, status: 'RECEIVED' }, batch };
+  }
+
+  /**
+   * One more ADMIN round on the lot's listing (BR-10, BR-11): the offer row, the listing and the
+   * receipt to COUNTER_OFFERED, and the audit row. The caller has checked that the lot may be offered.
+   */
+  async function sendQualityOffer(
+    tx: Executor,
+    actor: Actor,
+    scope: ResolvedScope,
+    receipt: { id: string; warehouseId: string; status: string },
+    target: QualityNegotiationTarget,
+    maxRound: number,
+    input: QualityCounterOfferBody,
+  ): Promise<QualityCounterOfferResponse> {
+    // BR-10 / BR-11: the window and the round budget come from system_config, read by the
+    // same helpers as the listing counter-offers, with the same refusal when they are unset.
+    const config = await repo.getCounterOfferConfig(tx);
+    if (!Number.isFinite(config.windowHours) || config.windowHours <= 0) {
+      throw new AppError('INTERNAL', {
+        detail: 'system_config.counter_offer_window_hours is missing or invalid.',
+      });
+    }
+    if (!Number.isFinite(config.roundLimit) || config.roundLimit < 1) {
+      throw new AppError('INTERNAL', {
+        detail: 'system_config.max_counter_rounds is missing or invalid.',
+      });
+    }
+    // Round 1 is the admin's opening counter, so the ceiling is max_counter_rounds + 1.
+    const roundCeiling = config.roundLimit + 1;
+    const round = maxRound + 1;
+    if (round > roundCeiling) {
+      throw new AppError('COUNTER_LIMIT_REACHED', {
+        detail: "This lot's listing has no counter-offer rounds left.",
+        meta: { maxRound, roundCeiling },
+      });
+    }
+
+    // Server clock only (BR-10): no client-supplied timestamp exists on this path.
+    const expiresAt = new Date(Date.now() + config.windowHours * 60 * 60 * 1000);
+    let offer: QualityCounterOfferResponse;
+    try {
+      offer = await repo.insertQualityCounterOffer(tx, {
+        listingId: target.listingId,
+        goodsReceiptId: receipt.id,
+        round,
+        pricePerKg: input.pricePerKg,
+        quantityKg: input.quantityKg,
+        message: input.message,
+        offeredByUserId: actor.userId,
+        expiresAt,
+      });
+    } catch (error) {
+      // UNIQUE(listing_id, round) decided a race the row lock did not see (BR-11b).
+      if (typeof error === 'object' && error !== null && (error as { code?: string }).code === '23505') {
+        throw new AppError('CONFLICT', {
+          detail: 'This round was submitted concurrently; exactly one counter-offer was recorded.',
+          cause: error,
+        });
+      }
+      throw error;
+    }
+
+    const listingVersion = await repo.markListingCounterOffered(tx, target.listingId, target.listingVersion);
+    if (listingVersion === null) {
+      throw new AppError('CONFLICT', {
+        detail: 'The listing was modified by another request. Please refresh and try again.',
+      });
+    }
+    await repo.markGoodsReceiptCounterOffered(tx, receipt.id);
+
+    // Masked image: ids, statuses, the round and the expiry; never the message or the price.
+    await repo.recordAudit(tx, {
+      actorId: actor.userId,
+      actorRole: scope.roleCode,
+      actionCode: 'inventory.quality.counter_offer',
+      entityType: 'counter_offer',
+      entityId: offer.id,
+      warehouseId: receipt.warehouseId,
+      before: {
+        goodsReceiptStatus: receipt.status,
+        listingStatus: target.listingStatus,
+        listingVersion: target.listingVersion,
+      },
+      after: {
+        goodsReceiptId: receipt.id,
+        listingId: target.listingId,
+        round,
+        status: offer.status,
+        goodsReceiptStatus: 'COUNTER_OFFERED',
+        listingStatus: 'COUNTER_OFFERED',
+        listingVersion,
+        expiresAt: offer.expiresAt,
+      },
+      changedFields: ['status'],
+    });
+    return offer;
+  }
+
+  /**
+   * BR-335.13: a checked token delivery whose new price the farmer refused or let lapse, locked for
+   * the one choice the admin may make. The LISTING is locked first, as the counter-offer and the
+   * farmer's answer do, so parallel choices queue up; the later ones find the lot decided.
+   */
+  async function lockRefusedLot(
+    tx: Executor,
+    scope: ResolvedScope,
+    goodsReceiptId: string,
+  ): Promise<DeliveredLot & { qualityCheck: NonNullable<DeliveredLot['qualityCheck']> }> {
+    const grn = await repo.findGoodsReceiptById(tx, goodsReceiptId, confineToAssignedWarehouses(scope));
+    if (grn === null) throw goodsReceiptNotFound(goodsReceiptId);
+    const target = await repo.findQualityNegotiationTarget(tx, goodsReceiptId);
+    const lot = target === null ? null : await repo.lockDeliveredLot(tx, { goodsReceiptId });
+    if (
+      lot === null ||
+      lot.qualityCheck === null ||
+      lot.status !== 'COUNTER_OFFERED' ||
+      lot.purchaseOrderId !== null ||
+      lot.listingStatus !== 'ACCEPTED'
+    ) {
+      throw new AppError('INVALID_STATE_TRANSITION', {
+        detail: 'This delivery is not waiting for a decision after a refused price (BR-335).',
+        meta: { goodsReceiptStatus: lot?.status ?? grn.status, listingStatus: lot?.listingStatus ?? null },
+      });
+    }
+    return { ...lot, qualityCheck: lot.qualityCheck };
+  }
+
+  /** BR-335.12: the farmer's quality result: quantities and the reason CODE, never the admin's note. */
+  async function notifyChecked(
+    { lot, offer }: { lot: DeliveredLot; offer: QualityCounterOfferResponse | null },
+    reasonCode: string | undefined,
+  ): Promise<void> {
+    const about = { userId: lot.ownerUserId, listingId: lot.listingId };
+    try {
+      if (kgToGrams(lot.rejectedQtyKg) > 0) {
+        await events.publish('listing.quality_rejected', {
+          ...about,
+          produceName: lot.cropName,
+          passedKg: lot.acceptedQtyKg,
+          rejectedKg: lot.rejectedQtyKg,
+          reasonCode: reasonCode ?? 'OTHER',
+        });
+      } else {
+        await events.publish('listing.quality_passed', { ...about, produceName: lot.cropName, passedKg: lot.acceptedQtyKg });
+      }
+      if (offer !== null) {
+        await events.publish('counter_offer.received', {
+          ...about,
+          offerPrice: offer.pricePerKg,
+          originalPrice: lot.agreedPricePerKg,
+        });
+      }
+    } catch {
+      // The check is recorded; a failing subscriber must not fail it.
+    }
+  }
+
+  /** An existing purchase order, locked, as the thing a delivery is received against (BR-321, BR-335.6). */
+  async function orderReceiptSource(
+    tx: Executor,
+    purchaseOrderId: string,
+    warehouseId: string,
+    confined: ResolvedScope,
+  ): Promise<ReceiptSource> {
+    // One destined for another warehouse is not found (BR-30),
+    // so the mismatch check below can never name a warehouse the caller cannot reach.
+    const po = await repo.findPurchaseOrderForReceipt(tx, purchaseOrderId, confined);
+    if (po === null) {
+      throw new AppError('NOT_FOUND', {
+        detail: `Purchase order "${purchaseOrderId}" was not found.`,
+      });
+    }
+
+    if (po.warehouseId !== warehouseId) {
+      throw new AppError('VALIDATION_FAILED', {
+        detail: `Purchase order destination warehouse (${po.warehouseId}) does not match intake warehouse (${warehouseId}).`,
+      });
+    }
+
+    // BR-321: the order is locked and its earlier receipts summed, so the outstanding quantity
+    // cannot move under this receipt. An order an admin closed short takes no new delivery (the
+    // balance was declared not coming). Any other status keeps today's behaviour: an extra
+    // delivery on a RECEIVED order is recorded (an over-delivery), and CANCELLED is not
+    // re-decided here (UNCONFIRMED, BR-321 Not covered).
+    const intake = await repo.findReceiptIntake(tx, po.id);
+    if (intake === null) {
+      throw new AppError('NOT_FOUND', { detail: `Purchase order "${purchaseOrderId}" was not found.` });
+    }
+    if (intake.shortClosed) {
+      throw new AppError('INVALID_STATE_TRANSITION', {
+        detail: `Purchase order "${po.poNumber}" was closed short and takes no new goods receipt (BR-321).`,
+        meta: { purchaseOrderStatus: intake.status },
+      });
+    }
+    if (intake.fromTokenDelivery === true) {
+      throw new AppError('INVALID_STATE_TRANSITION', {
+        detail: `Purchase order "${po.poNumber}" was raised for a delivery already received; it takes no other (BR-335).`,
+        meta: { purchaseOrderStatus: intake.status },
+      });
+    }
+    return {
+      orderId: po.id,
+      listing: null,
+      number: po.poNumber,
+      farmerId: po.farmerId,
+      cropName: po.cropName,
+      grade: po.grade,
+      intake,
+    };
+  }
+
   return {
+    async lookupDeliveryToken(actor: Actor, scope: ResolvedScope, input: TokenLookupBody): Promise<TokenLookupResponse> {
+      const confined = confineToAssignedWarehouses(scope);
+      if (input.warehouseId !== undefined && !warehouseVisible(confined, input.warehouseId)) {
+        throw warehouseNotFound(input.warehouseId);
+      }
+      const warehouseIds = input.warehouseId === undefined ? visibleWarehouseIds(confined) : [input.warehouseId];
+      const outcome = await runTx(async (tx) => {
+        const gate = await acceptances.openGate(tx, actor.userId);
+        acceptances.assertNotLocked(gate);
+        const found = await acceptances.findOpen(tx, input.token, warehouseIds);
+        // The count is committed with this transaction; the refusal is thrown after it.
+        if (found.length === 0) return { refused: await acceptances.refuse(tx, gate) };
+        return { found };
+      });
+      if (outcome.refused !== undefined) throw outcome.refused;
+      const [open, second] = outcome.found;
+      if (open === undefined || second !== undefined) {
+        // Tokens are unique per warehouse only, so a caller who sees several may have to say which.
+        const detail = 'This token is open in more than one warehouse; choose the warehouse.';
+        throw new AppError('VALIDATION_FAILED', { status: 422, detail, errors: { 'body.warehouseId': [detail] } });
+      }
+      return {
+        listingId: open.listingId,
+        listingNumber: open.listingNumber,
+        warehouseId: open.warehouseId,
+        warehouseName: open.warehouseName,
+        farmerName: open.farmerName,
+        cropId: open.cropId,
+        cropName: open.cropName,
+        grade: open.grade,
+        agreedQuantityKg: open.quantityKg,
+        agreedPricePerKg: open.pricePerKg,
+        expiresAt: open.expiresAt.toISOString(),
+      };
+    },
+
+    async settleDeliveredLot(
+      tx: Executor,
+      actor: Actor,
+      scope: ResolvedScope,
+      input: SettleDeliveredLotInput,
+    ): Promise<PurchaseOrderResponse> {
+      const lot = await repo.lockDeliveredLot(tx, { listingId: input.listingId });
+      if (lot === null || lot.qualityCheck === null || lot.status !== 'COUNTER_OFFERED' || lot.purchaseOrderId !== null) {
+        throw new AppError('INVALID_STATE_TRANSITION', {
+          detail: 'This delivery is not waiting for a price agreement.',
+        });
+      }
+      const { purchaseOrder } = await orderAndStock(tx, actor, scope, lot, input, lot.qualityCheck, {
+        trigger: 'quality_counter_offer.accepted',
+        counterOfferId: input.counterOfferId,
+      });
+      return purchaseOrder;
+    },
+
     async createGoodsReceipt(
       actor: Actor,
       scope: ResolvedScope,
@@ -427,14 +860,27 @@ export function createGoodsReceiptsService(
       // request leaves no claim and no row, and a replay returns before anything is written.
       let farmerIdToNotify: string | null = null;
       let shortfallToNotify: { shortfallKg: string; reasonCode: ShortfallReason } | null = null;
-      const response = await runTx(async (tx) => {
+      const { deliveryToken, listingId, purchaseOrderId, ...delivery } = input;
+      const outcome = await runTx(async (tx): Promise<{ response: GoodsReceiptResponse } | { refused: AppError }> => {
+        // BR-335.4: a wrong token must be COUNTED although the request is refused, so everything it
+        // did is undone to this savepoint and the count is committed. The attempt row is locked
+        // before the savepoint: the lock has to outlive the undo.
+        let gate: TokenGate | null = null;
+        if (deliveryToken !== undefined) {
+          gate = await acceptances.openGate(tx, actor.userId);
+          await tx.query('SAVEPOINT delivery_token');
+        }
         const idem = await beginIdempotent<GoodsReceiptResponse>(idempotency, tx, {
           actorUserId: actor.userId,
           key,
           operation: OPERATION.createReceipt,
-          request: { body: input },
+          // The stored request hash is a plain SHA-256: six digits in it could be found by trying
+          // them all, so the token is bound by its keyed digest.
+          request: {
+            body: deliveryToken === undefined ? input : { ...input, deliveryToken: acceptances.digest(deliveryToken) },
+          },
         });
-        if (idem.replay) return idem.response;
+        if (idem.replay) return { response: idem.response };
 
         // 1. Warehouse scope check (BR-30): another warehouse is the same 404 as an unknown one.
         const confined = confineToAssignedWarehouses(scope);
@@ -442,41 +888,37 @@ export function createGoodsReceiptsService(
           throw warehouseNotFound(input.warehouseId);
         }
 
-        // 2. Validate purchase order. One destined for another warehouse is not found (BR-30),
-        // so the mismatch check below can never name a warehouse the caller cannot reach.
-        const po = await repo.findPurchaseOrderForReceipt(tx, input.purchaseOrderId, confined);
-        if (po === null) {
-          throw new AppError('NOT_FOUND', {
-            detail: `Purchase order "${input.purchaseOrderId}" was not found.`,
-          });
+        // 2. What this delivery is received against.
+        let source: ReceiptSource;
+        if (gate !== null && deliveryToken !== undefined && listingId !== undefined) {
+          // BR-335.5: the accepted listing, opened by the farmer's token and locked until commit.
+          acceptances.assertNotLocked(gate);
+          const open = await acceptances.claim(tx, deliveryToken, listingId, input.warehouseId);
+          if (open === null) {
+            await tx.query('ROLLBACK TO SAVEPOINT delivery_token');
+            return { refused: await acceptances.refuse(tx, gate) };
+          }
+          source = {
+            orderId: null,
+            listing: { id: open.listingId, number: open.listingNumber },
+            number: open.listingNumber,
+            farmerId: open.farmerId,
+            cropName: open.cropName,
+            grade: open.grade,
+            // One token is one delivery: nothing came before it.
+            intake: { status: null, quantityKg: open.quantityKg, priorGrossQtyKg: '0.000' },
+          };
+        } else if (purchaseOrderId !== undefined) {
+          source = await orderReceiptSource(tx, purchaseOrderId, input.warehouseId, confined);
+        } else {
+          throw new AppError('VALIDATION_FAILED', { detail: 'Send purchaseOrderId, or listingId with deliveryToken.' });
         }
-
-        if (po.warehouseId !== input.warehouseId) {
-          throw new AppError('VALIDATION_FAILED', {
-            detail: `Purchase order destination warehouse (${po.warehouseId}) does not match intake warehouse (${input.warehouseId}).`,
-          });
-        }
+        const { intake } = source;
 
         const grossQty = Number(input.grossQtyKg);
         if (isNaN(grossQty) || grossQty <= 0) {
           throw new AppError('VALIDATION_FAILED', {
             detail: 'Gross quantity must be a positive number.',
-          });
-        }
-
-        // BR-321: the order is locked and its earlier receipts summed, so the outstanding quantity
-        // cannot move under this receipt. An order an admin closed short takes no new delivery (the
-        // balance was declared not coming). Any other status keeps today's behaviour: an extra
-        // delivery on a RECEIVED order is recorded (an over-delivery), and CANCELLED is not
-        // re-decided here (UNCONFIRMED, BR-321 Not covered).
-        const intake = await repo.findReceiptIntake(tx, po.id);
-        if (intake === null) {
-          throw new AppError('NOT_FOUND', { detail: `Purchase order "${input.purchaseOrderId}" was not found.` });
-        }
-        if (intake.shortClosed) {
-          throw new AppError('INVALID_STATE_TRANSITION', {
-            detail: `Purchase order "${po.poNumber}" was closed short and takes no new goods receipt (BR-321).`,
-            meta: { purchaseOrderStatus: intake.status },
           });
         }
 
@@ -496,7 +938,7 @@ export function createGoodsReceiptsService(
         if (shortfall !== null && shortfall.reason === null) {
           const detail = `This delivery is ${shortfall.qtyKg} kg short of the ${gramsToKg(
             Math.max(0, kgToGrams(intake.quantityKg) - kgToGrams(intake.priorGrossQtyKg)),
-          )} kg still expected on the purchase order; a shortfall reason is required (BR-321).`;
+          )} kg still expected; a shortfall reason is required (BR-321).`;
           throw new AppError('VALIDATION_FAILED', {
             detail,
             errors: { 'body.shortfallReason': ['A shortfall reason is required when the delivery is short.'] },
@@ -527,11 +969,13 @@ export function createGoodsReceiptsService(
           shortfallNote: _sentNote,
           photoUploadIds: _photoUploadIds,
           ...receiptInput
-        } = input;
+        } = delivery;
         const grnRow = await repo.insertGoodsReceipt(tx, {
           ...receiptInput,
+          purchaseOrderId: source.orderId,
+          listingId: source.listing?.id ?? null,
           photos: photoKeys,
-          farmerId: po.farmerId,
+          farmerId: source.farmerId,
           receivedBy: actor.userId,
           shortfallQtyKg: shortfall?.qtyKg ?? null,
           shortfallReason: shortfall?.reason ?? null,
@@ -541,14 +985,20 @@ export function createGoodsReceiptsService(
         // BR-321: the order moves on with its deliveries: RECEIVED once the gross received in total
         // covers the ordered quantity, PARTIALLY_RECEIVED while a balance is still outstanding.
         const receivedGrams = kgToGrams(intake.priorGrossQtyKg) + kgToGrams(input.grossQtyKg);
-        const nextPoStatus = !RECEIVING_PO_STATUSES.has(intake.status)
+        const nextPoStatus = intake.status === null || !RECEIVING_PO_STATUSES.has(intake.status)
           ? intake.status
           : receivedGrams >= kgToGrams(intake.quantityKg)
             ? 'RECEIVED'
             : 'PARTIALLY_RECEIVED';
-        if (nextPoStatus !== intake.status && (nextPoStatus === 'RECEIVED' || nextPoStatus === 'PARTIALLY_RECEIVED')) {
-          await repo.setPurchaseOrderStatus(tx, po.id, nextPoStatus);
+        if (
+          source.orderId !== null &&
+          nextPoStatus !== intake.status &&
+          (nextPoStatus === 'RECEIVED' || nextPoStatus === 'PARTIALLY_RECEIVED')
+        ) {
+          await repo.setPurchaseOrderStatus(tx, source.orderId, nextPoStatus);
         }
+        // BR-335.5: single use, in the receipt's own transaction, under the lock taken by claim().
+        if (gate !== null && source.listing !== null) await acceptances.markUsed(tx, source.listing.id, gate);
 
         // 4. Audit log (BR-35b), through the shared helper on this transaction.
         await repo.recordAudit(tx, {
@@ -558,13 +1008,18 @@ export function createGoodsReceiptsService(
           entityType: 'goods_receipt',
           entityId: grnRow.id,
           warehouseId: input.warehouseId,
-          after: { ...grnRow, purchaseOrderStatus: { before: intake.status, after: nextPoStatus } },
+          after: {
+            ...grnRow,
+            ...(source.orderId === null ? {} : { purchaseOrderStatus: { before: intake.status, after: nextPoStatus } }),
+          },
         });
 
         const response: GoodsReceiptResponse = {
           id: grnRow.id,
           grnNumber: grnRow.grn_number,
           purchaseOrderId: grnRow.purchase_order_id,
+          listingId: source.listing?.id ?? null,
+          listingNumber: source.listing?.number ?? null,
           warehouseId: grnRow.warehouse_id,
           farmerId: grnRow.farmer_id,
           grossQtyKg: Number(grnRow.gross_qty_kg).toFixed(3),
@@ -577,9 +1032,9 @@ export function createGoodsReceiptsService(
           receivedBy: grnRow.received_by,
           receivedByName: grnRow.received_by_name ?? null,
           receivedAt: grnRow.received_at instanceof Date ? grnRow.received_at.toISOString() : String(grnRow.received_at),
-          poNumber: po.poNumber,
-          cropName: po.cropName,
-          grade: po.grade,
+          poNumber: source.number,
+          cropName: source.cropName,
+          grade: source.grade,
           // A new receipt awaits its quality check: nothing is stocked yet (BR-106).
           batchId: null,
           batchCode: null,
@@ -592,12 +1047,15 @@ export function createGoodsReceiptsService(
           shortfallNote: grnRow.shortfall_note ?? null,
         };
         await idem.complete(response);
-        farmerIdToNotify = po.farmerId;
+        farmerIdToNotify = source.farmerId;
         if (shortfall !== null && shortfall.reason !== null) {
           shortfallToNotify = { shortfallKg: shortfall.qtyKg, reasonCode: shortfall.reason };
         }
-        return response;
+        return { response };
       });
+      // Thrown after the commit that counted it (BR-335.4).
+      if ('refused' in outcome) throw outcome.refused;
+      const { response } = outcome;
       // After commit, best-effort (the BR-163 pattern): a failing lookup or subscriber never fails
       // the receipt that is already recorded. A replay returned above without setting these, so it
       // notifies nobody again (BR-118).
@@ -638,8 +1096,13 @@ export function createGoodsReceiptsService(
       goodsReceiptId: string,
       input: QualityCheckCreateBody,
       idempotencyKey?: string,
+      mayCounterOffer = false,
     ): Promise<QualityCheckResult> {
       const key = requireIdempotencyKey(idempotencyKey);
+      if (input.counterOffer !== undefined && !mayCounterOffer) {
+        throw new AppError('FORBIDDEN', { detail: 'You may not send a quality counter-offer.' });
+      }
+      let checked: { lot: DeliveredLot; offer: QualityCounterOfferResponse | null } | null = null;
 
       // BR-118: the key is claimed FIRST, inside the one transaction that records the check. A
       // replay must return the original result before the AWAITING_QC check below (the first call
@@ -705,6 +1168,22 @@ export function createGoodsReceiptsService(
           throw new AppError('VALIDATION_FAILED', {
             detail: 'A non-zero rejected quantity requires a rejection reason, a rejection reason code or defect notes.',
           });
+        }
+
+        // BR-335.7: a token delivery has no order yet; this check decides it. Locked, so a second
+        // check at the same time waits and then finds the receipt already checked.
+        const lot =
+          grn.listingId != null && grn.purchaseOrderId === null ? await repo.lockDeliveredLot(tx, { goodsReceiptId }) : null;
+        if (lot !== null) {
+          if (lot.status !== 'AWAITING_QC' || lot.listingStatus !== 'ACCEPTED') {
+            throw new AppError('CONFLICT', {
+              detail: `Goods receipt "${goodsReceiptId}" was checked by another request or its listing is closed.`,
+            });
+          }
+          assertTokenDeliveryCheck(input, acceptedGrams, rejectedGrams, grossGrams);
+        } else if (input.counterOffer !== undefined) {
+          const detail = 'counterOffer is for a delivery made with a token; use the counter-offer endpoint (BR-335).';
+          throw new AppError('VALIDATION_FAILED', { status: 422, detail, errors: { 'body.counterOffer': [detail] } });
         }
 
         // BR-120: damaged and spoiled are a breakdown OF the rejected quantity, never in addition to
@@ -774,8 +1253,9 @@ export function createGoodsReceiptsService(
         // accepted goods are stocked as (BR-106) and the audit rows commit or roll back together.
         const acceptedQtyKg = gramsToKg(acceptedGrams);
         const rejectedQtyKg = gramsToKg(rejectedGrams);
+        const { counterOffer: requestedOffer, ...checkInput } = input;
         const qc = await repo.insertQualityCheckWithItems(tx, {
-          ...input,
+          ...checkInput,
           photos: photoKeys,
           items: input.items.map(({ photoUploadIds: _photoUploadIds, ...item }, index) => ({
             ...item,
@@ -817,7 +1297,52 @@ export function createGoodsReceiptsService(
         // quantity only (never the rejected part). A quality counter-offer sent on this receipt
         // later finds it stocked and stocks nothing again (stockAcceptedQualityCounterOffer).
         let batch: BatchView | null = null;
-        if (qualityCheckStocks(input.outcome, input.assignedGrade, acceptedGrams)) {
+        let deliveryResult: TokenDeliveryResult = {};
+        if (lot !== null) {
+          const passed: DeliveredLot = { ...lot, acceptedQtyKg, rejectedQtyKg };
+          let purchaseOrder: PurchaseOrderResponse | null = null;
+          let offer: QualityCounterOfferResponse | null = null;
+          if (acceptedGrams === 0) {
+            // BR-335.8: nothing to buy. assertTokenDeliveryCheck made the reason code mandatory.
+            const closed = await repo.closeListing(tx, lot, {
+              status: 'REJECTED',
+              rejectedBy: actor.userId,
+              reasonCode: input.rejectionReasonCode ?? 'OTHER',
+            });
+            if (!closed) throw listingChanged();
+          } else if (requestedOffer !== undefined) {
+            // BR-335.9: a new price is proposed, so nothing is ordered or stocked until it is agreed.
+            const state = await repo.findNegotiationState(tx, lot.listingId);
+            offer = await sendQualityOffer(
+              tx,
+              actor,
+              scope,
+              { id: goodsReceiptId, warehouseId: lot.warehouseId, status: input.outcome },
+              lot,
+              state.maxRound,
+              { pricePerKg: requestedOffer.pricePerKg, quantityKg: acceptedQtyKg, message: requestedOffer.message },
+            );
+          } else {
+            const settled = await orderAndStock(
+              tx,
+              actor,
+              scope,
+              passed,
+              { pricePerKg: lot.agreedPricePerKg, issuedBy: lot.committedBy },
+              {
+                assignedGrade: input.assignedGrade,
+                outcome: input.outcome,
+                expiryOn: input.expiryOn ?? null,
+                storageLocation: storageLocation ?? null,
+                storageLocationId: input.storageLocationId ?? null,
+              },
+              { trigger: 'quality_check', actorId: actor.userId, actorRole: scope.roleCode, qualityCheckId: qc.id },
+            );
+            ({ purchaseOrder, batch } = settled);
+          }
+          deliveryResult = { purchaseOrder, counterOffer: offer };
+          checked = { lot: passed, offer };
+        } else if (qualityCheckStocks(input.outcome, input.assignedGrade, acceptedGrams)) {
           const source = await repo.findStockingSource(tx, goodsReceiptId);
           if (source === null) {
             throw new AppError('NOT_FOUND', { detail: `Goods receipt "${goodsReceiptId}" was not found.` });
@@ -834,10 +1359,12 @@ export function createGoodsReceiptsService(
           });
         }
 
-        const recorded: StoredQualityCheckResult = { qualityCheck: qc, batch };
+        const recorded: StoredQualityCheckResult = { qualityCheck: qc, batch, ...deliveryResult };
         await idem.complete(recorded);
         return recorded;
       });
+      // After commit, best effort; a replay never sets `checked`, so it tells nobody again (BR-118).
+      if (checked !== null) await notifyChecked(checked, input.rejectionReasonCode);
       // BR-314: signed after the claim is stored, for a fresh answer and a replay alike.
       return { ...result, qualityCheck: await toQualityCheckResponse(result.qualityCheck) };
     },
@@ -930,87 +1457,30 @@ export function createGoodsReceiptsService(
           });
         }
 
-        // BR-10 / BR-11: the window and the round budget come from system_config, read by the
-        // same helpers as the listing counter-offers, with the same refusal when they are unset.
-        const config = await repo.getCounterOfferConfig(tx);
-        if (!Number.isFinite(config.windowHours) || config.windowHours <= 0) {
-          throw new AppError('INTERNAL', {
-            detail: 'system_config.counter_offer_window_hours is missing or invalid.',
-          });
-        }
-        if (!Number.isFinite(config.roundLimit) || config.roundLimit < 1) {
-          throw new AppError('INTERNAL', {
-            detail: 'system_config.max_counter_rounds is missing or invalid.',
-          });
-        }
-        // Round 1 is the admin's opening counter, so the ceiling is max_counter_rounds + 1.
-        const roundCeiling = config.roundLimit + 1;
-        const round = state.maxRound + 1;
-        if (round > roundCeiling) {
-          throw new AppError('COUNTER_LIMIT_REACHED', {
-            detail: "This lot's listing has no counter-offer rounds left.",
-            meta: { maxRound: state.maxRound, roundCeiling },
-          });
-        }
-
-        // Server clock only (BR-10): no client-supplied timestamp exists on this path.
-        const expiresAt = new Date(Date.now() + config.windowHours * 60 * 60 * 1000);
-        let offer: QualityCounterOfferResponse;
-        try {
-          offer = await repo.insertQualityCounterOffer(tx, {
-            listingId: target.listingId,
-            goodsReceiptId,
-            round,
-            pricePerKg: input.pricePerKg,
-            quantityKg: input.quantityKg,
-            message: input.message,
-            offeredByUserId: actor.userId,
-            expiresAt,
-          });
-        } catch (error) {
-          // UNIQUE(listing_id, round) decided a race the row lock did not see (BR-11b).
-          if (typeof error === 'object' && error !== null && (error as { code?: string }).code === '23505') {
-            throw new AppError('CONFLICT', {
-              detail: 'This round was submitted concurrently; exactly one counter-offer was recorded.',
-              cause: error,
+        // BR-335.9: on a token delivery the first offer goes with the quality check; this endpoint sends
+        // the next round after a refusal, for exactly the accepted quantity.
+        if (grn.listingId != null) {
+          if (grn.status !== 'COUNTER_OFFERED' || grn.purchaseOrderId !== null) {
+            throw new AppError('INVALID_STATE_TRANSITION', {
+              detail: 'Send the counter-offer with the quality check of this delivery (BR-335).',
+              meta: { goodsReceiptStatus: grn.status },
             });
           }
-          throw error;
+          if (kgToGrams(input.quantityKg) !== kgToGrams(grn.acceptedQtyKg)) {
+            const detail = `The offer must be for the accepted quantity, ${grn.acceptedQtyKg} kg (BR-335).`;
+            throw new AppError('VALIDATION_FAILED', { status: 422, detail, errors: { 'body.quantityKg': [detail] } });
+          }
         }
 
-        const listingVersion = await repo.markListingCounterOffered(tx, target.listingId, target.listingVersion);
-        if (listingVersion === null) {
-          throw new AppError('CONFLICT', {
-            detail: 'The listing was modified by another request. Please refresh and try again.',
-          });
-        }
-        await repo.markGoodsReceiptCounterOffered(tx, goodsReceiptId);
-
-        // Masked image: ids, statuses, the round and the expiry; never the message or the price.
-        await repo.recordAudit(tx, {
-          actorId: actor.userId,
-          actorRole: scope.roleCode,
-          actionCode: 'inventory.quality.counter_offer',
-          entityType: 'counter_offer',
-          entityId: offer.id,
-          warehouseId: grn.warehouseId,
-          before: {
-            goodsReceiptStatus: grn.status,
-            listingStatus: target.listingStatus,
-            listingVersion: target.listingVersion,
-          },
-          after: {
-            goodsReceiptId,
-            listingId: target.listingId,
-            round,
-            status: offer.status,
-            goodsReceiptStatus: 'COUNTER_OFFERED',
-            listingStatus: 'COUNTER_OFFERED',
-            listingVersion,
-            expiresAt: offer.expiresAt,
-          },
-          changedFields: ['status'],
-        });
+        const offer = await sendQualityOffer(
+          tx,
+          actor,
+          scope,
+          { id: goodsReceiptId, warehouseId: grn.warehouseId, status: grn.status },
+          target,
+          state.maxRound,
+          input,
+        );
 
         await idem.complete(offer);
         return { replayed: false as const, offer, target };
@@ -1027,6 +1497,134 @@ export function createGoodsReceiptsService(
       return outcome.offer;
     },
 
+    async buyAtAgreedPrice(
+      actor: Actor,
+      scope: ResolvedScope,
+      goodsReceiptId: string,
+      idempotencyKey?: string,
+    ): Promise<PurchaseOrderResponse> {
+      const key = requireIdempotencyKey(idempotencyKey);
+      return runTx(async (tx) => {
+        const idem = await beginIdempotent<PurchaseOrderResponse>(idempotency, tx, {
+          actorUserId: actor.userId,
+          key,
+          operation: OPERATION.buyAtAgreedPrice,
+          request: { goodsReceiptId },
+        });
+        if (idem.replay) return idem.response;
+
+        const lot = await lockRefusedLot(tx, scope, goodsReceiptId);
+        const { purchaseOrder, batch } = await orderAndStock(
+          tx,
+          actor,
+          scope,
+          lot,
+          { pricePerKg: lot.agreedPricePerKg, issuedBy: lot.committedBy },
+          lot.qualityCheck,
+          { trigger: 'agreed_price', actorId: actor.userId, actorRole: scope.roleCode },
+        );
+        await repo.recordAudit(tx, {
+          actorId: actor.userId,
+          actorRole: scope.roleCode,
+          actionCode: OPERATION.buyAtAgreedPrice,
+          entityType: 'goods_receipt',
+          entityId: goodsReceiptId,
+          warehouseId: lot.warehouseId,
+          before: { goodsReceiptStatus: lot.status, listingStatus: lot.listingStatus },
+          after: {
+            goodsReceiptStatus: lot.qualityCheck.outcome,
+            listingId: lot.listingId,
+            listingStatus: 'FULFILLED',
+            purchaseOrderId: purchaseOrder.id,
+            batchId: batch.id,
+          },
+          changedFields: ['status', 'purchaseOrderId'],
+        });
+        await idem.complete(purchaseOrder);
+        return purchaseOrder;
+      });
+    },
+
+    async returnToFarmer(
+      actor: Actor,
+      scope: ResolvedScope,
+      goodsReceiptId: string,
+      input: ReturnToFarmerBody,
+      idempotencyKey?: string,
+    ): Promise<GoodsReceiptResponse> {
+      const key = requireIdempotencyKey(idempotencyKey);
+      const { receipt, returned } = await runTx(async (tx) => {
+        const idem = await beginIdempotent<GoodsReceiptResponse>(idempotency, tx, {
+          actorUserId: actor.userId,
+          key,
+          operation: OPERATION.returnToFarmer,
+          request: { goodsReceiptId, body: input },
+        });
+        if (idem.replay) return { receipt: idem.response, returned: null };
+
+        const lot = await lockRefusedLot(tx, scope, goodsReceiptId);
+        // Nothing was accepted in the end, so no intake, due or report counts these kilograms. What
+        // had passed stays on the quality check.
+        const rejectedQtyKg = gramsToKg(kgToGrams(lot.acceptedQtyKg) + kgToGrams(lot.rejectedQtyKg));
+        await repo.updateGoodsReceiptStatus(
+          tx,
+          goodsReceiptId,
+          'REJECTED',
+          gramsToKg(0),
+          rejectedQtyKg,
+          input.note ?? input.reasonCode,
+        );
+        const closed = await repo.closeListing(tx, lot, {
+          status: 'REJECTED',
+          rejectedBy: actor.userId,
+          reasonCode: input.reasonCode,
+        });
+        if (!closed) throw listingChanged();
+        await repo.recordAudit(tx, {
+          actorId: actor.userId,
+          actorRole: scope.roleCode,
+          actionCode: OPERATION.returnToFarmer,
+          entityType: 'goods_receipt',
+          entityId: goodsReceiptId,
+          warehouseId: lot.warehouseId,
+          before: {
+            goodsReceiptStatus: lot.status,
+            listingStatus: lot.listingStatus,
+            acceptedQtyKg: lot.acceptedQtyKg,
+            rejectedQtyKg: lot.rejectedQtyKg,
+          },
+          after: {
+            goodsReceiptStatus: 'REJECTED',
+            listingId: lot.listingId,
+            listingStatus: 'REJECTED',
+            acceptedQtyKg: gramsToKg(0),
+            rejectedQtyKg,
+            reasonCode: input.reasonCode,
+          },
+          changedFields: ['status', 'acceptedQtyKg', 'rejectedQtyKg', 'rejectionReason'],
+        });
+        const after = await repo.findGoodsReceiptById(tx, goodsReceiptId, confineToAssignedWarehouses(scope));
+        if (after === null) throw goodsReceiptNotFound(goodsReceiptId);
+        await idem.complete(after);
+        return { receipt: after, returned: lot };
+      });
+      // After commit, best effort; a replay tells nobody again (BR-118).
+      if (returned !== null) {
+        try {
+          await events.publish('listing.goods_returned', {
+            userId: returned.ownerUserId,
+            listingId: returned.listingId,
+            produceName: returned.cropName,
+            reasonCode: input.reasonCode,
+          });
+        } catch {
+          // The return is recorded; a failing subscriber must not fail it.
+        }
+      }
+      // BR-314: storage keys are stored with the claim and signed per answer.
+      return withSignedPhotos(receipt);
+    },
+
     async getById(
       _actor: Actor,
       scope: ResolvedScope,
@@ -1041,10 +1639,19 @@ export function createGoodsReceiptsService(
       // BR-119: read only once the receipt itself passed the scope filter above, so the check adds
       // no path to another warehouse's data.
       const qualityCheck = await repo.findQualityCheckByGoodsReceiptId(db, id);
+      const refused = grn.status === 'COUNTER_OFFERED' ? await repo.findRefusedPrice(db, id) : null;
+      let priceDecision: RefusedPriceDecision | null = null;
+      if (refused !== null) {
+        const { lastRound, ...terms } = refused;
+        const { roundLimit } = await repo.getCounterOfferConfig(db);
+        // The ceiling sendQualityOffer applies (BR-11); an unset limit reads as no round left.
+        priceDecision = { ...terms, canOfferAgain: lastRound < roundLimit + 1 };
+      }
       // BR-314: the receipt's, the check's and each point's photos as signed read URLs, never the stored keys.
       return {
         ...(await withSignedPhotos(grn)),
         qualityCheck: qualityCheck === null ? null : await toQualityCheckResponse(qualityCheck),
+        priceDecision,
       };
     },
 
@@ -1067,7 +1674,7 @@ export function createGoodsReceiptsService(
         goodsReceiptId: grn.id,
         grnNumber: grn.grnNumber,
         status: grn.status,
-        purchaseOrder: { id: grn.purchaseOrderId, poNumber: grn.poNumber ?? '' },
+        purchaseOrder: grn.purchaseOrderId === null ? null : { id: grn.purchaseOrderId, poNumber: grn.poNumber ?? '' },
         warehouse: { id: grn.warehouseId, code: context.warehouseCode, name: context.warehouseName },
         farmer: { id: grn.farmerId, name: context.farmerName },
         crop: { id: context.cropId, name: grn.cropName ?? null },

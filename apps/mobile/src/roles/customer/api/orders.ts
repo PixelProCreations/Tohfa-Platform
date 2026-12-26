@@ -260,6 +260,21 @@ export function isReviewEligible(status: string | null | undefined): boolean {
 export function isReturnEligible(status: string | null | undefined): boolean {
   return status === 'DELIVERED' || status === 'PICKED_UP';
 }
+/**
+ * BR-241 / BR-317 / cancelOwnOrder:
+ *  - Gateway orders (UPI / CARD / NETBANKING) can be cancelled only while PENDING_PAYMENT.
+ *  - WALLET orders can be cancelled only while CONFIRMED.
+ */
+export function isOrderCancellable(
+  status: string | null | undefined,
+  order: Pick<Order, 'paymentMethod' | 'payment'> | null | undefined,
+): boolean {
+  if (!order || !status) return false;
+  const gateway = (order.paymentMethod && isGatewayMethod(order.paymentMethod as PaymentMethod)) || !!order.payment;
+  if (gateway) return status === 'PENDING_PAYMENT';
+  if (order.paymentMethod && order.paymentMethod !== 'WALLET') return false;
+  return status === 'CONFIRMED';
+}
 
 export const orderQueryKeys = {
   all: ['orders'] as const,

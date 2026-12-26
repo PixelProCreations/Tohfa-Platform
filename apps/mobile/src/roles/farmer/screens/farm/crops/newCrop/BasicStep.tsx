@@ -11,13 +11,18 @@ import type { FieldValidation } from '../../../../utils/validation';
 import { FieldErrorText } from '../../FieldErrorText';
 import type { NewCropField } from './validation';
 
-/** Step 1: Basic. */
+/**
+ * Step 1: Basic. `editing`: an existing crop is being edited, so the zone and
+ * crop type are shown read-only (the server's update body cannot change them).
+ */
 export function BasicStep({
   form,
   validation,
+  editing = false,
 }: {
   form: NewCropFormApi;
   validation: FieldValidation<NewCropField>;
+  editing?: boolean;
 }): React.JSX.Element {
   const { state, set } = form;
   // BR-263 item 10: the chosen crop's category, shown muted beside its name in the Crop field.
@@ -41,14 +46,16 @@ export function BasicStep({
         </View>
 
         <TouchableOpacity
-          style={[styles.selectorInput, styles.selectorInputActive]}
+          style={[styles.selectorInput, !editing && styles.selectorInputActive]}
           onPress={() => set({ showZonePicker: true })}
+          disabled={editing}
           activeOpacity={0.8}
           accessibilityRole="button"
           accessibilityLabel={nt('basic.selectFarmZoneA11y')}
+          accessibilityState={{ disabled: editing }}
         >
           <Text style={styles.selectorInputText}>{state.selectedZone}</Text>
-          <ChevronDownIcon size={ICON_SIZE.chevron} color={colors.brandGreen} />
+          {editing ? null : <ChevronDownIcon size={ICON_SIZE.chevron} color={colors.brandGreen} />}
         </TouchableOpacity>
 
         <Text style={styles.helpText}>
@@ -66,9 +73,11 @@ export function BasicStep({
         </View>
 
         <TouchableOpacity
-          style={[styles.selectorInput, styles.selectorInputActive]}
+          style={[styles.selectorInput, !editing && styles.selectorInputActive]}
           onPress={() => set({ showCropPicker: true })}
+          disabled={editing}
           activeOpacity={0.8}
+          accessibilityState={{ disabled: editing }}
         >
           <Text style={styles.selectorInputText}>
             {state.cropName}
@@ -78,10 +87,10 @@ export function BasicStep({
               </Text>
             ) : null}
           </Text>
-          <ChevronDownIcon size={ICON_SIZE.chevron} color={colors.brandGreen} />
+          {editing ? null : <ChevronDownIcon size={ICON_SIZE.chevron} color={colors.brandGreen} />}
         </TouchableOpacity>
 
-        <Text style={styles.helpText}>{nt('basic.cropNameHelp')}</Text>
+        <Text style={styles.helpText}>{editing ? nt('basic.lockedInEdit') : nt('basic.cropNameHelp')}</Text>
       </View>
 
       {/* Field: Seed variety & Seed company */}

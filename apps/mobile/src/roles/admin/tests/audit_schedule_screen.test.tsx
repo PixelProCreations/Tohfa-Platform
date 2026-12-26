@@ -13,6 +13,7 @@ import type { AuditDetailDto, AuditSummaryDto } from '../api/audits';
 vi.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
   Alert: { alert: vi.fn() },
+  BackHandler: { addEventListener: vi.fn(() => ({ remove: () => undefined })) },
   Linking: { openURL: vi.fn(() => Promise.resolve()) },
   Modal: 'Modal',
   Platform: { OS: 'android', select: (o: Record<string, unknown>) => o['android'] ?? o['default'] },

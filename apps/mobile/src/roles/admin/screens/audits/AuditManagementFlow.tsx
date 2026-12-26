@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
 import type { Can } from '../../permissions/can';
+import { useFlowBack } from '../warehouse/useFlowBack';
 import { AuditManagementScreen } from './AuditManagementScreen';
 import { AuditScheduleAssignmentScreen } from './AuditScheduleAssignmentScreen';
 import { ScheduleAuditFormScreen, type ScheduleAuditDraft } from './ScheduleAuditFormScreen';
 import { AuditScheduleScreen } from '../dashboard/AuditScheduleScreen';
-import { AuditInspectionOverviewScreen } from '../dashboard/AuditInspectionOverviewScreen';
+import { AuditInspectionFlow } from './inspection/AuditInspectionFlow';
 import { AuditHistoryComplianceScreen } from './AuditHistoryComplianceScreen';
 import { GenerateAuditReportScreen } from './GenerateAuditReportScreen';
 import { AuditReportsTierConfigScreen } from './AuditReportsTierConfigScreen';
 import { AuditReportHistoryScreen } from './AuditReportHistoryScreen';
 import { AuditDetailsFarmerRecordsScreen } from './AuditDetailsFarmerRecordsScreen';
+import type { AuditListFilters } from './useAuditsData';
 
 export type AuditSubScreen =
   | 'management'
@@ -44,6 +46,10 @@ interface SavedDraft {
  * Audit Management flow (origin/Superadmin-main AuditManagementFlow): one
  * state machine over the audit screens. Every audit id it carries is the API
  * id of the row the user picked; nothing is preselected.
+ *
+ * Back: every screen has one target (`backTargets`), used by its header arrow
+ * and by Android back alike. The first screen's target is the host, including
+ * when the host opened the flow on one audit (`initialScreen="detailsRecord"`).
  */
 export function AuditManagementFlow({
   can,
@@ -54,10 +60,13 @@ export function AuditManagementFlow({
 }: AuditManagementFlowProps): React.JSX.Element {
   const [currentScreen, setCurrentScreen] = useState<AuditSubScreen>(initialScreen);
   const [selectedAuditId, setSelectedAuditId] = useState<string | undefined>(initialAuditId);
-  const [detailsReturnScreen, setDetailsReturnScreen] = useState<AuditSubScreen>('management');
+  const [detailsReturnScreen, setDetailsReturnScreen] = useState<AuditSubScreen | 'host'>(
+    initialScreen === 'detailsRecord' ? 'host' : 'management',
+  );
   const [scheduleFormReturnScreen, setScheduleFormReturnScreen] = useState<AuditSubScreen>('management');
   const [reportHistoryReturnScreen, setReportHistoryReturnScreen] = useState<AuditSubScreen>('management');
   const [farmerRecordsReturnScreen, setFarmerRecordsReturnScreen] = useState<AuditSubScreen>('management');
+  const [schedulePreFilter, setSchedulePreFilter] = useState<AuditListFilters | undefined>(undefined);
   const [savedDraft, setSavedDraft] = useState<SavedDraft | undefined>(undefined);
 
   const openDetails = (auditId: string, from: AuditSubScreen) => {
@@ -70,17 +79,46 @@ export function AuditManagementFlow({
     setFarmerRecordsReturnScreen(from);
     setCurrentScreen('detailsFarmerRecords');
   };
+  const openScheduleList = (preFilter: AuditListFilters | undefined) => {
+    setSchedulePreFilter(preFilter);
+    setCurrentScreen('scheduleAssignment');
+  };
   const openScheduleForm = (auditId: string | undefined, from: AuditSubScreen) => {
     setSelectedAuditId(auditId);
     setScheduleFormReturnScreen(from);
     setCurrentScreen('scheduleForm');
   };
 
+  const backTargets: Record<AuditSubScreen, AuditSubScreen | 'host'> = {
+    management: 'host',
+    scheduleAssignment: 'management',
+    detailsRecord: detailsReturnScreen,
+    detailsFarmerRecords: farmerRecordsReturnScreen,
+    scheduleForm: scheduleFormReturnScreen,
+    inspectionOverview: 'detailsRecord',
+    historyCompliance: 'management',
+    generateReport: 'management',
+    reportsTierConfig: 'generateReport',
+    reportHistory: reportHistoryReturnScreen,
+  };
+  const back = () => {
+    const target = backTargets[currentScreen];
+    if (target === 'host') onBack();
+    else setCurrentScreen(target);
+  };
+  useFlowBack(() => {
+    // These two step through their own views first, then call onBack.
+    if (currentScreen === 'detailsRecord' || currentScreen === 'inspectionOverview' || backTargets[currentScreen] === 'host') return false;
+    back();
+    return true;
+  });
+
   const management = (
     <AuditManagementScreen
       can={can}
       onBack={onBack}
-      onOpenSchedule={() => setCurrentScreen('scheduleAssignment')}
+      onOpenNewAudit={() => openScheduleForm(undefined, 'management')}
+      onOpenSchedule={() => openScheduleList(undefined)}
       onOpenHistory={() => setCurrentScreen('historyCompliance')}
       onOpenGenerateReport={() => setCurrentScreen('generateReport')}
       onOpenReportHistory={() => {
@@ -88,9 +126,9 @@ export function AuditManagementFlow({
         setCurrentScreen('reportHistory');
       }}
       onSelectAuditItem={(audit) => openDetails(audit.id, 'management')}
-      onNavigateSchedule={(_preFilter, auditId) => {
+      onNavigateSchedule={(preFilter, auditId) => {
         if (auditId !== undefined) openDetails(auditId, 'management');
-        else setCurrentScreen('scheduleAssignment');
+        else openScheduleList(preFilter);
       }}
     />
   );
@@ -103,7 +141,7 @@ export function AuditManagementFlow({
           {...(can !== undefined ? { can } : {})}
           initialAuditId={selectedAuditId}
           initialView="detail"
-          onBack={() => setCurrentScreen(detailsReturnScreen)}
+          onBack={back}
           onNavigateFarmerProfile={onOpenFarmerProfile}
           onOpenInspection={(auditId) => {
             setSelectedAuditId(auditId);
@@ -116,15 +154,7 @@ export function AuditManagementFlow({
       return selectedAuditId === undefined ? (
         management
       ) : (
-        <AuditInspectionOverviewScreen
-          record={{ id: selectedAuditId }}
-          completedSections={{}}
-          can={can}
-          onSelectSection={() => {}}
-          onBack={() => setCurrentScreen('detailsRecord')}
-          onReviewSubmit={() => setCurrentScreen('detailsRecord')}
-          onSaveDraft={() => setCurrentScreen('detailsRecord')}
-        />
+        <AuditInspectionFlow key={selectedAuditId} auditId={selectedAuditId} can={can} onBack={back} />
       );
 
     case 'scheduleForm':
@@ -134,7 +164,7 @@ export function AuditManagementFlow({
           can={can}
           initialAuditId={selectedAuditId}
           initialDraft={savedDraft !== undefined && savedDraft.auditId === selectedAuditId ? savedDraft.draft : undefined}
-          onBack={() => setCurrentScreen(scheduleFormReturnScreen)}
+          onBack={back}
           onScheduleSuccess={() => {
             setSavedDraft(undefined);
             setCurrentScreen(scheduleFormReturnScreen);
@@ -150,7 +180,8 @@ export function AuditManagementFlow({
       return (
         <AuditScheduleAssignmentScreen
           can={can}
-          onBack={() => setCurrentScreen('management')}
+          preFilter={schedulePreFilter}
+          onBack={back}
           onViewSchedule={(row) => openDetails(row.id, 'scheduleAssignment')}
           onEditSchedule={(row) => openScheduleForm(row.id, 'scheduleAssignment')}
           onReschedule={(row) => openScheduleForm(row.id, 'scheduleAssignment')}
@@ -161,7 +192,7 @@ export function AuditManagementFlow({
       return (
         <AuditHistoryComplianceScreen
           can={can}
-          onBack={() => setCurrentScreen('management')}
+          onBack={back}
           onSelectAudit={(audit) => openFarmerRecords(audit.id, 'historyCompliance')}
         />
       );
@@ -175,7 +206,7 @@ export function AuditManagementFlow({
           key={selectedAuditId ?? ''}
           auditId={selectedAuditId}
           can={can}
-          onBack={() => setCurrentScreen(farmerRecordsReturnScreen)}
+          onBack={back}
           onEditSchedule={() => openScheduleForm(selectedAuditId, 'detailsFarmerRecords')}
           onReschedule={() => openScheduleForm(selectedAuditId, 'detailsFarmerRecords')}
           onCancelSchedule={() => setCurrentScreen(farmerRecordsReturnScreen)}
@@ -188,7 +219,7 @@ export function AuditManagementFlow({
         <GenerateAuditReportScreen
           can={can}
           auditId={selectedAuditId}
-          onBack={() => setCurrentScreen('management')}
+          onBack={back}
           onConfigureReport={() => setCurrentScreen('reportsTierConfig')}
           onGenerateReport={() => setCurrentScreen('reportsTierConfig')}
         />
@@ -198,7 +229,7 @@ export function AuditManagementFlow({
       return (
         <AuditReportsTierConfigScreen
           can={can}
-          onBack={() => setCurrentScreen('generateReport')}
+          onBack={back}
           onGenerateReportSuccess={() => {
             setReportHistoryReturnScreen('reportsTierConfig');
             setCurrentScreen('reportHistory');
@@ -209,7 +240,7 @@ export function AuditManagementFlow({
     // Reachable from the hub and from reportsTierConfig, so back has to return
     // to whichever one opened it.
     case 'reportHistory':
-      return <AuditReportHistoryScreen can={can} onBack={() => setCurrentScreen(reportHistoryReturnScreen)} />;
+      return <AuditReportHistoryScreen can={can} onBack={back} />;
 
     case 'management':
     default:

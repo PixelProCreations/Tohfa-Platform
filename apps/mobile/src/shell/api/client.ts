@@ -330,8 +330,24 @@ function correlationId(): string {
 }
 
 /**
- * Collapses concurrent 401s into a single POST /auth/refresh call.
- * Other in-flight requests queue behind this promise.
+ * Thrown inside the refresh when the session is definitively over: there is no refresh token, or
+ * POST /auth/refresh answered 401 (the only rejection docs/openapi.yaml documents for it).
+ */
+class RefreshRejected extends Error {}
+
+/**
+ * Collapses concurrent 401s into a single POST /auth/refresh call. Other in-flight requests queue
+ * behind this promise and all get its outcome.
+ *
+ * Outcomes:
+ * - new access token: stored, returned;
+ * - `null`: the session is over (no refresh token, or the server answered 401). Tokens are cleared and
+ *   `onAuthFailure` runs once — the only path that signs the user out;
+ * - throws, tokens KEPT: the refresh could not be decided — no internet (`NetworkError` 'offline'),
+ *   no answer within DEFAULT_TIMEOUT_MS (`NetworkError` 'timeout'), or a 429 / 5xx / unreadable reply
+ *   (`ApiError` with the server's status). An expired access token on a bad network is not a sign-out:
+ *   the caller sees a network or server error and can retry, and the next 401 refreshes again.
+ *   (Before, every one of these cleared the tokens and signed the user out.)
  */
 export async function refreshAuthTokens(): Promise<string | null> {
   if (refreshPromise !== null) {
@@ -346,38 +362,45 @@ export async function refreshAuthTokens(): Promise<string | null> {
       if (storage === null) {
         // No store configured is not a crash, it is simply a refresh that
         // cannot happen — same fallthrough as a missing refresh token.
-        throw new Error('No token storage configured');
+        throw new RefreshRejected('No token storage configured');
       }
 
       const tokens = await storage.getTokens();
       if (!tokens?.refreshToken) {
-        throw new Error('No refresh token available');
+        throw new RefreshRejected('No refresh token available');
       }
 
-      const refreshUrl = resolveUrl('/auth/refresh');
-      const response = await fetch(refreshUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'x-correlation-id': correlationId(),
-        },
-        body: JSON.stringify({ refreshToken: tokens.refreshToken }),
-      });
+      const response = await postRefresh(tokens.refreshToken);
 
+      if (response.status === 401) {
+        throw new RefreshRejected('Refresh token rejected');
+      }
       if (!response.ok) {
-        throw new Error(`Token refresh rejected with status ${response.status}`);
+        // 429 / 5xx / anything else undocumented: the server did not say the session is over.
+        throw await refreshServerError(response);
       }
 
-      const payload = (await response.json()) as { accessToken: string; refreshToken: string };
+      let payload: { accessToken?: unknown; refreshToken?: unknown };
+      try {
+        payload = (await response.json()) as { accessToken?: unknown; refreshToken?: unknown };
+      } catch {
+        throw await refreshServerError(response);
+      }
+      if (typeof payload.accessToken !== 'string' || typeof payload.refreshToken !== 'string') {
+        throw await refreshServerError(response);
+      }
       setAccessToken(payload.accessToken);
       await storage.setTokens({
         accessToken: payload.accessToken,
         refreshToken: payload.refreshToken,
       });
       return payload.accessToken;
-    } catch {
-      // Genuinely failed refresh: clear Keychain/tokens without clearing registration draft
+    } catch (error) {
+      if (!(error instanceof RefreshRejected)) {
+        // Network, timeout or server trouble: keep the tokens, let the caller show a retryable error.
+        throw error;
+      }
+      // The session is over: clear Keychain/tokens without clearing the registration draft.
       setAccessToken(null);
       await storage?.clearTokens();
       onAuthFailureCallback?.();
@@ -388,6 +411,45 @@ export async function refreshAuthTokens(): Promise<string | null> {
   })();
 
   return refreshPromise;
+}
+
+/** POST /auth/refresh with the same default deadline as every other request. */
+async function postRefresh(refreshToken: string): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  try {
+    return await fetch(resolveUrl('/auth/refresh'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'x-correlation-id': correlationId(),
+      },
+      body: JSON.stringify({ refreshToken }),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    throw new NetworkError(error, controller.signal.aborted ? 'timeout' : 'offline');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A non-401 failure of /auth/refresh as an ApiError with the server's own status (never 401). */
+async function refreshServerError(response: Response): Promise<ApiError> {
+  const retryAfterSeconds = parseRetryAfter(readHeader(response, 'Retry-After'));
+  let payload: unknown = null;
+  try {
+    payload = JSON.parse(await response.text());
+  } catch {
+    // Gateway HTML page, empty or already-read body.
+  }
+  const status = response.ok ? 502 : response.status;
+  if (isProblem(payload) && payload.status === status) return new ApiError(payload, { retryAfterSeconds });
+  return new ApiError(
+    { type: 'about:blank', title: 'Session refresh failed', status, code: fallbackCodeForStatus(status) },
+    { retryAfterSeconds },
+  );
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -450,6 +512,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   // the same wrong password (two rate-limiter strikes for one typo) and could sign
   // the user out if the refresh then failed.
   if (response.status === 401 && !options._isRetry && !isAuthEndpoint(path)) {
+    // Throws (tokens kept) when the refresh could not be decided — offline, timeout, 429, 5xx — so this
+    // request then fails with that network/server error instead of its 401, and no screen treats the
+    // user as signed out. Only a null (session really over) falls through to the 401 below.
     const newAccessToken = await refreshAuthTokens();
     if (newAccessToken !== null) {
       return request<T>(path, {

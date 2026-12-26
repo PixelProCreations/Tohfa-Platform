@@ -2,7 +2,6 @@ import { appAlert } from '@tohfa/mobile-ui';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -20,6 +19,9 @@ import { ApiError, extractFieldErrors, formatErrorMessage } from '../../../../..
 import { parseMoney, toPaise } from '@tohfa/shared-types';
 import { COUNTERPARTY_MAX, REASON_MAX, validateSaleTransferCull } from './saleTransferCullValidation';
 import { recordLifecycleEvent, type LifecycleEventType, type RecordLifecycleEventBody } from '../../../api/livestock';
+import { DatePickerModal } from './animalForm/DatePickerModal';
+import { formatDisplayDate, parseDisplayDateStrict, toIsoDate } from './animalForm/model';
+import { useDatePicker } from './animalForm/useDatePicker';
 
 /** Money's 10 integer digits + point + 2 decimals. */
 const MONEY_INPUT_MAX_LENGTH = 13;
@@ -113,33 +115,6 @@ export interface SaleTransferCullScreenProps {
 
 type EventType = 'sale' | 'transfer' | 'cull';
 
-const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
-
-function parseDisplayDate(str: string): Date {
-  if (!str) return new Date();
-  const parts = str.trim().split(/\s+/);
-  const part0 = parts[0];
-  const part1 = parts[1];
-  const part2 = parts[2];
-  if (parts.length === 3 && part0 && part1 && part2) {
-    const day = parseInt(part0, 10);
-    const monthIdx = MONTHS_SHORT.findIndex((m) => m.toLowerCase() === part1.toLowerCase().slice(0, 3));
-    const year = parseInt(part2, 10);
-    if (!isNaN(day) && monthIdx !== -1 && !isNaN(year)) {
-      return new Date(year, monthIdx, day);
-    }
-  }
-  const fallback = new Date(str);
-  return isNaN(fallback.getTime()) ? new Date() : fallback;
-}
-
-/** `YYYY-MM-DD` for the API from this screen's `"16 Jul 2026"` display string. */
-function toIsoDate(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
 
 /** This screen's own UI only ever offers these three choices (no `DECEASED`
  *  option exists here) -- see `EventType` above. */
@@ -157,10 +132,10 @@ export function SaleTransferCullScreen({
   onSuccess,
 }: SaleTransferCullScreenProps): React.JSX.Element {
   const [eventType, setEventType] = useState<EventType>('sale');
-  const [date, setDate] = useState(() => {
-    const now = new Date();
-    return `${String(now.getDate()).padStart(2, '0')} ${MONTHS_SHORT[now.getMonth()]} ${now.getFullYear()}`;
-  });
+  const [date, setDate] = useState(() => formatDisplayDate(new Date()));
+  // The livestock calendar (as on Register / Edit animal): works on Android and iOS and only produces real
+  // dates. This field used Alert.prompt, which is iOS-only, so the date could not be changed on Android.
+  const datePicker = useDatePicker(date);
   const [buyer, setBuyer] = useState('');
   const [salePrice, setSalePrice] = useState('');
   const [destinationFarm, setDestinationFarm] = useState('');
@@ -179,7 +154,10 @@ export function SaleTransferCullScreen({
     setFieldErrors({});
 
     const inputErrors = validateSaleTransferCull(eventType, { buyer, salePrice, destinationFarm, cullReason });
-    if (Object.keys(inputErrors).length > 0) {
+    // A date that is not a real calendar day is refused, never replaced by today.
+    const eventDate = parseDisplayDateStrict(date);
+    if (!eventDate) inputErrors['date'] = t('farmer.validation.dateInvalid');
+    if (!eventDate || Object.keys(inputErrors).length > 0) {
       setFieldErrors(inputErrors);
       return;
     }
@@ -201,7 +179,7 @@ export function SaleTransferCullScreen({
 
     const body: RecordLifecycleEventBody = {
       eventType: eventTypeToApi(eventType),
-      eventDate: toIsoDate(parseDisplayDate(date)),
+      eventDate: toIsoDate(eventDate),
       ...(eventType === 'sale' && buyer.trim() ? { counterparty: buyer.trim() } : {}),
       ...(eventType === 'transfer' && destinationFarm.trim() ? { counterparty: destinationFarm.trim() } : {}),
       ...(salePricePaise !== undefined ? { salePricePaise } : {}),
@@ -380,22 +358,18 @@ export function SaleTransferCullScreen({
             {/* Date * */}
             <View style={styles.fieldGroup}>
               <Text style={styles.fieldLabel}>
-                Date <Text style={styles.requiredAsterisk}>*</Text>
+                {t('farmer.livestock.saleTransferCull.date')} <Text style={styles.requiredAsterisk}>*</Text>
               </Text>
               <TouchableOpacity
                 style={styles.datePickerInput}
                 activeOpacity={0.8}
-                onPress={() => {
-                  if (Alert.prompt) {
-                    Alert.prompt('Date', 'Enter event date (DD Mon YYYY):', (val) => {
-                      if (val) setDate(val);
-                    });
-                  }
-                }}
+                onPress={() => datePicker.open('eventDate', date)}
+                accessibilityRole="button"
               >
                 <Text style={styles.datePickerValText}>{date}</Text>
                 <CalendarIcon size={18} color={P.twGray400} />
               </TouchableOpacity>
+              {fieldErrors['date'] ? <Text style={styles.fieldErrorText}>{fieldErrors['date']}</Text> : null}
             </View>
 
             {/* Sale specific fields */}
@@ -525,6 +499,7 @@ export function SaleTransferCullScreen({
             )}
           </TouchableOpacity>
         </View>
+        <DatePickerModal picker={datePicker} onApply={(_field, value) => setDate(value)} />
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

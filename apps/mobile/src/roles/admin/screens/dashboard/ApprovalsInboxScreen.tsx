@@ -333,6 +333,7 @@ export function ApprovalsInboxScreen({ can, onBack, onSelectApproval }: Approval
             testID="saApprovals.filter"
             style={styles.filterBtn}
             activeOpacity={0.7}
+            onPress={cycle}
             accessibilityRole="button"
             accessibilityLabel={t('saApprovals.filter')}
           >

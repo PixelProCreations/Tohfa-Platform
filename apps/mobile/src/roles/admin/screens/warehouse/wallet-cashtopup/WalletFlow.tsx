@@ -441,9 +441,7 @@ export function WalletFlow({
         <WalletAttentionScreen
           {...common}
           initialCategory={params.category}
-          onRetryTopUp={() => startTopUp()}
           onOpenDailyCash={canDailyCash ? () => navigate('DailyCashSummary') : undefined}
-          onReviewTransaction={openTopUpDetails}
         />
       );
     default:

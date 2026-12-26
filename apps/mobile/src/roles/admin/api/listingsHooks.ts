@@ -14,6 +14,7 @@
 import { useMemo } from 'react';
 import {
   approveListing,
+  getAdminListing,
   listAdminListings,
   listingWriteFingerprint,
   pendingListingCount,
@@ -26,9 +27,10 @@ import {
   type ApproveListingBody,
   type CounterOfferBody,
   type ListingQueueRow,
+  type ListingQueueStatus,
   type RejectListingBody,
 } from './listings';
-import { useAdminMutation, useCursorList, useIdempotencyKey, type CursorList } from './hooks';
+import { useAdminMutation, useAdminQuery, useCursorList, useIdempotencyKey, type CursorList } from './hooks';
 import { adminKeys, listingKeys, LISTINGS_MODULE } from './queryKeys';
 
 export interface ListingsHookOptions {
@@ -40,16 +42,51 @@ function toRow(dto: AdminListingDto): ListingQueueRow {
   return toListingQueueRow(dto);
 }
 
-/** listing.queue.view_pending: the listings awaiting approval, page by page. */
+export interface ListingQueueOptions extends ListingsHookOptions {
+  /** Which listings: PENDING_APPROVAL (the default, the approval queue) or COUNTER_OFFERED (offer embedded). */
+  status?: ListingQueueStatus | undefined;
+}
+
+/** listing.queue.view_pending: the listings awaiting approval (or another status), page by page. */
 export function useListingQueue(
   warehouseId: string | undefined,
-  options: ListingsHookOptions = {},
+  options: ListingQueueOptions = {},
 ): CursorList<ListingQueueRow, AdminListingPage> {
+  const status = options.status ?? QUEUE_STATUS;
   return useCursorList<AdminListingDto, ListingQueueRow, AdminListingPage>(
-    listingKeys.queue(warehouseId, { status: QUEUE_STATUS }),
-    (cursor, signal) => listAdminListings({ status: QUEUE_STATUS, cursor }, signal),
+    listingKeys.queue(warehouseId, { status }),
+    (cursor, signal) => listAdminListings({ status, cursor }, signal),
     toRow,
     { enabled: options.enabled ?? true },
+  );
+}
+
+export interface LiveListing {
+  /** undefined before the answer, or after a failure. */
+  row: ListingQueueRow | undefined;
+  isLoading: boolean;
+  /** 404 when the listing is outside the caller's zones or gone. */
+  error: unknown;
+  refresh: () => void;
+}
+
+/** listing.queue.view_pending: one listing (GET /admin/listings/{id}). Without an id nothing is fetched. */
+export function useAdminListing(listingId: string | undefined, options: ListingsHookOptions = {}): LiveListing {
+  const enabled = listingId !== undefined && listingId !== '' && (options.enabled ?? true);
+  const query = useAdminQuery<AdminListingDto>(listingKeys.detail(listingId ?? ''), (signal) => getAdminListing(listingId ?? '', signal), {
+    enabled,
+  });
+  const { data, isPending, error, refetch } = query;
+  return useMemo(
+    () => ({
+      row: data === undefined ? undefined : toListingQueueRow(data),
+      isLoading: enabled && isPending,
+      error,
+      refresh: () => {
+        void refetch();
+      },
+    }),
+    [data, enabled, isPending, error, refetch],
   );
 }
 

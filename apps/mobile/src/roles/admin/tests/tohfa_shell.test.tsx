@@ -71,6 +71,7 @@ vi.mock('../screens/more/AdminMoreMenuScreen', () => ({ AdminMoreMenuScreen: h.s
 vi.mock('../screens/settings/TohfaAdminSettingsScreen', () => ({ TohfaAdminSettingsScreen: h.stub('TohfaAdminSettingsScreen') }));
 vi.mock('../screens/farmers/FarmerManagementFlow', () => ({ FarmerManagementFlow: h.stub('FarmerManagementFlow') }));
 vi.mock('../screens/pricing/PricingFlow', () => ({ PricingFlow: h.stub('PricingFlow') }));
+vi.mock('../screens/dashboard/admin-accounts/AdminAccountsFlow', () => ({ AdminAccountsFlow: h.stub('AdminAccountsFlow') }));
 vi.mock('../screens/warehouse/notifications/NotificationsFlow', () => ({ NotificationsFlow: h.stub('NotificationsFlow') }));
 vi.mock('../screens/warehouse/inventory/InventoryFlow', () => ({ InventoryFlow: h.stub('InventoryFlow') }));
 vi.mock('../screens/warehouse/receiving-qc/ReceivingFlow', () => ({ ReceivingFlow: h.stub('ReceivingFlow') }));
@@ -88,6 +89,11 @@ vi.mock('../screens/warehouse/billing-invoices/BillingFlow', () => ({ BillingFlo
 vi.mock('../screens/warehouse/orders/OrdersFlow', () => ({ OrdersFlow: h.stub('OrdersFlow') }));
 vi.mock('../screens/produce', () => ({ ProduceControlFlow: h.stub('ProduceControlFlow') }));
 vi.mock('../screens/audits/AuditManagementFlow', () => ({ AuditManagementFlow: h.stub('AuditManagementFlow') }));
+vi.mock('../screens/community', () => ({ CommunityKnowledgeFlow: h.stub('CommunityKnowledgeFlow') }));
+vi.mock('../screens/zones', () => ({ AdminZoneManagementScreen: h.stub('AdminZoneManagementScreen') }));
+vi.mock('../screens/dashboard/ApprovalsFlow', () => ({ ApprovalsFlow: h.stub('ApprovalsFlow') }));
+vi.mock('../screens/dashboard/MarketControlScreen', () => ({ MarketControlScreen: h.stub('MarketControlScreen') }));
+vi.mock('../screens/disputes/DisputesFlow', () => ({ DisputesFlow: h.stub('DisputesFlow') }));
 
 import {
   TohfaAdminDashboardScreen,
@@ -95,6 +101,7 @@ import {
 } from '../screens/dashboard/TohfaAdminDashboardScreen';
 import { TohfaHomeScreen } from '../screens/tohfa-home/TohfaHomeScreen';
 import { WarehouseOverviewScreen } from '../screens/operations';
+import { AdminAccountsFlow } from '../screens/dashboard/admin-accounts/AdminAccountsFlow';
 import { FinanceManagementFlow } from '../screens/finance';
 import { AdminMoreMenuScreen } from '../screens/more/AdminMoreMenuScreen';
 import { TohfaAdminSettingsScreen } from '../screens/settings/TohfaAdminSettingsScreen';
@@ -115,6 +122,7 @@ import { BillingFlow } from '../screens/warehouse/billing-invoices/BillingFlow';
 import { OrdersFlow } from '../screens/warehouse/orders/OrdersFlow';
 import { ProduceControlFlow } from '../screens/produce';
 import { AuditManagementFlow } from '../screens/audits/AuditManagementFlow';
+import { DisputesFlow } from '../screens/disputes/DisputesFlow';
 import { en, t } from '../i18n';
 
 const ADMIN = path.join(__dirname, '..');
@@ -262,6 +270,7 @@ describe('Home tab wiring', () => {
   const WIRED = [
     'onOpenNotifications',
     'onOpenProfile',
+    'onOpenActivityLog',
     'onOpenPendingApplications',
     'onOpenFarmers',
     'onOpenPricing',
@@ -295,6 +304,7 @@ describe('Home tab wiring', () => {
   it.each([
     ['onOpenNotifications', NotificationsFlow, { scope: ALL_WAREHOUSES }],
     ['onOpenProfile', TohfaAdminSettingsScreen, {}],
+    ['onOpenActivityLog', AdminAccountsFlow, { initialScreen: 'activity' }],
     ['onOpenPendingApplications', FarmerManagementFlow, { role: 'TOHFA_ADMIN', initialTab: 'applications' }],
     ['onOpenFarmers', FarmerManagementFlow, { role: 'TOHFA_ADMIN', initialTab: 'farmers' }],
     ['onOpenPricing', PricingFlow, {}],
@@ -433,10 +443,14 @@ describe('More tab wiring', () => {
     expect(Object.keys(more.handlers as object).sort()).toEqual([
       'admin_accounts',
       'allocation',
+      'approvals',
       'audit',
+      'community',
       'customers',
+      'disputes',
       'farmers',
       'inputs',
+      'market',
       'notifications',
       'pricing',
       'produce',
@@ -445,6 +459,7 @@ describe('More tab wiring', () => {
       'sales_orders',
       'settings',
       'staff',
+      'zones',
     ]);
     expect(more.canSwitchRole).toBe(false);
     call(more.onLogout);
@@ -461,6 +476,8 @@ describe('More tab wiring', () => {
     ['settings', TohfaAdminSettingsScreen, {}],
     ['produce', ProduceControlFlow, {}],
     ['audit', AuditManagementFlow, {}],
+    // Phase 4: the existing Disputes row (gated by dispute.farmer.mediate) opens the disputes flow.
+    ['disputes', DisputesFlow, {}],
   ] as const)('%s opens its destination and back returns to More', async (row, Dest, expected) => {
     const tree = await mount();
     pressTab(tree, 'More');

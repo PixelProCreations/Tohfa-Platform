@@ -238,6 +238,7 @@ describe('BR-314: the quality check body', () => {
     const deps = {
       createReceipt: vi.fn(),
       receiptsOfPurchaseOrder: vi.fn(),
+      receiptsOfListing: vi.fn(),
       getReceipt: vi.fn(async () => receipt),
       recordQualityCheck: vi.fn(async (id: string, body: QualityCheckCreate) => {
         sent.push({ body, key: keyRing.qcKey(id, body) });

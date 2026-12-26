@@ -1,7 +1,6 @@
 import { adminColors } from '../../theme';
 import React, { useState } from 'react';
 import {
-  Alert,
   ScrollView,
   StyleSheet,
   Text,
@@ -123,22 +122,6 @@ function PlusIcon() {
   );
 }
 
-function SaveDiskIcon() {
-  return (
-    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"
-        stroke={PALETTE.onBrand}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <Path d="M17 21v-8H7v8" stroke={PALETTE.onBrand} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <Path d="M7 3v5h8" stroke={PALETTE.onBrand} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
 function ClockIcon() {
   return (
     <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
@@ -177,14 +160,6 @@ export function ReportBuilderScreen({
     if (!customFields.includes(newField)) {
       setCustomFields((prev) => [...prev, newField]);
     }
-  };
-
-  const handleSaveTemplate = () => {
-    Alert.alert(
-      'Template Saved',
-      `Custom report template containing ${customFields.length} fields has been saved to your favorites.`,
-      [{ text: 'OK' }]
-    );
   };
 
   // Subscreen navigation
@@ -332,16 +307,6 @@ export function ReportBuilderScreen({
           <Text style={styles.addFieldBtnText}>Add Field</Text>
         </TouchableOpacity>
 
-        {/* Save Template Button */}
-        <TouchableOpacity
-          style={styles.saveTemplateBtn}
-          onPress={handleSaveTemplate}
-          activeOpacity={0.85}
-        >
-          <SaveDiskIcon />
-          <Text style={styles.saveTemplateBtnText}>Save Template</Text>
-        </TouchableOpacity>
-
         {/* Info Banner at Bottom */}
         <View style={styles.infoBanner}>
           <ClockIcon />
@@ -482,26 +447,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: PALETTE.textPrimary,
-  },
-  saveTemplateBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: PALETTE.orangePrimary,
-    borderRadius: 12,
-    paddingVertical: 14,
-    gap: 8,
-    marginBottom: 16,
-    shadowColor: PALETTE.orangePrimary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.22,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  saveTemplateBtnText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: PALETTE.onBrand,
   },
   infoBanner: {
     flexDirection: 'row',

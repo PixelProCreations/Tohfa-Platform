@@ -215,20 +215,23 @@ interface WeatherScreenProps {
 export function WeatherScreen({ onNavigateBack }: WeatherScreenProps): React.JSX.Element {
   const [weather, setWeather] = useState<FarmWeather | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [expandedAlert, setExpandedAlert] = useState<string | null>(null);
 
   const fetchWeather = useCallback(async () => {
     setLoading(true);
-    setError(null);
+    setFailed(false);
     try {
       const data = await getFarmWeather();
       setWeather(data);
       if (data.alerts && data.alerts.length > 0 && data.alerts[0]) {
         setExpandedAlert(data.alerts[0].id);
       }
-    } catch (err: any) {
-      setError(err?.message || 'Unable to load real-time farm weather data.');
+    } catch {
+      // No substitute data (see getFarmWeather): drop whatever was shown and say plainly that the
+      // farm's weather is not available, with Retry. The raw error text is English and technical.
+      setWeather(null);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -242,12 +245,10 @@ export function WeatherScreen({ onNavigateBack }: WeatherScreenProps): React.JSX
     setExpandedAlert((prev) => (prev === id ? null : id));
   };
 
-  const locationText =
-    weather?.location.farmName ||
-    weather?.location.village ||
-    t('farmer.dashboard.weather.location');
-
-  const minutesAgo = weather?.observedAt ? getMinutesAgo(weather.observedAt) : 5;
+  // Only a loaded snapshot has a place and an update time; until then the subtitle is left out rather
+  // than naming a default place or a made-up "updated 5 min ago".
+  const locationText = weather ? weather.location.farmName || weather.location.village || '' : '';
+  const minutesAgo = weather?.observedAt ? getMinutesAgo(weather.observedAt) : null;
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -260,12 +261,14 @@ export function WeatherScreen({ onNavigateBack }: WeatherScreenProps): React.JSX
         </TouchableOpacity>
         <View style={styles.headerTitleBox}>
           <Text style={styles.headerTitle}>{t('farmer.weather.title')}</Text>
-          <Text style={styles.headerSubtitle}>
-            {t('farmer.weather.subtitleUpdated', {
-              location: locationText,
-              minutes: minutesAgo,
-            })}
-          </Text>
+          {weather && minutesAgo !== null ? (
+            <Text style={styles.headerSubtitle}>
+              {t('farmer.weather.subtitleUpdated', {
+                location: locationText,
+                minutes: minutesAgo,
+              })}
+            </Text>
+          ) : null}
         </View>
       </View>
 
@@ -273,12 +276,13 @@ export function WeatherScreen({ onNavigateBack }: WeatherScreenProps): React.JSX
         {loading ? (
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="large" color={colors.primary} />
-            <Text style={styles.loadingText}>Fetching real-time Nilgiris weather...</Text>
+            <Text style={styles.loadingText}>{t('farmer.weather.loading')}</Text>
           </View>
-        ) : error || !weather ? (
+        ) : failed || !weather ? (
           <ErrorState
-            title="Weather Unavailable"
-            message={error || 'Could not connect to farm weather station.'}
+            title={t('farmer.weather.unavailableTitle')}
+            message={t('farmer.weather.unavailableMessage')}
+            retryTitle={t('farmer.common.retry')}
             onRetry={fetchWeather}
           />
         ) : (

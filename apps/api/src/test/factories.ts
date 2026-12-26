@@ -151,3 +151,12 @@ export async function databaseReady(table: string): Promise<boolean> {
       `Last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
   );
 }
+
+/**
+ * BR-21: home delivery is off by default (migration 0274). A test of the kept delivery code turns it
+ * on for its own run and back off afterwards. Test files run one at a time, so this is safe.
+ */
+export async function setHomeDeliveryForTests(enabled: boolean): Promise<void> {
+  const { pool } = await import('../db/pool.js');
+  await pool.query(`UPDATE system_config SET value = $1::jsonb WHERE key = 'home_delivery_enabled'`, [String(enabled)]);
+}

@@ -283,8 +283,15 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       expect(second).toBeNull(); // Deduplicated
     });
 
-    it('all 16 domain events have a defined template code mapping', () => {
-      expect(Object.keys(EVENT_TEMPLATE_MAP)).toHaveLength(16);
+    it('all 22 domain events have a defined template code mapping', () => {
+      expect(Object.keys(EVENT_TEMPLATE_MAP)).toHaveLength(22);
+      // BR-335: the five delivery-token and quality-result notices.
+      expect(EVENT_TEMPLATE_MAP['listing.offer_accepted']).toBe('LISTING_OFFER_ACCEPTED');
+      expect(EVENT_TEMPLATE_MAP['listing.token_expiring']).toBe('LISTING_TOKEN_EXPIRING');
+      expect(EVENT_TEMPLATE_MAP['listing.token_expired']).toBe('LISTING_TOKEN_EXPIRED');
+      expect(EVENT_TEMPLATE_MAP['listing.quality_passed']).toBe('LISTING_QUALITY_PASSED');
+      expect(EVENT_TEMPLATE_MAP['listing.quality_rejected']).toBe('LISTING_QUALITY_REJECTED');
+      expect(EVENT_TEMPLATE_MAP['listing.goods_returned']).toBe('LISTING_GOODS_RETURNED'); // BR-335p
       expect(EVENT_TEMPLATE_MAP['goods.receipt.short']).toBe('GOODS_RECEIPT_SHORT'); // BR-321
       expect(EVENT_TEMPLATE_MAP['wallet.debited']).toBe('WALLET_DEBITED'); // BR-150h sender
       expect(EVENT_TEMPLATE_MAP['farmer.application.approved']).toBe('FARMER_APP_APPROVED');

@@ -191,15 +191,17 @@ export function ArticleDetailsScreen({
             <Text style={styles.headerTitle}>Artical details</Text>
           </View>
 
-          <TouchableOpacity
-            style={styles.headerEditBtn}
-            onPress={() => setShowEditModal(true)}
-            activeOpacity={0.8}
-            accessibilityLabel="Edit article"
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <PencilWhiteIcon size={18} />
-          </TouchableOpacity>
+          {allowed ? (
+            <TouchableOpacity
+              style={styles.headerEditBtn}
+              onPress={() => setShowEditModal(true)}
+              activeOpacity={0.8}
+              accessibilityLabel="Edit article"
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <PencilWhiteIcon size={18} />
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 

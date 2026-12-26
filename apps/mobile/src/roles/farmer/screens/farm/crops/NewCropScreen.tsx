@@ -6,7 +6,15 @@ import { ApiError, extractFieldErrors, formatErrorMessage } from '../../../../..
 import { parseMoney, toPaise } from '@tohfa/shared-types';
 import { authPalette as P } from '../../../theme';
 import { listDiaryPlots, type DiaryPlot } from '../../../api/farmDiary';
-import { createFarmCrop, listCropMaster, type CreateFarmCropBody } from '../../../api/crops';
+import {
+  createFarmCrop,
+  getFarmCrop,
+  listCropMaster,
+  updateFarmCrop,
+  type CreateFarmCropBody,
+  type FarmCropResponse,
+  type UpdateFarmCropBody,
+} from '../../../api/crops';
 import { toCropItem, type CropItem } from './cropItems';
 import { BasicStep } from './newCrop/BasicStep';
 import { CalendarModal } from './newCrop/CalendarModal';
@@ -26,34 +34,56 @@ import {
 } from './newCrop/validation';
 
 export interface NewCropScreenProps {
+  /**
+   * Set to edit that existing crop (Crop Detail's Edit): the form loads it,
+   * shows its values, and Save PATCHes it. Omitted: a new crop is created.
+   */
+  farmCropId?: string | undefined;
   onBack?: () => void;
   onCancel?: () => void;
   onSaveCrop?: (crop: CropItem) => void;
 }
 
+/** A trimmed text field for the update body: '' clears the saved value (null), never leaves it unchanged. */
+function textOrNull(value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
 export function NewCropScreen({
+  farmCropId,
   onBack,
   onCancel,
   onSaveCrop,
 }: NewCropScreenProps): React.JSX.Element {
+  const editing = farmCropId !== undefined;
   const form = useNewCropForm();
   const { state, set } = form;
   const { step } = state;
   const fieldValues = useMemo(() => newCropFieldValues(state), [state]);
   const validation = useFieldValidation({ values: fieldValues, rules: NEW_CROP_RULES, order: NEW_CROP_FIELD_ORDER });
 
-  const { set: setForm, optionsLoaded } = form;
+  const { set: setForm, optionsLoaded, editLoaded } = form;
   const loadOptions = useCallback(async () => {
     setForm({ loadingOptions: true, optionsError: null });
     try {
-      const [fetchedPlots, fetchedCrops] = await Promise.all([listDiaryPlots(), listCropMaster()]);
-      optionsLoaded(fetchedPlots, fetchedCrops);
+      if (farmCropId !== undefined) {
+        const [fetchedPlots, fetchedCrops, farmCrop] = await Promise.all([
+          listDiaryPlots(),
+          listCropMaster(),
+          getFarmCrop(farmCropId),
+        ]);
+        editLoaded(fetchedPlots, fetchedCrops, farmCrop);
+      } else {
+        const [fetchedPlots, fetchedCrops] = await Promise.all([listDiaryPlots(), listCropMaster()]);
+        optionsLoaded(fetchedPlots, fetchedCrops);
+      }
     } catch (err: unknown) {
       setForm({ optionsError: err });
     } finally {
       setForm({ loadingOptions: false });
     }
-  }, [setForm, optionsLoaded]);
+  }, [setForm, optionsLoaded, editLoaded, farmCropId]);
 
   useEffect(() => {
     void loadOptions();
@@ -134,32 +164,52 @@ export function NewCropScreen({
     // BR-301: empty for a perennial crop or one without days to harvest, unless
     // the farmer picked a date; the field is optional, so it is then not sent.
     const expectedHarvestOn = optionalIsoDate(state.expectedHarvestDate);
-    const body: CreateFarmCropBody = {
-      cropMasterId: selectedCropMasterId,
-      plantedOn: toIsoDate(parseDisplayDate(state.plantationDate)),
-      ...(expectedHarvestOn !== undefined ? { expectedHarvestOn } : {}),
-      expectedGrade: GRADE_TO_API[state.expectedGrade],
-      ...(expectedYieldKg !== undefined ? { expectedYieldKg } : {}),
-      ...(seedVariety ? { seedVariety } : {}),
-      ...(seedCompany ? { seedCompany } : {}),
-      ...(seedQuantity !== undefined ? { seedQuantity } : {}),
-      ...(seedQuantity !== undefined ? { seedQuantityUnit: state.quantityUnit } : {}),
-      ...(seedCostPaise !== undefined ? { seedCostPaise } : {}),
-    };
 
     set({ isSubmitting: true });
     try {
-      const created = await createFarmCrop(selectedPlotId, body);
+      let saved: FarmCropResponse;
+      if (farmCropId !== undefined) {
+        // Edit: only the fields UpdateFarmCropBody allows. Zone, crop type,
+        // status (moved by milestones, BR-254) and notes are not on this form
+        // and are never sent; a field the farmer emptied is sent as null so the
+        // server clears it rather than keeping the old value.
+        const update: UpdateFarmCropBody = {
+          plantedOn: optionalIsoDate(state.plantationDate) ?? null,
+          expectedHarvestOn: expectedHarvestOn ?? null,
+          expectedYieldKg: expectedYieldKg ?? null,
+          seedVariety: textOrNull(seedVariety),
+          seedCompany: textOrNull(seedCompany),
+          seedQuantity: seedQuantity ?? null,
+          seedQuantityUnit: seedQuantity !== undefined ? state.quantityUnit : null,
+          seedCostPaise: seedCostPaise ?? null,
+          expectedGrade: state.expectedGrade !== null ? GRADE_TO_API[state.expectedGrade] : null,
+        };
+        saved = await updateFarmCrop(farmCropId, update);
+      } else {
+        const body: CreateFarmCropBody = {
+          cropMasterId: selectedCropMasterId,
+          plantedOn: toIsoDate(parseDisplayDate(state.plantationDate)),
+          ...(expectedHarvestOn !== undefined ? { expectedHarvestOn } : {}),
+          ...(state.expectedGrade !== null ? { expectedGrade: GRADE_TO_API[state.expectedGrade] } : {}),
+          ...(expectedYieldKg !== undefined ? { expectedYieldKg } : {}),
+          ...(seedVariety ? { seedVariety } : {}),
+          ...(seedCompany ? { seedCompany } : {}),
+          ...(seedQuantity !== undefined ? { seedQuantity } : {}),
+          ...(seedQuantity !== undefined ? { seedQuantityUnit: state.quantityUnit } : {}),
+          ...(seedCostPaise !== undefined ? { seedCostPaise } : {}),
+        };
+        saved = await createFarmCrop(selectedPlotId, body);
+      }
 
-      const plot: DiaryPlot = state.plots.find((p) => p.id === selectedPlotId) ?? {
-        id: selectedPlotId,
+      const plot: DiaryPlot = state.plots.find((p) => p.id === saved.plotId) ?? {
+        id: saved.plotId,
         name: state.selectedZone,
         areaAcres: null,
       };
-      const createdCrop: CropItem = toCropItem(created, plot);
+      const savedCrop: CropItem = { ...toCropItem(saved, plot), cropStatus: saved.status };
 
       if (onSaveCrop) {
-        onSaveCrop(createdCrop);
+        onSaveCrop(savedCrop);
       } else if (onBack) {
         onBack();
       }
@@ -240,7 +290,7 @@ export function NewCropScreen({
         </TouchableOpacity>
 
         <View style={styles.headerTitleGroup}>
-          <Text style={styles.headerTitle}>{nt('header.title')}</Text>
+          <Text style={styles.headerTitle}>{editing ? nt('header.editTitle') : nt('header.title')}</Text>
           <Text style={styles.headerSubtitle}>
             {step === 1 ? nt('header.subtitleStep1') : nt('header.subtitleStep2')}
           </Text>
@@ -251,7 +301,7 @@ export function NewCropScreen({
           onPress={onCancel ?? onBack}
           activeOpacity={0.7}
           accessibilityRole="button"
-          accessibilityLabel={nt('header.cancelA11y')}
+          accessibilityLabel={editing ? nt('header.cancelEditA11y') : nt('header.cancelA11y')}
         >
           <Text style={styles.cancelBtnText}>{nt('header.cancel')}</Text>
         </TouchableOpacity>
@@ -275,9 +325,9 @@ export function NewCropScreen({
         showsVerticalScrollIndicator={false}
       >
         {step === 1 ? (
-          <BasicStep form={form} validation={validation} />
+          <BasicStep form={form} validation={validation} editing={editing} />
         ) : (
-          <DatesGradeStep form={form} validation={validation} />
+          <DatesGradeStep form={form} validation={validation} editing={editing} />
         )}
       </ScrollView>
 

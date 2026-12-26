@@ -4,8 +4,12 @@ import { ThemeProvider, buildThemeForRole, ScreenStatusBar, SafeAreaView } from 
 import { RoleCode } from '@tohfa/shared-types';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '../../shell/api/queryClient';
+import { getAccessToken } from '../../shell/api/client';
 import { onForegroundPush, onPushOpened, registerPushForSession } from '../../shell/notifications/push';
 import { notificationTarget } from './api/notifications';
+import { orderQueryKeys } from './api/orders';
+import { onAppForeground } from './state/onForeground';
+import { resumePendingOrderPayment } from './state/pendingOrderPayment';
 import { getLocale } from '../../i18n/customer';
 import { ProductGridScreen } from './screens/ProductGridScreen';
 import { ProductDetailScreen } from './screens/ProductDetailScreen';
@@ -185,6 +189,21 @@ export function CustomerMainApp({
     });
   }, []);
 
+  // Resume polling any interrupted gateway order payment (BR-220 / BR-222).
+  useEffect(() => {
+    if (!getAccessToken()) return undefined;
+    const checkPending = () => {
+      void resumePendingOrderPayment().then((resolved) => {
+        if (resolved) {
+          void queryClient.invalidateQueries({ queryKey: orderQueryKeys.all });
+          void queryClient.invalidateQueries({ queryKey: ['wallets'] });
+        }
+      });
+    };
+    checkPending();
+    return onAppForeground(checkPending);
+  }, []);
+
   // Tapping a push (app in background/quit) deep-links via the payload's data.
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
@@ -246,7 +265,7 @@ export function CustomerMainApp({
           )}
 
           {currentScreen === 'Checkout' && (
-            <CheckoutScreen onNavigate={(s, p) => navigate(s, p)} onGoBack={goBack} params={navParams} />
+            <CheckoutScreen key={navParams.orderId ?? 'cart'} onNavigate={(s, p) => navigate(s, p)} onGoBack={goBack} params={navParams} />
           )}
 
           {currentScreen === 'CustomerAddAddress' && (
@@ -374,7 +393,10 @@ export function CustomerMainApp({
           {currentScreen === 'ContactSupport' && (
             navParams.mode === 'create' || navParams.orderId ? (
               <ContactSupportScreen
+                key={navParams.orderId ?? 'none'}
                 initialTab={navParams.initialTab}
+                orderId={navParams.orderId}
+                orderNumber={navParams.orderNumber}
                 onNavigate={(s, p) => navigate(s, p)}
                 onBack={goBack}
               />

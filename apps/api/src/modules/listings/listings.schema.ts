@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { shortfallReasons } from '../purchase-orders/purchase-orders.schema.js';
 
 export const gradeEnum = z.enum(['GRADE_1', 'GRADE_2', 'GRADE_3', 'REJECT']);
 export type Grade = z.infer<typeof gradeEnum>;
@@ -11,6 +12,8 @@ export const listingStatusEnum = z.enum([
   'REJECTED',
   'WITHDRAWN',
   'EXPIRED',
+  // BR-335: the delivery was checked and its purchase order raised.
+  'FULFILLED',
 ]);
 export type ListingStatus = z.infer<typeof listingStatusEnum>;
 
@@ -49,6 +52,28 @@ export const listingIdParam = z.object({
   id: z.string().uuid(),
 });
 export type ListingIdParam = z.infer<typeof listingIdParam>;
+
+/**
+ * GET /listings/{id} `delivery` (BR-335), for the owning farmer only. An allow-list: the reason CODE
+ * of a rejection, never the admin's note. `token` is set only while it can be used.
+ */
+export const farmerDelivery = z.object({
+  status: z.enum(['AWAITING_DELIVERY', 'EXPIRED', 'DELIVERED', 'CHECKED', 'RETURNED']),
+  token: z.string().nullable(),
+  expiresAt: z.string(),
+  warehouseName: z.string(),
+  agreedQuantityKg: z.string(),
+  agreedPricePerKg: z.string(),
+  receivedQtyKg: z.string().nullable(),
+  shortfallQtyKg: z.string().nullable(),
+  shortfallReason: z.enum(shortfallReasons).nullable(),
+  passedQtyKg: z.string().nullable(),
+  rejectedQtyKg: z.string().nullable(),
+  rejectionReasonCode: z.string().nullable(),
+  /** BR-335.13: why goods that passed were given back; set only while `status` is RETURNED. */
+  returnReasonCode: z.string().nullable(),
+});
+export type FarmerDelivery = z.infer<typeof farmerDelivery>;
 
 /**
  * GET /listings/growable-crops (BR-253): the crops the caller grows, for the Create Listing

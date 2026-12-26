@@ -19,6 +19,7 @@ import type { Can } from '../../permissions/can';
 import { formatAdminDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { countText, moneyText } from '../dashboard/saOverviewFormat';
+import { useStepBack } from '../warehouse/useFlowBack';
 import { RevenueDetailScreen } from '../warehouse/finance-expenses';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 
@@ -119,6 +120,13 @@ export function SalesIncomeRevenueScreen({ onBack, can = () => false }: SalesInc
   const filteredItems = query
     ? rows.filter((row) => [row.title, row.status, row.line1, row.line2].some((v) => v.toLowerCase().includes(query)))
     : rows;
+
+  // Android back closes the open record first; at the list the press is the host's.
+  useStepBack(openOrderId ?? 'list', () => {
+    if (openOrderId === null) return false;
+    setOpenOrderId(null);
+    return true;
+  });
 
   if (openOrderId !== null) {
     return (

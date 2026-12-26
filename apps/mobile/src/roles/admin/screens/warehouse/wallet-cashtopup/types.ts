@@ -140,7 +140,7 @@ export interface AttentionIssue {
   time: string;
   description: string;
   diagnostics: string;
-  primaryAction: string;
+  /** The one place a flag can be worked on; absent when there is none. */
   secondaryAction?: string | undefined;
   /** Sample cards carry a warehouse code; live ones none (the server scopes the list, BR-30). */
   warehouseId?: string | undefined;

@@ -25,6 +25,7 @@ import supportTa from './customer.support.ta.json';
 import catalogEn from './customer.catalog.en.json';
 import catalogTa from './customer.catalog.ta.json';
 import { createI18n, LOCALES, type Locale } from './runtime';
+import { readSavedLocale, saveLocale } from './savedLocale';
 
 export const en = {
   ...errorsEn,
@@ -54,7 +55,18 @@ export type { Locale };
 
 const instance = createI18n<TranslationKey>({ en, ta });
 
-export const setLocale = instance.setLocale;
+/** Switches the language now and saves it on the device, so a restart keeps it (savedLocale.ts). */
+export function setLocale(locale: Locale): void {
+  instance.setLocale(locale);
+  void saveLocale(locale);
+}
+
+/** Applies the saved language, if any. Called once before the first screen (LocaleGate.tsx). */
+export async function restoreSavedLocale(): Promise<void> {
+  const saved = await readSavedLocale();
+  if (saved !== null) instance.setLocale(saved);
+}
+
 export const getLocale = instance.getLocale;
 export const t = instance.t;
 export const missingKeys = instance.missingKeys;

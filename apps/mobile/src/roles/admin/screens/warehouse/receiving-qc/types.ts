@@ -76,14 +76,25 @@ export interface ShipmentLineItem {
   receivedGrams: number | null;
 }
 
+/** BR-335: a delivery on an accepted listing, which has no purchase order until its quality check. */
+export interface TokenDelivery {
+  listingId: string;
+  listingNumber: string;
+  /** The token the farmer brought; absent once the receipt exists (the token is used). */
+  token?: string | undefined;
+}
+
 /**
- * The purchase order being received, as the wizard needs it. Built from
- * GET /admin/purchase-orders/{id} by ./mappers.ts (toIncomingShipment).
+ * What is being received, as the wizard needs it: a purchase order (GET
+ * /admin/purchase-orders/{id}, toIncomingShipment), or a token delivery (BR-335,
+ * deliveryShipmentOf / resumedDeliveryOf). Exactly one of `purchaseOrderId` and
+ * `delivery` is set.
  */
 export interface WizardShipmentData {
   /** Purchase order uuid (what the API takes). */
-  purchaseOrderId: string;
-  /** Human code: the poNumber. */
+  purchaseOrderId?: string | undefined;
+  delivery?: TokenDelivery | undefined;
+  /** Human code: the poNumber, or the listing number of a token delivery. */
   code: string;
   /** Crop name, or a neutral label naming the order when the API sent none. */
   produce: string;
@@ -167,7 +178,8 @@ export interface ReceivingRecord {
   id: string;
   /** Human code: the grnNumber. */
   receiptId: string;
-  purchaseOrderId: string;
+  /** Null while a token delivery has no order (BR-335). */
+  purchaseOrderId: string | null;
   /** The order's poNumber, '' when the row did not carry it. */
   shipmentId: string;
   /** Owning warehouse. A Sub scope only sees its own (BR-30). */
@@ -214,6 +226,7 @@ export type ShipmentStatus = 'Expected' | 'Awaiting QC' | 'Receiving' | 'Complet
  * detail and the wizard show it (./mappers.ts toIncomingShipment).
  */
 export interface IncomingShipment extends WizardShipmentData {
+  purchaseOrderId: string;
   status: ShipmentStatus;
   statusLabel: string;
   /** The farmer's TOHFA id (detail only). Internal traceability only (BR-16). */
@@ -275,8 +288,8 @@ export type QualityIssueTarget = 'wizard' | 'shipment' | 'operational_issue';
 export interface QualityIssue {
   /** The goods receipt uuid the issue is about. */
   id: string;
-  /** Its purchase order (the wizard resumes on it). */
-  purchaseOrderId: string;
+  /** Its purchase order (the wizard resumes on it); null for a token delivery, resumed on the receipt (BR-335). */
+  purchaseOrderId: string | null;
   kind: 'QC Pending' | 'Quantity Mismatch' | 'Damage Reported';
   shipmentCode: string;
   produce: string;
@@ -297,6 +310,8 @@ export type ReceivingRoute =
   | 'History'
   | 'HistoryDetail'
   | 'QualityIssues'
+  /** BR-335: enter the farmer's delivery token. */
+  | 'TokenEntry'
   | 'Wizard'
   | 'StorageAssignment'
   | 'ReceivingActivity'
@@ -312,6 +327,8 @@ export interface ReceivingRouteParams {
   shipmentId?: string | undefined;
   /** Goods receipt uuid. */
   receiptId?: string | undefined;
+  /** Wizard: the accepted offer the token opened (BR-335). Held in memory only. */
+  delivery?: WizardShipmentData | undefined;
   statusTab?: ShipmentFilterTab | undefined;
   historyFilter?: HistoryFilter | undefined;
   wizardStep?: ReceivingWizardStep | undefined;

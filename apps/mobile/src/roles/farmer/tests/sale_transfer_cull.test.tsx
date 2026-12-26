@@ -19,6 +19,8 @@ vi.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
   Alert: { alert: alertMock },
   KeyboardAvoidingView: 'KeyboardAvoidingView',
+  // The event date now opens the livestock calendar (animalForm/DatePickerModal), which renders a Modal.
+  Modal: 'Modal',
   Platform: { OS: 'android' },
   SafeAreaView: 'SafeAreaView',
   ScrollView: 'ScrollView',

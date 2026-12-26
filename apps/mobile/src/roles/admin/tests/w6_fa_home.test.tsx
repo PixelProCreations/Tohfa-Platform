@@ -18,6 +18,7 @@ import renderer, { act } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import type * as ListingsModule from '../api/listings';
+import type * as AuditsModule from '../api/audits';
 
 const h = vi.hoisted(() => {
   const stub = (name: string) => {
@@ -25,7 +26,7 @@ const h = vi.hoisted(() => {
     C.displayName = name;
     return C;
   };
-  return { stub, fetchMe: vi.fn(), alert: vi.fn(), listAdminListings: vi.fn() };
+  return { stub, fetchMe: vi.fn(), alert: vi.fn(), listAdminListings: vi.fn(), listAudits: vi.fn(() => new Promise(() => undefined)) };
 });
 
 vi.mock('react-native', () => ({
@@ -55,6 +56,10 @@ vi.mock('../../farmer/api/auth', () => ({ fetchMe: h.fetchMe }));
 vi.mock('../api/listings', async (importOriginal) => ({
   ...(await importOriginal<typeof ListingsModule>()),
   listAdminListings: h.listAdminListings,
+}));
+vi.mock('../api/audits', async (importOriginal) => ({
+  ...(await importOriginal<typeof AuditsModule>()),
+  listAudits: h.listAudits,
 }));
 
 vi.mock('../screens/farmers/FarmerManagementFlow', () => ({ FarmerManagementFlow: h.stub('FarmerManagementFlow') }));
@@ -191,14 +196,15 @@ describe('Farmer Admin home: KPI cards', () => {
     expect(cards(tree)['Pending listings']?.value).toBe(ADMIN_NO_VALUE);
   });
 
-  it('without listing.queue.view_pending nothing is fetched and the card is the dash', async () => {
+  it('without listing.queue.view_pending nothing is fetched and the card is hidden', async () => {
     signedIn('Lakshmi Devi', []);
     const tree = await mount();
     expect(h.listAdminListings).not.toHaveBeenCalled();
-    expect(cards(tree)['Pending listings']?.value).toBe(ADMIN_NO_VALUE);
+    expect(cards(tree)['Pending listings']).toBeUndefined();
   });
 
-  it('the three cards with no source, and every subtitle, are the dash; all four cards render', async () => {
+  it('the cards with no source or not loaded yet, and every subtitle, are the dash; all four cards render', async () => {
+    signedIn('Lakshmi Devi', [...GRANTS, 'audit.view', 'dispute.farmer.mediate']);
     const tree = await mount();
     const all = cards(tree);
     expect(Object.keys(all)).toHaveLength(4);

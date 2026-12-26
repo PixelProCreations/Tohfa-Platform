@@ -7,7 +7,6 @@ import {
   type TrainingWorkshop,
   type VideoItem,
 } from './data';
-import { lh } from './i18n';
 import {
   listArticles,
   getArticle,
@@ -106,6 +105,8 @@ export function mapVideo(dto: LearningVideoDto, index: number): VideoItem {
     bgColor: VIDEO_COLORS[index % VIDEO_COLORS.length] ?? '#1B5E20',
     isFeatured: dto.isFeatured,
     description: dto.description,
+    // Kept so Play can open it (it used to be dropped here, so no video ever played).
+    videoUrl: typeof dto.videoUrl === 'string' && dto.videoUrl.trim() !== '' ? dto.videoUrl.trim() : null,
   };
 }
 
@@ -247,6 +248,8 @@ export function useLearningHub({
   };
 
   const handleOpenVideo = (video: VideoItem) => {
+    // No description means no text: the old fallback invented two generic sentences about the video.
+    const description = video.description?.trim() ?? '';
     const detailItem: ContentDetailItem = {
       id: video.id,
       title: video.title,
@@ -255,11 +258,10 @@ export function useLearningHub({
       duration: video.duration,
       type: 'Video',
       bgColor: video.bgColor,
-      paragraphs: video.description
-        ? [video.description]
-        : [lh('video.fallbackDescription', { title: video.title.toLowerCase() }), lh('video.fallbackNote')],
+      paragraphs: description !== '' ? [description] : [],
       likesCount: 0,
       commentsCount: 0,
+      videoUrl: video.videoUrl,
     };
 
     if (onNavigateToContentDetail) {

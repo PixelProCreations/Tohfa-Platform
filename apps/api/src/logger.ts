@@ -29,6 +29,8 @@ export const rootLogger: Logger = pino({
       '*.password',
       'otp',
       '*.otp',
+      'deliveryToken',
+      '*.deliveryToken',
       'accountNumber',
       '*.accountNumber',
     ],

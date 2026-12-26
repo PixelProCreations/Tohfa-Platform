@@ -71,6 +71,8 @@ export interface ContactSupportScreenProps {
   onBack?: (() => void) | undefined;
   onNavigate?: ((screen: string, params?: Record<string, unknown> | undefined) => void) | undefined;
   initialTab?: RelatedCategory | undefined;
+  orderId?: string | undefined;
+  orderNumber?: string | undefined;
 }
 
 interface PhotoItem {
@@ -87,6 +89,8 @@ export const ContactSupportScreen: React.FC<ContactSupportScreenProps> = ({
   onBack,
   onNavigate,
   initialTab = 'order',
+  orderId,
+  orderNumber,
 }) => {
   const insets = useSafeAreaInsets();
   // The old in-screen 'review' tab (demo SAMPLE_REVIEW_ITEMS, fake submit) is gone: order reviews
@@ -96,7 +100,10 @@ export const ContactSupportScreen: React.FC<ContactSupportScreenProps> = ({
   );
   const ordersQuery = useSupportOrders();
   const orders = ordersQuery.data ?? [];
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(orderId ?? null);
+  React.useEffect(() => {
+    if (orderId) setSelectedOrderId(orderId);
+  }, [orderId]);
   const [showOrderPicker, setShowOrderPicker] = useState<boolean>(false);
   const [selectedProductName, setSelectedProductName] = useState<string | null>(null);
   const [selectedIssue, setSelectedIssue] = useState<IssueTypeCode>('product_support');
@@ -107,8 +114,18 @@ export const ContactSupportScreen: React.FC<ContactSupportScreenProps> = ({
   const [created, setCreated] = useState<CustomerTicketDetail | null>(null);
   const createTicket = useCreateSupportTicket();
 
+  const matchedOrder = orders.find((o) => o.id === selectedOrderId) ?? null;
   const selectedOrder: SupportOrderOption | null =
-    orders.find((o) => o.id === selectedOrderId) ?? (orders.length > 0 ? orders[0]! : null);
+    matchedOrder ??
+    (selectedOrderId && selectedOrderId === orderId
+      ? {
+          id: orderId,
+          orderNumber: orderNumber ?? orderId,
+          placedAt: '',
+          itemCount: null,
+          productNames: [],
+        }
+      : null);
   const needsOrder = relatedTo === 'order' || relatedTo === 'product';
   const uploading = photos.some((p) => p.status === 'uploading');
   const hasFailedPhoto = photos.some((p) => p.status === 'error');
@@ -303,13 +320,13 @@ export const ContactSupportScreen: React.FC<ContactSupportScreenProps> = ({
         {(relatedTo === 'order' || relatedTo === 'product') && (
           <>
             <Text style={styles.sectionTitle}>{t('customer.contact.selectOrder')}</Text>
-            {ordersQuery.isLoading ? (
+            {ordersQuery.isLoading && !selectedOrder ? (
               <ActivityIndicator accessibilityLabel={t('customer.contact.ordersLoading')} />
-            ) : ordersQuery.isError ? (
+            ) : ordersQuery.isError && !selectedOrder ? (
               <TouchableOpacity onPress={() => void ordersQuery.refetch()} accessibilityLabel={t('customer.contact.ordersRetryA11y')}>
                 <Text style={{ color: customerColors.shared.error }}>{t('customer.contact.ordersError')}</Text>
               </TouchableOpacity>
-            ) : selectedOrder === null ? (
+            ) : orders.length === 0 && !selectedOrder ? (
               <Text style={styles.orderSubtitle}>{t('customer.contact.noOrders')}</Text>
             ) : (
               <TouchableOpacity
@@ -322,10 +339,23 @@ export const ContactSupportScreen: React.FC<ContactSupportScreenProps> = ({
                   <ShoppingBagSvg color={customerColors.primary} size={20} />
                 </View>
                 <View style={styles.orderTextColumn}>
-                  <Text style={styles.orderNumber}>{selectedOrder.orderNumber}</Text>
-                  <Text style={styles.orderSubtitle}>
-                    {`${formatSupportDate(selectedOrder.placedAt)}${selectedOrder.itemCount !== null ? ` · ${t('customer.contact.itemCount', { count: selectedOrder.itemCount })}` : ''}`}
-                  </Text>
+                  {selectedOrder ? (
+                    <>
+                      <Text style={styles.orderNumber}>{selectedOrder.orderNumber}</Text>
+                      {(!!selectedOrder.placedAt || selectedOrder.itemCount !== null) && (
+                        <Text style={styles.orderSubtitle}>
+                          {[
+                            selectedOrder.placedAt ? formatSupportDate(selectedOrder.placedAt) : '',
+                            selectedOrder.itemCount !== null ? t('customer.contact.itemCount', { count: selectedOrder.itemCount }) : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </Text>
+                      )}
+                    </>
+                  ) : (
+                    <Text style={styles.orderSubtitle}>{t('customer.contact.chooseOrderPlaceholder')}</Text>
+                  )}
                 </View>
                 <ChevronDownSvg color={customerColors.neutral.neutral700} size={20} />
               </TouchableOpacity>
@@ -489,6 +519,8 @@ export const ContactSupportScreen: React.FC<ContactSupportScreenProps> = ({
             {orders.map((ord) => (
               <TouchableOpacity
                 key={ord.id}
+                testID={`support-order-option-${ord.id}`}
+                accessibilityLabel={ord.orderNumber}
                 style={[styles.modalOrderItem, selectedOrder?.id === ord.id && styles.modalOrderItemActive]}
                 onPress={() => {
                   setSelectedOrderId(ord.id);

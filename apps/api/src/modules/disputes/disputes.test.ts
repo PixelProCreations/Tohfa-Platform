@@ -4,14 +4,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RoleCode } from '@tohfa/shared-types';
 import { createApp } from '../../app.js';
 import { signAccessToken } from '../../auth/jwt.js';
-import { pool } from '../../db/pool.js';
+import { pool, withTransaction } from '../../db/pool.js';
+import { removeCommittedFixtures } from '../../test/committedFixtureCleanup.js';
+import { insertFarmerWithPlot, insertUser, requireTestDatabaseName } from '../../test/dbFixtures.js';
 import { databaseReady, describeIfDatabase, IDS, newId } from '../../test/factories.js';
 
 describe('Batch B: Disputes RBAC & validation', () => {
   let server: Server;
 
   const bearer = (
-    roles: Array<{ code: RoleCode; warehouseId?: string }>,
+    roles: Array<{ code: RoleCode; warehouseId?: string; zoneId?: string }>,
     extra: { farmerId?: string | null; userId?: string } = {},
   ) =>
     `Bearer ${signAccessToken({
@@ -42,7 +44,8 @@ describe('Batch B: Disputes RBAC & validation', () => {
   });
 
   it('validates mediation body & Idempotency-Key with 422 before SQL', async () => {
-    const auth = bearer([{ code: RoleCode.FARMER_ADMIN }]);
+    // BR-331a: the grant is `own` zone, so a Farmer Admin token needs a zone.
+    const auth = bearer([{ code: RoleCode.FARMER_ADMIN, zoneId: IDS.zoneNorth }]);
     const noKey = await request(server)
       .post(`/v1/admin/disputes/${newId()}/mediate`)
       .set('Authorization', auth)
@@ -61,6 +64,8 @@ describe('Batch B: Disputes RBAC & validation', () => {
 describeIfDatabase('Batch B: Disputes lifecycle (PostgreSQL)', () => {
   let server: Server;
   const createdDisputeIds: string[] = [];
+  const createdUserIds: string[] = [];
+  const createdFarmerIds: string[] = [];
 
   const tokenFor = (
     userId: string,
@@ -70,6 +75,7 @@ describeIfDatabase('Batch B: Disputes lifecycle (PostgreSQL)', () => {
 
   beforeAll(async () => {
     expect(await databaseReady('disputes')).toBe(true);
+    await requireTestDatabaseName(pool);
     server = createApp().listen(0);
   });
 
@@ -78,19 +84,15 @@ describeIfDatabase('Batch B: Disputes lifecycle (PostgreSQL)', () => {
       await pool.query(`DELETE FROM dispute_notes WHERE dispute_id = $1`, [id]);
       await pool.query(`DELETE FROM disputes WHERE id = $1`, [id]);
     }
+    await removeCommittedFixtures(withTransaction, { userIds: createdUserIds, farmerIds: createdFarmerIds });
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
   it('farmer raises dispute -> admin mediates with wallet adjustment -> idempotent replay & notes', async () => {
-    const farmerRow = await pool.query<{ id: string; user_id: string }>(
-      `SELECT id, user_id FROM farmers LIMIT 1`,
-    );
-    const adminRow = await pool.query<{ id: string }>(
-      `SELECT id FROM users WHERE deleted_at IS NULL LIMIT 1`,
-    );
-    const farmerId = farmerRow.rows[0]!.id;
-    const farmerUserId = farmerRow.rows[0]!.user_id;
-    const adminUserId = adminRow.rows[0]!.id;
+    const { farmerId, userId: farmerUserId } = await insertFarmerWithPlot(pool);
+    const adminUserId = await insertUser(pool, 'ADMIN', 'Dispute Admin');
+    createdFarmerIds.push(farmerId);
+    createdUserIds.push(farmerUserId, adminUserId);
 
     const farmerAuth = tokenFor(farmerUserId, [{ code: RoleCode.FARMER }], farmerId);
     const adminAuth = tokenFor(adminUserId, [{ code: RoleCode.SUPER_ADMIN }]);
@@ -132,6 +134,15 @@ describeIfDatabase('Batch B: Disputes lifecycle (PostgreSQL)', () => {
       .set('Authorization', adminAuth);
     expect(adminDetail.status).toBe(200);
     expect(adminDetail.body.notes).toHaveLength(1);
+
+    // BR-331c: a dispute is resolved from UNDER_MEDIATION, never straight from OPEN.
+    const startRes = await request(server)
+      .post(`/v1/admin/disputes/${createRes.body.id}/mediate`)
+      .set('Authorization', adminAuth)
+      .set('Idempotency-Key', `start-${newId()}`)
+      .send({ action: 'start_mediation' });
+    expect(startRes.status).toBe(200);
+    expect(startRes.body.status).toBe('UNDER_MEDIATION');
 
     const medKey = `med-${newId()}`;
     const medRes = await request(server)

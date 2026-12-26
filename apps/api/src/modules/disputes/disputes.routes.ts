@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { requireActor, requireAuth } from '../../auth/requireAuth.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
 import { getValidated, validate } from '../../http/validate.js';
-import { requirePermission, requireScope } from '../../rbac/requirePermission.js';
+import { requirePermission, requireScope, resolveScope } from '../../rbac/requirePermission.js';
 import {
   createDisputeNoteBody,
   createFarmerDisputeBody,
@@ -22,8 +22,9 @@ adminDisputesRouter.get(
   requirePermission('dispute.farmer.mediate'),
   validate({ query: listAdminDisputesQuery }),
   asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
     const query = getValidated(req, 'query', listAdminDisputesQuery);
-    res.json(await disputesService.listAdmin(query));
+    res.json(await disputesService.listAdmin(scope, query));
   }),
 );
 
@@ -33,8 +34,9 @@ adminDisputesRouter.get(
   requirePermission('dispute.farmer.mediate'),
   validate({ params: disputeIdParams }),
   asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
     const { id } = getValidated(req, 'params', disputeIdParams);
-    res.json(await disputesService.getAdmin(id));
+    res.json(await disputesService.getAdmin(scope, id));
   }),
 );
 
@@ -47,8 +49,10 @@ adminDisputesRouter.post(
     const scope = requireScope(req.scope);
     const { id } = getValidated(req, 'params', disputeIdParams);
     const body = getValidated(req, 'body', mediateDisputeBody);
-    const { dispute } = await disputesService.mediate(scope, id, req.header('idempotency-key'), body);
-    res.json(dispute);
+    // BR-331d/e: whether this code is needed depends on the body and the dispute's state, so the
+    // service decides; null means the actor does not hold it.
+    const settleScope = resolveScope(requireActor(req.actor), 'dispute.farmer.settle');
+    res.json(await disputesService.mediate(scope, settleScope, id, req.header('idempotency-key'), body));
   }),
 );
 
@@ -97,6 +101,6 @@ farmerDisputesRouter.post(
   asyncHandler(async (req, res) => {
     const actor = requireActor(req.actor);
     const body = getValidated(req, 'body', createFarmerDisputeBody);
-    res.status(201).json(await disputesService.createFarmer(actor, body));
+    res.status(201).json(await disputesService.createFarmer(actor, requireScope(req.scope), body));
   }),
 );

@@ -26,10 +26,13 @@
  * short close are carried onto the UI rows as the server sends them.
  */
 import { fromPaise } from '@tohfa/shared-types';
+import { adminErrorKey } from '../../../api/errors';
 import { bodyFingerprint } from '../../../api/hookHelpers';
 import type { Grade } from '../../../api/inventory';
 import type {
   CounterOfferCreate,
+  DeliveryRejectionReason,
+  DeliveryTokenLookupDto,
   GoodsReceiptCreate,
   GoodsReceiptDto,
   GoodsReceiptStatus,
@@ -68,6 +71,7 @@ import type {
   ShipmentStatus,
   StorageBayOption,
   WarehouseScope,
+  WizardShipmentData,
 } from './types';
 
 function has<K extends string>(table: Record<K, unknown>, value: string): value is K {
@@ -364,6 +368,67 @@ export function toIncomingShipment(po: PurchaseOrderDto | PurchaseOrderDetailDto
   };
 }
 
+// ─── Token deliveries (BR-335) ───────────────────────────────────────────────
+
+/** The API's token format: six digits. */
+export const DELIVERY_TOKEN_LENGTH = 6;
+
+/** True while what was typed cannot be a delivery token. */
+export function deliveryTokenProblem(input: string): boolean {
+  return input.length !== DELIVERY_TOKEN_LENGTH || !/^\d+$/.test(input);
+}
+
+/** The message for a refused token lookup; the shared OTP texts talk about codes sent by SMS. */
+export function tokenLookupErrorKey(err: unknown): TranslationKey {
+  if (err instanceof ApiError) {
+    if (err.problem.code === 'OTP_INVALID') return 'receiving.token.error.invalid';
+    if (err.problem.code === 'OTP_LOCKED') return 'receiving.token.error.locked';
+    if (err.problem.errors?.['body.warehouseId'] !== undefined) return 'receiving.token.error.pickWarehouse';
+  }
+  return adminErrorKey(err);
+}
+
+/** The accepted offer a token opened, as the wizard receives it. */
+export function deliveryShipmentOf(offer: DeliveryTokenLookupDto, token: string): WizardShipmentData {
+  return {
+    delivery: { listingId: offer.listingId, listingNumber: offer.listingNumber, token },
+    code: offer.listingNumber,
+    produce: receivingCropLabel(offer.cropName, offer.listingNumber),
+    cropName: text(offer.cropName),
+    grade: gradeLabel(offer.grade),
+    apiGrade: offer.grade,
+    expectedGrams: grams(offer.agreedQuantityKg),
+    from: text(offer.farmerName) ?? '',
+    to: offer.warehouseName,
+    warehouseId: offer.warehouseId,
+    receiptIds: [],
+  };
+}
+
+/**
+ * A token delivery whose receipt exists and still awaits its quality check. The
+ * receipt does not carry the agreed weight; it is known only when a shortfall
+ * was recorded (received + short).
+ */
+export function resumedDeliveryOf(receipt: GoodsReceiptDto, naming: WarehouseNaming): WizardShipmentData {
+  const number = text(receipt.listingNumber) ?? text(receipt.poNumber) ?? receipt.grnNumber;
+  const short = grams(receipt.shortfallQtyKg);
+  return {
+    delivery: { listingId: receipt.listingId ?? '', listingNumber: number },
+    code: number,
+    produce: receivingCropLabel(receipt.cropName, number),
+    cropName: text(receipt.cropName),
+    grade: receipt.grade === undefined ? '' : gradeLabel(receipt.grade),
+    apiGrade: receipt.grade,
+    expectedGrams: short !== null && short > 0 ? sumGrams([grams(receipt.grossQtyKg), short]) : null,
+    from: '',
+    to: warehouseNameFor(receipt.warehouseId, naming) ?? '',
+    warehouseId: receipt.warehouseId,
+    receiptIds: [receipt.id],
+    pendingReceiptId: receipt.id,
+  };
+}
+
 export interface RecordContext extends WarehouseNaming {
   /** Clock for "Today · 10:30 AM"; passed in so the mapper stays pure. */
   now: Date;
@@ -537,9 +602,21 @@ export interface QcDraft {
   defectNotes: string;
   /** A storage location code, when one was picked. */
   storageLocation?: string | undefined;
+  /** BR-335: a token delivery; a rejected weight then needs a reason code, and the passed weight is ordered. */
+  tokenDelivery?: boolean | undefined;
+  rejectionReasonCode?: DeliveryRejectionReason | undefined;
+  /** BR-335.9: a new price per kg for the passed weight, as typed; '' to buy at the agreed price. */
+  newPriceInput?: string | undefined;
 }
 
-export type QcDraftProblem = 'quantities' | 'moisture' | 'visualScore' | 'defectNotesRequired';
+export type QcDraftProblem =
+  | 'quantities'
+  | 'moisture'
+  | 'visualScore'
+  | 'defectNotesRequired'
+  | 'rejectionReasonRequired'
+  | 'gradeRejectAccepted'
+  | 'newPrice';
 
 const MOISTURE_RE = /^\d{1,3}(\.\d{1,2})?$/;
 const SCORE_RE = /^\d{1,2}$/;
@@ -565,12 +642,24 @@ function rejectedOf(draft: QcDraft): number | null {
   return draft.grossGrams === null || draft.acceptedGrams === null ? null : draft.grossGrams - draft.acceptedGrams;
 }
 
+/** The typed new price in paise: undefined when none applies, null when it cannot be sent. */
+function newPriceOf(draft: QcDraft): number | null | undefined {
+  if (draft.tokenDelivery !== true || (draft.acceptedGrams ?? 0) === 0 || text(draft.newPriceInput) === undefined) return undefined;
+  const paise = parseRupeesToPaise(draft.newPriceInput ?? '');
+  return paise !== null && paise > 0 ? paise : null;
+}
+
 /** The first thing wrong with the draft, or null when it can be sent. */
 export function qcDraftProblem(draft: QcDraft): QcDraftProblem | null {
   const rejected = rejectedOf(draft);
   if (!receiptQuantitiesValid(draft.grossGrams, draft.acceptedGrams, rejected)) return 'quantities';
   if (moistureOf(draft.moisturePct) === null) return 'moisture';
   if (scoreOf(draft.visualScore) === null) return 'visualScore';
+  if (draft.tokenDelivery === true) {
+    if ((rejected ?? 0) > 0 && draft.rejectionReasonCode === undefined) return 'rejectionReasonRequired';
+    if ((draft.acceptedGrams ?? 0) > 0 && draft.assignedGrade === 'REJECT') return 'gradeRejectAccepted';
+    return newPriceOf(draft) === null ? 'newPrice' : null;
+  }
   // The server refuses a rejected quantity without a reason.
   if ((rejected ?? 0) > 0 && text(draft.defectNotes) === undefined) return 'defectNotesRequired';
   return null;
@@ -581,6 +670,20 @@ export const QC_DRAFT_PROBLEM_MESSAGE: Record<QcDraftProblem, TranslationKey> = 
   moisture: 'receiving.qc.problem.moisture',
   visualScore: 'receiving.qc.problem.visualScore',
   defectNotesRequired: 'receiving.qc.problem.defectNotesRequired',
+  rejectionReasonRequired: 'receiving.token.problem.rejectionReason',
+  gradeRejectAccepted: 'receiving.token.problem.gradeReject',
+  newPrice: 'receiving.token.problem.newPrice',
+};
+
+export const REJECTION_REASON_LABEL: Record<DeliveryRejectionReason, TranslationKey> = {
+  BELOW_GRADE: 'receiving.token.reason.BELOW_GRADE',
+  PHYSICAL_DAMAGE: 'receiving.token.reason.PHYSICAL_DAMAGE',
+  SPOILAGE: 'receiving.token.reason.SPOILAGE',
+  PEST_OR_DISEASE: 'receiving.token.reason.PEST_OR_DISEASE',
+  MOISTURE_OUT_OF_RANGE: 'receiving.token.reason.MOISTURE_OUT_OF_RANGE',
+  FOREIGN_MATTER: 'receiving.token.reason.FOREIGN_MATTER',
+  WRONG_CROP: 'receiving.token.reason.WRONG_CROP',
+  OTHER: 'receiving.token.reason.OTHER',
 };
 
 /** The QualityCheckCreate body; throws on a draft qcDraftProblem() refuses. */
@@ -593,6 +696,8 @@ export function buildQualityCheckBody(draft: QcDraft): QualityCheckCreate {
   const score = scoreOf(draft.visualScore);
   const notes = text(draft.defectNotes);
   const location = text(draft.storageLocation);
+  const newPrice = newPriceOf(draft);
+  const reason = draft.tokenDelivery === true && rejected > 0 ? draft.rejectionReasonCode : undefined;
   return {
     assignedGrade: draft.assignedGrade,
     outcome: qualityOutcomeOf(accepted, rejected),
@@ -602,6 +707,8 @@ export function buildQualityCheckBody(draft: QcDraft): QualityCheckCreate {
     ...(typeof score === 'number' ? { visualScore: score } : {}),
     ...(notes === undefined ? {} : { defectNotes: notes }),
     ...(location === undefined ? {} : { storageLocation: location }),
+    ...(reason === undefined ? {} : { rejectionReasonCode: reason }),
+    ...(typeof newPrice === 'number' ? { counterOffer: { pricePerKg: fromPaise(newPrice) } } : {}),
     // A row passes only when it passed; "needs attention" is not a pass.
     items: QC_ORDER.map((id) => ({ parameter: QC_PARAMETER[id], passed: (draft.checklist[id] ?? 'pass') === 'pass' })),
   };
@@ -669,7 +776,9 @@ export function buildCloseShortBody(reason: ShortfallReason | undefined, note: s
 // ─── Create and counter-offer bodies ─────────────────────────────────────────
 
 export interface GoodsReceiptDraft {
-  purchaseOrderId: string;
+  /** The order received against, or `delivery` (BR-335): exactly one. */
+  purchaseOrderId?: string | undefined;
+  delivery?: { listingId: string; token?: string | undefined } | undefined;
   warehouseId: string;
   grossGrams: number;
   vehicleNumber?: string | undefined;
@@ -688,8 +797,16 @@ export function buildGoodsReceiptBody(draft: GoodsReceiptDraft): GoodsReceiptCre
   const vehicle = text(draft.vehicleNumber);
   const short = typeof draft.shortageGrams === 'number' && draft.shortageGrams > 0 && draft.shortfallReason !== undefined;
   const note = short ? text(draft.shortfallNote) : undefined;
+  const { delivery, purchaseOrderId } = draft;
+  const source =
+    delivery !== undefined
+      ? { listingId: delivery.listingId, ...(delivery.token === undefined ? {} : { deliveryToken: delivery.token }) }
+      : purchaseOrderId !== undefined
+        ? { purchaseOrderId }
+        : null;
+  if (source === null) throw new RangeError('a goods receipt needs a purchase order or a token delivery');
   return {
-    purchaseOrderId: draft.purchaseOrderId,
+    ...source,
     warehouseId: draft.warehouseId,
     grossQtyKg: gramsToKgString(draft.grossGrams),
     ...(vehicle === undefined ? {} : { vehicleNumber: vehicle }),
@@ -733,7 +850,7 @@ export function isOutcomeUnknown(err: unknown): boolean {
 
 /**
  * The receipt our create wrote, found after an unknown outcome: one the order
- * did not have before the attempt, for the same order and warehouse, with the
+ * did not have before the attempt, for the same order (or listing, BR-335) and warehouse, with the
  * same gross weight. The server ignores the Idempotency-Key here, so this
  * re-read is what stops a retry from recording the delivery twice.
  */
@@ -746,7 +863,7 @@ export function findCreatedReceipt(
   const fresh = receipts.filter(
     (r) =>
       !knownReceiptIds.includes(r.id) &&
-      r.purchaseOrderId === body.purchaseOrderId &&
+      (body.listingId !== undefined ? r.listingId === body.listingId : r.purchaseOrderId === body.purchaseOrderId) &&
       r.warehouseId === body.warehouseId &&
       wanted !== null &&
       grams(r.grossQtyKg) === wanted,

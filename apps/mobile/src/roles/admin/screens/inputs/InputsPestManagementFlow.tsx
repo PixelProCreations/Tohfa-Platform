@@ -241,6 +241,7 @@ export function InputsPestManagementFlow({
   if (activeScreen === 'pest_incidents') {
     return (
       <FarmerPestIncidentsScreen
+        can={can}
         onBack={() => setActiveScreen('home')}
         onSelectIncident={(incident) => {
           setSelectedIncident(incident);
@@ -250,7 +251,7 @@ export function InputsPestManagementFlow({
     );
   }
 
-  if (activeScreen === 'incident_detail') {
+  if (activeScreen === 'incident_detail' && selectedIncident !== undefined) {
     return (
       <PestIncidentDetailScreen
         incident={selectedIncident}

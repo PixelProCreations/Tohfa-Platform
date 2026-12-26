@@ -8,8 +8,13 @@ import {
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Icon, ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
-import { useFarmerSummary } from '../../api/farmerHooks';
+import { useAdminQuery } from '../../api/hooks';
+import { adminKeys } from '../../api/queryKeys';
+import { getComplianceTiersReport } from '../../api/reports';
+import { t } from '../../i18n';
+import type { Can } from '../../permissions/can';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 
 const P = {
   bg: '#FAF8F5',
@@ -29,44 +34,40 @@ const P = {
   redBadgeText: '#D32F2F',
 };
 
+const TIER_DOT: Record<string, string> = {
+  EXCELLENT: P.tierGreenDot,
+  GOOD: P.tierBlueDot,
+  MODERATE: P.tierAmberDot,
+  POOR: P.tierRedDot,
+};
+
 interface Props {
+  can?: Can | undefined;
   onBack: () => void;
 }
 
-export const AdminComplianceTiersScreen: React.FC<Props> = ({ onBack }) => {
-  const { summary } = useFarmerSummary(undefined);
+/** "42.50" -> "42.5", "88.00" -> "88". Text only: a score is never recalculated here. */
+const scoreText = (score: string): string => (score.includes('.') ? score.replace(/\.?0+$/, '') : score);
 
-  // BR-63 / R6: FarmerSummaryDto provides no per-tier counts or splits; keep tiers dashed.
-  const tiers = [
-    {
-      title: 'Excellent — 750+',
-      sub: 'Full compliance, no restrictions',
-      count: ADMIN_NO_VALUE,
-      pct: ADMIN_NO_VALUE,
-      dotColor: P.tierGreenDot,
-    },
-    {
-      title: 'Good — 700-749',
-      sub: 'Standard standing',
-      count: ADMIN_NO_VALUE,
-      pct: ADMIN_NO_VALUE,
-      dotColor: P.tierBlueDot,
-    },
-    {
-      title: 'Moderate — 650-700',
-      sub: 'Improvement recommended',
-      count: ADMIN_NO_VALUE,
-      pct: ADMIN_NO_VALUE,
-      dotColor: P.tierAmberDot,
-    },
-    {
-      title: 'Poor — Below 650',
-      sub: 'Compliance action required',
-      count: ADMIN_NO_VALUE,
-      pct: ADMIN_NO_VALUE,
-      dotColor: P.tierRedDot,
-    },
-  ];
+function bandText(tier: { minScore: string; maxScore: string | null }): string {
+  const min = scoreText(tier.minScore);
+  return tier.maxScore === null
+    ? t('moduleWiring.tiers.from', { min })
+    : t('moduleWiring.tiers.range', { min, max: scoreText(tier.maxScore) });
+}
+
+const denyAll: Can = () => false;
+
+export const AdminComplianceTiersScreen: React.FC<Props> = ({ can = denyAll, onBack }) => {
+  const allowed = can('farmer.profile.view_all');
+  const query = useAdminQuery(
+    adminKeys.scoped('reports', undefined, { resource: 'complianceTiers' }),
+    (signal) => getComplianceTiersReport(signal),
+    { enabled: allowed },
+  );
+  const report = query.data;
+  // Best tier first, as the cards are drawn; the server sends the bands lowest first.
+  const tiers = [...(report?.tiers ?? [])].reverse();
 
   return (
     <SafeAreaView style={styles.root}>
@@ -101,21 +102,30 @@ export const AdminComplianceTiersScreen: React.FC<Props> = ({ onBack }) => {
         {/* Title & Subtitle */}
         <Text style={styles.title}>Compliance Tiers</Text>
         <Text style={styles.subtitle}>
-          {summary ? `${summary.totalFarmers} farms classified by audit score` : 'Farms classified by audit score'}
+          {report === undefined
+            ? t('moduleWiring.tiers.classifiedNone')
+            : t('moduleWiring.tiers.classified', { total: String(report.totalFarmers), unrated: String(report.unratedCount) })}
         </Text>
 
-        {/* 4 Compliance Tier Cards */}
+        {/* One card per configured band */}
         <View style={styles.tiersList}>
-          {tiers.map((tier, idx) => (
-            <View key={idx} style={styles.tierCard}>
-              <View style={[styles.tierDotSquare, { backgroundColor: tier.dotColor }]} />
+          {allowed && query.isError ? <AdminErrorState error={query.error} onRetry={() => void query.refetch()} /> : null}
+          {allowed && query.isPending ? <AdminLoadingState variant="list" screenName="compliance-tiers" /> : null}
+          {!allowed ? <Text style={styles.tierSub}>{ADMIN_NO_VALUE}</Text> : null}
+          {tiers.map((tier) => (
+            <View key={tier.tierCode} style={styles.tierCard}>
+              <View style={[styles.tierDotSquare, { backgroundColor: TIER_DOT[tier.tierCode] ?? P.subtitle }]} />
               <View style={styles.tierInfo}>
-                <Text style={styles.tierTitle}>{tier.title}</Text>
-                <Text style={styles.tierSub}>{tier.sub}</Text>
+                <Text style={styles.tierTitle}>{tier.label}</Text>
+                <Text style={styles.tierSub}>{bandText(tier)}</Text>
               </View>
               <View style={styles.tierStats}>
-                <Text style={styles.tierCount}>{tier.count}</Text>
-                <Text style={styles.tierPct}>{tier.pct}</Text>
+                <Text style={styles.tierCount}>{String(tier.farmerCount)}</Text>
+                <Text style={styles.tierPct}>
+                  {report !== undefined && report.totalFarmers > 0
+                    ? `${Math.round((tier.farmerCount * 100) / report.totalFarmers)}%`
+                    : ADMIN_NO_VALUE}
+                </Text>
               </View>
             </View>
           ))}

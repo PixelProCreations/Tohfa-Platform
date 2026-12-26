@@ -180,7 +180,13 @@ workforceRouter.post(
     const scope = requireScope(req.scope);
     const { farmId, workerId } = getValidated(req, 'params', workerIdParams);
     const body = getValidated(req, 'body', createAdvanceBody);
-    const advance = await workforceService.createAdvance(scope, farmId, workerId, body);
+    const advance = await workforceService.createAdvance(
+      scope,
+      farmId,
+      workerId,
+      body,
+      req.header('idempotency-key'),
+    );
     res.status(201).json(advance);
   }),
 );

@@ -11,6 +11,7 @@ import { styles } from './styles';
 
 interface DetectionDetailViewProps {
   detection: PestDetection;
+  /** Name of the zone THIS detection is on ('' when not known). */
   plotName: string;
   referenceTreatments: string[];
   detailTreatmentHistory: PestTreatmentLog[];

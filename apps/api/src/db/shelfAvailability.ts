@@ -22,9 +22,25 @@
  * single channel's row is capping that channel's per-batch figure. A figure summed over several
  * channels of one batch must be capped per batch with `shelfFreeSql` (see the cart breakdown).
  *
+ * BR-337: a batch past its expiry date has nothing to sell. `effectiveAvailableSql` and
+ * `sellableShelfFreeSql` are therefore 0 for it; `shelfFreeSql` stays the PHYSICAL figure (the goods
+ * are still on the shelf until written off), which is what the inventory overview and a transfer need.
+ *
  * Reads only. These fragments never change what an allocation write does (reserved / consumed).
  * Farm anonymity (BR-16): only quantities are read here; no farmer column is touched.
  */
+
+/** Asia/Kolkata calendar day, the day every date rule on this platform uses. */
+const TODAY_IST = `(now() AT TIME ZONE 'Asia/Kolkata')::date`;
+
+/**
+ * BR-337 (the counter sale's meaning, BR-89e): the batch aliased `batch` may still be sold today. It
+ * is sold up to and including its expiry day; a batch without an expiry date never expires. boolean,
+ * never null for an existing batch.
+ */
+export function notExpiredSql(batch: string): string {
+  return `(${batch}.expiry_on IS NULL OR ${batch}.expiry_on >= ${TODAY_IST})`;
+}
 
 /**
  * Claims on the batch aliased `batch` that are not in the ledger yet: every cart hold on any of its
@@ -48,10 +64,16 @@ export function shelfFreeSql(batch: string): string {
     )::numeric(12,3)`;
 }
 
+/** Unclaimed shelf quantity that may still be sold: `shelfFreeSql`, 0 once expired (BR-337). */
+export function sellableShelfFreeSql(batch: string): string {
+  return `(CASE WHEN ${notExpiredSql(batch)} THEN ${shelfFreeSql(batch)} ELSE 0 END)::numeric(12,3)`;
+}
+
 /**
  * Effective availability of the allocation row aliased `allocation` on the batch aliased `batch`:
- * its stored available_qty, capped by the batch's unclaimed shelf. numeric(12,3).
+ * its stored available_qty, capped by the batch's unclaimed sellable shelf (0 once expired, BR-337).
+ * numeric(12,3).
  */
 export function effectiveAvailableSql(allocation: string, batch: string): string {
-  return `GREATEST(0::numeric, LEAST(${allocation}.available_qty, ${shelfFreeSql(batch)}))::numeric(12,3)`;
+  return `GREATEST(0::numeric, LEAST(${allocation}.available_qty, ${sellableShelfFreeSql(batch)}))::numeric(12,3)`;
 }

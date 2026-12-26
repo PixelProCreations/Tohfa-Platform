@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { type Can } from '../../permissions/can';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { useFarmerList } from '../../api/farmerHooks';
+import { useFlowBack } from '../warehouse/useFlowBack';
 import {
   AdminAllFarmersScreen,
   type ApplicationListItem,
@@ -94,7 +95,6 @@ export function FarmerManagementFlow({
   const [auditRecordReturnView, setAuditRecordReturnView] =
     useState<FarmerManagementSubView>('compliance');
   const [selectedAuditRecord, setSelectedAuditRecord] = useState<AuditHistoryRecord | null>(null);
-  const [selectedComplianceMeta, setSelectedComplianceMeta] = useState<ComplianceFarmer | null>(null);
   const [selectedPayout, setSelectedPayout] = useState<PayoutDetailItem | null>(null);
   const [allFarmersStatusFilter, _setAllFarmersStatusFilter] = useState<'All' | 'Active' | 'Inactive'>('All');
   const [allFarmersShowFilter, setAllFarmersShowFilter] = useState(false);
@@ -102,6 +102,32 @@ export function FarmerManagementFlow({
   useEffect(() => {
     onSubViewChange?.(subView);
   }, [subView, onSubViewChange]);
+
+  // Android back: the same step each screen's header arrow takes. No target means the press is not ours: the
+  // list is the flow's first screen (the host decides), and the farmer detail and edit screens listen themselves.
+  useFlowBack(() => {
+    const targets: Partial<Record<FarmerManagementSubView, FarmerManagementSubView>> = {
+      all_farmers: 'overview',
+      compliance: 'overview',
+      records_list: 'overview',
+      applications: 'overview',
+      application_detail: 'applications',
+      application_reject: 'application_detail',
+      cert_verification: 'compliance',
+      audit_record: auditRecordReturnView,
+      audit_history: auditHistoryReturnView,
+      compliance_tiers: selectedFarmer ? 'scorecard' : 'compliance',
+      map: 'farmer_detail',
+      scorecard: scorecardReturnView,
+      edit_rating_categories: 'scorecard',
+      payout_bank_details: 'farmer_detail',
+      payout_detail: 'farmer_detail',
+    };
+    const target = targets[subView];
+    if (target === undefined) return false;
+    setSubView(target);
+    return true;
+  });
 
   const isSuperAdmin = role === 'SUPER_ADMIN';
   const hasPermission = (perm: string) => isSuperAdmin || (can ? can(perm) : false);
@@ -129,7 +155,6 @@ export function FarmerManagementFlow({
   const openFromCompliance = (cFarmer: ComplianceFarmer, tab: FarmerDetailTabType) => {
     const live = allFarmers.find((f) => f.id === cFarmer.id);
     if (live === undefined) return;
-    setSelectedComplianceMeta(cFarmer);
     setSelectedFarmer(live);
     setFarmerDetailInitialTab(tab);
     setFarmerDetailReturnView('compliance');
@@ -237,8 +262,6 @@ export function FarmerManagementFlow({
   }
 
   if (subView === 'audit_record' && selectedFarmer) {
-    // The compliance card's score only belongs to the farmer it was read for.
-    const meta = selectedComplianceMeta?.id === selectedFarmer.id ? selectedComplianceMeta : null;
     return (
       <AuditDetailRecordScreen
         farmerName={selectedFarmer.name}
@@ -247,7 +270,6 @@ export function FarmerManagementFlow({
         date={selectedAuditRecord?.date ?? ADMIN_NO_VALUE}
         auditor={selectedAuditRecord?.auditor ?? ADMIN_NO_VALUE}
         type={selectedAuditRecord?.type ?? ADMIN_NO_VALUE}
-        score={meta?.ratingScore ?? ADMIN_NO_VALUE}
         record={selectedAuditRecord}
         can={can}
         onBack={() => setSubView(auditRecordReturnView)}
@@ -275,6 +297,7 @@ export function FarmerManagementFlow({
   if (subView === 'compliance_tiers') {
     return (
       <AdminComplianceTiersScreen
+        can={hasPermission}
         onBack={() => setSubView(selectedFarmer ? 'scorecard' : 'compliance')}
       />
     );

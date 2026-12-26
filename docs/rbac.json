@@ -4075,17 +4075,32 @@
     {
       "code": "dispute.farmer.mediate",
       "module": "Notifications & Reports",
-      "description": "Mediate disputes between farmers or between a farmer and TOHFA.",
+      "description": "Mediate disputes between farmers or between a farmer and TOHFA: read, add notes, start mediation, resolve without money, escalate, dismiss. Never the actor's own dispute (BR-331).",
       "grants": {
         "SUPER_ADMIN": "all",
         "TOHFA_ADMIN": "all",
-        "FARMER_ADMIN": "all",
+        "FARMER_ADMIN": "own",
         "MAIN_WH_ADMIN": "none",
         "SUB_WH_ADMIN": "none",
         "FARMER": "none",
         "CUSTOMER": "none"
       },
-      "source": "matrix §13 + reqs FR-A03"
+      "source": "matrix §13 + reqs FR-A03; FARMER_ADMIN narrowed from all to own zone by owner decision 2026-12-23 (BR-331)"
+    },
+    {
+      "code": "dispute.farmer.settle",
+      "module": "Notifications & Reports",
+      "description": "Settle a farmer dispute with money (a wallet credit capped at the claimed amount) and decide an escalated dispute. Needed on top of dispute.farmer.mediate (BR-331).",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "BR-331 (owner decision 2026-12-23): a Farmer Admin mediates and escalates, TOHFA Admin or Super Admin approves any payment"
     },
     {
       "code": "dispute.farmer.manage_own",

@@ -11,60 +11,54 @@ import { ScreenStatusBar } from '@tohfa/mobile-ui';
 import { tokens } from '@tohfa/design-tokens';
 
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
-import { t } from '../../i18n';
+import { useCursorList } from '../../api/hooks';
+import {
+  listPestIncidents,
+  type PestIncidentDto,
+  type PestIncidentSeverity,
+  type PestIncidentsPage,
+  type PestIncidentStatus,
+} from '../../api/pestIncidents';
+import { adminKeys } from '../../api/queryKeys';
+import { t, type TranslationKey } from '../../i18n';
+import type { Can } from '../../permissions/can';
+import { formatAdminDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
-import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
+import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import {
   BackArrowIcon,
   FilterSlidersIcon,
   SearchIcon,
 } from './inputsIcons';
 
-export interface IncidentItem {
-  id: string;
-  displayId?: string;
-  displayReportId?: string;
-  farmer: string;
-  farmerId: string;
-  farm: string;
-  zone: string;
-  crop: 'Carrot' | 'Cabbage' | 'Tomato';
-  variety: string;
-  farmZone: string;
-  plot?: string;
-  cropStage: string;
-  pest: string;
-  scientificName: string;
-  severity: 'Low' | 'Medium' | 'High';
-  status: 'Ongoing' | 'Resolved';
-  detectedDate: string;
-  reportedDate?: string;
-  resolvedDate?: string;
-  farmerNotes: string;
-  photos: string;
-  photosCount?: string;
-  treatmentName: string;
-  treatmentDate: string;
-  treatmentStatus: string;
-  treatmentNotes: string;
-  layoutType?: 'top-details' | 'top-id';
-  actions?: string[];
-}
-
+export type IncidentItem = PestIncidentDto;
 export type PestIncidentItem = IncidentItem;
 
-/**
- * There is no admin pest-incident endpoint (pest detections exist only under
- * the farmer's own /farms/{farmId}/plots/{plotId}/pest-detections), so this
- * list shows the "not available" state, never sample incidents.
- */
+const SEVERITIES: readonly PestIncidentSeverity[] = ['Low', 'Medium', 'High'];
+const STATUSES: readonly PestIncidentStatus[] = ['Ongoing', 'Recurring', 'Resolved'];
+export const PEST_SEVERITY_LABEL: Record<PestIncidentSeverity, TranslationKey> = {
+  Low: 'farmerPestIncidents.filter.low',
+  Medium: 'farmerPestIncidents.filter.medium',
+  High: 'farmerPestIncidents.filter.high',
+};
+export const PEST_STATUS_LABEL: Record<PestIncidentStatus, TranslationKey> = {
+  Ongoing: 'farmerPestIncidents.filter.ongoing',
+  Recurring: 'moduleWiring.pest.recurring',
+  Resolved: 'farmerPestIncidents.filter.resolved',
+};
+const asIs = (row: PestIncidentDto): PestIncidentDto => row;
+const denyAll: Can = () => false;
+
+/** Farmers' reported incidents: GET /admin/pest-incidents (BR-223), narrowed by the server. */
 export interface FarmerPestIncidentsScreenProps {
+  can?: Can | undefined;
   onBack: () => void;
   onSelectIncident: (incident: IncidentItem) => void;
   initialShowFilters?: boolean;
 }
 
 export function FarmerPestIncidentsScreen({
+  can = denyAll,
   onBack,
   onSelectIncident,
   initialShowFilters = false,
@@ -76,33 +70,22 @@ export function FarmerPestIncidentsScreen({
     setShowFilters(initialShowFilters);
   }, [initialShowFilters]);
 
-  const [selectedCrop, setSelectedCrop] = useState<'All' | 'Carrot' | 'Cabbage'>('All');
-  const [selectedSeverity, setSelectedSeverity] = useState<'All' | 'Low' | 'Medium' | 'High'>('All');
-  const [selectedStatus, setSelectedStatus] = useState<'All' | 'Resolved' | 'Ongoing'>('All');
+  const [severity, setSeverity] = useState<PestIncidentSeverity | undefined>(undefined);
+  const [status, setStatus] = useState<PestIncidentStatus | undefined>(undefined);
 
-  // No source yet (see above): the filters narrow nothing until one exists.
-  const incidents: IncidentItem[] = [];
-  const filteredIncidents = incidents.filter((item) => {
-    const q = searchQuery.toLowerCase().trim();
-    const matchesSearch =
-      !q ||
-      item.id.toLowerCase().includes(q) ||
-      item.farmer.toLowerCase().includes(q) ||
-      item.farmerId.toLowerCase().includes(q) ||
-      item.crop.toLowerCase().includes(q) ||
-      item.pest.toLowerCase().includes(q);
-
-    const matchesCrop = selectedCrop === 'All' || item.crop === selectedCrop;
-    const matchesSeverity = selectedSeverity === 'All' || item.severity === selectedSeverity;
-    const matchesStatus = selectedStatus === 'All' || item.status === selectedStatus;
-
-    return matchesSearch && matchesCrop && matchesSeverity && matchesStatus;
-  });
+  const allowed = can('farmer.pest.review');
+  const q = searchQuery.trim() || undefined;
+  const list = useCursorList<PestIncidentDto, PestIncidentDto, PestIncidentsPage>(
+    adminKeys.scoped('pestIncidents', undefined, { severity: severity ?? null, status: status ?? null, q: q ?? null }),
+    (cursor, signal) => listPestIncidents({ severity, status, q, cursor }, signal),
+    asIs,
+    { enabled: allowed },
+  );
+  const summary = list.firstPage?.summary;
 
   const handleClearFilters = () => {
-    setSelectedCrop('All');
-    setSelectedSeverity('All');
-    setSelectedStatus('All');
+    setSeverity(undefined);
+    setStatus(undefined);
   };
 
   return (
@@ -125,7 +108,14 @@ export function FarmerPestIncidentsScreen({
         </View>
 
         <Text style={styles.headerSubtitle}>
-          {ADMIN_NO_VALUE}
+          {summary === undefined
+            ? ADMIN_NO_VALUE
+            : t('moduleWiring.pest.subtitle', {
+                total: String(summary.total),
+                ongoing: String(summary.ongoing),
+                recurring: String(summary.recurring),
+                resolved: String(summary.resolved),
+              })}
         </Text>
       </View>
 
@@ -143,89 +133,30 @@ export function FarmerPestIncidentsScreen({
               <Text style={styles.filtersHeaderTitle}>{t('farmerPestIncidents.filters.title')}</Text>
             </View>
 
-            {/* 1. Crop */}
-            <Text style={styles.filterGroupLabel}>{t('farmerPestIncidents.filter.crop')}</Text>
-            <View style={styles.chipRow}>
-              {(['All', 'Carrot', 'Cabbage'] as const).map((crop) => {
-                const isActive = selectedCrop === crop;
-                return (
-                  <TouchableOpacity
-                    key={crop}
-                    style={[styles.filterChip, isActive && styles.filterChipActive]}
-                    onPress={() => setSelectedCrop(crop)}
-                    activeOpacity={0.75}
-                  >
-                    <Text
-                      style={[
-                        styles.filterChipText,
-                        isActive && styles.filterChipTextActive,
-                      ]}
-                    >
-                      {crop === 'All' ? t('farmerPestIncidents.filter.all') : crop}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            {/* 2. Severity */}
             <Text style={styles.filterGroupLabel}>{t('farmerPestIncidents.filter.severity')}</Text>
             <View style={styles.chipRow}>
-              {(['All', 'Low', 'Medium', 'High'] as const).map((sev) => {
-                const isActive = selectedSeverity === sev;
-                return (
-                  <TouchableOpacity
-                    key={sev}
-                    style={[styles.filterChip, isActive && styles.filterChipActive]}
-                    onPress={() => setSelectedSeverity(sev)}
-                    activeOpacity={0.75}
-                  >
-                    <Text
-                      style={[
-                        styles.filterChipText,
-                        isActive && styles.filterChipTextActive,
-                      ]}
-                    >
-                      {sev === 'All'
-                        ? t('farmerPestIncidents.filter.all')
-                        : sev === 'Low'
-                        ? t('farmerPestIncidents.filter.low')
-                        : sev === 'Medium'
-                        ? t('farmerPestIncidents.filter.medium')
-                        : t('farmerPestIncidents.filter.high')}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+              {[undefined, ...SEVERITIES].map((value) => (
+                <FilterChip
+                  key={value ?? 'All'}
+                  testID={`pestIncidents.severity.${value ?? 'All'}`}
+                  label={t(value === undefined ? 'farmerPestIncidents.filter.all' : PEST_SEVERITY_LABEL[value])}
+                  active={severity === value}
+                  onPress={() => setSeverity(value)}
+                />
+              ))}
             </View>
 
-            {/* 3. Resolution Status */}
             <Text style={styles.filterGroupLabel}>{t('farmerPestIncidents.filter.status')}</Text>
             <View style={styles.chipRow}>
-              {(['All', 'Resolved', 'Ongoing'] as const).map((status) => {
-                const isActive = selectedStatus === status;
-                return (
-                  <TouchableOpacity
-                    key={status}
-                    style={[styles.filterChip, isActive && styles.filterChipActive]}
-                    onPress={() => setSelectedStatus(status)}
-                    activeOpacity={0.75}
-                  >
-                    <Text
-                      style={[
-                        styles.filterChipText,
-                        isActive && styles.filterChipTextActive,
-                      ]}
-                    >
-                      {status === 'All'
-                        ? t('farmerPestIncidents.filter.all')
-                        : status === 'Ongoing'
-                        ? t('farmerPestIncidents.filter.ongoing')
-                        : t('farmerPestIncidents.filter.resolved')}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+              {[undefined, ...STATUSES].map((value) => (
+                <FilterChip
+                  key={value ?? 'All'}
+                  testID={`pestIncidents.status.${value ?? 'All'}`}
+                  label={t(value === undefined ? 'farmerPestIncidents.filter.all' : PEST_STATUS_LABEL[value])}
+                  active={status === value}
+                  onPress={() => setStatus(value)}
+                />
+              ))}
             </View>
 
             <View style={styles.filterActionRow}>
@@ -254,12 +185,13 @@ export function FarmerPestIncidentsScreen({
             <SearchIcon size={18} color={adminColors.muted} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search common or scientific name"
+              placeholder={t('moduleWiring.pest.search')}
               placeholderTextColor={adminColors.placeholder}
               value={searchQuery}
               onChangeText={setSearchQuery}
             />
             <TouchableOpacity
+              testID="pestIncidents.filters"
               onPress={() => setShowFilters(true)}
               activeOpacity={0.7}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -269,112 +201,76 @@ export function FarmerPestIncidentsScreen({
           </View>
         )}
 
-        {/* Records Count */}
-        {!showFilters && (
-          <Text style={styles.recordsCountText}>{ADMIN_NO_VALUE}</Text>
-        )}
-        {!showFilters && (
-          <AdminEmptyState
-            title={t('wiringFarmers.incidents.unavailable')}
-            subtitle={t('wiringFarmers.incidents.unavailableSub')}
-          />
-        )}
-
-        {/* Incident Cards List */}
-        {!showFilters && (
+        {!showFilters && list.items.length > 0 ? (
+          <Text style={styles.recordsCountText}>{t('moduleWiring.pest.count', { count: String(list.items.length) })}</Text>
+        ) : null}
+        {showFilters ? null : !allowed ? (
+          <AdminEmptyState title={t('moduleWiring.pest.noAccess')} subtitle={t('moduleWiring.pest.noAccessSub')} />
+        ) : list.isLoading ? (
+          <AdminLoadingState variant="list" screenName="pest-incidents" />
+        ) : list.error && list.items.length === 0 ? (
+          <AdminErrorState error={list.error} onRetry={list.refresh} />
+        ) : list.items.length === 0 ? (
+          <AdminEmptyState title={t('moduleWiring.pest.empty')} subtitle={t('moduleWiring.pest.emptySub')} />
+        ) : (
           <View style={styles.listContainer}>
-            {filteredIncidents.map((incident) => {
-              const isOngoing = incident.status === 'Ongoing';
-
+            {list.items.map((incident) => {
+              const isResolved = incident.status === 'Resolved';
               return (
                 <TouchableOpacity
                   key={incident.id}
+                  testID={`pestIncidents.row.${incident.id}`}
                   style={styles.incidentCard}
                   onPress={() => onSelectIncident(incident)}
                   activeOpacity={0.85}
                 >
-                  {incident.layoutType === 'top-details' ? (
-                    <>
-                      <Text style={styles.cardMutedMeta}>
-                        {incident.crop} · {incident.plot ?? 'Coonoor, plot 1'} · {incident.pest} · Severity: {incident.severity} · {incident.photosCount ?? '2 photos'}
+                  <View style={styles.cardIdRow}>
+                    <Text style={styles.cardIdTitle}>
+                      {incident.tohfaFarmerId} · {incident.farmerName}
+                    </Text>
+                    <View style={[styles.statusBadge, isResolved ? styles.badgeResolved : styles.badgeOngoing]}>
+                      <Text style={[styles.badgeText, isResolved ? styles.badgeTextResolved : styles.badgeTextOngoing]}>
+                        {t(PEST_STATUS_LABEL[incident.status])}
                       </Text>
-                      <Text style={[styles.cardMutedMeta, { marginTop: 2, marginBottom: 8 }]}>
-                        Reported {incident.reportedDate ?? incident.detectedDate}
-                      </Text>
-                      <View style={styles.cardIdRow}>
-                        <Text style={styles.cardIdTitle}>
-                          {incident.id} · {incident.farmer}
-                        </Text>
-                        <View
-                          style={[
-                            styles.statusBadge,
-                            isOngoing ? styles.badgeOngoing : styles.badgeResolved,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.badgeText,
-                              isOngoing ? styles.badgeTextOngoing : styles.badgeTextResolved,
-                            ]}
-                          >
-                            {incident.status}
-                          </Text>
-                        </View>
-                      </View>
-                    </>
-                  ) : (
-                    <>
-                      <View style={styles.cardIdRow}>
-                        <Text style={styles.cardIdTitle}>
-                          {incident.id} · {incident.farmer}
-                        </Text>
-                        <View
-                          style={[
-                            styles.statusBadge,
-                            isOngoing ? styles.badgeOngoing : styles.badgeResolved,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.badgeText,
-                              isOngoing ? styles.badgeTextOngoing : styles.badgeTextResolved,
-                            ]}
-                          >
-                            {incident.status}
-                          </Text>
-                        </View>
-                      </View>
-                      <Text style={[styles.cardMutedMeta, { marginTop: 4 }]}>
-                        {incident.crop} · {incident.plot ?? 'Coonoor, plot 2'} · {incident.pest} · Severity: {incident.severity} · {incident.photosCount ?? '1 photo'}
-                      </Text>
-                      <Text style={[styles.cardMutedMeta, { marginTop: 2, marginBottom: 8 }]}>
-                        Reported {incident.reportedDate ?? incident.detectedDate}
-                        {incident.resolvedDate ? ` · Resolved ${incident.resolvedDate}` : ''}
-                      </Text>
-                    </>
-                  )}
-
-                  {/* Bottom Action Links */}
+                    </View>
+                  </View>
+                  <Text style={[styles.cardMutedMeta, { marginTop: adminSpacing.xs }]}>
+                    {t('moduleWiring.pest.meta', {
+                      crop: incident.cropLabel ?? ADMIN_NO_VALUE,
+                      plot: incident.plotName,
+                      pest: incident.pestName,
+                      severity: t(PEST_SEVERITY_LABEL[incident.severity]),
+                    })}
+                  </Text>
+                  <Text style={styles.cardMutedMeta}>
+                    {t('moduleWiring.pest.reported', { date: formatAdminDay(incident.detectedOn) })}
+                    {incident.resolvedAt ? ` · ${t('moduleWiring.pest.resolved', { date: formatAdminDay(incident.resolvedAt) })}` : ''}
+                  </Text>
                   <View style={styles.cardActionsRow}>
-                    {(incident.actions ?? ['View Incident']).map((actionText, aIdx) => (
-                      <TouchableOpacity
-                        key={aIdx}
-                        onPress={() => onSelectIncident(incident)}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={styles.cardActionLinkText}>{actionText}</Text>
-                      </TouchableOpacity>
-                    ))}
+                    <Text style={styles.cardActionLinkText}>{t('moduleWiring.pest.view')}</Text>
                   </View>
                 </TouchableOpacity>
               );
             })}
+            {list.hasMore ? (
+              <TouchableOpacity onPress={list.loadMore} activeOpacity={0.7} accessibilityRole="button">
+                <Text style={styles.cardActionLinkText}>{t('moduleWiring.pest.more')}</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         )}
 
         <View style={styles.bottomSpacer} />
       </ScrollView>
     </View>
+  );
+}
+
+function FilterChip({ label, active, testID, onPress }: { label: string; active: boolean; testID: string; onPress: () => void }) {
+  return (
+    <TouchableOpacity testID={testID} style={[styles.filterChip, active && styles.filterChipActive]} onPress={onPress} activeOpacity={0.75}>
+      <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>{label}</Text>
+    </TouchableOpacity>
   );
 }
 

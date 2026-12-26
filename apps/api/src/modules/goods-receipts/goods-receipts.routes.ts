@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { requireActor, requireAuth } from '../../auth/requireAuth.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
 import { getValidated, validate } from '../../http/validate.js';
-import { requirePermission, requireScope } from '../../rbac/requirePermission.js';
+import { requirePermission, requireScope, resolveScope } from '../../rbac/requirePermission.js';
 import {
   createGoodsReceiptBody,
   goodsReceiptDiscrepancyCreateBody,
@@ -10,7 +10,10 @@ import {
   listGoodsReceiptDiscrepanciesQuery,
   listGoodsReceiptsQuery,
   qualityCheckCreateBody,
+  buyAtAgreedPriceBody,
   qualityCounterOfferBody,
+  returnToFarmerBody,
+  tokenLookupBody,
 } from './goods-receipts.schema.js';
 import { goodsReceiptsService } from './goods-receipts.service.js';
 
@@ -32,6 +35,22 @@ goodsReceiptsRouter.post(
   }),
 );
 
+// POST /v1/admin/goods-receipts/token-lookup — the accepted offer behind a farmer's delivery token (BR-335)
+goodsReceiptsRouter.post(
+  '/token-lookup',
+  requireAuth,
+  requirePermission('inventory.goods_receipt.record'),
+  validate({ body: tokenLookupBody }),
+  asyncHandler(async (req, res) => {
+    const actor = requireActor(req.actor);
+    const scope = requireScope(req.scope);
+    const body = getValidated(req, 'body', tokenLookupBody);
+
+    res.set('Cache-Control', 'no-store');
+    res.json(await goodsReceiptsService.lookupDeliveryToken(actor, scope, body));
+  }),
+);
+
 // POST /v1/admin/goods-receipts/:id/quality-check — record 5-point quality check
 goodsReceiptsRouter.post(
   '/:id/quality-check',
@@ -44,7 +63,17 @@ goodsReceiptsRouter.post(
     const { id } = getValidated(req, 'params', goodsReceiptIdParams);
     const body = getValidated(req, 'body', qualityCheckCreateBody);
 
-    const result = await goodsReceiptsService.recordQualityCheck(actor, scope, id, body, req.header('idempotency-key'));
+    // BR-335.9: a check that also offers a new price needs the counter-offer permission as well;
+    // whether it does depends on the body, so the service decides.
+    const mayCounterOffer = resolveScope(actor, 'inventory.quality.counter_offer') !== null;
+    const result = await goodsReceiptsService.recordQualityCheck(
+      actor,
+      scope,
+      id,
+      body,
+      req.header('idempotency-key'),
+      mayCounterOffer,
+    );
     res.status(201).json(result);
   }),
 );
@@ -63,6 +92,44 @@ goodsReceiptsRouter.post(
 
     const result = await goodsReceiptsService.createQualityCounterOffer(actor, scope, id, body, req.header('idempotency-key'));
     res.status(201).json(result);
+  }),
+);
+
+// POST /v1/admin/goods-receipts/:id/buy-at-agreed-price — the farmer refused the new price: buy at the old one (BR-335.13)
+goodsReceiptsRouter.post(
+  '/:id/buy-at-agreed-price',
+  requireAuth,
+  requirePermission('inventory.quality.counter_offer'),
+  validate({ params: goodsReceiptIdParams, body: buyAtAgreedPriceBody }),
+  asyncHandler(async (req, res) => {
+    const { id } = getValidated(req, 'params', goodsReceiptIdParams);
+    const order = await goodsReceiptsService.buyAtAgreedPrice(
+      requireActor(req.actor),
+      requireScope(req.scope),
+      id,
+      req.header('idempotency-key'),
+    );
+    res.json(order);
+  }),
+);
+
+// POST /v1/admin/goods-receipts/:id/return-to-farmer — the farmer refused the new price: give the goods back (BR-335.13)
+goodsReceiptsRouter.post(
+  '/:id/return-to-farmer',
+  requireAuth,
+  requirePermission('inventory.quality.counter_offer'),
+  validate({ params: goodsReceiptIdParams, body: returnToFarmerBody }),
+  asyncHandler(async (req, res) => {
+    const { id } = getValidated(req, 'params', goodsReceiptIdParams);
+    const body = getValidated(req, 'body', returnToFarmerBody);
+    const receipt = await goodsReceiptsService.returnToFarmer(
+      requireActor(req.actor),
+      requireScope(req.scope),
+      id,
+      body,
+      req.header('idempotency-key'),
+    );
+    res.json(receipt);
   }),
 );
 

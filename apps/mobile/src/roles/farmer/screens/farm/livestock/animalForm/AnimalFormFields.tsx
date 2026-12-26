@@ -161,6 +161,7 @@ export function AnimalFormFields({
         <Text style={styles.fieldLabel}>{af('field.dob')}</Text>
         <DateBox value={state.dob} onPress={onPressDob} />
         {state.dob ? <Text style={styles.ageHelperText}>{computeAgeLabel(state.dob)}</Text> : null}
+        {state.fieldErrors['dob'] ? <Text style={styles.fieldErrorText}>{state.fieldErrors['dob']}</Text> : null}
       </View>
 
       {/* Source */}
@@ -186,6 +187,9 @@ export function AnimalFormFields({
           <View style={styles.columnField}>
             <Text style={styles.fieldLabel}>{af('field.purchaseDate')}</Text>
             <DateBox value={state.purchaseDate} onPress={onPressPurchaseDate} />
+            {state.fieldErrors['purchaseDate'] ? (
+              <Text style={styles.fieldErrorText}>{state.fieldErrors['purchaseDate']}</Text>
+            ) : null}
           </View>
 
           <View style={styles.columnField}>

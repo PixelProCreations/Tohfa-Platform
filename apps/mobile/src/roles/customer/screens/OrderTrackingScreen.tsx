@@ -13,6 +13,7 @@ import {
   Share,
 } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   customerColors,
   customerFonts,
@@ -26,16 +27,21 @@ import { customerDocumentViewerLabels, isCustomerNotFound } from '../utils/docum
 import { gradeLabel, productKey, useCatalogHome } from '../api/catalog';
 import {
   isActiveStatus,
+  isGatewayMethod,
+  isOrderCancellable,
   isPickupFulfillment,
   isReturnEligible,
   isReviewEligible,
   isTerminalStatus,
+  orderQueryKeys,
   useOrder,
   useOrderTracking,
   useReorder,
   type OrderTrackingEvent,
+  type PaymentMethod,
   type ReorderResult,
 } from '../api/orders';
+import { isPaymentExpired, useCancelPendingOrder } from '../api/orderPayment';
 import { useOrderReview } from '../api/reviews';
 import { getInvoiceDownloadDocument, useInvoice } from '../api/invoices';
 import { usePickupPoints } from '../api/pickup';
@@ -154,6 +160,13 @@ const CartActionSvg = ({ color = customerColors.primary, size = 22 }: { color?: 
     />
     <Circle cx="9" cy="20" r="1.5" fill={color} />
     <Circle cx="17" cy="20" r="1.5" fill={color} />
+  </Svg>
+);
+
+const CancelOrderSvg = ({ color = customerColors.danger, size = 22 }: { color?: string; size?: number }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx="12" cy="12" r="9" stroke={color} strokeWidth={1.8} />
+    <Path d="M15 9l-6 6M9 9l6 6" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
 
@@ -293,10 +306,13 @@ function formatDateTime(iso: string | null | undefined): string {
  * invoice only with an invoiceId, reorder rebuilds the server cart.
  */
 export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderId, onNavigate, onBack }) => {
+  const qc = useQueryClient();
   const [showShareModal, setShowShareModal] = useState(false);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [showFullInvoiceModal, setShowFullInvoiceModal] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [reorderResult, setReorderResult] = useState<ReorderResult | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -329,6 +345,7 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
   const invoiceQuery = useInvoice(showInvoiceModal || showFullInvoiceModal ? order?.invoiceId : null);
   const invoice = invoiceQuery.data;
   const reorderM = useReorder();
+  const cancelM = useCancelPendingOrder();
   const homeQuery = useCatalogHome();
   const wishlistKeys = useWishlistKeys();
   const toggleWishlist = useToggleWishlist();
@@ -376,6 +393,32 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
     } catch (err) {
       const p = mapProblem(err);
       if (!p.silent) setNotice(p.message);
+    }
+  };
+
+  const cancellable = isOrderCancellable(status, order);
+  const paymentExpired = status === 'PENDING_PAYMENT' && !!order && isPaymentExpired(order);
+  const canPayNow = status === 'PENDING_PAYMENT' && !paymentExpired;
+  const isGatewayOrder = !!order && ((order.paymentMethod && isGatewayMethod(order.paymentMethod as PaymentMethod)) || !!order.payment);
+
+  const handleConfirmCancel = async () => {
+    if (!order || cancelM.isPending) return;
+    setCancelError(null);
+    setNotice(null);
+    try {
+      await cancelM.mutateAsync(order.id);
+      setShowCancelConfirm(false);
+      await qc.invalidateQueries({ queryKey: orderQueryKeys.all });
+    } catch (err) {
+      const code = err instanceof ApiError ? (err.code as string) : '';
+      const p = mapProblem(err);
+      if (code === 'CONFLICT' || code === 'ORDER_NOT_AWAITING_PAYMENT') {
+        setShowCancelConfirm(false);
+        if (!p.silent) setNotice(p.message);
+        await qc.invalidateQueries({ queryKey: orderQueryKeys.all });
+        return;
+      }
+      if (!p.silent) setCancelError(p.message);
     }
   };
 
@@ -614,10 +657,27 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
           </Text>
         )}
 
+        {paymentExpired && (
+          <Text style={[styles.stepSubtitle, { color: customerColors.danger, marginTop: 12 }]} testID="order-payment-expired" accessibilityRole="alert">
+            {t('customer.checkout.screen.pay.paymentExpired')}
+          </Text>
+        )}
+
         {/* ── ORDER ACTIONS (gated by status) ─────────────────────────────────── */}
         <Text style={[styles.sectionHeaderTitle, { marginTop: 24 }]}>{t('customer.orders.tracking.actions')}</Text>
         <View style={styles.actionsGrid}>
-          <TouchableOpacity style={styles.actionCard} activeOpacity={0.8} onPress={() => onNavigate?.('ContactSupport', { orderId: order.id, orderNumber: order.orderNumber })}>
+          {canPayNow && (
+            <TouchableOpacity
+              style={styles.actionCard}
+              activeOpacity={0.8}
+              testID="action-pay"
+              onPress={() => onNavigate?.('Checkout', { orderId: order.id })}
+            >
+              <CartActionSvg color={customerColors.primary} size={22} />
+              <Text style={styles.actionLabel}>{t('customer.orders.tracking.payNow')}</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity style={styles.actionCard} activeOpacity={0.8} testID="action-support" onPress={() => onNavigate?.('ContactSupport', { orderId: order.id, orderNumber: order.orderNumber })}>
             <HeadsetSupportSvg color={customerColors.primary} size={22} />
             <Text style={styles.actionLabel}>{t('customer.orders.tracking.contactSupport')}</Text>
           </TouchableOpacity>
@@ -661,6 +721,21 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
             <DownloadTraySvg color={customerColors.primary} size={22} />
             <Text style={styles.actionLabel}>{order.invoiceId ? t('customer.orders.tracking.downloadInvoice') : t('customer.orders.tracking.invoiceNotReady')}</Text>
           </TouchableOpacity>
+
+          {cancellable && (
+            <TouchableOpacity
+              style={styles.actionCard}
+              activeOpacity={0.8}
+              testID="action-cancel"
+              onPress={() => {
+                setCancelError(null);
+                setShowCancelConfirm(true);
+              }}
+            >
+              <CancelOrderSvg color={customerColors.danger} size={22} />
+              <Text style={styles.actionLabel}>{t('customer.orders.tracking.cancelOrder')}</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* ── FOR YOU (catalog featured) ─────────────────────────────────────── */}
@@ -1024,6 +1099,69 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
               )}
               <TouchableOpacity style={styles.closeBtnOutlined} onPress={() => setReorderResult(null)}>
                 <Text style={styles.closeBtnOutlinedText}>{t('customer.common.close')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ═══ CANCEL ORDER CONFIRMATION (BR-241 / BR-317) ═══ */}
+      <Modal
+        visible={showCancelConfirm}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!cancelM.isPending) setShowCancelConfirm(false);
+        }}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCardContainer}>
+            <View style={styles.downloadInvoiceModalCard} testID="cancel-confirm-modal">
+              <TouchableOpacity
+                style={styles.floatingCloseBtn}
+                activeOpacity={0.8}
+                disabled={cancelM.isPending}
+                onPress={() => setShowCancelConfirm(false)}
+                accessibilityLabel={t('customer.common.close')}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <ModalCloseCrossSvg size={14} color={customerColors.neutral.neutral900} />
+              </TouchableOpacity>
+              <View style={styles.largeIconCircle}>
+                <CancelOrderSvg color={customerColors.danger} size={30} />
+              </View>
+              <Text style={styles.modalEditorialTitle}>{t('customer.orders.tracking.cancelConfirmTitle')}</Text>
+              <Text style={styles.modalSubtitle}>
+                {isGatewayOrder
+                  ? t('customer.orders.tracking.cancelConfirmBody', { number: order.orderNumber })
+                  : t('customer.orders.tracking.cancelConfirmBodyWallet', { number: order.orderNumber })}
+              </Text>
+              {!!cancelError && (
+                <Text style={[styles.modalSubtitle, { color: customerColors.danger }]} testID="cancel-error" accessibilityRole="alert">
+                  {cancelError}
+                </Text>
+              )}
+              <TouchableOpacity
+                style={[styles.downloadPdfBtn, { backgroundColor: customerColors.danger }]}
+                activeOpacity={0.85}
+                disabled={cancelM.isPending}
+                onPress={() => void handleConfirmCancel()}
+                testID="cancel-confirm"
+              >
+                {cancelM.isPending ? (
+                  <ActivityIndicator color={customerColors.white} />
+                ) : (
+                  <Text style={styles.downloadPdfBtnText}>{t('customer.orders.tracking.cancelConfirmYes')}</Text>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.closeBtnOutlined}
+                activeOpacity={0.85}
+                disabled={cancelM.isPending}
+                onPress={() => setShowCancelConfirm(false)}
+                testID="cancel-dismiss"
+              >
+                <Text style={styles.closeBtnOutlinedText}>{t('customer.orders.tracking.cancelConfirmNo')}</Text>
               </TouchableOpacity>
             </View>
           </View>

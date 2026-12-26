@@ -1,123 +1,48 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
 
-import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
-import type { IncidentItem } from './FarmerPestIncidentsScreen';
+import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
+import { useAdminQuery } from '../../api/hooks';
+import { getPestIncident } from '../../api/pestIncidents';
+import { adminKeys } from '../../api/queryKeys';
+import { t } from '../../i18n';
+import { formatAdminDate, formatAdminDay } from '../../utils/datetime';
+import { PEST_SEVERITY_LABEL, PEST_STATUS_LABEL, type IncidentItem } from './FarmerPestIncidentsScreen';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import {
   BackArrowIcon,
   LockIcon,
-  ChevronDownIcon,
 } from './inputsIcons';
 
 export interface PestIncidentDetailScreenProps {
-  incident?: IncidentItem | undefined;
-  linkedPestName?: string | undefined;
-  linkedTreatmentName?: string | undefined;
+  incident: IncidentItem;
   onBack: () => void;
-  onViewFarmer?: () => void;
-  onViewPest?: () => void;
-  onViewApplicationGuide?: () => void;
-  onOpenFilters?: () => void;
 }
 
-export function PestIncidentDetailScreen({
-  incident,
-  linkedPestName: _linkedPestName,
-  linkedTreatmentName: _linkedTreatmentName,
-  onBack,
-}: PestIncidentDetailScreenProps): React.JSX.Element {
-  const displayId =
-    incident?.displayId ?? (incident?.id ?? ADMIN_NO_VALUE);
-
-  const displayFarmer = incident?.farmer ?? ADMIN_NO_VALUE;
-  const displayCrop = incident?.crop ?? ADMIN_NO_VALUE;
-  const displayReportId = incident?.displayReportId ?? (incident?.id ?? ADMIN_NO_VALUE);
-  const displayReportedTime = incident?.reportedDate ?? ADMIN_NO_VALUE;
-  const displayPlot = incident?.plot ?? ADMIN_NO_VALUE;
-  const displayField = incident?.crop ? `${incident.crop} · ${incident.farmZone || ADMIN_NO_VALUE}` : ADMIN_NO_VALUE;
-  const displayGrowthStage = incident?.cropStage ?? ADMIN_NO_VALUE;
-  const displayFarmerDesc = incident?.farmerNotes ?? ADMIN_NO_VALUE;
-  const displayPhotos = incident?.photos ?? ADMIN_NO_VALUE;
-
-  const [linkedPest, setLinkedPest] = useState<string>('Not linked');
-  const [selectedPestDraft, setSelectedPestDraft] = useState<string>('');
-  const [isPestDropdownOpen, setIsPestDropdownOpen] = useState(false);
-
-  const [identificationNotes, setIdentificationNotes] = useState<string>(ADMIN_NO_VALUE);
-  const [linkedTreatment, setLinkedTreatment] = useState<string>('None linked');
-  const [selectedTreatmentDraft, setSelectedTreatmentDraft] = useState<string>('');
-  const [isTreatmentDropdownOpen, setIsTreatmentDropdownOpen] = useState(false);
-
-  const status = incident?.status ?? ADMIN_NO_VALUE;
-  const [resolutionNotes, setResolutionNotes] = useState<string>(ADMIN_NO_VALUE);
-  const [historyList, setHistoryList] = useState<Array<{ date: string; author: string; note: string }>>([
-    {
-      date: incident?.reportedDate ?? ADMIN_NO_VALUE,
-      author: displayFarmer,
-      note: 'Reported: Incident reported by the farmer',
-    },
-  ]);
-
-  const [showPestModal, setShowPestModal] = useState(false);
-  const [showTreatmentModal, setShowTreatmentModal] = useState(false);
-  const [showReviewModal, setShowReviewModal] = useState(false);
-  const [reviewNoteInput, setReviewNoteInput] = useState('');
-
-  const tomatoPestOptions = [
-    'Aphid (Aphidoidea)',
-    'Tomato Fruit Borer (Helicoverpa armigera)',
-    'Whitefly (Bemisia tabaci)',
-    'Early Blight (Alternaria solani)',
-  ];
-
-  const treatmentOptions = [
-    'TG-001 · Neem Oil Extract 3% (Foliar Spray)',
-    'TG-004 · Bt (Bacillus thuringiensis) Spray',
-    'TG-009 · Sticky Yellow Traps & Pheromones',
-    'TG-012 · Copper Oxychloride 50 WP',
-  ];
-
-  const handleConfirmLinkPest = () => {
-    if (selectedPestDraft) {
-      setLinkedPest(selectedPestDraft);
-      setIdentificationNotes(`Catalog confirmed: ${selectedPestDraft}`);
-    }
-    setShowPestModal(false);
-  };
-
-  const handleConfirmLinkTreatment = () => {
-    if (selectedTreatmentDraft && linkedPest !== 'Not linked') {
-      setLinkedTreatment(selectedTreatmentDraft);
-    }
-    setShowTreatmentModal(false);
-  };
-
-  const handleSaveReviewNote = () => {
-    if (!reviewNoteInput.trim()) return;
-    const now = ADMIN_NO_VALUE;
-    setResolutionNotes(reviewNoteInput.trim());
-    setHistoryList((prev) => [
-      ...prev,
-      {
-        date: now,
-        author: 'TOHFA Admin',
-        note: `Review note: ${reviewNoteInput.trim()}`,
-      },
-    ]);
-    setReviewNoteInput('');
-    setShowReviewModal(false);
-  };
+/** One reported incident: the list row at once, then GET /admin/pest-incidents/{id} for its treatments. */
+export function PestIncidentDetailScreen({ incident: row, onBack }: PestIncidentDetailScreenProps): React.JSX.Element {
+  const query = useAdminQuery(
+    adminKeys.scoped('pestIncidents', undefined, { resource: 'detail', id: row.id }),
+    (signal) => getPestIncident(row.id, signal),
+  );
+  const incident = query.data ?? row;
+  const treatmentLogs = query.data?.treatmentLogs;
+  const crop = incident.cropLabel ?? ADMIN_NO_VALUE;
+  const reported = formatAdminDay(incident.detectedOn) || ADMIN_NO_VALUE;
+  const pest = incident.scientificName ? `${incident.pestName} (${incident.scientificName})` : incident.pestName;
+  const history = [
+    { date: incident.createdAt, note: t('moduleWiring.pest.historyReported') },
+    ...(incident.reviewedAt ? [{ date: incident.reviewedAt, note: t('moduleWiring.pest.historyReviewed') }] : []),
+    ...(incident.resolvedAt ? [{ date: incident.resolvedAt, note: t('moduleWiring.pest.historyResolved') }] : []),
+  ].sort((a, b) => a.date.localeCompare(b.date));
 
   return (
     <View style={styles.root}>
@@ -134,11 +59,11 @@ export function PestIncidentDetailScreen({
           >
             <BackArrowIcon size={22} color={adminColors.onBrand} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>{displayId}</Text>
+          <Text style={styles.headerTitle}>{incident.farmerName}</Text>
         </View>
 
         <Text style={styles.headerSubtitle}>
-          {displayFarmer} · {displayCrop}
+          {incident.tohfaFarmerId} · {crop}
         </Text>
       </View>
 
@@ -153,39 +78,39 @@ export function PestIncidentDetailScreen({
         <View style={styles.card}>
           <View style={styles.tableRow}>
             <Text style={styles.tableLabel}>Incident</Text>
-            <Text style={styles.tableValueBold}>{displayReportId}</Text>
+            <Text style={styles.tableValueBold}>{incident.pestName}</Text>
           </View>
 
           <View style={styles.tableRow}>
             <Text style={styles.tableLabel}>Reported</Text>
-            <Text style={styles.tableValueBold}>{displayReportedTime}</Text>
+            <Text style={styles.tableValueBold}>{reported}</Text>
           </View>
 
           <View style={styles.tableRow}>
             <Text style={styles.tableLabel}>Farmer and farm</Text>
             <Text style={styles.tableValueBold}>
-              {displayFarmer} · {displayPlot}
+              {incident.farmerName} · {incident.farmName}
             </Text>
           </View>
 
           <View style={styles.tableRow}>
             <Text style={styles.tableLabel}>Crop and field</Text>
-            <Text style={styles.tableValueBold}>{displayField}</Text>
+            <Text style={styles.tableValueBold}>{crop} · {incident.plotName}</Text>
           </View>
 
           <View style={styles.tableRow}>
             <Text style={styles.tableLabel}>Growth stage</Text>
-            <Text style={styles.tableValueBold}>{displayGrowthStage}</Text>
+            <Text style={styles.tableValueBold}>{ADMIN_NO_VALUE}</Text>
           </View>
 
           <View style={styles.tableRow}>
             <Text style={styles.tableLabel}>Farmer's description</Text>
-            <Text style={styles.tableValueBold}>{displayFarmerDesc}</Text>
+            <Text style={styles.tableValueBold}>{incident.notes ?? ADMIN_NO_VALUE}</Text>
           </View>
 
           <View style={[styles.tableRow, { borderBottomWidth: 0 }]}>
             <Text style={styles.tableLabel}>Photos</Text>
-            <Text style={styles.tableValueBold}>{displayPhotos}</Text>
+            <Text style={styles.tableValueBold}>{incident.photoUploadId ? t('moduleWiring.pest.onePhoto') : ADMIN_NO_VALUE}</Text>
           </View>
         </View>
 
@@ -194,21 +119,21 @@ export function PestIncidentDetailScreen({
         <View style={styles.card}>
           <View style={styles.tableRow}>
             <Text style={styles.tableLabel}>Pest or disease</Text>
-            <Text style={styles.tableValueBold}>{linkedPest}</Text>
+            <Text style={styles.tableValueBold}>{pest}</Text>
           </View>
 
           <View style={styles.tableRow}>
             <Text style={styles.tableLabel}>Severity (as reported)</Text>
-            <Text style={styles.tableValueBold}>Medium</Text>
+            <Text style={styles.tableValueBold}>{t(PEST_SEVERITY_LABEL[incident.severity])}</Text>
           </View>
 
           <View style={[styles.tableRow, { borderBottomWidth: 0 }]}>
             <Text style={styles.tableLabel}>Identification notes</Text>
-            <Text style={styles.tableValueBold}>{identificationNotes}</Text>
+            <Text style={styles.tableValueBold}>{ADMIN_NO_VALUE}</Text>
           </View>
         </View>
 
-        {/* No endpoint records this on an incident: drawn, disabled. */}
+        {/* Drawn, disabled: reviewing an incident (PATCH /admin/pest-incidents/{id}) is not built here yet. */}
         <TouchableOpacity
           style={[styles.outlineActionBtn, styles.actionUnavailable]}
           disabled
@@ -223,15 +148,12 @@ export function PestIncidentDetailScreen({
         <Text style={styles.sectionHeading}>3 · Treatment</Text>
         <View style={styles.card}>
           <View style={styles.tableRowTreatment}>
-            <Text style={styles.tableLabel}>Linked treatment guide</Text>
-            <Text style={styles.tableValueBold}>{linkedTreatment}</Text>
+            <Text style={styles.tableLabel}>{t('moduleWiring.pest.recommended')}</Text>
+            <Text style={styles.tableValueBold}>{incident.adminRecommendedTreatment ?? ADMIN_NO_VALUE}</Text>
           </View>
-          <Text style={styles.treatmentHint}>
-            Link a pest or disease to see the guides for it.
-          </Text>
         </View>
 
-        {/* No endpoint records this on an incident: drawn, disabled. */}
+        {/* Drawn, disabled: reviewing an incident (PATCH /admin/pest-incidents/{id}) is not built here yet. */}
         <TouchableOpacity
           style={[styles.outlineActionBtn, styles.actionUnavailable]}
           disabled
@@ -244,7 +166,15 @@ export function PestIncidentDetailScreen({
 
         <View style={styles.card}>
           <Text style={styles.followUpTitle}>Follow-up from the farmer</Text>
-          <Text style={styles.followUpText}>No follow-up has been submitted.</Text>
+          {treatmentLogs === undefined || treatmentLogs.length === 0 ? (
+            <Text style={styles.followUpText}>{treatmentLogs === undefined ? ADMIN_NO_VALUE : t('moduleWiring.pest.noFollowUp')}</Text>
+          ) : (
+            treatmentLogs.map((log) => (
+              <Text key={log.id} style={styles.followUpText}>
+                {formatAdminDay(log.appliedOn)} · {log.treatment}
+              </Text>
+            ))
+          )}
         </View>
 
         {/* 4 · Resolution */}
@@ -252,16 +182,16 @@ export function PestIncidentDetailScreen({
         <View style={styles.card}>
           <View style={styles.tableRow}>
             <Text style={styles.tableLabel}>Status</Text>
-            <Text style={styles.tableValueBold}>{status}</Text>
+            <Text style={styles.tableValueBold}>{t(PEST_STATUS_LABEL[incident.status])}</Text>
           </View>
 
           <View style={[styles.tableRow, { borderBottomWidth: 0 }]}>
             <Text style={styles.tableLabel}>Resolution notes</Text>
-            <Text style={styles.tableValueBold}>{resolutionNotes}</Text>
+            <Text style={styles.tableValueBold}>{incident.adminReviewNote ?? ADMIN_NO_VALUE}</Text>
           </View>
         </View>
 
-        {/* No endpoint records this on an incident: drawn, disabled. */}
+        {/* Drawn, disabled: reviewing an incident (PATCH /admin/pest-incidents/{id}) is not built here yet. */}
         <TouchableOpacity
           style={[styles.outlineActionBtn, styles.actionUnavailable]}
           disabled
@@ -272,16 +202,13 @@ export function PestIncidentDetailScreen({
           <Text style={styles.outlineActionBtnText}>Record Admin Review Note</Text>
         </TouchableOpacity>
 
-        <Text style={styles.resolutionDisclaimer}>
-          Whether the TOHFA Admin may mark an incident resolved is not defined, so only the farmer's follow-up changes the status.
-        </Text>
 
         {/* History */}
         <Text style={styles.sectionHeading}>History</Text>
-        {historyList.map((hist, idx) => (
-          <View key={idx} style={[styles.card, { marginBottom: 12 }]}>
+        {history.map((hist) => (
+          <View key={hist.note} style={[styles.card, { marginBottom: 12 }]}>
             <Text style={styles.historyMeta}>
-              {hist.date} · {hist.author}
+              {formatAdminDate(hist.date, new Date())}
             </Text>
             <Text style={styles.historyNote}>{hist.note}</Text>
           </View>
@@ -296,241 +223,6 @@ export function PestIncidentDetailScreen({
         <View style={{ height: 40 }} />
         <View style={{ height: 40 }} />
       </ScrollView>
-
-      {/* POPUP 1: LINK PEST OR DISEASE */}
-      <Modal
-        visible={showPestModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowPestModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.popupCard}>
-            <Text style={styles.popupTitle}>Link pest or disease</Text>
-
-            <View style={styles.popupInnerSummaryCard}>
-              <View style={styles.popupSummaryRow}>
-                <Text style={styles.popupSummaryLabel}>Incident</Text>
-                <Text style={styles.popupSummaryValue}>{displayReportId}</Text>
-              </View>
-              <View style={[styles.popupSummaryRow, { borderBottomWidth: 0 }]}>
-                <Text style={styles.popupSummaryLabel}>Crop</Text>
-                <Text style={styles.popupSummaryValue}>{displayCrop}</Text>
-              </View>
-            </View>
-
-            <Text style={styles.popupFieldLabel}>
-              Pest or disease (published, recorded for this crop){' '}
-              <Text style={{ color: adminColors.danger.text }}>*</Text>
-            </Text>
-
-            <TouchableOpacity
-              style={styles.popupSelectBox}
-              onPress={() => setIsPestDropdownOpen(!isPestDropdownOpen)}
-              activeOpacity={0.8}
-            >
-              <Text
-                style={[
-                  styles.popupSelectText,
-                  !selectedPestDraft && { color: adminColors.muted },
-                ]}
-              >
-                {selectedPestDraft || 'Select...'}
-              </Text>
-              <ChevronDownIcon size={18} color={adminColors.ink} />
-            </TouchableOpacity>
-
-            {isPestDropdownOpen && (
-              <View style={styles.popupDropdownMenu}>
-                {tomatoPestOptions.map((opt) => (
-                  <TouchableOpacity
-                    key={opt}
-                    style={styles.popupDropdownOption}
-                    onPress={() => {
-                      setSelectedPestDraft(opt.split(' (')[0] ?? opt);
-                      setIsPestDropdownOpen(false);
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.popupDropdownOptionText}>{opt}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
-
-            <Text style={styles.popupHelperNote}>
-              Only entries recorded for {displayCrop} are offered. Nothing is matched by name.
-            </Text>
-
-            <View style={styles.popupActionRow}>
-              <TouchableOpacity
-                style={styles.popupLinkBtn}
-                onPress={handleConfirmLinkPest}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.popupLinkBtnText}>Link</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.popupCancelBtn}
-                onPress={() => setShowPestModal(false)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.popupCancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* POPUP 2: LINK TREATMENT GUIDE */}
-      <Modal
-        visible={showTreatmentModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowTreatmentModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.popupCard}>
-            <Text style={styles.popupTitle}>Link treatment guide</Text>
-
-            <View style={styles.popupInnerSummaryCard}>
-              <View style={styles.popupSummaryRow}>
-                <Text style={styles.popupSummaryLabel}>Incident</Text>
-                <Text style={styles.popupSummaryValue}>{displayReportId}</Text>
-              </View>
-              <View style={styles.popupSummaryRow}>
-                <Text style={styles.popupSummaryLabel}>Crop</Text>
-                <Text style={styles.popupSummaryValue}>{displayCrop}</Text>
-              </View>
-              <View style={[styles.popupSummaryRow, { borderBottomWidth: 0 }]}>
-                <Text style={styles.popupSummaryLabel}>Pest or disease</Text>
-                <Text style={styles.popupSummaryValue}>{linkedPest}</Text>
-              </View>
-            </View>
-
-            {linkedPest === 'Not linked' ? (
-              <View style={styles.popupWarningBox}>
-                <Text style={styles.popupWarningText}>Link a pest or disease first.</Text>
-              </View>
-            ) : (
-              <>
-                <Text style={styles.popupFieldLabel}>
-                  Treatment guide{' '}
-                  <Text style={{ color: adminColors.danger.text }}>*</Text>
-                </Text>
-
-                <TouchableOpacity
-                  style={styles.popupSelectBox}
-                  onPress={() => setIsTreatmentDropdownOpen(!isTreatmentDropdownOpen)}
-                  activeOpacity={0.8}
-                >
-                  <Text
-                    style={[
-                      styles.popupSelectText,
-                      !selectedTreatmentDraft && { color: adminColors.muted },
-                    ]}
-                  >
-                    {selectedTreatmentDraft || 'Select...'}
-                  </Text>
-                  <ChevronDownIcon size={18} color={adminColors.ink} />
-                </TouchableOpacity>
-
-                {isTreatmentDropdownOpen && (
-                  <View style={styles.popupDropdownMenu}>
-                    {treatmentOptions.map((tOpt) => (
-                      <TouchableOpacity
-                        key={tOpt}
-                        style={styles.popupDropdownOption}
-                        onPress={() => {
-                          setSelectedTreatmentDraft(tOpt.split(' · ')[1] ?? tOpt);
-                          setIsTreatmentDropdownOpen(false);
-                        }}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={styles.popupDropdownOptionText}>{tOpt}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                )}
-              </>
-            )}
-
-            <Text style={styles.popupHelperNote}>
-              The guide carries its own verified dosage and timing. None is worked out from the severity.
-            </Text>
-
-            <View style={styles.popupActionRow}>
-              <TouchableOpacity
-                style={styles.popupLinkBtn}
-                onPress={handleConfirmLinkTreatment}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.popupLinkBtnText}>Link</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.popupCancelBtn}
-                onPress={() => setShowTreatmentModal(false)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.popupCancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* POPUP 3: RECORD REVIEW NOTE */}
-      <Modal
-        visible={showReviewModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowReviewModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.popupCard}>
-            <Text style={styles.popupTitle}>Record review note</Text>
-
-            <Text style={styles.popupFieldLabel}>
-              Review note <Text style={{ color: adminColors.danger.text }}>*</Text>
-            </Text>
-
-            <TextInput
-              style={styles.popupReviewInput}
-              value={reviewNoteInput}
-              onChangeText={setReviewNoteInput}
-              placeholder=""
-              placeholderTextColor={adminColors.placeholder}
-              multiline
-              numberOfLines={4}
-              textAlignVertical="top"
-            />
-
-            <Text style={styles.popupHelperNote}>
-              Your name and the time are recorded. The farmer's report is not changed.
-            </Text>
-
-            <View style={styles.popupActionRow}>
-              <TouchableOpacity
-                style={styles.popupLinkBtn}
-                onPress={handleSaveReviewNote}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.popupLinkBtnText}>Save Note</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.popupCancelBtn}
-                onPress={() => setShowReviewModal(false)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.popupCancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -613,11 +305,6 @@ const styles = StyleSheet.create({
     color: adminColors.ink,
     textAlign: 'right',
   },
-  treatmentHint: {
-    ...adminType.caption,
-    color: adminColors.muted,
-    marginTop: 2,
-  },
   outlineActionBtn: {
     backgroundColor: adminColors.card,
     height: 48,
@@ -641,13 +328,6 @@ const styles = StyleSheet.create({
   followUpText: {
     ...adminType.caption,
     color: adminColors.muted,
-  },
-  resolutionDisclaimer: {
-    ...adminType.rowMeta,
-    color: adminColors.muted,
-    lineHeight: 16,
-    marginTop: 8,
-    marginBottom: 8,
   },
   historyMeta: {
     ...adminType.caption,
@@ -674,156 +354,6 @@ const styles = StyleSheet.create({
   appendOnlyText: {
     ...adminType.caption,
     color: adminColors.muted,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: adminOverlay.scrim,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-  },
-  popupCard: {
-    backgroundColor: adminColors.card,
-    borderRadius: 24,
-    paddingHorizontal: 22,
-    paddingTop: 24,
-    paddingBottom: 22,
-    width: '100%',
-    maxWidth: 400,
-    ...adminShadow.lg,
-  },
-  popupTitle: {
-    ...adminType.title,
-    color: adminColors.ink,
-    marginBottom: 16,
-  },
-  popupInnerSummaryCard: {
-    backgroundColor: adminColors.canvas,
-    borderRadius: adminRadius.lg,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    marginBottom: 16,
-  },
-  popupSummaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: adminColors.border,
-  },
-  popupSummaryLabel: {
-    ...adminType.rowMeta,
-    color: adminColors.muted,
-  },
-  popupSummaryValue: {
-    ...adminType.body,
-    fontWeight: '700',
-    color: adminColors.ink,
-  },
-  popupFieldLabel: {
-    ...adminType.readableLabel,
-    color: adminColors.ink,
-    marginBottom: adminSpacing.sm,
-  },
-  popupSelectBox: {
-    minHeight: 48,
-    backgroundColor: adminColors.card,
-    borderRadius: adminRadius.md,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  popupSelectText: {
-    ...adminType.readableBody,
-    color: adminColors.ink,
-  },
-  popupDropdownMenu: {
-    backgroundColor: adminColors.card,
-    borderRadius: adminRadius.md,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    marginTop: -4,
-    marginBottom: 8,
-    overflow: 'hidden',
-    ...adminShadow.sm,
-  },
-  popupDropdownOption: {
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: adminColors.border,
-  },
-  popupDropdownOptionText: {
-    ...adminType.body,
-    fontWeight: '600',
-    color: adminColors.ink,
-  },
-  popupWarningBox: {
-    backgroundColor: adminColors.warning.bg,
-    borderRadius: adminRadius.md,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    marginBottom: 14,
-  },
-  popupWarningText: {
-    ...adminType.body,
-    fontWeight: '700',
-    color: adminColors.warning.text,
-  },
-  popupReviewInput: {
-    backgroundColor: adminColors.card,
-    borderRadius: adminRadius.lg,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    padding: 12,
-    ...adminType.readableBody,
-    color: adminColors.ink,
-    minHeight: 104,
-    textAlignVertical: 'top',
-    marginBottom: 8,
-  },
-  popupHelperNote: {
-    ...adminType.readableMeta,
-    color: adminColors.muted,
-    marginBottom: 20,
-  },
-  popupActionRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  popupLinkBtn: {
-    flex: 1,
-    height: 48,
-    borderRadius: adminRadius.md,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    backgroundColor: adminColors.card,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  popupLinkBtnText: {
-    ...adminType.rowTitle,
-    color: adminColors.ink,
-  },
-  popupCancelBtn: {
-    flex: 1,
-    height: 48,
-    borderRadius: adminRadius.md,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    backgroundColor: adminColors.card,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  popupCancelBtnText: {
-    ...adminType.rowTitle,
-    color: adminColors.ink,
   },
   actionUnavailable: {
     opacity: 0.5,

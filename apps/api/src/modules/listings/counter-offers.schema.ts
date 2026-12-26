@@ -27,9 +27,13 @@ export const counterOfferRejectBody = z.object({
 });
 export type CounterOfferRejectBody = z.infer<typeof counterOfferRejectBody>;
 
-/** POST /admin/listings/{id}/approve. The purchase order itself is raised by S-24. */
+/**
+ * POST /admin/listings/{id}/approve. The purchase order itself is raised by S-24.
+ * BR-332: `warehouseId` is optional here because a Farmer Admin's is set by the server; the service
+ * requires it (422) from every other role.
+ */
 export const adminApproveListingBody = z.object({
-  warehouseId: z.string().uuid(),
+  warehouseId: z.string().uuid().optional(),
   expectedDeliveryDate: z.string().regex(dateRegex, 'Date must be in YYYY-MM-DD format').optional(),
   note: z.string().max(500).optional(),
 });

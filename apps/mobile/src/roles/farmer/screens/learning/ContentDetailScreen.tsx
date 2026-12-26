@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -9,7 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
+import { ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { t } from '../../../../i18n/farmer';
 import { colors, authPalette as P, typography } from '../../theme';
@@ -147,6 +148,13 @@ export interface ContentDetailItem {
   paragraphs?: string[] | undefined;
   likesCount?: number | undefined;
   commentsCount?: number | undefined;
+  /** A video's link from the server; Play opens it (https only). Absent/null: no video to play. */
+  videoUrl?: string | null | undefined;
+}
+
+/** Only an https link is handed to the phone; anything else (http, javascript:, an app scheme) is refused. */
+export function isPlayableVideoUrl(url: string | null | undefined): url is string {
+  return typeof url === 'string' && /^https:\/\/\S+$/i.test(url.trim());
 }
 
 /**
@@ -196,7 +204,6 @@ export function ContentDetailScreen({
   const [likesCount, setLikesCount] = useState(content.likesCount ?? 0);
   const [commentsCount, setCommentsCount] = useState(content.commentsCount ?? 0);
   const [commentText, setCommentText] = useState('');
-  const [isPlaying, setIsPlaying] = useState(false);
   const [showComments, setShowComments] = useState(false);
   // No comments endpoint exists yet; this only holds what the farmer types in this session.
   const [commentsList, setCommentsList] = useState<string[]>([]);
@@ -209,6 +216,20 @@ export function ContentDetailScreen({
       setIsLiked(true);
       setLikesCount((prev) => prev + 1);
     }
+  };
+
+  // Play opens the video in the phone's own player / browser. There is no in-app
+  // player in this app, so a link that is missing, not https, or that the phone
+  // cannot open is said plainly instead of pretending to play.
+  const handlePlay = () => {
+    const url = currentContent.videoUrl;
+    if (!isPlayableVideoUrl(url)) {
+      appAlert(currentContent.title, t('farmer.learning.content.videoUnavailable'), undefined, { tone: 'warning' });
+      return;
+    }
+    Linking.openURL(url.trim()).catch(() => {
+      appAlert(currentContent.title, t('farmer.learning.content.videoOpenFailed'), undefined, { tone: 'error' });
+    });
   };
 
   const handleToggleSave = () => {
@@ -263,10 +284,10 @@ export function ContentDetailScreen({
             {/* Center Play Button */}
             <TouchableOpacity
               style={styles.centerPlayCircle}
-              onPress={() => setIsPlaying(!isPlaying)}
+              onPress={handlePlay}
               activeOpacity={0.85}
               accessibilityRole="button"
-              accessibilityLabel="Play video"
+              accessibilityLabel={t('farmer.learning.content.playA11y')}
             >
               <PlayTriangleOutlineIcon size={26} color={P.greenDeep1} />
             </TouchableOpacity>

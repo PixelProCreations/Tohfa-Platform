@@ -1,0 +1,12 @@
+{
+  "homeDashboards.fa.attention.auditEmpty": "பண்ணைத் தணிக்கைகள் எதுவும் திட்டமிடப்படவில்லை.",
+  "homeDashboards.fa.attention.auditError": "அடுத்த தணிக்கையை ஏற்ற முடியவில்லை. தணிக்கைகளைத் திறக்கத் தட்டவும்.",
+  "homeDashboards.fa.attention.counterOffer": "விவசாயியின் விலை: {{price}}/கிலோ · {{qty}} கிலோ",
+  "homeDashboards.fa.attention.counterEmpty": "உங்கள் பதிலுக்காக விவசாயிகளின் எதிர் விலைகள் எதுவும் காத்திருக்கவில்லை.",
+  "homeDashboards.fa.attention.counterMore": "விவசாயிகளின் எதிர் விலைகளைப் பார்க்க, எதிர் விலை அளிக்கப்பட்ட பட்டியல்களைத் திறக்கவும்.",
+  "homeDashboards.fa.attention.counterError": "எதிர் விலைகளை ஏற்ற முடியவில்லை. எதிர் விலை அளிக்கப்பட்ட பட்டியல்களைத் திறக்கத் தட்டவும்.",
+  "homeDashboards.fa.attention.disputeMeta": "{{number}} · {{subject}} · விவசாயி: {{farmer}} · நிலை: {{status}}",
+  "homeDashboards.fa.attention.disputeEmpty": "விவசாயிகளின் தகராறுகள் எதுவும் திறந்த நிலையில் இல்லை.",
+  "homeDashboards.fa.attention.disputeMore": "திறந்த தகராறுகளைப் பார்க்க, தகராறுகள் பட்டியலைத் திறக்கவும்.",
+  "homeDashboards.fa.attention.disputeError": "தகராறுகளை ஏற்ற முடியவில்லை. தகராறுகள் பட்டியலைத் திறக்கத் தட்டவும்."
+}

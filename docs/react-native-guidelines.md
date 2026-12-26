@@ -1,6 +1,6 @@
 # React Native engineering guidelines
 
-Engineering standards for `apps/mobile` — **one React Native 0.74 codebase, one binary,
+Engineering standards for `apps/mobile` — **one React Native 0.88 codebase, one binary,
 three role flavors** (farmer, customer, admin). This document owns **structure and
 mechanics** — folder layout, component conventions, data layer, navigation, testing,
 performance, accessibility.
@@ -320,7 +320,7 @@ not yet built — either is defensible, but building further on `App.tsx`'s own 
 
 ### 6.1 Unit / component tests
 - **Runner: Vitest**, not Jest — `apps/mobile/package.json`'s `test` script is `vitest run`;
-  there is no `jest.config.js` (the RN 0.74 Jest preset is unused here). Use `vi.mock`, `vi.fn`,
+  there is no `jest.config.js` (the React Native Jest preset is unused here). Use `vi.mock`, `vi.fn`,
   `vi.spyOn` from `vitest`, not `jest.*` APIs.
 - **`react-test-renderer`** (`renderer.create`, wrapped in `renderer.act`) is available (see
   `devDependencies`) and used under `src/roles/customer/tests/` for screens that need to render
@@ -383,7 +383,7 @@ For any new screen, before calling it done:
 
 ## 7. Performance (low-end Android)
 
-`apps/mobile/package.json` names RN 0.74; `minSdkVersion 26` and Hermes-enabled are asserted as a
+`apps/mobile/package.json` names RN 0.88; `minSdkVersion 26` and Hermes-enabled are asserted as a
 **tested** floor (`performance_device_matrix.test.ts` / `device_matrix.test.ts`), not aspirational
 copy. Concretely:
 

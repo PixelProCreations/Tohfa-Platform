@@ -2,10 +2,10 @@
  * Report New Detection (Pest Management) used to offer a fixed sample
  * "Crop / Zone" list ("Carrot — Nantes, Zone 1" ...) and to default the
  * detection date to a hard-coded 18 Sep 2026. It now lists the farmer's real
- * active crops with their zone, sends the picked crop's `farmCropId` when the
- * API can accept it (the crop is on the zone the detection is logged against),
- * keeps a typed crop name when there is no crop to pick, and defaults the date
- * to today in India time.
+ * active crops with their zone, saves the detection on the picked crop's own
+ * zone (on the farm that owns it) with the crop's `farmCropId`, keeps a typed
+ * crop name when there is no crop to pick, and defaults the date to today in
+ * India time. (pest_farm_choice.test.tsx covers the farm/zone choice in full.)
  *
  * Also guards the owner's "input boxes are too small" fix: the main fields of
  * Report Detection and Log Pest Treatment are at least FIELD_MIN_HEIGHT tall.
@@ -52,9 +52,10 @@ const pestApi = vi.hoisted(() => ({
   createPestTreatmentLog: vi.fn(),
 }));
 vi.mock('../api/pest', () => pestApi);
+// Two farms: farm-2 owns plot-2 (Leek's zone), so a report on Leek is saved there.
 vi.mock('../api/farms', () => ({
-  getFarms: vi.fn(async () => [{ id: 'farm-1' }]),
-  getPlots: vi.fn(async () => [{ id: 'plot-1' }]),
+  getFarms: vi.fn(async () => [{ id: 'farm-1' }, { id: 'farm-2' }]),
+  getPlots: vi.fn(async (farmId: string) => (farmId === 'farm-2' ? [{ id: 'plot-2' }] : [{ id: 'plot-1' }])),
 }));
 
 const cropItemsState = vi.hoisted(() => ({ items: [] as unknown[], loading: false }));
@@ -119,10 +120,8 @@ function flatten(style: unknown): Record<string, unknown> {
 
 function Harness(): React.JSX.Element {
   const form = useReportForm({
-    resolvedFarmId: 'farm-1',
-    plotId: 'plot-1',
-    setResolvedFarmId: () => undefined,
-    setPlotId: () => undefined,
+    farmId: 'farm-1',
+    farmPlotIds: ['plot-1'],
     onCreated: () => undefined,
   });
   const { setIsReportModalVisible } = form;
@@ -200,7 +199,7 @@ describe('Report New Detection: real crops instead of the sample list', () => {
     expect(body).toMatchObject({ farmCropId: RADISH_ID, cropLabel: 'Radish', pestName: 'Aphids' });
   });
 
-  it('a crop on another zone is sent by name only (the API rejects a farmCropId from another zone)', async () => {
+  it("a crop on another zone is saved on that crop's own zone and farm, with its farmCropId", async () => {
     const tree = await mountReport();
     await act(async () => {
       (tree.root.findByProps({ testID: 'reportDetection.cropPicker' }).props.onPress as () => void)();
@@ -210,9 +209,12 @@ describe('Report New Detection: real crops instead of the sample list', () => {
     });
     await typePest(tree, 'Thrips');
     await pressSave(tree);
-    const body = pestApi.createPestDetection.mock.calls[0]![2] as Record<string, unknown>;
+    expect(pestApi.createPestDetection).toHaveBeenCalledTimes(1);
+    const [farmId, plotId, body] = pestApi.createPestDetection.mock.calls[0]! as [string, string, Record<string, unknown>];
+    expect(farmId).toBe('farm-2');
+    expect(plotId).toBe('plot-2');
     expect(body['cropLabel']).toBe('Leek');
-    expect(body).not.toHaveProperty('farmCropId');
+    expect(body['farmCropId']).toBe(LEEK_ID);
   });
 
   it('with no active crops the field takes a typed crop name, and reporting still works', async () => {

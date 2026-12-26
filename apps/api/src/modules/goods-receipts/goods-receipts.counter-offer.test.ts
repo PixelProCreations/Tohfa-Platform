@@ -603,6 +603,14 @@ describeIfDatabase('quality counter-offer: service and repo against PostgreSQL (
   dbIt('BR-10: a negotiation on a listing with no purchase order still returns to PENDING_APPROVAL on a farmer reject and on expiry', async (w) => {
     const lot = await w.lot({ listing: 'PENDING_APPROVAL_NO_PO' });
     const farmer = w.farmer(lot);
+    // BR-334: a listing offer is only sent to a farmer whose zone has a warehouse to receive it.
+    const zoneId = newId();
+    await w.tx.query(`INSERT INTO zones (id, code, name, warehouse_id, is_active) VALUES ($1, $2, 'H3T Zone', $3, true)`, [
+      zoneId,
+      `ZN-H3T-${zoneId.slice(0, 8)}`,
+      lot.warehouseId,
+    ]);
+    await w.tx.query('UPDATE farmers SET zone_id = $2 WHERE id = $1', [lot.farmerId, zoneId]);
     const first = await w.counterOffers.sendCounterOffer(w.admin, w.listingAdminScope, lot.listingId, {
       pricePerKg: '45.00',
       quantityKg: '100.000',

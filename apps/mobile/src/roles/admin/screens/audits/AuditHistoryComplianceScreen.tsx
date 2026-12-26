@@ -7,10 +7,13 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
-import type { AuditSummaryDto } from '../../api/audits';
+import type { AuditSummaryDto, AuditType } from '../../api/audits';
+import { t } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import {
   adminColors,
@@ -20,7 +23,11 @@ import {
   adminSpacing,
   adminType,
 } from '../../theme';
-import { useAuditCompliance, useAuditList } from './useAuditsData';
+import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
+import { dayRangeFilter, parseDayInput, scoreRangeFilter } from './auditScheduleFormat';
+import { dayLabel, tierLabel } from './inspection/inspectionForm';
+import { useAuditCompliance, useAuditList, type AuditListFilters } from './useAuditsData';
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
 
@@ -95,7 +102,7 @@ export interface HistoryAuditItem {
   id: string;
   code: string;
   farmerName: string;
-  badge: 'Red flag' | 'Completed';
+  redFlagged: boolean;
   auditType: string;
   date: string;
   score: string;
@@ -122,7 +129,44 @@ export interface AuditHistoryComplianceScreenProps {
   onSelectCorrectiveAction?: ((action: CorrectiveActionItem) => void) | undefined;
 }
 
-const AUDIT_TYPE_OPTIONS = ['All', 'Internal', 'External'];
+const AUDIT_TYPE_OPTIONS: readonly (AuditType | null)[] = [null, 'INTERNAL', 'EXTERNAL'];
+const LOAD_MORE_THRESHOLD = 120;
+
+interface HistoryFilters {
+  type: AuditType | null;
+  dateFrom: string;
+  dateTo: string;
+  minScore: string;
+  maxScore: string;
+}
+
+const NO_FILTERS: HistoryFilters = { type: null, dateFrom: '', dateTo: '', minScore: '', maxScore: '' };
+
+function typeLabel(type: AuditType | null): string {
+  return type === null ? t('auditFlow.history.all') : t(`auditFlow.type.${type}`);
+}
+
+/** What is wrong with the typed filters, or null. A filter that cannot be read is refused, never silently dropped. */
+function filterProblem(f: HistoryFilters): string | null {
+  if ([f.dateFrom, f.dateTo].some((text) => text.trim() !== '' && parseDayInput(text) === null)) return t('auditFlow.filters.invalidDate');
+  return scoreRangeFilter(f.minScore, f.maxScore) === null ? t('auditFlow.filters.invalidScore') : null;
+}
+
+function toHistoryItem(item: AuditSummaryDto): HistoryAuditItem {
+  return {
+    id: item.id,
+    code: item.tohfaFarmerId ?? ADMIN_NO_VALUE,
+    farmerName: item.farmerName ?? ADMIN_NO_VALUE,
+    redFlagged: item.redFlagged,
+    auditType: typeLabel(item.auditType),
+    date: dayLabel(item.scheduledFor),
+    score: t('auditFlow.history.score', {
+      score: item.totalScore === null ? ADMIN_NO_VALUE : t('auditFlow.rating.total', { total: item.totalScore, max: item.maxScore }),
+    }),
+    findings: t('auditFlow.history.findings', { major: item.findingCounts.major, minor: item.findingCounts.minor }),
+    tier: t('auditFlow.rating.tier', { tier: item.tier === null ? ADMIN_NO_VALUE : tierLabel(item.tier) }),
+  };
+}
 
 export function AuditHistoryComplianceScreen({
   can,
@@ -133,83 +177,57 @@ export function AuditHistoryComplianceScreen({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterModalVisible, setFilterModalVisible] = useState(false);
-  const [openDropdown, setOpenDropdown] = useState<'auditType' | null>(null);
+  const [typeOpen, setTypeOpen] = useState(false);
+  /** In effect, and as being edited in the sheet. */
+  const [applied, setApplied] = useState<HistoryFilters>(NO_FILTERS);
+  const [draft, setDraft] = useState<HistoryFilters>(NO_FILTERS);
+  const [filterError, setFilterError] = useState<string | null>(null);
 
-  // Filters State
-  const [selectedAuditType, setSelectedAuditType] = useState('All');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const [minScore, setMinScore] = useState('');
-  const [maxScore, setMaxScore] = useState('');
-
-  // Live queries: only if canView is permitted
   const { data: compliance } = useAuditCompliance({});
-  const auditListQuery = useAuditList(
-    { status: ['COMPLETED'] },
-    { enabled: canView },
-  );
+  const q = searchQuery.trim();
+  const listFilters: AuditListFilters = {
+    status: ['COMPLETED'],
+    ...(applied.type !== null ? { type: applied.type } : {}),
+    ...(q !== '' ? { q } : {}),
+    ...dayRangeFilter(applied.dateFrom, applied.dateTo),
+    ...(scoreRangeFilter(applied.minScore, applied.maxScore) ?? {}),
+  };
+  const list = useAuditList(listFilters, { enabled: canView });
+  const auditItems = useMemo(() => (canView ? list.items.map(toHistoryItem) : []), [canView, list.items]);
 
-  const completedAudits: AuditSummaryDto[] = canView ? auditListQuery.items : [];
+  const completedCount = compliance?.counts?.completedAudits ?? ADMIN_NO_VALUE;
+  const redFlaggedCount = compliance?.counts?.redFlaggedAudits ?? ADMIN_NO_VALUE;
 
-  const auditItems: HistoryAuditItem[] = useMemo(() => {
-    if (!canView || completedAudits.length === 0) return [];
-    return completedAudits.map((item) => {
-      const isRedFlag = item.redFlagged;
-      const findingsText = item.findingCounts
-        ? `${item.findingCounts.major} major, ${item.findingCounts.minor} minor`
-        : '—';
-      const scoreText = item.totalScore !== null && item.totalScore !== undefined
-        ? `Score ${item.totalScore}/100`
-        : 'Score —';
-      const tierText = item.tier ? `Tier ${item.tier}` : 'Tier not calculated';
-      const scheduledDate = item.scheduledFor ? item.scheduledFor.split('T')[0] ?? item.scheduledFor : '—';
-
-      return {
-        id: item.id,
-        code: item.id,
-        farmerName: item.farmerName ?? '—',
-        badge: isRedFlag ? ('Red flag' as const) : ('Completed' as const),
-        auditType: item.auditType === 'INTERNAL' ? 'Internal' : 'External',
-        date: scheduledDate,
-        score: scoreText,
-        findings: findingsText,
-        tier: tierText,
-      };
-    });
-  }, [canView, completedAudits]);
-
-  const filteredAudits = useMemo(() => {
-    return auditItems.filter((item) => {
-      if (selectedAuditType !== 'All' && item.auditType !== selectedAuditType) {
-        return false;
-      }
-      if (!searchQuery) return true;
-      const q = searchQuery.toLowerCase();
-      return (
-        item.code.toLowerCase().includes(q) ||
-        item.farmerName.toLowerCase().includes(q)
-      );
-    });
-  }, [auditItems, selectedAuditType, searchQuery]);
-
-  const completedCount = compliance?.counts?.compliant !== undefined
-    ? String(compliance.counts.compliant)
-    : canView && completedAudits.length > 0
-      ? String(completedAudits.length)
-      : '—';
-
-  const redFlaggedCount = compliance?.counts?.redFlaggedAudits !== undefined
-    ? String(compliance.counts.redFlaggedAudits)
-    : '—';
-
-  const handleResetFilters = () => {
-    setSelectedAuditType('All');
-    setDateFrom('');
-    setDateTo('');
-    setMinScore('');
-    setMaxScore('');
-    setOpenDropdown(null);
+  const edit = (patch: Partial<HistoryFilters>) => {
+    setDraft((d) => ({ ...d, ...patch }));
+    setFilterError(null);
+  };
+  const openFilters = () => {
+    setDraft(applied);
+    setFilterError(null);
+    setTypeOpen(false);
+    setFilterModalVisible(true);
+  };
+  const applyFilters = () => {
+    const problem = filterProblem(draft);
+    if (problem !== null) {
+      setFilterError(problem);
+      return;
+    }
+    setApplied(draft);
     setFilterModalVisible(false);
+  };
+  const handleResetFilters = () => {
+    setDraft(NO_FILTERS);
+    setApplied(NO_FILTERS);
+    setFilterModalVisible(false);
+  };
+
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+    if (list.hasMore && !list.isLoading && layoutMeasurement.height + contentOffset.y >= contentSize.height - LOAD_MORE_THRESHOLD) {
+      list.loadMore();
+    }
   };
 
   return (
@@ -224,21 +242,22 @@ export function AuditHistoryComplianceScreen({
             onPress={onBack}
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityLabel="Go back"
+            accessibilityLabel={t('auditFlow.back')}
           >
             <BackArrowIcon />
           </TouchableOpacity>
 
           <Text style={styles.headerTitle} numberOfLines={1}>
-            Audit History & Compliance
+            {t('auditFlow.history.title')}
           </Text>
 
           <TouchableOpacity
             style={styles.headerFilterBtn}
-            onPress={() => setFilterModalVisible(true)}
+            testID="history.openFilters"
+            onPress={openFilters}
             activeOpacity={0.75}
             accessibilityRole="button"
-            accessibilityLabel="Open filters"
+            accessibilityLabel={t('auditFlow.history.openFilters')}
           >
             <HorizontalFilterIcon />
           </TouchableOpacity>
@@ -249,13 +268,17 @@ export function AuditHistoryComplianceScreen({
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        onScroll={onScroll}
+        scrollEventThrottle={200}
       >
         {/* ── Search Bar Matching Image 5 ── */}
         <View style={styles.searchBarContainer}>
           <SearchIcon />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search audit or farmer"
+            testID="history.search"
+            maxLength={100}
+            placeholder={t('auditFlow.history.search')}
             placeholderTextColor={adminColors.placeholder}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -265,18 +288,16 @@ export function AuditHistoryComplianceScreen({
 
         {/* ── Subtitle Count ── */}
         <Text style={styles.countSubtitle}>
-          {completedCount} completed · {redFlaggedCount} red-flagged
+          {t('auditFlow.history.count', { completed: completedCount, flagged: redFlaggedCount })}
         </Text>
 
         {/* ── Audits List ── */}
         <View style={styles.auditsList}>
-          {filteredAudits.length === 0 ? (
-            <View style={styles.emptyContainer}>
-              <Text style={styles.emptyText}>—</Text>
-            </View>
-          ) : (
-            filteredAudits.map((item) => {
-              const isRedFlag = item.badge === 'Red flag';
+          {auditItems.length === 0 && list.isLoading ? <AdminLoadingState /> : null}
+          {auditItems.length === 0 && !list.isLoading && list.error ? <AdminErrorState error={list.error} onRetry={list.refresh} /> : null}
+          {auditItems.length === 0 && !list.isLoading && !list.error ? <AdminEmptyState title={t('auditFlow.filters.none')} /> : null}
+          {auditItems.map((item) => {
+              const isRedFlag = item.redFlagged;
               return (
                 <TouchableOpacity
                   key={item.id}
@@ -289,27 +310,32 @@ export function AuditHistoryComplianceScreen({
                 >
                   <View style={styles.auditCardTopRow}>
                     <Text style={styles.auditCardTitle}>
-                      {item.code} · {item.farmerName}
+                      {t('auditFlow.history.rowTitle', { code: item.code, farmer: item.farmerName })}
                     </Text>
 
                     <View style={[styles.badgePill, isRedFlag ? styles.badgePillRed : styles.badgePillGreen]}>
                       <Text style={[styles.badgeText, isRedFlag ? styles.badgeTextRed : styles.badgeTextGreen]}>
-                        {item.badge}
+                        {t(isRedFlag ? 'auditFlow.history.redFlag' : 'auditFlow.history.completed')}
                       </Text>
                     </View>
                   </View>
 
                   <Text style={styles.auditCardSubtitle}>
-                    {item.auditType} · {item.date} · {item.score} · {item.findings} · {item.tier}
+                    {t('auditFlow.history.rowDetails', {
+                      type: item.auditType,
+                      date: item.date,
+                      score: item.score,
+                      findings: item.findings,
+                      tier: item.tier,
+                    })}
                   </Text>
                 </TouchableOpacity>
               );
-            })
-          )}
+          })}
         </View>
 
         {/* ── Corrective Actions Section Matching Image 5 ── */}
-        <Text style={styles.sectionHeading}>Corrective actions</Text>
+        <Text style={styles.sectionHeading}>{t('auditFlow.history.corrective')}</Text>
         <View style={styles.correctiveActionsList}>
           {/*
             There is no corrective-actions endpoint yet, so there is no
@@ -318,33 +344,33 @@ export function AuditHistoryComplianceScreen({
             promise a detail screen the data cannot fill.
           */}
           <View style={styles.correctiveActionCard}>
-            <Text style={styles.correctiveActionTitle}>—</Text>
+            <Text style={styles.correctiveActionTitle}>{ADMIN_NO_VALUE}</Text>
             <View style={styles.badgePillWarning}>
-              <Text style={styles.badgeTextWarning}>—</Text>
+              <Text style={styles.badgeTextWarning}>{ADMIN_NO_VALUE}</Text>
             </View>
           </View>
         </View>
 
         {/* ── Red Flag Section Matching Image 5 ── */}
-        <Text style={styles.sectionHeading}>Red flag</Text>
+        <Text style={styles.sectionHeading}>{t('auditFlow.history.redFlag')}</Text>
         <View style={styles.redFlagCard}>
           <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>Status</Text>
+            <Text style={styles.tableLabel}>{t('auditFlow.history.status')}</Text>
             <Text style={compliance?.counts?.redFlaggedAudits ? styles.statusFlaggedText : styles.tableValue}>
-              {compliance?.counts?.redFlaggedAudits ? 'Flagged' : '—'}
+              {compliance?.counts?.redFlaggedAudits ? t('auditFlow.history.flagged') : ADMIN_NO_VALUE}
             </Text>
           </View>
           <View style={styles.tableDivider} />
 
           <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>Set by</Text>
-            <Text style={styles.tableValue}>—</Text>
+            <Text style={styles.tableLabel}>{t('auditFlow.history.setBy')}</Text>
+            <Text style={styles.tableValue}>{ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.tableDivider} />
 
           <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>Reason</Text>
-            <Text style={styles.tableValue}>—</Text>
+            <Text style={styles.tableLabel}>{t('auditFlow.history.reason')}</Text>
+            <Text style={styles.tableValue}>{ADMIN_NO_VALUE}</Text>
           </View>
         </View>
       </ScrollView>
@@ -365,7 +391,7 @@ export function AuditHistoryComplianceScreen({
 
           <View style={styles.modalSheet}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Filters</Text>
+              <Text style={styles.modalTitle}>{t('auditFlow.history.filters')}</Text>
               <TouchableOpacity
                 onPress={() => setFilterModalVisible(false)}
                 activeOpacity={0.7}
@@ -382,16 +408,17 @@ export function AuditHistoryComplianceScreen({
               keyboardShouldPersistTaps="handled"
             >
               {/* Field: Audit Type */}
-              <Text style={styles.fieldLabel}>Audit Type</Text>
+              <Text style={styles.fieldLabel}>{t('auditFlow.history.type')}</Text>
               <TouchableOpacity
                 style={styles.dropdownField}
-                onPress={() => setOpenDropdown(openDropdown === 'auditType' ? null : 'auditType')}
+                testID="history.type"
+                onPress={() => setTypeOpen(!typeOpen)}
                 activeOpacity={0.7}
               >
-                <Text style={styles.dropdownValue}>{selectedAuditType}</Text>
-                <ChevronIcon isOpen={openDropdown === 'auditType'} />
+                <Text style={styles.dropdownValue}>{typeLabel(draft.type)}</Text>
+                <ChevronIcon isOpen={typeOpen} />
               </TouchableOpacity>
-              {openDropdown === 'auditType' && (
+              {typeOpen && (
                 <View style={styles.dropdownMenu}>
                   <ScrollView
                     style={styles.dropdownScrollView}
@@ -399,18 +426,19 @@ export function AuditHistoryComplianceScreen({
                     showsVerticalScrollIndicator={true}
                   >
                     {AUDIT_TYPE_OPTIONS.map((opt, idx) => {
-                      const isSelected = selectedAuditType === opt;
+                      const isSelected = draft.type === opt;
                       return (
                         <TouchableOpacity
-                          key={opt}
+                          key={opt ?? 'ALL'}
+                          testID={`history.type.${opt ?? 'ALL'}`}
                           style={[
                             styles.dropdownItem,
                             isSelected && styles.dropdownItemActive,
                             idx === AUDIT_TYPE_OPTIONS.length - 1 && styles.dropdownItemLast,
                           ]}
                           onPress={() => {
-                            setSelectedAuditType(opt);
-                            setOpenDropdown(null);
+                            edit({ type: opt });
+                            setTypeOpen(false);
                           }}
                           activeOpacity={0.7}
                         >
@@ -420,7 +448,7 @@ export function AuditHistoryComplianceScreen({
                               isSelected && styles.dropdownItemTextActive,
                             ]}
                           >
-                            {opt}
+                            {typeLabel(opt)}
                           </Text>
                         </TouchableOpacity>
                       );
@@ -430,14 +458,15 @@ export function AuditHistoryComplianceScreen({
               )}
 
               {/* Field: Date Range */}
-              <Text style={styles.fieldLabel}>Date Range (From / To)</Text>
+              <Text style={styles.fieldLabel}>{t('auditFlow.history.dateRange')}</Text>
               <View style={styles.dateInputField}>
                 <TextInput
                   style={styles.dateInputText}
-                  placeholder="DD-MM-YYYY"
+                  testID="history.dateFrom"
+                  placeholder={t('auditFlow.history.datePlaceholder')}
                   placeholderTextColor={adminColors.placeholder}
-                  value={dateFrom}
-                  onChangeText={setDateFrom}
+                  value={draft.dateFrom}
+                  onChangeText={(v) => edit({ dateFrom: v })}
                 />
                 <CalendarIcon />
               </View>
@@ -445,34 +474,38 @@ export function AuditHistoryComplianceScreen({
               <View style={styles.dateInputField}>
                 <TextInput
                   style={styles.dateInputText}
-                  placeholder="DD-MM-YYYY"
+                  testID="history.dateTo"
+                  placeholder={t('auditFlow.history.datePlaceholder')}
                   placeholderTextColor={adminColors.placeholder}
-                  value={dateTo}
-                  onChangeText={setDateTo}
+                  value={draft.dateTo}
+                  onChangeText={(v) => edit({ dateTo: v })}
                 />
                 <CalendarIcon />
               </View>
 
               {/* Field: Score Range */}
-              <Text style={styles.fieldLabel}>Score Range (Min / Max)</Text>
+              <Text style={styles.fieldLabel}>{t('auditFlow.history.scoreRange')}</Text>
               <View style={styles.modalButtonsRow}>
                 <TextInput
                   style={[styles.numericInput, styles.halfFlex]}
-                  placeholder="Min"
+                  testID="history.minScore"
+                  placeholder={t('auditFlow.history.min')}
                   placeholderTextColor={adminColors.placeholder}
                   keyboardType="numeric"
-                  value={minScore}
-                  onChangeText={setMinScore}
+                  value={draft.minScore}
+                  onChangeText={(v) => edit({ minScore: v })}
                 />
                 <TextInput
                   style={[styles.numericInput, styles.halfFlex]}
-                  placeholder="Max"
+                  testID="history.maxScore"
+                  placeholder={t('auditFlow.history.max')}
                   placeholderTextColor={adminColors.placeholder}
                   keyboardType="numeric"
-                  value={maxScore}
-                  onChangeText={setMaxScore}
+                  value={draft.maxScore}
+                  onChangeText={(v) => edit({ maxScore: v })}
                 />
               </View>
+              {filterError !== null ? <Text style={styles.filterError}>{filterError}</Text> : null}
             </ScrollView>
 
             <View style={styles.modalButtonsRow}>
@@ -481,14 +514,15 @@ export function AuditHistoryComplianceScreen({
                 onPress={handleResetFilters}
                 activeOpacity={0.7}
               >
-                <Text style={styles.resetBtnText}>Reset</Text>
+                <Text style={styles.resetBtnText}>{t('auditFlow.history.reset')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.applyBtn}
-                onPress={() => setFilterModalVisible(false)}
+                testID="history.apply"
+                onPress={applyFilters}
                 activeOpacity={0.7}
               >
-                <Text style={styles.applyBtnText}>Apply</Text>
+                <Text style={styles.applyBtnText}>{t('auditFlow.history.apply')}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -566,14 +600,6 @@ const styles = StyleSheet.create({
   auditsList: {
     gap: adminSpacing.sm,
     marginBottom: adminSpacing.lg,
-  },
-  emptyContainer: {
-    padding: adminSpacing.md,
-    alignItems: 'center',
-  },
-  emptyText: {
-    ...adminType.body,
-    color: adminColors.muted,
   },
   auditCard: {
     backgroundColor: adminColors.card,
@@ -796,6 +822,11 @@ const styles = StyleSheet.create({
     ...adminType.body,
     color: adminColors.ink,
     flex: 1,
+  },
+  filterError: {
+    ...adminType.rowMeta,
+    color: adminColors.danger.text,
+    marginTop: adminSpacing.sm,
   },
   numericInput: {
     borderWidth: 1,

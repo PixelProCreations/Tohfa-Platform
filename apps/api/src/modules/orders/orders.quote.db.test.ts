@@ -4,12 +4,13 @@
  *  - a quote changes no stock, cart, slot or wallet row;
  *  - a full delivery slot is 409 SLOT_FULL at quote and at checkout.
  */
-import { beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { signAccessToken } from '../../auth/jwt.js';
 import { pool } from '../../db/pool.js';
-import { databaseReady, describeIfDatabase, newId } from '../../test/factories.js';
+import { ordersRepo } from './orders.repo.js';
+import { databaseReady, describeIfDatabase, newId, setHomeDeliveryForTests } from '../../test/factories.js';
 
 describeIfDatabase('BR-200: POST /v1/orders/quote (integration)', () => {
   const app = createApp();
@@ -79,8 +80,37 @@ describeIfDatabase('BR-200: POST /v1/orders/quote (integration)', () => {
     return r.rows[0];
   }
 
+  afterAll(async () => {
+    if (ready) await setHomeDeliveryForTests(false);
+  });
+
+  it('BR-21c: as shipped, home delivery is refused at quote and checkout with nothing written; pickup still works', async () => {
+    if (!ready) return;
+    const auth = { Authorization: `Bearer ${token}` };
+    const put = await request(app).put('/v1/cart').set(auth).send({ warehouseId, items: [{ productId: cropId, grade: 'GRADE_1', qtyKg: '3.333' }] });
+    expect(put.status).toBe(200);
+    const before = await snapshot();
+
+    const delivery = { fulfillmentType: 'HOME_DELIVERY', warehouseId, deliveryAddressId: addressId, deliveryDate: date, deliverySlot: 'EVENING_4_8', paymentMethod: 'WALLET' };
+    const quote = await request(app).post('/v1/orders/quote').set(auth).send(delivery);
+    expect(quote.status).toBe(501);
+    const checkout = await request(app).post('/v1/orders').set(auth).set('Idempotency-Key', newId()).send(delivery);
+    expect(checkout.status).toBe(501);
+    expect(await snapshot()).toEqual(before);
+
+    const pickup = await request(app).post('/v1/orders/quote').set(auth).send({ fulfillmentType: 'PICKUP', warehouseId, paymentMethod: 'WALLET' });
+    expect(pickup.status).toBe(200);
+    expect(pickup.body.deliveryFee).toBe('0.00');
+  });
+
+  it('BR-21c: a missing home_delivery_enabled setting means off', async () => {
+    const config = await ordersRepo.getDeliveryConfig({ query: async () => ({ rows: [] }) } as never);
+    expect(config.homeDeliveryEnabled).toBe(false);
+  });
+
   it('BR-200: quote is read-only and its total equals the placed order total; BR-201: full slot is SLOT_FULL', async () => {
     if (!ready) return;
+    await setHomeDeliveryForTests(true);
     const auth = { Authorization: `Bearer ${token}` };
     const put = await request(app).put('/v1/cart').set(auth).send({ warehouseId, items: [{ productId: cropId, grade: 'GRADE_1', qtyKg: '3.333' }] });
     expect(put.status).toBe(200);

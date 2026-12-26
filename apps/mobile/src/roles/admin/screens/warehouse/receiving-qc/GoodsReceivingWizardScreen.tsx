@@ -60,8 +60,9 @@
  * QC_PHOTO the moment it is picked, the check sends their upload ids
  * (`photoUploadIds`), and Continue / submit wait while one is uploading or has
  * failed; the server answers them as signed URLs, shown on the confirmation.
- * The receipt itself (GoodsReceiptCreate) still sends no photos. Rejection reasons are reference data
- * the API does not serve, so a rejection is explained in the defect notes.
+ * The receipt itself (GoodsReceiptCreate) still sends no photos. On a purchase
+ * order a rejection is explained in the defect notes; on a token delivery
+ * (BR-335, no order until the quality check) it needs one of the API's reason codes.
  * "Needs Attention" on a checklist row is sent as a failed row: the quality
  * check API takes pass / fail only (known data gap, explained on screen).
  *
@@ -91,8 +92,8 @@ import { UPLOAD_MAX_MEBIBYTES } from '@tohfa/shared-types';
 
 import { adminErrorKey } from '../../../api/errors';
 import type { Grade } from '../../../api/inventory';
-import type { CounterOfferCreate, CounterOfferDto, GoodsReceiptCreate, GoodsReceiptDto, QualityCheckCreate, QualityCheckResultDto, ShortfallReason } from '../../../api/receiving';
-import { SHORTFALL_REASONS } from '../../../api/receiving';
+import type { CounterOfferCreate, CounterOfferDto, DeliveryRejectionReason, GoodsReceiptCreate, GoodsReceiptDto, QualityCheckCreate, QualityCheckResultDto, ShortfallReason } from '../../../api/receiving';
+import { DELIVERY_REJECTION_REASONS, SHORTFALL_REASONS } from '../../../api/receiving';
 import { t, type TranslationKey } from '../../../i18n';
 import { formatKg, parseKgToGrams } from '../../../money/quantity';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
@@ -100,6 +101,7 @@ import { formatAdminDate, formatAdminDay } from '../../../utils/datetime';
 import { gradeLabel } from '../inventory/mappers';
 import {
   QC_DRAFT_PROBLEM_MESSAGE,
+  REJECTION_REASON_LABEL,
   SHORTFALL_NOTE_MAX,
   SHORTFALL_PROBLEM_MESSAGE,
   SHORTFALL_REASON_LABEL,
@@ -181,6 +183,7 @@ import type {
 export interface ReceivingWrites {
   createReceipt: (body: GoodsReceiptCreate, idempotencyKey: string) => Promise<GoodsReceiptDto>;
   receiptsOfPurchaseOrder: (purchaseOrderId: string) => Promise<readonly GoodsReceiptDto[]>;
+  receiptsOfListing: (listingNumber: string) => Promise<readonly GoodsReceiptDto[]>;
   getReceipt: (id: string) => Promise<GoodsReceiptDto>;
   recordQualityCheck: (id: string, body: QualityCheckCreate, idempotencyKey: string) => Promise<QualityCheckResultDto>;
   createCounterOffer: (id: string, body: CounterOfferCreate, idempotencyKey: string) => Promise<CounterOfferDto>;
@@ -189,7 +192,7 @@ export interface ReceivingWrites {
 export interface GoodsReceivingWizardScreenProps extends WarehouseScreenBaseProps {
   /** Step to open on. A step the admin may not perform falls through to the next allowed one. */
   initialStep: ReceivingWizardStep;
-  /** The purchase order being received (GET /admin/purchase-orders/{id}). */
+  /** What is received: a purchase order (GET /admin/purchase-orders/{id}), or a token delivery (BR-335). */
   shipment: WizardShipmentData;
   /** Names the batch's warehouse on the result card (the scope's own, or GET /warehouses for Main). */
   naming?: WarehouseNaming | undefined;
@@ -422,6 +425,10 @@ export function GoodsReceivingWizardScreen({
   const [moisturePct, setMoisturePct] = useState('');
   const [visualScore, setVisualScore] = useState('');
   const [defectNotes, setDefectNotes] = useState('');
+  // BR-335, a token delivery: why weight was rejected, and an optional new price for the passed weight.
+  const isTokenDelivery = ship.delivery !== undefined;
+  const [rejectionReason, setRejectionReason] = useState<DeliveryRejectionReason | undefined>(undefined);
+  const [newPriceInput, setNewPriceInput] = useState('');
 
   // Quality Check Photos (BR-314): uploaded when picked; the check sends their upload ids.
   const [qcPhotos, dispatchQcPhoto] = useReducer(qcPhotosReducer, initialQcPhotosState);
@@ -496,7 +503,11 @@ export function GoodsReceivingWizardScreen({
     visualScore,
     defectNotes,
     storageLocation: selectedLocationCode,
+    tokenDelivery: isTokenDelivery,
+    rejectionReasonCode: rejectionReason,
+    newPriceInput: canCounter ? newPriceInput : '',
   };
+  const offersNewPrice = isTokenDelivery && canCounter && (acceptedGrams ?? 0) > 0 && newPriceInput.trim() !== '';
   const draftProblem = canQc ? qcDraftProblem(qcDraft) : grossGrams === null ? 'quantities' : null;
 
   // A ref, not only state: a second tap in the same frame must not start a second submit.
@@ -511,15 +522,16 @@ export function GoodsReceivingWizardScreen({
     if (submittingRef.current || draftProblem !== null || shortfallProblem !== null || qcPhotosHold !== null || grossGrams === null) return;
     submittingRef.current = true;
     setIsSubmitting(true);
-    const createBody = buildGoodsReceiptBody({ purchaseOrderId: ship.purchaseOrderId, warehouseId, grossGrams, vehicleNumber, shortageGrams, shortfallReason, shortfallNote });
+    const createBody = buildGoodsReceiptBody({ purchaseOrderId: ship.purchaseOrderId, delivery: ship.delivery, warehouseId, grossGrams, vehicleNumber, shortageGrams, shortfallReason, shortfallNote });
     // BR-314: the finished photos' upload ids only; a retry re-sends the same ids, nothing is uploaded again.
     const qcBody = canQc ? withQcPhotos(buildQualityCheckBody(qcDraft), qcPhotoUploadIds(qcPhotos)) : null;
     const outcome = await submitReceiving(
       submission,
-      { purchaseOrderId: ship.purchaseOrderId, createBody, qcBody },
+      { purchaseOrderId: ship.purchaseOrderId, listingNumber: ship.delivery?.listingNumber, createBody, qcBody },
       {
         createReceipt: body => writes.createReceipt(body, keyRing.createKey(body)),
         receiptsOfPurchaseOrder: writes.receiptsOfPurchaseOrder,
+        receiptsOfListing: writes.receiptsOfListing,
         getReceipt: writes.getReceipt,
         recordQualityCheck: (id, body) => writes.recordQualityCheck(id, body, keyRing.qcKey(id, body)),
       },
@@ -572,6 +584,7 @@ export function GoodsReceivingWizardScreen({
       product: expectedProduct,
       warehouseName: destinationName,
       storageLabel: selectedLocationCode === undefined ? undefined : storageLocationLabel(selectedLocationCode, storageLocations),
+      tokenDelivery: isTokenDelivery ? (offersNewPrice ? 'offer' : 'order') : undefined,
     });
     Alert.alert(confirmation.title, confirmation.body, [
       { text: t('receiving.confirm.cancel'), style: 'cancel' },
@@ -639,6 +652,46 @@ export function GoodsReceivingWizardScreen({
       <Text style={styles.gateHint}>{t(SHORTFALL_PROBLEM_MESSAGE[shortfallProblem], { max: SHORTFALL_NOTE_MAX })}</Text>
     ) : null;
 
+  /** BR-335: the rejection reason of a token delivery, asked as soon as a weight is rejected. */
+  const rejectionReasonSection = () =>
+    !isTokenDelivery || (rejectedGrams ?? 0) <= 0 ? null : (
+      <>
+        <Text style={styles.sectionHeader}>{t('receiving.token.reasonTitle')}</Text>
+        <View style={styles.issueTypeListCard}>
+          {DELIVERY_REJECTION_REASONS.map((reason, idx) => {
+            const isSelected = reason === rejectionReason;
+            return (
+              <TouchableOpacity
+                key={reason}
+                style={[styles.issueTypeRow, idx === DELIVERY_REJECTION_REASONS.length - 1 && styles.noBorder]}
+                onPress={() => setRejectionReason(reason)}
+                activeOpacity={0.75}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: isSelected }}
+              >
+                <View style={[styles.radioOuterCircle, isSelected && styles.radioOuterCircleSelected]}>
+                  {isSelected && <View style={styles.radioInnerCircle} />}
+                </View>
+                <Text style={[styles.issueTypeText, isSelected && styles.issueTypeTextSelected]}>{t(REJECTION_REASON_LABEL[reason])}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </>
+    );
+
+  /** BR-335: what confirming does about the purchase order of a token delivery. */
+  const tokenOrderNotice = () =>
+    !isTokenDelivery || !canQc || acceptedGrams === null ? null : (
+      <NoticeBox
+        text={
+          acceptedGrams === 0
+            ? t('receiving.token.confirm.none')
+            : t(offersNewPrice ? 'receiving.token.confirm.offer' : 'receiving.token.confirm.order', { qty: kg(acceptedGrams) })
+        }
+      />
+    );
+
   const pickFrom = (title: string, options: readonly { label: string; onPick: () => void }[]) => {
     Alert.alert(title, undefined, [
       ...options.map(o => ({ text: o.label, onPress: o.onPick })),
@@ -662,7 +715,8 @@ export function GoodsReceivingWizardScreen({
     counterQuantityGrams === null
       ? null
       : buildCounterOfferBody({ priceInput: counterPrice, quantityGrams: counterQuantityGrams, message: counterReason });
-  const canOfferCounter = canCounter && recordedReceipt !== null && (counterQuantityGrams ?? 0) > 0;
+  // BR-335.9: a token delivery's new price goes with its quality check; the order exists once that is done.
+  const canOfferCounter = canCounter && !isTokenDelivery && recordedReceipt !== null && (counterQuantityGrams ?? 0) > 0;
 
   const sendCounterOffer = async () => {
     if (recordedReceipt === null || counterBody === null || counterSending) return;
@@ -1633,6 +1687,7 @@ export function GoodsReceivingWizardScreen({
      SCREEN 4B: Partial Acceptance (Sub-screen of Decision)
      ────────────────────────────────────────────────────────── */
   if (currentStep === 'partial_acceptance') {
+    const partialBlocked = !partialValid || (isTokenDelivery && rejectionReason === undefined);
     return (
       <View style={styles.container}>
         {header('Partial Acceptance / Rejection', `${receiptCode} · Product-level decision`)}
@@ -1680,10 +1735,12 @@ export function GoodsReceivingWizardScreen({
             <Text style={styles.problemText}>{t('receiving.wizard.partialInvalid')}</Text>
           ) : null}
 
+          {partialValid ? rejectionReasonSection() : null}
+
           {/* The rejection is explained in the defect notes (the server needs a reason for any rejected weight). */}
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionHeader}>{t('receiving.wizard.defectNotesLabel')}</Text>
-            <Text style={styles.requiredTag}>Required</Text>
+            {isTokenDelivery ? null : <Text style={styles.requiredTag}>Required</Text>}
           </View>
           <TextInput
             style={styles.describeIssueInput}
@@ -1701,9 +1758,9 @@ export function GoodsReceivingWizardScreen({
 
         <View style={styles.bottomBar}>
           <TouchableOpacity
-            style={[styles.primaryCtaBtn, !partialValid && styles.primaryCtaBtnDisabled]}
+            style={[styles.primaryCtaBtn, partialBlocked && styles.primaryCtaBtnDisabled]}
             activeOpacity={0.85}
-            disabled={!partialValid}
+            disabled={partialBlocked}
             onPress={() => goToStep('receipt_summary')}
           >
             <Text style={styles.primaryCtaText}>Continue to Summary  →</Text>
@@ -1794,6 +1851,7 @@ export function GoodsReceivingWizardScreen({
               </View>
 
               {/* A rejection needs a reason (the server refuses one without), so it can be given or edited here. */}
+              {rejectionReasonSection()}
               {(rejectedGrams ?? 0) > 0 ? (
                 <>
                   <Text style={styles.inputLabel}>{t('receiving.wizard.defectNotesLabel')}</Text>
@@ -1810,6 +1868,20 @@ export function GoodsReceivingWizardScreen({
               ) : null}
             </>
           )}
+
+          {isTokenDelivery && canQc && canCounter && (acceptedGrams ?? 0) > 0 ? (
+            <>
+              <Text style={styles.inputLabel}>{t('receiving.token.newPriceLabel')}</Text>
+              <TextInput
+                style={[styles.textInput, { marginBottom: adminSpacing.lg }]}
+                value={newPriceInput}
+                onChangeText={text => setNewPriceInput(text.replace(/[^0-9.]/g, ''))}
+                keyboardType="decimal-pad"
+                accessibilityLabel={t('receiving.token.newPriceLabel')}
+              />
+            </>
+          ) : null}
+          {tokenOrderNotice()}
 
           {!canQc ? <NoticeBox text={t('receiving.wizard.noQcPermission')} /> : null}
 
@@ -1998,7 +2070,8 @@ export function GoodsReceivingWizardScreen({
             ))}
           </View>
 
-          <NoticeBox text={t('receiving.batchReview.codeNotice')} />
+          {offersNewPrice ? null : <NoticeBox text={t('receiving.batchReview.codeNotice')} />}
+          {tokenOrderNotice()}
 
           {draftProblem !== null ? <Text style={styles.problemText}>{t(QC_DRAFT_PROBLEM_MESSAGE[draftProblem])}</Text> : null}
           {shortfallProblem !== null ? (
@@ -2093,6 +2166,22 @@ export function GoodsReceivingWizardScreen({
           {isRecordedOnly ? <Text style={styles.confirmationSub}>{t('receiving.wizard.recordedAwaitingQc')}</Text> : null}
 
           {decisionTable(accepted, rejected)}
+
+          {isTokenDelivery && qc !== undefined && (rejected ?? 0) > 0 && rejectionReason !== undefined ? (
+            <View style={styles.whiteCard}>
+              <Text style={styles.confirmationCardLabel}>{t('receiving.token.reasonTitle')}</Text>
+              <Text style={styles.confirmationCardValue}>{t(REJECTION_REASON_LABEL[rejectionReason])}</Text>
+            </View>
+          ) : null}
+
+          {result.qc?.purchaseOrder ? (
+            <View style={styles.whiteCard}>
+              <Text style={styles.confirmationCardLabel}>{t('receiving.token.orderCreated')}</Text>
+              <Text style={styles.confirmationCardValue}>{result.qc.purchaseOrder.poNumber}</Text>
+            </View>
+          ) : null}
+
+          {result.qc?.counterOffer ? <NoticeBox text={t('receiving.token.offerSent')} /> : null}
 
           {isPartialAccept && qc?.defectNotes ? (
             <View style={styles.whiteCard}>

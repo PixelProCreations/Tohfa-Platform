@@ -204,6 +204,10 @@ export interface ComplianceCountsRow {
   redFlaggedFarmers: number;
   openMajorFindings: number;
   scheduledThisQuarter: number;
+  /** BR-336: this fiscal year's audits by status. */
+  scheduledAudits: number;
+  inProgressAudits: number;
+  completedAudits: number;
 }
 
 /** completedCount filter the service derives from a complianceStatus filter. */
@@ -854,7 +858,10 @@ export const auditsRepo: AuditsRepo = {
            WHERE fy.status <> 'CANCELLED' AND af.severity = 'MAJOR' AND af.resolved_at IS NULL)::int AS open_major_findings,
          (CASE WHEN $${cq}::smallint IS NULL THEN 0 ELSE
            (SELECT count(*) FROM fy WHERE fy.quarter = $${cq}::smallint AND fy.status <> 'CANCELLED')
-          END)::int AS scheduled_this_quarter`,
+          END)::int AS scheduled_this_quarter,
+         (SELECT count(*) FROM fy WHERE fy.status = 'SCHEDULED')::int AS scheduled_audits,
+         (SELECT count(*) FROM fy WHERE fy.status = 'IN_PROGRESS')::int AS in_progress_audits,
+         (SELECT count(*) FROM fy WHERE fy.status = 'COMPLETED')::int AS completed_audits`,
       params,
     );
     const row = result.rows[0] ?? {};
@@ -868,6 +875,9 @@ export const auditsRepo: AuditsRepo = {
       redFlaggedFarmers: n('red_flagged_farmers'),
       openMajorFindings: n('open_major_findings'),
       scheduledThisQuarter: n('scheduled_this_quarter'),
+      scheduledAudits: n('scheduled_audits'),
+      inProgressAudits: n('in_progress_audits'),
+      completedAudits: n('completed_audits'),
     };
   },
 

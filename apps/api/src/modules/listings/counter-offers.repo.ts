@@ -16,7 +16,8 @@
 import { ScopeLevel } from '@tohfa/shared-types';
 import { writeAuditLog, type AuditEntry } from '../../audit/auditLog.js';
 import type { Executor } from '../../db/pool.js';
-import { scopedWhere, type ResolvedScope } from '../../rbac/requirePermission.js';
+import { loadRbac } from '../../rbac/loadRbac.js';
+import { scopedWhere, type ResolvedScope, type ScopedWhere } from '../../rbac/requirePermission.js';
 import type { ListAdminQueueQuery } from './counter-offers.schema.js';
 
 export type CounterActor = 'ADMIN' | 'FARMER';
@@ -139,6 +140,28 @@ const LISTING_COLUMNS = `
   l.created_at AS "createdAt", l.updated_at AS "updatedAt"
 `;
 
+/**
+ * BR-332: true for a role whose scope dimension in docs/rbac.json is the zone (today only
+ * FARMER_ADMIN). Asked of the role definition, never of a role name.
+ */
+export function isZoneConfined(scope: ResolvedScope): boolean {
+  return loadRbac().rolesByCode.get(scope.roleCode)?.scopeDimension === 'zone_id';
+}
+
+/**
+ * BR-332 / BR-227: which listings a scope reaches, on the farmer's zone (`f.zone_id`).
+ *
+ * A zone-confined role is filtered at EVERY scope level: `scopedWhere` leaves a `conditional` scope
+ * with no zones unfiltered (requirePermission refuses it earlier with a 403), so that case is closed
+ * here for callers that are not a route. A farmer with no zone is in nobody's zone.
+ */
+function listingZoneFilter(scope: ResolvedScope, startIndex: number): ScopedWhere {
+  const confined = isZoneConfined(scope);
+  if (confined && scope.zoneIds.length === 0) return { sql: 'FALSE', params: [], nextIndex: startIndex };
+  if (confined || scope.level === ScopeLevel.OWN) return scopedWhere(scope, { zoneColumn: 'f.zone_id', startIndex });
+  return { sql: 'TRUE', params: [], nextIndex: startIndex };
+}
+
 export const counterOffersRepo = {
   /**
    * BR-10: the window length lives in system_config, never in a literal.
@@ -164,16 +187,51 @@ export const counterOffersRepo = {
     return Number.isFinite(parsed) ? parsed : Number.NaN;
   },
 
-  async findAdminListing(db: Executor, id: string): Promise<AdminListingView | null> {
+  /**
+   * One listing. `scope` is required so that a new caller has to decide: an admin action passes its
+   * scope and gets null for a listing outside its zones (BR-332); null means "no admin scope applies"
+   * (the farmer path checks ownership itself, the expiry sweep is a job).
+   */
+  async findAdminListing(
+    db: Executor,
+    id: string,
+    scope: ResolvedScope | null,
+  ): Promise<AdminListingView | null> {
+    const zone = scope === null ? { sql: 'TRUE', params: [] } : listingZoneFilter(scope, 2);
     const res = await db.query<AdminListingView>(
       `SELECT ${LISTING_COLUMNS}
        FROM produce_listings l
        JOIN farmers f ON f.id = l.farmer_id
-       WHERE l.id = $1 AND l.deleted_at IS NULL
+       WHERE l.id = $1 AND l.deleted_at IS NULL AND ${zone.sql}
        LIMIT 1`,
-      [id],
+      [id, ...zone.params],
     );
     return res.rows[0] ?? null;
+  },
+
+  /**
+   * BR-332: the warehouse linked to the farmer's zone (zones.warehouse_id), or null when the farmer
+   * has no zone, the zone is retired or has no warehouse, or that warehouse is inactive or deleted.
+   */
+  async findUsableZoneWarehouse(db: Executor, farmerId: string): Promise<string | null> {
+    const res = await db.query<{ id: string }>(
+      `SELECT w.id
+         FROM farmers f
+         JOIN zones z ON z.id = f.zone_id AND z.is_active AND z.deleted_at IS NULL
+         JOIN warehouses w ON w.id = z.warehouse_id AND w.is_active AND w.deleted_at IS NULL
+        WHERE f.id = $1`,
+      [farmerId],
+    );
+    return res.rows[0]?.id ?? null;
+  },
+
+  /** BR-332: the warehouse exists, is active and is not deleted. */
+  async isWarehouseUsable(db: Executor, warehouseId: string): Promise<boolean> {
+    const res = await db.query(
+      `SELECT 1 FROM warehouses WHERE id = $1 AND is_active AND deleted_at IS NULL`,
+      [warehouseId],
+    );
+    return res.rows.length === 1;
   },
 
   async findLatestPendingOffer(
@@ -225,6 +283,20 @@ export const counterOffersRepo = {
       [listingId],
     );
     return res.rows[0]?.exists === true;
+  },
+
+  /** BR-335.9: the quantity that passed the check of the listing's token delivery; null when there is none. */
+  async findDeliveredQuantity(db: Executor, listingId: string): Promise<string | null> {
+    const res = await db.query<{ accepted: string }>(
+      `SELECT accepted_qty_kg::text AS "accepted" FROM goods_receipts WHERE listing_id = $1`,
+      [listingId],
+    );
+    return res.rows[0]?.accepted ?? null;
+  },
+
+  async findCropName(db: Executor, cropId: string): Promise<string | null> {
+    const res = await db.query<{ name: string }>(`SELECT name FROM crop_master WHERE id = $1`, [cropId]);
+    return res.rows[0]?.name ?? null;
   },
 
   /** BR-11 caps FARMER counters; admin rows do not count toward the limit. */
@@ -340,7 +412,8 @@ export const counterOffersRepo = {
       values,
     );
     if (res.rowCount === 0) return null;
-    return this.findAdminListing(db, id);
+    // Re-read of the row this statement just changed; the caller already checked its scope.
+    return this.findAdminListing(db, id, null);
   },
 
   /**
@@ -446,8 +519,8 @@ export const counterOffersRepo = {
     const values: unknown[] = [];
     let idx = 1;
 
-    if (scope && scope.level === ScopeLevel.OWN) {
-      const zoneFilter = scopedWhere(scope, { zoneColumn: 'f.zone_id', startIndex: idx });
+    if (scope) {
+      const zoneFilter = listingZoneFilter(scope, idx);
       conditions.push(zoneFilter.sql);
       values.push(...zoneFilter.params);
       idx = zoneFilter.nextIndex;
@@ -652,8 +725,8 @@ export const counterOffersRepo = {
   ): Promise<unknown | null> {
     const conditions: string[] = ['l.id = $1', 'l.deleted_at IS NULL'];
     const values: unknown[] = [id];
-    if (scope && scope.level === ScopeLevel.OWN) {
-      const zoneFilter = scopedWhere(scope, { zoneColumn: 'f.zone_id', startIndex: 2 });
+    if (scope) {
+      const zoneFilter = listingZoneFilter(scope, 2);
       conditions.push(zoneFilter.sql);
       values.push(...zoneFilter.params);
     }
