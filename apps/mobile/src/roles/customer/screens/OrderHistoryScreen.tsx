@@ -135,6 +135,16 @@ export const OrderHistoryScreen: React.FC<OrderHistoryScreenProps> = ({
             <View style={styles.arrivePill}>
               <Text style={styles.arrivePillText}>{activeOrderBadge(item)}</Text>
             </View>
+            {item.status === 'PENDING_PAYMENT' && (
+              <TouchableOpacity
+                testID={`order-pay-${item.id}`}
+                activeOpacity={0.8}
+                onPress={() => onNavigate?.('Checkout', { orderId: item.id })}
+                style={styles.payNowPill}
+              >
+                <Text style={styles.payNowPillText}>{t('customer.orders.history.payNow')}</Text>
+              </TouchableOpacity>
+            )}
           </View>
         ) : (
           <View style={styles.viewDetailsRow}>
@@ -356,6 +366,18 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: customerColors.brand,
     fontFamily: customerFonts.regular,
+  },
+  payNowPill: {
+    backgroundColor: customerColors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: customerRadius.pill,
+  },
+  payNowPillText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: customerColors.white,
+    fontFamily: customerFonts.semibold,
   },
   viewDetailsRow: {
     flexDirection: 'row',

@@ -287,6 +287,7 @@ describe('CheckoutScreen gateway payment (BR-220..BR-224)', () => {
   });
 
   it('BR-223: cash on delivery/shop is visible but disabled; a PAYMENT_METHOD_DISABLED reply is not treated as "no home delivery"', async () => {
+    checkoutDraftStore.setHomeDeliveryDisabled(false);
     mockPost((path) => (path === '/orders/quote' ? QUOTE : problem(422, 'PAYMENT_METHOD_DISABLED')));
     const onGoBack = vi.fn();
     const root = await renderWith(qc, <CheckoutScreen onGoBack={onGoBack} />);

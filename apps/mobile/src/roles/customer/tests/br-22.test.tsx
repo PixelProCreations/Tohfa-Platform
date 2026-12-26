@@ -124,7 +124,22 @@ describe('Cart', () => {
     expect(textOf(root)).not.toMatch(/Royal Gala|Fuji|Suresh/);
   });
 
-  it('home delivery needs a slot; full slots are disabled; checkout hands the draft over', async () => {
+  it('BR-21c: home delivery is not offered; the cart opens on pickup and checks out as pickup', async () => {
+    routes(cart());
+    const onNavigate = vi.fn();
+    const root = await renderWith(qc, <CartScreen onNavigate={onNavigate} />);
+    expect(hasTestId(root, 'mode-home')).toBe(false);
+    expect(hasTestId(root, 'slot-EVENING_4_8')).toBe(false);
+    expect(hasTestId(root, 'mode-pickup')).toBe(true);
+    expect(hasTestId(root, 'mode-customize')).toBe(true);
+    expect(hasTestId(root, 'pickup-nearest')).toBe(true);
+    await press(root, 'cart-checkout');
+    expect(onNavigate).toHaveBeenCalledWith('Checkout');
+    expect(checkoutDraftStore.get().draft).toEqual({ fulfillmentType: 'WAREHOUSE_PICKUP', warehouseId: 'w1' });
+  });
+
+  it('when home delivery is switched on: it needs a slot; full slots are disabled; checkout hands the draft over', async () => {
+    checkoutDraftStore.setHomeDeliveryDisabled(false);
     routes(cart());
     const onNavigate = vi.fn();
     const root = await renderWith(qc, <CartScreen onNavigate={onNavigate} />);

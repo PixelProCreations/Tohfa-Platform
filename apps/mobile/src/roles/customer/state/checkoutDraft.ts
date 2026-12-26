@@ -9,6 +9,12 @@
 import { useSyncExternalStore } from 'react';
 import type { CheckoutInput, DeliverySlot, FulfillmentType } from '../api/orders';
 
+/**
+ * BR-21 (owner decision 2026-12-26): warehouse pickup only. To offer home delivery again, set this to
+ * true and `system_config.home_delivery_enabled` to true on the server, which refuses it otherwise.
+ */
+export const HOME_DELIVERY_OFFERED = false;
+
 export interface CheckoutDraft {
   fulfillmentType: FulfillmentType;
   /** Pickup point id = warehouse id (stock is per warehouse). */
@@ -23,11 +29,11 @@ interface DraftState {
   draft: CheckoutDraft | null;
   /** One-shot banner for the cart screen. */
   notice: string | null;
-  /** Server said home delivery is disabled (501): offer pickup only. */
+  /** Not offered (above), or the server said it is disabled (501): pickup only. */
   homeDeliveryDisabled: boolean;
 }
 
-let state: DraftState = { draft: null, notice: null, homeDeliveryDisabled: false };
+let state: DraftState = { draft: null, notice: null, homeDeliveryDisabled: !HOME_DELIVERY_OFFERED };
 const listeners = new Set<() => void>();
 
 function emit(next: Partial<DraftState>): void {
@@ -49,7 +55,7 @@ export const checkoutDraftStore = {
     };
   },
   /** Test helper. */
-  reset: (): void => emit({ draft: null, notice: null, homeDeliveryDisabled: false }),
+  reset: (): void => emit({ draft: null, notice: null, homeDeliveryDisabled: !HOME_DELIVERY_OFFERED }),
 };
 
 export function useCheckoutDraftState(): DraftState {
