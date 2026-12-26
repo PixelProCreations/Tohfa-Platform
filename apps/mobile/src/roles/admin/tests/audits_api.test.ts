@@ -40,6 +40,7 @@ import {
   updateAuditFinding,
   updateAuditTierThresholds,
 } from '../api/audits';
+import { getAuditInspection, saveInspectionStep } from '../api/auditInspection';
 import { ADMIN_REQUEST_TIMEOUT_MS } from '../api/http';
 
 const requestMock = vi.mocked(request);
@@ -96,6 +97,11 @@ describe('listAudits', () => {
         '&fiscalYear=2026-27&quarter=3&scheduledFrom=2026-10-01T00%3A00%3A00Z&scheduledTo=2026-12-31T23%3A59%3A59Z' +
         '&redFlagged=false&overdue=true&hasOpenMajorFindings=true&sort=scheduledFor&cursor=c-1&limit=50',
     );
+  });
+
+  it('BR-336: sends the text and the score range', async () => {
+    await listAudits({ q: 'Test', minScore: 0, maxScore: 80 });
+    expect(lastCall()[0]).toBe('/admin/audits?q=Test&minScore=0&maxScore=80');
   });
 
   it('drops an empty status list instead of sending status=', async () => {
@@ -225,5 +231,15 @@ describe('getAuditReportUrl', () => {
       url: signed,
       contentType: 'application/pdf',
     });
+  });
+});
+
+describe('BR-336: inspection', () => {
+  it('BR-336: reads all steps and saves one', async () => {
+    await getAuditInspection(AUDIT);
+    expect(lastCall()[0]).toBe(`/admin/audits/${AUDIT}/inspection`);
+    await saveInspectionStep(AUDIT, 11, { expectedVersion: 2, data: { remarks: null }, reportStorageKey: 'k' });
+    expect(lastCall()[0]).toBe(`/admin/audits/${AUDIT}/inspection/steps/11`);
+    expect(lastCall()[1]).toMatchObject({ method: 'PUT', body: { expectedVersion: 2, data: { remarks: null }, reportStorageKey: 'k' } });
   });
 });

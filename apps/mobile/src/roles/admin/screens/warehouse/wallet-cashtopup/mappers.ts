@@ -415,7 +415,6 @@ export function toAttentionIssues(item: FlaggedWalletItemDto): AttentionIssue[] 
       time: `${item.recentTxnCount} recent transactions`,
       description: card.description,
       diagnostics: `Flag: ${flag} · Wallet status: ${item.status} · Owner: ${item.ownerType}`,
-      primaryAction: 'Acknowledge & Close Day Variance',
       ...(flag === 'PENDING_RECONCILIATION' ? { secondaryAction: 'Open Daily Cash Summary' } : {}),
     };
   });

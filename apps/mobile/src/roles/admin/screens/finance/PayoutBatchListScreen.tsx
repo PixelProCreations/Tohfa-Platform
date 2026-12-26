@@ -1,11 +1,11 @@
 // Design id: M13-S05
 /**
- * Payout Batch List Screen for Accounts & Finance (Super Admin).
+ * Payout Batch List Screen for Accounts & Finance.
  *
  * Implements the full Payout Batch lifecycle matching mockups:
  * - Payout Batch List with OverviewDashboardCard KPIs, filters, search & batch cards (Images 2 & 3)
  * - Payout Batch Details with batch breakdown and farmer payout list (Image 4)
- * - Payout Transaction Details with calculation breakdown & audit timeline (Image 5)
+ * - A farmer payout opens PayoutDetailScreen (GET /admin/payouts/{id})
  *
  * Strictly adheres to TOHFA Admin Design Tokens (adminColors, adminRadius, adminSpacing, adminType).
  * No raw hex or rgba color literals.
@@ -37,6 +37,8 @@ import {
   OverviewCardsGrid,
   OverviewDashboardCard,
 } from '../../components/OverviewDashboardCard';
+import { useStepBack } from '../warehouse/useFlowBack';
+import { PayoutDetailScreen } from './PayoutDetailScreen';
 import { WalletScreen } from '../warehouse/wallet-cashtopup/WalletParts';
 import { useAdminQuery } from '../../api/hooks';
 import { adminKeys } from '../../api/queryKeys';
@@ -133,33 +135,11 @@ function CoinsStackIcon({ size = 20, color = adminColors.brand }: { size?: numbe
   );
 }
 
-function BuildingBankIcon({ size = 22, color = adminColors.brand }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M3 21h18M3 10h18M5 10v8M9 10v8M15 10v8M19 10v8M12 3l9 7H3l9-7z" stroke={color} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
 function CheckCircleFilledIcon({ size = 18, color = adminColors.success.text }: { size?: number; color?: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Circle cx="12" cy="12" r="10" fill={adminColors.success.bg} stroke={color} strokeWidth="1.8" />
       <Path d="M8 12l2.5 2.5L16 9" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function RefreshSyncIcon({ size = 18, color = adminColors.brand }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M21.5 2v6h-6M21.34 15.57a10 10 0 11-.57-8.38l.73.81"
-        stroke={color}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
     </Svg>
   );
 }
@@ -340,6 +320,13 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
   const [selectedFarmer, setSelectedFarmer] = useState<FarmerPayoutItem | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  useStepBack(selectedFarmer?.id ?? selectedBatch?.id ?? 'list', () => {
+    if (selectedFarmer !== null) setSelectedFarmer(null);
+    else if (selectedBatch !== null) setSelectedBatch(null);
+    else return false;
+    return true;
+  });
+
   const handleCopy = (text: string) => {
     Clipboard.setString(text);
     setCopiedId(text);
@@ -397,214 +384,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
   // VIEW 3: PAYOUT TRANSACTION DETAILS (Image 5)
   // ═══════════════════════════════════════════════════════════════════════════
   if (selectedFarmer) {
-    return (
-      <WalletScreen
-        title="Payout Transaction details"
-        subtitle="Super Admin · Transaction Breakdown"
-        onBack={() => setSelectedFarmer(null)}
-      >
-        <ScrollView contentContainerStyle={styles.detailScroll} showsVerticalScrollIndicator={false}>
-          {/* Transaction Status Box */}
-          <View style={styles.transStatusBox}>
-            <View style={styles.transStatusIconWrap}>
-              <BuildingBankIcon size={24} color={adminColors.brand} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.transStatusHead}>Transaction Status</Text>
-              <Text style={styles.transStatusSub}>
-                Payment has been successfully completed, reconciled with the bank, and settled.
-              </Text>
-            </View>
-          </View>
-
-          {/* Transaction details Card */}
-          <View style={styles.detailCard}>
-            <View style={styles.detailSectionHeaderRow}>
-              <RefreshSyncIcon size={18} color={adminColors.brand} />
-              <Text style={styles.detailSectionTitle}>Transaction details</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Transaction no</Text>
-              <TouchableOpacity
-                style={styles.copyRow}
-                onPress={() => handleCopy(selectedFarmer.utrTxn)}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.detailValueBold}>{selectedFarmer.utrTxn}</Text>
-                <CopyIcon size={15} color={copiedId === selectedFarmer.utrTxn ? adminColors.success.text : adminColors.brand} />
-              </TouchableOpacity>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Payout Ref.</Text>
-              <Text style={styles.detailValue}>{selectedFarmer.payoutNumber}</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Settlement Ref</Text>
-              <Text style={styles.detailValue}>{selectedFarmer.settlementRef}</Text>
-            </View>
-            <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
-              <Text style={styles.detailLabel}>Settlement Date</Text>
-              <Text style={styles.detailValue}>{selectedFarmer.dateStr}</Text>
-            </View>
-          </View>
-
-          {/* Payout Details Card */}
-          <View style={styles.detailCard}>
-            <View style={styles.detailSectionHeaderRow}>
-              <CoinsStackIcon size={18} color={adminColors.brand} />
-              <Text style={styles.detailSectionTitle}>Payout Details</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Farmer</Text>
-              <Text style={styles.detailValueBold}>{selectedFarmer.farmerName}</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Purchase order</Text>
-              <Text style={styles.detailValue}>{selectedFarmer.purchaseOrder}</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Produce</Text>
-              <Text style={styles.detailValue}>{selectedFarmer.produce}</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Quantity</Text>
-              <Text style={styles.detailValue}>{selectedFarmer.quantityKg}</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Grades</Text>
-              <Text style={styles.detailValue}>Grade 1, Grade 2</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Unit Price</Text>
-              <Text style={styles.detailValue}>{selectedFarmer.unitPrice}</Text>
-            </View>
-            <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
-              <Text style={styles.detailLabel}>Purchase Value</Text>
-              <Text style={styles.detailValueBold}>{selectedFarmer.amount}</Text>
-            </View>
-          </View>
-
-          {/* Payout Calculation Card */}
-          <View style={styles.detailCard}>
-            <View style={styles.detailSectionHeaderRow}>
-              <CoinsStackIcon size={18} color={adminColors.brand} />
-              <Text style={styles.detailSectionTitle}>Payout Calculation</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Accepted Produce Value</Text>
-              <Text style={styles.detailValue}>{selectedFarmer.amount}</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Purchase order</Text>
-              <Text style={styles.detailValue}>₹0.00</Text>
-            </View>
-            <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
-              <Text style={[styles.detailLabel, { fontWeight: '700', color: adminColors.ink }]}>Net Payout Amount</Text>
-              <Text style={[styles.detailValueBold, { color: adminColors.brand, fontSize: 16 }]}>
-                {selectedFarmer.amount}
-              </Text>
-            </View>
-          </View>
-
-          {/* Transaction & Payment Information Card */}
-          <View style={styles.detailCard}>
-            <View style={styles.detailSectionHeaderRow}>
-              <RefreshSyncIcon size={18} color={adminColors.brand} />
-              <Text style={styles.detailSectionTitle}>Transaction & Payment Information</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Payment method</Text>
-              <Text style={styles.detailValue}>{selectedFarmer.paymentMode}</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>UTR / Transaction ID</Text>
-              <TouchableOpacity
-                style={styles.copyRow}
-                onPress={() => handleCopy(selectedFarmer.utrTxn)}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.detailValueBold}>{selectedFarmer.utrTxn}</Text>
-                <CopyIcon size={15} color={adminColors.brand} />
-              </TouchableOpacity>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Settlement Reference</Text>
-              <TouchableOpacity
-                style={styles.copyRow}
-                onPress={() => handleCopy(selectedFarmer.settlementRef)}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.detailValueBold}>{selectedFarmer.settlementRef}</Text>
-                <CopyIcon size={15} color={adminColors.brand} />
-              </TouchableOpacity>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Initiated On</Text>
-              <Text style={styles.detailValue}>—</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Paid On</Text>
-              <Text style={styles.detailValue}>—</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Settled Date</Text>
-              <Text style={styles.detailValue}>—</Text>
-            </View>
-            <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
-              <Text style={styles.detailLabel}>Reconciliation status</Text>
-              <View style={styles.reconciledPill}>
-                <CheckCircleFilledIcon size={14} color={adminColors.success.text} />
-                <Text style={styles.reconciledPillText}>Reconciled</Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Audit Timeline */}
-          <View style={styles.timelineCard}>
-            <View style={styles.timelineItem}>
-              <View style={styles.timelineDot} />
-              <View style={styles.timelineContent}>
-                <Text style={styles.timelineDate}>— · TOHFA Admin</Text>
-                <Text style={styles.timelineText}>Payout requested and escalated to the Super Admin: ₹12,600.00</Text>
-              </View>
-            </View>
-            <View style={styles.timelineItem}>
-              <View style={styles.timelineDot} />
-              <View style={styles.timelineContent}>
-                <Text style={styles.timelineDate}>— · Approved</Text>
-                <Text style={styles.timelineText}>Payout approved by Super Admin</Text>
-              </View>
-            </View>
-            <View style={styles.timelineItem}>
-              <View style={styles.timelineDot} />
-              <View style={styles.timelineContent}>
-                <Text style={styles.timelineDate}>— · Payment Initiated</Text>
-                <Text style={styles.timelineText}>Payment request sent to bank</Text>
-              </View>
-            </View>
-            <View style={styles.timelineItem}>
-              <View style={styles.timelineDot} />
-              <View style={styles.timelineContent}>
-                <Text style={styles.timelineDate}>— · Paid</Text>
-                <Text style={styles.timelineText}>Amount transferred to farmer bank account</Text>
-              </View>
-            </View>
-            <View style={[styles.timelineItem, { borderLeftWidth: 0 }]}>
-              <View style={[styles.timelineDot, { backgroundColor: adminColors.success.text }]} />
-              <View style={styles.timelineContent}>
-                <Text style={styles.timelineDate}>— · Settled</Text>
-                <Text style={styles.timelineText}>Reconciled with bank and marked as settled</Text>
-              </View>
-            </View>
-          </View>
-
-          {/* No "Download Report" here: the API has no per-transaction report
-              file, and the old button announced a download that never happened. */}
-
-          <View style={{ height: adminSpacing.xxxl }} />
-        </ScrollView>
-      </WalletScreen>
-    );
+    return <PayoutDetailScreen payoutId={selectedFarmer.id} onBack={() => setSelectedFarmer(null)} />;
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -617,7 +397,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
     return (
       <WalletScreen
         title="Payout Batch details"
-        subtitle="Super Admin · Batch Summary"
+        subtitle={t('moduleWiring.payout.batchSubtitle')}
         onBack={() => setSelectedBatch(null)}
       >
         <ScrollView contentContainerStyle={styles.detailScroll} showsVerticalScrollIndicator={false}>
@@ -770,9 +550,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             <Text style={styles.infoNoticeText}>
               {!detailLoaded
                 ? `ℹ ${ADMIN_NO_VALUE}`
-                : completedCount === batchFarmers.length && batchFarmers.length > 0
-                  ? `ℹ All ${batchFarmers.length} payouts have been successfully completed and settled.`
-                  : `ℹ ${completedCount} of ${batchFarmers.length} payouts completed.`}
+                : t('moduleWiring.payout.batchProgress', { done: completedCount, total: batchFarmers.length })}
             </Text>
           </View>
 
@@ -792,7 +570,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
   return (
     <WalletScreen
       title="Payout Batch list"
-      subtitle="Super Admin · All Warehouses"
+      subtitle={t('moduleWiring.payout.batchesSubtitle')}
       onBack={onBack}
     >
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
@@ -1400,99 +1178,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     includeFontPadding: false,
   },
-  detailValue: {
-    color: adminColors.ink,
-    fontSize: 12,
-    fontWeight: '600',
-    includeFontPadding: false,
-  },
   detailValueBold: {
     color: adminColors.ink,
     fontSize: 13,
     fontWeight: '700',
-    includeFontPadding: false,
-  },
-  transStatusBox: {
-    backgroundColor: adminColors.brandTint,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    padding: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  transStatusIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: adminColors.card,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  transStatusHead: {
-    color: adminColors.brandDeep,
-    fontSize: 14,
-    fontWeight: '700',
-    includeFontPadding: false,
-  },
-  transStatusSub: {
-    color: adminColors.ink,
-    fontSize: 11,
-    marginTop: 2,
-    includeFontPadding: false,
-  },
-  reconciledPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: adminColors.success.bg,
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  reconciledPillText: {
-    color: adminColors.success.text,
-    fontSize: 11,
-    fontWeight: '700',
-    includeFontPadding: false,
-  },
-  timelineCard: {
-    backgroundColor: adminColors.card,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    padding: adminSpacing.md,
-    ...adminShadow.sm,
-  },
-  timelineItem: {
-    borderLeftWidth: 2,
-    borderLeftColor: adminColors.border,
-    paddingLeft: 14,
-    paddingBottom: 16,
-    position: 'relative',
-  },
-  timelineDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: adminColors.brand,
-    position: 'absolute',
-    left: -6,
-    top: 2,
-  },
-  timelineContent: {
-    gap: 2,
-  },
-  timelineDate: {
-    color: adminColors.brandDeep,
-    fontSize: 11,
-    fontWeight: '700',
-    includeFontPadding: false,
-  },
-  timelineText: {
-    color: adminColors.ink,
-    fontSize: 12,
     includeFontPadding: false,
   },
   payoutsCountSub: {

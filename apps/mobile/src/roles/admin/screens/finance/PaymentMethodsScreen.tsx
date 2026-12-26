@@ -1,5 +1,5 @@
 // Design id: M13-S10 Payment methods & Save changes popup (Active & Disabled)
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   ScrollView,
@@ -12,7 +12,16 @@ import {
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 
+import { adminErrorKey } from '../../api/errors';
+import {
+  usePaymentMethods,
+  useSavePaymentMethods,
+  type ConfiguredPaymentMethodDto,
+  type PaymentMethodType,
+} from '../../api/paymentMethods';
+import { t } from '../../i18n';
 import { adminColors, adminOverlay, adminRadius, adminSpacing, adminType } from '../../theme';
+import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
 
@@ -154,47 +163,155 @@ function StackLayersIcon() {
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
+const METHOD_TYPES: readonly PaymentMethodType[] = ['CASH', 'UPI', 'CARD', 'BANK_TRANSFER'];
+
+const TILE_ICONS: Record<PaymentMethodType, (p: { color: string }) => React.JSX.Element> = {
+  CASH: CategoryCashIcon,
+  UPI: CategoryUpiIcon,
+  CARD: CategoryCardIcon,
+  BANK_TRANSFER: CategoryWalletIcon,
+};
+
+const METHOD_ICONS: Record<PaymentMethodType, () => React.JSX.Element> = {
+  CASH: MethodCashIcon,
+  UPI: MethodUpiIcon,
+  CARD: MethodCardIcon,
+  BANK_TRANSFER: MethodNetBankingIcon,
+};
+
 export interface PaymentMethodsScreenProps {
   onBack: () => void;
-  can?: (perm: string) => boolean;
-  onSave?: (configs: Record<string, boolean>) => void;
+  /** Permission check from /auth/me. Missing denies everything (fail closed). */
+  can?: ((perm: string) => boolean) | undefined;
 }
 
-export function PaymentMethodsScreen({
-  onBack,
-  can: _can = () => true,
-  onSave,
-}: PaymentMethodsScreenProps) {
-  const [activeCategory, setActiveCategory] = useState<'cash' | 'upi' | 'card' | 'wallet'>('cash');
-
-  // 4 Payment Methods State
-  const [upiEnabled, setUpiEnabled] = useState<boolean>(true);
-  const [cardEnabled, setCardEnabled] = useState<boolean>(true);
-  const [netBankingEnabled, setNetBankingEnabled] = useState<boolean>(true);
-  const [cashEnabled, setCashEnabled] = useState<boolean>(false);
-
-  // Modal State
+/**
+ * The methods stored on the server (GET /admin/payment-methods). Save sends one
+ * PATCH per switch the admin changed; success is shown only after the server
+ * accepted all of them.
+ */
+export function PaymentMethodsScreen({ onBack, can }: PaymentMethodsScreenProps) {
+  const allowed = can?.('payment.method.configure') === true;
+  const query = usePaymentMethods({ enabled: allowed });
+  const save = useSavePaymentMethods();
+  const [typeFilter, setTypeFilter] = useState<PaymentMethodType | null>(null);
+  /** Switches moved since the last save, by method id. */
+  const [draft, setDraft] = useState<Readonly<Record<string, boolean>>>({});
   const [showSaveModal, setShowSaveModal] = useState<boolean>(false);
 
-  // Sub-configuration switches in Modal
-  const [customerPayments, setCustomerPayments] = useState<boolean>(true);
-  const [walletTopups, setWalletTopups] = useState<boolean>(true);
-  const [warehouseCounterPayments, setWarehouseCounterPayments] = useState<boolean>(false);
+  const methods = query.data ?? [];
+  const isOn = (m: ConfiguredPaymentMethodDto) => draft[m.id] ?? m.isActive;
+  const changed = methods.filter((m) => isOn(m) !== m.isActive);
+  const shown = typeFilter === null ? methods : methods.filter((m) => m.type === typeFilter);
+  const activeCount = methods.filter((m) => m.isActive).length;
+  const saveDisabled = changed.length === 0 || save.isPending;
 
-  const activeCount = [upiEnabled, cardEnabled, netBankingEnabled, cashEnabled].filter(Boolean).length;
-  const disabledCount = 4 - activeCount;
+  const setMethod = (id: string, on: boolean) => {
+    save.reset();
+    setDraft((d) => ({ ...d, [id]: on }));
+  };
 
   const handleConfirmSave = () => {
     setShowSaveModal(false);
-    onSave?.({
-      upi: upiEnabled,
-      card: cardEnabled,
-      netBanking: netBankingEnabled,
-      cash: cashEnabled,
-      customerPayments,
-      walletTopups,
-      warehouseCounterPayments,
-    });
+    save.mutate(changed.map((m) => ({ id: m.id, isActive: isOn(m) })));
+  };
+
+  // The saved values are the server's again once the refetch lands.
+  const savedAt = save.isSuccess ? query.dataUpdatedAt : 0;
+  useEffect(() => {
+    if (savedAt > 0) setDraft({});
+  }, [savedAt]);
+
+  const renderBody = () => {
+    if (!allowed) return <AdminEmptyState title={t('moduleWiring.payment.notAllowed')} />;
+    if (query.isPending) return <AdminLoadingState />;
+    if (query.error) return <AdminErrorState error={query.error} onRetry={() => void query.refetch()} />;
+    if (methods.length === 0) {
+      return <AdminEmptyState title={t('moduleWiring.payment.empty')} testID="paymentMethods.empty" />;
+    }
+    return (
+      <>
+        {/* Top 2 KPI Cards */}
+        <View style={styles.kpiRow}>
+          <View style={styles.kpiCardActive}>
+            <Text style={styles.kpiBigNumber}>{activeCount}</Text>
+            <Text style={styles.kpiSubtitle}>{t('moduleWiring.payment.active')}</Text>
+          </View>
+          <View style={styles.kpiCardDisabled}>
+            <Text style={styles.kpiBigNumber}>{methods.length - activeCount}</Text>
+            <Text style={styles.kpiSubtitle}>{t('moduleWiring.payment.disabledCount')}</Text>
+          </View>
+        </View>
+
+        <Text style={styles.sectionHeading}>{t('moduleWiring.payment.heading')}</Text>
+
+        {/* Type tiles: tap to show one type, tap again for all. */}
+        <View style={styles.categoryTilesRow}>
+          {METHOD_TYPES.map((type) => {
+            const active = typeFilter === type;
+            const TileIcon = TILE_ICONS[type];
+            return (
+              <TouchableOpacity
+                key={type}
+                testID={`paymentMethods.type.${type}`}
+                style={[styles.categoryTile, active && styles.categoryTileActive]}
+                onPress={() => setTypeFilter(active ? null : type)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+              >
+                <TileIcon color={active ? adminColors.onBrand : adminColors.ink} />
+                <Text style={[styles.categoryTileText, active && styles.categoryTileTextActive]}>
+                  {t(`moduleWiring.payment.type.${type}`)}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        <View style={styles.methodsList}>
+          {shown.length === 0 ? <AdminEmptyState variant="compact" title={t('moduleWiring.payment.emptyType')} /> : null}
+          {shown.map((method) => {
+            const on = isOn(method);
+            const MethodIcon = METHOD_ICONS[method.type];
+            return (
+              <View key={method.id} style={styles.methodCard}>
+                <View style={styles.methodIconBox}>
+                  <MethodIcon />
+                </View>
+                <View style={styles.methodInfo}>
+                  <Text style={styles.methodTitle}>{method.label}</Text>
+                  <Text style={styles.methodSubtext}>{t(`moduleWiring.payment.type.${method.type}`)}</Text>
+                </View>
+                <View style={styles.methodRight}>
+                  <Switch
+                    testID={`paymentMethods.switch.${method.id}`}
+                    accessibilityLabel={method.label}
+                    value={on}
+                    disabled={save.isPending}
+                    onValueChange={(next) => setMethod(method.id, next)}
+                    trackColor={{ false: adminColors.border, true: adminColors.brand }}
+                    thumbColor={adminColors.card}
+                  />
+                  <View style={[styles.statusPill, on ? styles.statusPillActive : styles.statusPillDisabled]}>
+                    <Text style={[styles.statusPillText, on ? styles.statusPillTextActive : styles.statusPillTextDisabled]}>
+                      {t(on ? 'moduleWiring.payment.on' : 'moduleWiring.payment.off')}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            );
+          })}
+          {save.isSuccess && changed.length === 0 ? (
+            <Text style={styles.savedText} accessibilityLiveRegion="polite">{t('moduleWiring.payment.saved')}</Text>
+          ) : null}
+          {save.error ? (
+            <Text style={styles.errorText} accessibilityLiveRegion="polite">{t(adminErrorKey(save.error))}</Text>
+          ) : null}
+          <Text style={styles.methodSubtext}>{t('moduleWiring.payment.note')}</Text>
+        </View>
+      </>
+    );
   };
 
   return (
@@ -208,312 +325,82 @@ export function PaymentMethodsScreen({
           style={styles.backButton}
           activeOpacity={0.7}
           accessibilityRole="button"
-          accessibilityLabel="Go back"
+          accessibilityLabel={t('moduleWiring.payment.back')}
         >
           <BackArrowIcon />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Payment methods</Text>
+        <Text style={styles.headerTitle}>{t('moduleWiring.payment.title')}</Text>
       </View>
 
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Top 2 KPI Cards */}
-        <View style={styles.kpiRow}>
-          <View style={styles.kpiCardActive}>
-            <Text style={styles.kpiBigNumber}>{activeCount}</Text>
-            <Text style={styles.kpiSubtitle}>Active Methods</Text>
-          </View>
-
-          <View style={styles.kpiCardDisabled}>
-            <Text style={styles.kpiBigNumber}>{disabledCount}</Text>
-            <Text style={styles.kpiSubtitle}>{disabledCount} Disabled</Text>
-          </View>
-        </View>
-
-        {/* Section Heading */}
-        <Text style={styles.sectionHeading}>Available Payment Methods</Text>
-
-        {/* 4 Category Filter Tiles */}
-        <View style={styles.categoryTilesRow}>
-          <TouchableOpacity
-            style={[styles.categoryTile, activeCategory === 'cash' && styles.categoryTileActive]}
-            onPress={() => setActiveCategory('cash')}
-            activeOpacity={0.8}
-          >
-            <CategoryCashIcon color={activeCategory === 'cash' ? adminColors.onBrand : adminColors.ink} />
-            <Text style={[styles.categoryTileText, activeCategory === 'cash' && styles.categoryTileTextActive]}>
-              Cash
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.categoryTile, activeCategory === 'upi' && styles.categoryTileActive]}
-            onPress={() => setActiveCategory('upi')}
-            activeOpacity={0.8}
-          >
-            <CategoryUpiIcon color={activeCategory === 'upi' ? adminColors.onBrand : adminColors.ink} />
-            <Text style={[styles.categoryTileText, activeCategory === 'upi' && styles.categoryTileTextActive]}>
-              UPI
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.categoryTile, activeCategory === 'card' && styles.categoryTileActive]}
-            onPress={() => setActiveCategory('card')}
-            activeOpacity={0.8}
-          >
-            <CategoryCardIcon color={activeCategory === 'card' ? adminColors.onBrand : adminColors.ink} />
-            <Text style={[styles.categoryTileText, activeCategory === 'card' && styles.categoryTileTextActive]}>
-              Card
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.categoryTile, activeCategory === 'wallet' && styles.categoryTileActive]}
-            onPress={() => setActiveCategory('wallet')}
-            activeOpacity={0.8}
-          >
-            <CategoryWalletIcon color={activeCategory === 'wallet' ? adminColors.onBrand : adminColors.ink} />
-            <Text style={[styles.categoryTileText, activeCategory === 'wallet' && styles.categoryTileTextActive]}>
-              Wallet
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Payment Methods Cards List */}
-        <View style={styles.methodsList}>
-          {/* 1. UPI */}
-          <View style={styles.methodCard}>
-            <View style={styles.methodIconBox}>
-              <MethodUpiIcon />
-            </View>
-            <View style={styles.methodInfo}>
-              <Text style={styles.methodTitle}>UPI</Text>
-              <Text style={styles.methodSubtext}>
-                Pay using Google Pay, PhonePe, Paytm and other UPI apps.
-              </Text>
-            </View>
-            <View style={styles.methodRight}>
-              <Switch
-                value={upiEnabled}
-                onValueChange={setUpiEnabled}
-                trackColor={{ false: adminColors.border, true: adminColors.brand }}
-                thumbColor={adminColors.card}
-              />
-              <View style={[styles.statusPill, upiEnabled ? styles.statusPillActive : styles.statusPillDisabled]}>
-                <Text style={[styles.statusPillText, upiEnabled ? styles.statusPillTextActive : styles.statusPillTextDisabled]}>
-                  {upiEnabled ? 'Active' : 'Disabled'}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          {/* 2. Credit / Debit card */}
-          <View style={styles.methodCard}>
-            <View style={styles.methodIconBox}>
-              <MethodCardIcon />
-            </View>
-            <View style={styles.methodInfo}>
-              <Text style={styles.methodTitle}>Credit / Debit card</Text>
-              <Text style={styles.methodSubtext}>
-                Pay using Google Pay, PhonePe, Paytm and other UPI apps.
-              </Text>
-            </View>
-            <View style={styles.methodRight}>
-              <Switch
-                value={cardEnabled}
-                onValueChange={setCardEnabled}
-                trackColor={{ false: adminColors.border, true: adminColors.brand }}
-                thumbColor={adminColors.card}
-              />
-              <View style={[styles.statusPill, cardEnabled ? styles.statusPillActive : styles.statusPillDisabled]}>
-                <Text style={[styles.statusPillText, cardEnabled ? styles.statusPillTextActive : styles.statusPillTextDisabled]}>
-                  {cardEnabled ? 'Active' : 'Disabled'}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          {/* 3. Net Banking */}
-          <View style={styles.methodCard}>
-            <View style={styles.methodIconBox}>
-              <MethodNetBankingIcon />
-            </View>
-            <View style={styles.methodInfo}>
-              <Text style={styles.methodTitle}>Net Banking</Text>
-              <Text style={styles.methodSubtext}>
-                Pay using Google Pay, PhonePe, Paytm and other UPI apps.
-              </Text>
-            </View>
-            <View style={styles.methodRight}>
-              <Switch
-                value={netBankingEnabled}
-                onValueChange={setNetBankingEnabled}
-                trackColor={{ false: adminColors.border, true: adminColors.brand }}
-                thumbColor={adminColors.card}
-              />
-              <View style={[styles.statusPill, netBankingEnabled ? styles.statusPillActive : styles.statusPillDisabled]}>
-                <Text style={[styles.statusPillText, netBankingEnabled ? styles.statusPillTextActive : styles.statusPillTextDisabled]}>
-                  {netBankingEnabled ? 'Active' : 'Disabled'}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          {/* 4. Cash */}
-          <View style={styles.methodCard}>
-            <View style={styles.methodIconBox}>
-              <MethodCashIcon />
-            </View>
-            <View style={styles.methodInfo}>
-              <Text style={styles.methodTitle}>Cash</Text>
-              <Text style={styles.methodSubtext}>
-                Cash collection at warehouse during product purchase.
-              </Text>
-            </View>
-            <View style={styles.methodRight}>
-              <Switch
-                value={cashEnabled}
-                onValueChange={setCashEnabled}
-                trackColor={{ false: adminColors.border, true: adminColors.brand }}
-                thumbColor={adminColors.card}
-              />
-              <View style={[styles.statusPill, cashEnabled ? styles.statusPillActive : styles.statusPillDisabled]}>
-                <Text style={[styles.statusPillText, cashEnabled ? styles.statusPillTextActive : styles.statusPillTextDisabled]}>
-                  {cashEnabled ? 'Active' : 'Disabled'}
-                </Text>
-              </View>
-            </View>
-          </View>
-        </View>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {renderBody()}
       </ScrollView>
 
-      {/* Bottom Sticky Action Buttons */}
-      <View style={styles.bottomBar}>
-        <TouchableOpacity
-          style={styles.cancelButton}
-          onPress={onBack}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.cancelButtonText}>Cancel</Text>
-        </TouchableOpacity>
+      {allowed && methods.length > 0 ? (
+        <View style={styles.bottomBar}>
+          <TouchableOpacity style={styles.cancelButton} onPress={onBack} activeOpacity={0.7} accessibilityRole="button">
+            <Text style={styles.cancelButtonText}>{t('moduleWiring.payment.cancel')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            testID="paymentMethods.save"
+            style={[styles.saveButton, saveDisabled && styles.saveButtonDisabled]}
+            onPress={() => setShowSaveModal(true)}
+            disabled={saveDisabled}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: saveDisabled }}
+          >
+            <Text style={styles.saveButtonText}>
+              {t(save.isPending ? 'moduleWiring.payment.saving' : 'moduleWiring.payment.save')}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
-        <TouchableOpacity
-          style={styles.saveButton}
-          onPress={() => setShowSaveModal(true)}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.saveButtonText}>Save Changes</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Save changes popup (Active & Disabled) */}
-      <Modal
-        visible={showSaveModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowSaveModal(false)}
-      >
+      {/* Save changes popup */}
+      <Modal visible={showSaveModal} transparent animationType="fade" onRequestClose={() => setShowSaveModal(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            {/* Top Close Button */}
-            <TouchableOpacity
-              style={styles.modalCloseBtn}
-              onPress={() => setShowSaveModal(false)}
-              activeOpacity={0.7}
-            >
+            <TouchableOpacity style={styles.modalCloseBtn} onPress={() => setShowSaveModal(false)} activeOpacity={0.7}>
               <CloseCircleIcon />
             </TouchableOpacity>
-
-            {/* Checkmark Icon */}
             <View style={styles.modalIconWrap}>
               <CheckmarkCircleGreen />
             </View>
+            <Text style={styles.modalTitle}>{t('moduleWiring.payment.confirmTitle')}</Text>
+            <Text style={styles.modalSubtitle}>{t('moduleWiring.payment.confirmBody')}</Text>
 
-            {/* Modal Title & Subtitle */}
-            <Text style={styles.modalTitle}>Save Changes?</Text>
-            <Text style={styles.modalSubtitle}>
-              Do you want to save the updates to Payment method settings?
-            </Text>
-
-            {/* Changes Summary Card */}
             <View style={styles.summaryBox}>
               <View style={styles.summaryHeader}>
                 <StackLayersIcon />
-                <Text style={styles.summaryHeaderText}>Changes summary</Text>
+                <Text style={styles.summaryHeaderText}>{t('moduleWiring.payment.summary')}</Text>
               </View>
-
-              {/* Row 1: Customer Payments */}
-              <View style={styles.summaryRow}>
-                <Switch
-                  value={customerPayments}
-                  onValueChange={setCustomerPayments}
-                  trackColor={{ false: adminColors.border, true: adminColors.brand }}
-                  thumbColor={adminColors.card}
-                  style={styles.miniSwitch}
-                />
-                <Text style={styles.summaryRowLabel}>Customer Payments</Text>
-                <View style={[styles.summaryBadge, customerPayments ? styles.badgeEnabled : styles.badgeDisabled]}>
-                  <Text style={[styles.summaryBadgeText, customerPayments ? styles.badgeTextEnabled : styles.badgeTextDisabled]}>
-                    {customerPayments ? 'Enabled' : 'Disabled'}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Row 2: Wallet Top-ups */}
-              <View style={styles.summaryRow}>
-                <Switch
-                  value={walletTopups}
-                  onValueChange={setWalletTopups}
-                  trackColor={{ false: adminColors.border, true: adminColors.brand }}
-                  thumbColor={adminColors.card}
-                  style={styles.miniSwitch}
-                />
-                <Text style={styles.summaryRowLabel}>Wallet Top-ups</Text>
-                <View style={[styles.summaryBadge, walletTopups ? styles.badgeEnabled : styles.badgeDisabled]}>
-                  <Text style={[styles.summaryBadgeText, walletTopups ? styles.badgeTextEnabled : styles.badgeTextDisabled]}>
-                    {walletTopups ? 'Enabled' : 'Disabled'}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Row 3: Warehouse Counter Payments */}
-              <View style={styles.summaryRow}>
-                <Switch
-                  value={warehouseCounterPayments}
-                  onValueChange={setWarehouseCounterPayments}
-                  trackColor={{ false: adminColors.border, true: adminColors.brand }}
-                  thumbColor={adminColors.card}
-                  style={styles.miniSwitch}
-                />
-                <Text style={styles.summaryRowLabel}>Warehouse Counter Payments</Text>
-                <View style={[styles.summaryBadge, warehouseCounterPayments ? styles.badgeEnabled : styles.badgeDisabled]}>
-                  <Text style={[styles.summaryBadgeText, warehouseCounterPayments ? styles.badgeTextEnabled : styles.badgeTextDisabled]}>
-                    {warehouseCounterPayments ? 'Enabled' : 'Disabled'}
-                  </Text>
-                </View>
-              </View>
+              {changed.map((method) => {
+                const on = isOn(method);
+                return (
+                  <View key={method.id} style={styles.summaryRow}>
+                    <Text style={styles.summaryRowLabel}>{method.label}</Text>
+                    <View style={[styles.summaryBadge, on ? styles.badgeEnabled : styles.badgeDisabled]}>
+                      <Text style={[styles.summaryBadgeText, on ? styles.badgeTextEnabled : styles.badgeTextDisabled]}>
+                        {t(on ? 'moduleWiring.payment.on' : 'moduleWiring.payment.off')}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })}
             </View>
 
-            {/* Modal Bottom Buttons */}
             <View style={styles.modalActionsRow}>
-              <TouchableOpacity
-                style={styles.modalCancelBtn}
-                onPress={() => setShowSaveModal(false)}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.modalCancelBtnText}>Cancel</Text>
+              <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setShowSaveModal(false)} activeOpacity={0.7}>
+                <Text style={styles.modalCancelBtnText}>{t('moduleWiring.payment.cancel')}</Text>
               </TouchableOpacity>
-
               <TouchableOpacity
+                testID="paymentMethods.confirm"
                 style={styles.modalConfirmBtn}
                 onPress={handleConfirmSave}
                 activeOpacity={0.8}
               >
-                <Text style={styles.modalConfirmBtnText}>Save Changes</Text>
+                <Text style={styles.modalConfirmBtnText}>{t('moduleWiring.payment.save')}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -712,6 +599,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  saveButtonDisabled: {
+    opacity: 0.45,
+  },
+  savedText: {
+    ...adminType.body,
+    color: adminColors.success.text,
+  },
+  errorText: {
+    ...adminType.body,
+    color: adminColors.danger.text,
+  },
   saveButtonText: {
     ...adminType.body,
     fontWeight: '700',
@@ -785,10 +683,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: adminColors.border,
-  },
-  miniSwitch: {
-    transform: [{ scaleX: 0.8 }, { scaleY: 0.8 }],
-    marginRight: 6,
   },
   summaryRowLabel: {
     flex: 1,

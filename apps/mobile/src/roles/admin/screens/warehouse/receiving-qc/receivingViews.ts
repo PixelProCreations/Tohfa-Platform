@@ -273,6 +273,8 @@ export interface SubmitConfirmationInput {
   warehouseName: string;
   /** The picked storage location, as shown; undefined when none was picked. */
   storageLabel?: string | undefined;
+  /** BR-335, a token delivery: the check orders the passed weight, or sends the farmer a new price first. */
+  tokenDelivery?: 'order' | 'offer' | undefined;
 }
 
 export interface SubmitConfirmation {
@@ -297,10 +299,20 @@ export function receivingSubmitConfirmation(input: SubmitConfirmationInput): Sub
     return { title: t('receiving.confirm.recordTitle'), body: t('receiving.confirm.recordBody', { qty: kgOrNone(input.grossGrams) }) };
   }
   if (input.acceptedGrams === 0) {
-    return { title: t('receiving.confirm.rejectTitle'), body: t('receiving.confirm.rejectBody', { qty: kgOrNone(input.grossGrams) }) };
+    const body = t('receiving.confirm.rejectBody', { qty: kgOrNone(input.grossGrams) });
+    return {
+      title: t('receiving.confirm.rejectTitle'),
+      body: input.tokenDelivery === undefined ? body : `${body} ${t('receiving.token.confirm.none')}`,
+    };
   }
   const accepted = kgOrNone(input.acceptedGrams);
   const parts = [t('receiving.confirm.acceptBody', { accepted, rejected: kgOrNone(input.rejectedGrams) })];
+  if (input.tokenDelivery === 'offer') {
+    // Nothing is ordered or stocked until the farmer accepts the new price.
+    parts.push(t('receiving.token.confirm.offer', { qty: accepted }));
+    return { title: t('receiving.confirm.acceptTitle'), body: parts.join(' ') };
+  }
+  if (input.tokenDelivery === 'order') parts.push(t('receiving.token.confirm.order', { qty: accepted }));
   if (stocksBatch(input.acceptedGrams, input.assignedGrade)) {
     parts.push(t('receiving.confirm.batchBody', { accepted, product: input.product, warehouse: input.warehouseName }));
     if (input.storageLabel !== undefined) parts.push(t('receiving.confirm.batchLocation', { location: input.storageLabel }));

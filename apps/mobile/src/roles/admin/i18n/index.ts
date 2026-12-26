@@ -63,7 +63,13 @@ import purchaseOrdersTa from './purchaseOrders.ta.json';
 // Listing approval (Tohfa "Produce list") catalogue.
 import listingsAdminEn from './listingsAdmin.en.json';
 import listingsAdminTa from './listingsAdmin.ta.json';
+// Tamil for the listingsAdmin.* keys added for Farmer Admin listing approvals (Phase 3). Kept apart because
+// tests/listings_admin.test.tsx pins listingsAdmin.ta.json itself to {}.
+import listingsFarmerAdminTa from './listingsFarmerAdmin.ta.json';
 // Notifications Center catalogue.
+import disputesAdminEn from './disputesAdmin.en.json';
+import disputesAdminTa from './disputesAdmin.ta.json';
+
 import notificationsCenterEn from './notificationsCenter.en.json';
 import notificationsCenterTa from './notificationsCenter.ta.json';
 // Super Admin screens (origin/Superadmin-main port): one file per screen group.
@@ -99,6 +105,7 @@ import wiringFarmersEn from './wiringFarmers.en.json';
 import produceChecksEn from './produceChecks.en.json';
 // Admin role home dashboards catalogue.
 import homeDashboardsEn from './homeDashboards.en.json';
+import homeDashboardsTa from './homeDashboards.ta.json';
 
 // Staff & Admin Accounts module: one catalogue per screen group so parallel work never edits the same JSON.
 import adminAccountsEn from './adminAccounts.en.json';
@@ -135,6 +142,8 @@ import receivingQcPhotosTa from './receivingQcPhotos.ta.json';
 // Receiving short delivery: shortfall reason, receipt shortfall, close-short (BR-321).
 import receivingShortfallEn from './receivingShortfall.en.json';
 import receivingShortfallTa from './receivingShortfall.ta.json';
+import receivingTokenEn from './receivingToken.en.json';
+import receivingTokenTa from './receivingToken.ta.json';
 // Customers Management "GST & Business" list and details (BR-323).
 import gstBusinessEn from './gstBusiness.en.json';
 import gstBusinessTa from './gstBusiness.ta.json';
@@ -144,6 +153,15 @@ import customerSupportInboxTa from './customerSupportInbox.ta.json';
 // Customer support ticket assignment: assignee row, assign control, inbox chips (BR-329).
 import customerSupportAssignEn from './customerSupportAssign.en.json';
 import customerSupportAssignTa from './customerSupportAssign.ta.json';
+// Review 23 Dec 2026: strings of the screens wired to real data (finance, sales, audits, zones, market).
+import moduleWiringEn from './moduleWiring.en.json';
+import moduleWiringTa from './moduleWiring.ta.json';
+// 12-step audit inspection, scheduling from the hub, review and findings (BR-336).
+import auditFlowEn from './auditFlow.en.json';
+import auditFlowTa from './auditFlow.ta.json';
+import auditsInspectionOverviewTa from './auditsInspectionOverview.ta.json';
+import auditsScheduleTa from './auditsSchedule.ta.json';
+import auditsManagementTa from './auditsManagement.ta.json';
 
 export const en = {
   ...errorsEn,
@@ -166,6 +184,7 @@ export const en = {
   ...workQueueEn,
   ...purchaseOrdersEn,
   ...listingsAdminEn,
+  ...disputesAdminEn,
   ...notificationsCenterEn,
   ...saShellEn,
   ...saApprovalsEn,
@@ -202,9 +221,12 @@ export const en = {
   ...adminSessionEn,
   ...receivingQcPhotosEn,
   ...receivingShortfallEn,
+  ...receivingTokenEn,
   ...gstBusinessEn,
   ...customerSupportInboxEn,
   ...customerSupportAssignEn,
+  ...moduleWiringEn,
+  ...auditFlowEn,
 };
 const ta: Record<string, string> = {
   ...errorsTa,
@@ -225,11 +247,15 @@ const ta: Record<string, string> = {
   ...workQueueTa,
   ...purchaseOrdersTa,
   ...listingsAdminTa,
+  ...listingsFarmerAdminTa,
+  ...disputesAdminTa,
   ...notificationsCenterTa,
   ...marketControlTa,
   ...zonesTa,
+  ...homeDashboardsTa,
   ...receivingQcPhotosTa,
   ...receivingShortfallTa,
+  ...receivingTokenTa,
   ...ordersWorkflowTa,
   ...ordersLiveTa,
   ...adminAccountsTa,
@@ -246,6 +272,11 @@ const ta: Record<string, string> = {
   ...gstBusinessTa,
   ...customerSupportInboxTa,
   ...customerSupportAssignTa,
+  ...moduleWiringTa,
+  ...auditFlowTa,
+  ...auditsInspectionOverviewTa,
+  ...auditsScheduleTa,
+  ...auditsManagementTa,
 };
 
 export type TranslationKey = keyof typeof en;

@@ -140,6 +140,27 @@ export interface InventoryReportQuery {
   warehouseId?: string | undefined;
 }
 
+/** docs/openapi.yaml ComplianceTiersReport: farmers per configured rating band (BR-04, BR-226). */
+export interface ComplianceTiersReportDto {
+  effectiveFrom: string | null;
+  totalFarmers: number;
+  unratedCount: number;
+  tiers: {
+    tierCode: string;
+    label: string;
+    /** Inclusive, a decimal string. */
+    minScore: string;
+    /** Exclusive; null = unbounded. */
+    maxScore: string | null;
+    farmerCount: number;
+  }[];
+}
+
+/** GET /admin/reports/compliance-tiers (farmer.profile.view_all). */
+export function getComplianceTiersReport(signal?: AbortSignal): Promise<ComplianceTiersReportDto> {
+  return adminGet<ComplianceTiersReportDto>('/admin/reports/compliance-tiers', undefined, signal);
+}
+
 export function getSalesReport(query: SalesReportQuery, signal?: AbortSignal): Promise<SalesReportDto> {
   return adminGet<SalesReportDto>(
     '/admin/reports/sales',

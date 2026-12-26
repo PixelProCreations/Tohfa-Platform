@@ -23,5 +23,8 @@
   "moreMenu.logout.confirmTitle": "Logout",
   "moreMenu.logout.confirmMessage": "Are you sure you want to sign out?",
   "moreMenu.logout.cancel": "Cancel",
-  "moreMenu.logout.confirm": "Logout"
+  "moreMenu.logout.confirm": "Logout",
+  "moreMenu.row.zones": "Zones",
+  "moreMenu.row.market": "Market Open / Close",
+  "moreMenu.row.approvals": "Approval Inbox"
 }

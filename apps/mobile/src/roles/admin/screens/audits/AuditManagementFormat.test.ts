@@ -87,7 +87,14 @@ describe('auditKpiTiles', () => {
     expect(byId['correctiveOpen']).toBe('17');
     expect(byId['complianceAlerts']).toBe('4');
     for (const id of ['upcoming', 'inProgress', 'pendingReview', 'completed']) expect(byId[id]).toBe(ADMIN_NO_VALUE);
-    expect(AUDIT_KPI_SOURCES.upcoming).toBeNull();
+    expect(AUDIT_KPI_SOURCES.pendingReview).toBeNull();
+  });
+
+  it('BR-336n: fills upcoming, in progress and completed from the counts by status', () => {
+    const byId = Object.fromEntries(
+      auditKpiTiles({ ...COUNTS, scheduledAudits: 7, inProgressAudits: 2, completedAudits: 9 }).map((x) => [x.id, x.value]),
+    );
+    expect(byId).toMatchObject({ upcoming: '7', inProgress: '2', completed: '9', pendingReview: ADMIN_NO_VALUE });
   });
 
   it('shows 0 as 0, not a dash', () => {

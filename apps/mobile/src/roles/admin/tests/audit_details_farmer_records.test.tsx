@@ -267,7 +267,7 @@ beforeEach(() => {
   api.listCertifications.mockResolvedValue(page([CERT_DTO]));
 });
 
-const ALL_CAN = makeCan(['audit.view', 'audit.schedule', 'audit.red_flag.manage', 'farmer.view', 'certification.view']);
+const ALL_CAN = makeCan(['audit.view', 'audit.schedule', 'audit.red_flag.manage', 'farmer.profile.view_all', 'certification.view']);
 
 // ─── Gap fields: every row with no endpoint behind it renders the dash ────────
 

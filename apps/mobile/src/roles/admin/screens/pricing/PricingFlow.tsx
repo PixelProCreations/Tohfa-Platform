@@ -41,6 +41,8 @@ export interface PricingFlowProps {
   warehouseId?: string | undefined;
   /** Opens Listings / Approval Queue from the Market & Pricing Quick Actions grid. */
   onNavigateToListingApproval?: (() => void) | undefined;
+  /** The home header's bell. */
+  onOpenNotifications?: (() => void) | undefined;
 }
 
 type PricingRoute =
@@ -55,15 +57,19 @@ type PricingRoute =
   | { screen: 'overview' }
   | { screen: 'editRetailPrice'; row?: RetailPriceRowView; record?: PricingRecordItem; from?: 'retail' | 'overview' };
 
-export function PricingFlow({ can, onBack, warehouseId, onNavigateToListingApproval }: PricingFlowProps) {
+export function PricingFlow({ can, onBack, warehouseId, onNavigateToListingApproval, onOpenNotifications }: PricingFlowProps) {
   const [route, setRoute] = useState<PricingRoute>({ screen: 'home' });
 
   if (route.screen === 'overview') {
     return (
       <MarketPricingOverviewScreen
+        can={can}
+        warehouseId={warehouseId}
         onBack={() => setRoute({ screen: 'home' })}
         onEditRetailPrice={(record) => setRoute({ screen: 'editRetailPrice', record, from: 'overview' })}
-        onViewBreakdown={() => setRoute({ screen: 'markup', from: 'overview' })}
+        onViewBreakdown={(record) =>
+          setRoute({ screen: 'markup', from: 'overview', ...(record.retailRow ? { row: record.retailRow } : {}) })
+        }
       />
     );
   }
@@ -182,6 +188,7 @@ export function PricingFlow({ can, onBack, warehouseId, onNavigateToListingAppro
       onNavigateToCategories={() => setRoute({ screen: 'categories' })}
       onNavigateToPriceHistory={() => setRoute({ screen: 'history' })}
       onNavigateToListingApproval={onNavigateToListingApproval}
+      onOpenNotifications={onOpenNotifications}
       onNavigateOverview={() => setRoute({ screen: 'overview' })}
       onSetFairPriceCeiling={() => setRoute({ screen: 'updateCeiling', from: 'home' })}
       onBulkUpdateCeilings={() => setRoute({ screen: 'bulkUpdate', from: 'home' })}

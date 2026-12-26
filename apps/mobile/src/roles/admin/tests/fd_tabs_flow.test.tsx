@@ -10,6 +10,7 @@ import React from 'react';
 import renderer, { act, type ReactTestInstance } from 'react-test-renderer';
 
 vi.mock('react-native', () => ({
+  BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
   Platform: { OS: 'ios', select: (o: Record<string, unknown>) => o['ios'] ?? o['default'] },
   StyleSheet: { create: (s: unknown) => s, flatten: (s: unknown) => s },
   Text: 'Text',

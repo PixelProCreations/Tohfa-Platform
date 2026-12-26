@@ -45,12 +45,16 @@ export function initialSubmissionState(
 export interface SubmissionDeps {
   createReceipt: (body: GoodsReceiptCreate) => Promise<GoodsReceiptDto>;
   receiptsOfPurchaseOrder: (purchaseOrderId: string) => Promise<readonly GoodsReceiptDto[]>;
+  /** BR-335: the receipts of a listing, found by its number (a token delivery has no order). */
+  receiptsOfListing: (listingNumber: string) => Promise<readonly GoodsReceiptDto[]>;
   getReceipt: (id: string) => Promise<GoodsReceiptDto>;
   recordQualityCheck: (receiptId: string, body: QualityCheckCreate) => Promise<QualityCheckResultDto>;
 }
 
 export interface SubmissionInput {
-  purchaseOrderId: string;
+  /** The order received against; undefined for a token delivery, which gives `listingNumber` (BR-335). */
+  purchaseOrderId?: string | undefined;
+  listingNumber?: string | undefined;
   createBody: GoodsReceiptCreate;
   /** null when the admin may record the receipt but not its quality check. */
   qcBody: QualityCheckCreate | null;
@@ -73,7 +77,12 @@ export async function submitReceiving(
     if (state.createUnknown) {
       let receipts: readonly GoodsReceiptDto[];
       try {
-        receipts = await deps.receiptsOfPurchaseOrder(input.purchaseOrderId);
+        receipts =
+          input.purchaseOrderId !== undefined
+            ? await deps.receiptsOfPurchaseOrder(input.purchaseOrderId)
+            : input.listingNumber !== undefined
+              ? await deps.receiptsOfListing(input.listingNumber)
+              : [];
       } catch (error) {
         // Still unknown: creating now could duplicate, so nothing is written.
         return { kind: 'failed', state, stage: 'verify', error };

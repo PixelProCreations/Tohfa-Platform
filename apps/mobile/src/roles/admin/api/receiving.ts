@@ -5,9 +5,12 @@
  *   POST /admin/purchase-orders/{id}/close-short       purchase.order.close_short      (BR-321; Sub = own)
  *   GET  /admin/goods-receipts                         inventory.goods_receipt.record  (BR-30)
  *   POST /admin/goods-receipts                         inventory.goods_receipt.record  (BR-30, BR-37; Idempotency-Key)
+ *   POST /admin/goods-receipts/token-lookup           inventory.goods_receipt.record  (BR-335)
  *   GET  /admin/goods-receipts/{id}                    inventory.goods_receipt.record
  *   POST /admin/goods-receipts/{id}/quality-check      inventory.quality_check.perform (BR-37; Idempotency-Key)
  *   POST /admin/goods-receipts/{id}/counter-offer      inventory.quality.counter_offer (BR-10, BR-11; Idempotency-Key)
+ *   POST /admin/goods-receipts/{id}/buy-at-agreed-price  inventory.quality.counter_offer (BR-335; Idempotency-Key)
+ *   POST /admin/goods-receipts/{id}/return-to-farmer     inventory.quality.counter_offer (BR-335; Idempotency-Key)
  *
  * Quantities stay as the API's kg strings here (`Quantity`, at most 3
  * decimals) and Money as its decimal string; the screens' mappers turn them
@@ -110,7 +113,11 @@ export interface PurchaseOrderDetailDto extends PurchaseOrderDto {
 export interface GoodsReceiptDto {
   id: string;
   grnNumber: string;
-  purchaseOrderId: string;
+  /** BR-335: null while a token delivery has no order (its quality check creates it). */
+  purchaseOrderId: string | null;
+  /** BR-335: the listing a token delivery is for. */
+  listingId?: string | null;
+  listingNumber?: string | null;
   warehouseId: string;
   grossQtyKg: QuantityKg;
   acceptedQtyKg?: QuantityKg;
@@ -127,7 +134,7 @@ export interface GoodsReceiptDto {
   batchId?: string | null;
   /** BR-106: that batch's code (`BATCH-<year>-<6 digits>`). */
   batchCode?: string | null;
-  /** Sent by the server, not in the spec (spec gap). */
+  /** The order's number; the listing's while there is no order (BR-335). */
   poNumber?: string;
   /** Sent by the server, not in the spec (spec gap). */
   cropName?: string;
@@ -143,11 +150,51 @@ export interface GoodsReceiptDto {
   shortfallReason?: ShortfallReason | null;
   /** BR-321: the note given with it. */
   shortfallNote?: string | null;
+  /** BR-335.13: on the single-receipt read only; null when there is nothing to choose. */
+  priceDecision?: RefusedPriceDecisionDto | null;
 }
 
-/** docs/openapi.yaml `GoodsReceiptCreate`. */
+/** docs/openapi.yaml `RefusedPriceDecision` (BR-335.13): the farmer refused the new price, or let it lapse. */
+export interface RefusedPriceDecisionDto {
+  agreedPricePerKg: Money;
+  offeredPricePerKg: Money;
+  lastOffer: 'REJECTED' | 'LAPSED';
+  /** BR-11: false when every round is used. */
+  canOfferAgain: boolean;
+}
+
+/** docs/openapi.yaml `GoodsReturnToFarmer`. */
+export interface ReturnToFarmerCreate {
+  reasonCode: DeliveryRejectionReason;
+  /** Internal; the farmer never sees it. */
+  note?: string;
+}
+
+/** docs/openapi.yaml `DeliveryTokenLookup` (BR-335): the accepted offer behind a farmer's token. */
+export interface DeliveryTokenLookupDto {
+  listingId: string;
+  listingNumber: string;
+  warehouseId: string;
+  warehouseName: string;
+  farmerName: string | null;
+  cropId: string;
+  cropName: string;
+  grade: Grade;
+  agreedQuantityKg: QuantityKg;
+  agreedPricePerKg: Money;
+  expiresAt: string;
+}
+
+export interface DeliveryTokenLookupInput {
+  token: string;
+  warehouseId?: string | undefined;
+}
+
+/** docs/openapi.yaml `GoodsReceiptCreate`: an existing order, or a listing with its delivery token (BR-335), never both. */
 export interface GoodsReceiptCreate {
-  purchaseOrderId: string;
+  purchaseOrderId?: string;
+  listingId?: string;
+  deliveryToken?: string;
   warehouseId: string;
   grossQtyKg: QuantityKg;
   vehicleNumber?: string;
@@ -185,6 +232,19 @@ export interface QualityCheckItem {
   photoUploadIds?: string[];
 }
 
+/** Why a weight was rejected at the quality check (docs/openapi.yaml), in the order a picker offers them. */
+export const DELIVERY_REJECTION_REASONS = [
+  'BELOW_GRADE',
+  'PHYSICAL_DAMAGE',
+  'SPOILAGE',
+  'PEST_OR_DISEASE',
+  'MOISTURE_OUT_OF_RANGE',
+  'FOREIGN_MATTER',
+  'WRONG_CROP',
+  'OTHER',
+] as const;
+export type DeliveryRejectionReason = (typeof DELIVERY_REJECTION_REASONS)[number];
+
 /** docs/openapi.yaml `QualityCheckCreate`, plus the server-required `items`. */
 export interface QualityCheckCreate {
   assignedGrade: Grade;
@@ -206,6 +266,10 @@ export interface QualityCheckCreate {
   storageLocation?: string;
   /** date (YYYY-MM-DD). */
   expiryOn?: string;
+  /** BR-335: required on a token delivery as soon as a weight is rejected. */
+  rejectionReasonCode?: DeliveryRejectionReason;
+  /** BR-335.9: a new price for the accepted weight of a token delivery (inventory.quality.counter_offer). */
+  counterOffer?: { pricePerKg: Money; message?: string };
   items: QualityCheckItem[];
 }
 
@@ -231,6 +295,10 @@ export interface QualityCheckDto {
 export interface QualityCheckResultDto {
   qualityCheck: QualityCheckDto;
   batch?: BatchDto | null;
+  /** BR-335: the order this check created for the accepted weight of a token delivery. */
+  purchaseOrder?: { id: string; poNumber: string } | null;
+  /** BR-335.9: the new price sent to the farmer with this check. */
+  counterOffer?: CounterOfferDto | null;
 }
 
 /** docs/openapi.yaml `CounterOfferCreate`. */
@@ -271,6 +339,8 @@ export interface ListGoodsReceiptsParams {
   warehouseId?: string | undefined;
   status?: GoodsReceiptStatus | undefined;
   purchaseOrderId?: string | undefined;
+  /** Search text; matches the receipt, order and listing numbers. */
+  q?: string | undefined;
 }
 
 /**
@@ -313,6 +383,7 @@ export function listGoodsReceipts(params: ListGoodsReceiptsParams = {}, signal?:
       warehouseId: params.warehouseId,
       status: params.status,
       purchaseOrderId: params.purchaseOrderId,
+      q: params.q,
     },
     signal,
   );
@@ -322,7 +393,17 @@ export function getGoodsReceipt(id: string, signal?: AbortSignal): Promise<Goods
   return adminGet<GoodsReceiptDto>(`/admin/goods-receipts/${encodeURIComponent(id)}`, undefined, signal);
 }
 
-/** Record a delivery against an order; the receipt starts AWAITING_QC. */
+/** BR-335: the accepted offer behind a farmer's token. A POST, so the token never sits in a URL; it changes nothing. */
+export function lookupDeliveryToken(input: DeliveryTokenLookupInput, signal?: AbortSignal): Promise<DeliveryTokenLookupDto> {
+  const { token, warehouseId } = input;
+  return adminPost<DeliveryTokenLookupDto>(
+    '/admin/goods-receipts/token-lookup',
+    { token, ...(warehouseId === undefined ? {} : { warehouseId }) },
+    { signal },
+  );
+}
+
+/** Record a delivery against an order or a delivery token; the receipt starts AWAITING_QC. */
 export function createGoodsReceipt(body: GoodsReceiptCreate, idempotencyKey: string): Promise<GoodsReceiptDto> {
   return adminPost<GoodsReceiptDto>('/admin/goods-receipts', body, { idempotencyKey });
 }
@@ -335,6 +416,16 @@ export function recordQualityCheck(id: string, body: QualityCheckCreate, idempot
 /** Offer the farmer a revised price for the delivered lot (a round of the listing's negotiation, BR-10/BR-11). */
 export function createCounterOffer(id: string, body: CounterOfferCreate, idempotencyKey: string): Promise<CounterOfferDto> {
   return adminPost<CounterOfferDto>(`/admin/goods-receipts/${encodeURIComponent(id)}/counter-offer`, body, { idempotencyKey });
+}
+
+/** BR-335.13: the farmer refused the new price; buy the accepted weight at the originally agreed one. */
+export function buyAtAgreedPrice(id: string, idempotencyKey: string): Promise<PurchaseOrderDto> {
+  return adminPost<PurchaseOrderDto>(`/admin/goods-receipts/${encodeURIComponent(id)}/buy-at-agreed-price`, {}, { idempotencyKey });
+}
+
+/** BR-335.13: the farmer refused the new price; close the receipt and the listing and give the goods back. */
+export function returnToFarmer(id: string, body: ReturnToFarmerCreate, idempotencyKey: string): Promise<GoodsReceiptDto> {
+  return adminPost<GoodsReceiptDto>(`/admin/goods-receipts/${encodeURIComponent(id)}/return-to-farmer`, body, { idempotencyKey });
 }
 
 /**

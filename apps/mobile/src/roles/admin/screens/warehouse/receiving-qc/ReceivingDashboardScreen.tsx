@@ -120,6 +120,8 @@ export interface ReceivingDashboardScreenProps extends WarehouseScreenBaseProps,
   onSelectRecord: (receiptId: string) => void;
   /** Start Receiving (needs inventory.goods_receipt.record): pick an order to receive. */
   onStartReceiving: () => void;
+  /** BR-335: receive a farmer's delivery by its token (same permission as Start Receiving). */
+  onEnterToken?: (() => void) | undefined;
   /** Main: the Receiving Activity screen (the receipts, newest first). */
   onOpenActivity?: (() => void) | undefined;
   /** Main: the Pending Receiving Queue screen (orders still to finish). */
@@ -148,6 +150,7 @@ export function ReceivingDashboardScreen({
   unreadNotifications = 0,
   onOpenNotifications,
   onOpenShipments,
+  onEnterToken,
   onOpenHistory,
   onOpenQualityIssues,
   onSelectIssue,
@@ -325,10 +328,18 @@ export function ReceivingDashboardScreen({
         </OverviewCardsGrid>
 
         {canRecord ? (
-          <TouchableOpacity style={styles.startButton} onPress={onStartReceiving} activeOpacity={0.85} accessibilityRole="button">
-            <CrateInventoryIcon size={20} color={adminColors.onBrand} />
-            <Text style={styles.startButtonText}>{t('receiving.dashboard.startReceiving')}</Text>
-          </TouchableOpacity>
+          <>
+            <TouchableOpacity style={styles.startButton} onPress={onStartReceiving} activeOpacity={0.85} accessibilityRole="button">
+              <CrateInventoryIcon size={20} color={adminColors.onBrand} />
+              <Text style={styles.startButtonText}>{t('receiving.dashboard.startReceiving')}</Text>
+            </TouchableOpacity>
+            {onEnterToken ? (
+              <>
+                <WalletButton label={t('receiving.token.open')} variant="outline" onPress={onEnterToken} />
+                <View style={styles.spacer} />
+              </>
+            ) : null}
+          </>
         ) : (
           <PermissionNote message={t('receiving.dashboard.noRecordPermission')} />
         )}

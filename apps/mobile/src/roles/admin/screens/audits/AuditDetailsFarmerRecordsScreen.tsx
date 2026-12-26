@@ -8,7 +8,8 @@
  * stated once in ./auditDetailsRecordsFormat.ts — not repeated here.
  *
  * Reads: GET /admin/audits/{id} (audit.view), and, for the farmer record the
- * design shows beside it, GET /admin/farmers/{id} (farmer.view),
+ * design shows beside it, GET /admin/farmers/{id}
+ * (farmer.profile.view_all),
  * .../documents (farmer.document.view), GET /admin/certifications?farmerId=
  * (certification.view) and GET /admin/audits?farmerId= for Previous Audits.
  * The four composed reads are enabled only while the Details tab is open and
@@ -56,6 +57,7 @@ import {
 } from '../../utils/documentPreview';
 import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { CancelAuditDialog } from './CancelAuditDialog';
 import { useAuditDetail, useAuditList, useClearRedFlag, useRaiseRedFlag } from './useAuditsData';
 import {
   activityRows,
@@ -182,6 +184,7 @@ export interface AuditDetailsFarmerRecordsScreenProps {
   onBack: () => void;
   onEditSchedule?: (() => void) | undefined;
   onReschedule?: (() => void) | undefined;
+  /** Runs after the server accepted the cancellation. */
   onCancelSchedule?: (() => void) | undefined;
   onOpenFarmerProfile?: ((farmerId?: string) => void) | undefined;
 }
@@ -197,16 +200,20 @@ export function AuditDetailsFarmerRecordsScreen({
 }: AuditDetailsFarmerRecordsScreenProps): React.JSX.Element {
   const canSchedule = can ? can('audit.schedule') : true;
   const canRedFlag = can ? can('audit.red_flag.manage') : true;
-  const canViewFarmer = can ? can('farmer.view') : true;
+  const canViewFarmer = can ? can('farmer.profile.view_all') : true;
   const canViewCerts = can ? can('certification.view') : true;
 
   const [topTab, setTopTab] = useState<'details' | 'inspection'>('details');
   const [showRedFlagModal, setShowRedFlagModal] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [showCertDoc, setShowCertDoc] = useState(false);
   const [redFlagReason, setRedFlagReason] = useState('');
 
   const { data: audit } = useAuditDetail(auditId);
   const farmerId = audit?.farmerId;
+  // What the server accepts: PATCH on SCHEDULED, cancel on SCHEDULED or IN_PROGRESS.
+  const canEditNow = canSchedule && audit?.status === 'SCHEDULED';
+  const canCancelNow = canSchedule && (audit?.status === 'SCHEDULED' || audit?.status === 'IN_PROGRESS');
   // The composed reads only matter on the Details tab; an unopened tab costs nothing.
   const onDetails = topTab === 'details';
   const { farmer } = useFarmer(undefined, onDetails && canViewFarmer ? farmerId : undefined);
@@ -312,7 +319,7 @@ export function AuditDetailsFarmerRecordsScreen({
             </Text>
           </View>
 
-          {onEditSchedule && canSchedule ? (
+          {onEditSchedule && canEditNow ? (
             <TouchableOpacity
               style={styles.headerEditBtn}
               onPress={onEditSchedule}
@@ -651,35 +658,46 @@ export function AuditDetailsFarmerRecordsScreen({
       {topTab === 'details' ? (
         <View style={styles.bottomBar}>
           <TouchableOpacity
-            style={[styles.editScheduleBtn, !canSchedule && styles.btnDisabled]}
+            style={[styles.editScheduleBtn, !canEditNow && styles.btnDisabled]}
             testID="auditRecords.action.editSchedule"
             onPress={onEditSchedule}
-            disabled={!canSchedule || onEditSchedule === undefined}
+            disabled={!canEditNow || onEditSchedule === undefined}
             activeOpacity={0.8}
           >
             <Text style={styles.editScheduleBtnText}>{tr('admin.audits.records.action.editSchedule')}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.rescheduleBtn, !canSchedule && styles.btnDisabled]}
+            style={[styles.rescheduleBtn, !canEditNow && styles.btnDisabled]}
             testID="auditRecords.action.reschedule"
             onPress={onReschedule}
-            disabled={!canSchedule || onReschedule === undefined}
+            disabled={!canEditNow || onReschedule === undefined}
             activeOpacity={0.8}
           >
             <Text style={styles.rescheduleBtnText}>{tr('admin.audits.records.action.reschedule')}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.cancelBtn, !canSchedule && styles.btnDisabled]}
+            style={[styles.cancelBtn, !canCancelNow && styles.btnDisabled]}
             testID="auditRecords.action.cancel"
-            onPress={onCancelSchedule}
-            disabled={!canSchedule || onCancelSchedule === undefined}
+            onPress={() => setCancelling(true)}
+            disabled={!canCancelNow}
             activeOpacity={0.8}
           >
             <Text style={styles.cancelBtnText}>{tr('admin.audits.records.action.cancel')}</Text>
           </TouchableOpacity>
         </View>
+      ) : null}
+
+      {cancelling && audit !== undefined ? (
+        <CancelAuditDialog
+          auditId={audit.id}
+          onClose={() => setCancelling(false)}
+          onCancelled={() => {
+            setCancelling(false);
+            onCancelSchedule?.();
+          }}
+        />
       ) : null}
 
       {/* ── Certification document preview ── */}

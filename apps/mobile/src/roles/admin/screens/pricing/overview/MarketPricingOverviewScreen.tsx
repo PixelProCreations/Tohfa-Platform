@@ -23,7 +23,10 @@ import type { RetailPriceRowView } from '../../../api/pricingTypes';
 import { t } from '../../../i18n';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../../warehouse/shared/AsyncStates';
 import { queryViewState } from '../../warehouse/shared/queryViewState';
+import type { Can } from '../../../permissions/can';
+import { PricingFilterSheet } from '../ceiling/PricingFilterSheet';
 import { BackArrowIcon, SearchIcon } from '../ceiling/PricingIcons';
+import { INITIAL_CEILING_FILTERS, toFairListFilters, type CeilingFilterState } from '../ceiling/pricingLogic';
 import { toPricingRecords } from './overviewRecords';
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
@@ -78,6 +81,8 @@ function badgeLabel(badge: PricingRecordItem['badge']): string {
 }
 
 export interface MarketPricingOverviewScreenProps {
+  /** Permission check from /auth/me. Missing hides Edit Retail Price (fail closed). */
+  can?: Can | undefined;
   onBack: () => void;
   onEditRetailPrice: (item: PricingRecordItem) => void;
   onViewBreakdown: (item: PricingRecordItem) => void;
@@ -88,6 +93,7 @@ export interface MarketPricingOverviewScreenProps {
 }
 
 export function MarketPricingOverviewScreen({
+  can,
   onBack,
   onEditRetailPrice,
   onViewBreakdown,
@@ -95,7 +101,13 @@ export function MarketPricingOverviewScreen({
   warehouseId,
 }: MarketPricingOverviewScreenProps) {
   const live = recordsOverride === undefined;
-  const ceilings = useFairPriceList(warehouseId, {}, { enabled: live });
+  const canSetRetail = can?.('pricing.retail_price.set') === true;
+  // One card per ceiling, so the filter narrows the ceiling list; the retail list is only joined on.
+  const [filters, setFilters] = useState<CeilingFilterState>(INITIAL_CEILING_FILTERS);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const listFilters = useMemo(() => toFairListFilters(filters), [filters]);
+  const isFiltered = Object.keys(listFilters).length > 0;
+  const ceilings = useFairPriceList(warehouseId, listFilters, { enabled: live });
   const retail = useRetailPriceList(warehouseId, {}, { enabled: live });
 
   // The card count and the retail join are only right once every page is in, so keep paging.
@@ -186,7 +198,8 @@ export function MarketPricingOverviewScreen({
         {view === 'error' ? <AdminErrorState error={loadError} onRetry={retryLoad} /> : null}
         {view === 'empty' ? <AdminEmptyState title={t('pricingRetail.overview.empty.title')} subtitle={t('pricingRetail.overview.empty.subtitle')} /> : null}
 
-        {view === 'ready' ? (
+        {/* A filter that matches nothing keeps the bar, or it could never be cleared. */}
+        {view === 'ready' || (view === 'empty' && isFiltered) ? (
           <>
         {/* ── Search Bar with Filter Icon Matching Image 2 & 3 ── */}
         <View style={styles.searchBarContainer}>
@@ -201,9 +214,11 @@ export function MarketPricingOverviewScreen({
           />
           <TouchableOpacity
             style={styles.filterBtn}
-            onPress={() => {}}
+            onPress={() => setFilterOpen(true)}
             activeOpacity={0.7}
+            accessibilityRole="button"
             accessibilityLabel={t('pricingOverview.a11y.filter')}
+            testID="pricingOverview.filter"
           >
             <HorizontalFilterIcon />
           </TouchableOpacity>
@@ -258,15 +273,19 @@ export function MarketPricingOverviewScreen({
                     <Text style={styles.actionBtnText}>{t('pricingOverview.action.viewDetails')}</Text>
                   </TouchableOpacity>
 
-                  <TouchableOpacity
-                    onPress={() => onEditRetailPrice(item)}
-                    activeOpacity={0.7}
-                    style={styles.actionBtn}
-                  >
-                    <Text style={styles.actionBtnText}>{t('pricingOverview.action.editRetailPrice')}</Text>
-                  </TouchableOpacity>
+                  {canSetRetail ? (
+                    <TouchableOpacity
+                      testID={`pricingOverview.edit.${item.id}`}
+                      onPress={() => onEditRetailPrice(item)}
+                      activeOpacity={0.7}
+                      style={styles.actionBtn}
+                    >
+                      <Text style={styles.actionBtnText}>{t('pricingOverview.action.editRetailPrice')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
 
                   <TouchableOpacity
+                    testID={`pricingOverview.breakdown.${item.id}`}
                     onPress={() => onViewBreakdown(item)}
                     activeOpacity={0.7}
                     style={styles.actionBtn}
@@ -281,6 +300,24 @@ export function MarketPricingOverviewScreen({
           </>
         ) : null}
       </ScrollView>
+
+      {filterOpen ? (
+        <PricingFilterSheet
+          visible
+          applied={filters}
+          showDate={false}
+          unavailableFields={[]}
+          onApply={(next) => {
+            setFilters(next);
+            setFilterOpen(false);
+          }}
+          onReset={() => {
+            setFilters(INITIAL_CEILING_FILTERS);
+            setFilterOpen(false);
+          }}
+          onClose={() => setFilterOpen(false)}
+        />
+      ) : null}
 
       {/* ════════════════════════════════════════════════════════════════════════
           PRICING DETAILS BOTTOM SHEET MODAL Matching Image 3 Right

@@ -3,8 +3,11 @@
  * (origin/Superadmin-main screens/dashboard/AuditInspectionOverviewScreen.tsx).
  *
  * `record.id` is the API audit id. The header, info card and progress read
- * GET /admin/audits/{id} (audit.view). Per-section completion is the host's
- * (the section forms own it); a COMPLETED audit reads as all sections done.
+ * GET /admin/audits/{id} (audit.view). With `onOpenReview` the sections show
+ * the server's progress (GET .../inspection, BR-336), Review & Submit opens the
+ * review instead of completing at once, and a SCHEDULED audit is started from
+ * here, asking for the auditor an INTERNAL audit needs. Without it, per-section
+ * completion is the host's and a COMPLETED audit reads as all sections done.
  *
  * Review & Submit is POST /complete (IN_PROGRESS -> COMPLETED) and Save Draft
  * on a SCHEDULED audit is POST /start (SCHEDULED -> IN_PROGRESS); both need
@@ -12,8 +15,8 @@
  * 422 AUDIT_INCOMPLETE before all 10 categories are scored) is shown, and the
  * host callback runs only after the write succeeded.
  */
-import React from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useState } from 'react';
+import { Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 
 import type { AuditDetailDto } from '../../api/audits';
@@ -21,7 +24,11 @@ import { adminErrorKey } from '../../api/errors';
 import { BackArrowIcon, CheckmarkIcon } from '../../components/AdminIcons';
 import { t } from '../../i18n';
 import type { Can } from '../../permissions/can';
-import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
+import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
+import { AuditorOptions, canListAuditors } from '../audits/AuditorOptions';
+import { sectionProgress } from '../audits/inspection/inspectionForm';
+import { useAuditInspection } from '../audits/inspection/useInspection';
+import { readOnlyReason } from '../audits/inspection/SectionShell';
 import { useAuditDetail, useCompleteAudit, useStartAudit } from '../audits/useAuditsData';
 import { AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import {
@@ -51,6 +58,8 @@ export interface AuditInspectionOverviewScreenProps {
   onReviewSubmit: (audit?: AuditDetailDto) => void;
   /** Runs after Save Draft (and after POST /start succeeded when the audit was SCHEDULED). */
   onSaveDraft: () => void;
+  /** Turns on the live inspection; Review & Submit calls this. */
+  onOpenReview?: (() => void) | undefined;
   can?: Can | undefined;
 }
 
@@ -68,6 +77,7 @@ export function AuditInspectionOverviewScreen({
   onBack,
   onReviewSubmit,
   onSaveDraft,
+  onOpenReview,
   can,
 }: AuditInspectionOverviewScreenProps) {
   const has = (code: string): boolean => typeof can === 'function' && can(code);
@@ -78,10 +88,21 @@ export function AuditInspectionOverviewScreen({
   const startAudit = useStartAudit();
   const completeAudit = useCompleteAudit();
 
+  const live = onOpenReview !== undefined;
+  const inspection = useAuditInspection(record.id, { enabled: live && canView });
+  const sections = live ? sectionProgress(inspection.data) : undefined;
+  const [pickingAuditor, setPickingAuditor] = useState(false);
+
   const audit = detail.data;
   const info = overviewInfo(audit);
-  const done = completedSectionIds(audit?.status, completedSections);
-  const progress = overviewProgress(done);
+  const done = live
+    ? new Set(AUDIT_12_SECTIONS.filter((s) => sections?.states[s.id] === 'DONE').map((s) => s.id))
+    : completedSectionIds(audit?.status, completedSections);
+  const progress = overviewProgress(
+    done,
+    sections === undefined ? undefined : Object.values(sections.missing).reduce((sum, count) => sum + count, 0),
+  );
+  const notice = live && audit !== undefined ? readOnlyReason(audit.status, canConduct) : null;
   const actions = overviewActions({
     status: audit?.status,
     canConduct,
@@ -94,14 +115,38 @@ export function AuditInspectionOverviewScreen({
 
   const handleReviewSubmit = () => {
     if (!actions.canSubmit) return;
+    if (onOpenReview !== undefined) {
+      onOpenReview();
+      return;
+    }
     completeAudit.mutate(
       { auditId: record.id },
       { onSuccess: (completed) => onReviewSubmit(completed), onError: showError },
     );
   };
 
+  const startLive = (auditorUserId?: string) => {
+    if (auditorUserId === undefined && audit?.auditType === 'INTERNAL' && audit.auditorUserId === null) {
+      setPickingAuditor(true);
+      return;
+    }
+    startAudit.mutate(
+      { auditId: record.id, ...(auditorUserId !== undefined ? { body: { auditorUserId } } : {}) },
+      { onError: showError },
+    );
+  };
+
   const handleSaveDraft = () => {
     if (!actions.canSaveDraft) return;
+    if (live) {
+      if (actions.draftStartsAudit) startLive();
+      else {
+        // Every section saves itself; this confirms what is kept and leaves.
+        Alert.alert(t('auditFlow.draftKeptTitle'), t('auditFlow.draftKept', { done: progress.done, total: progress.total }));
+        onSaveDraft();
+      }
+      return;
+    }
     if (!actions.draftStartsAudit) {
       onSaveDraft();
       return;
@@ -141,6 +186,11 @@ export function AuditInspectionOverviewScreen({
           <AdminErrorState error={detail.error} onRetry={() => void detail.refetch()} />
         ) : null}
 
+        {live && canView && detail.error === null && inspection.error !== null && inspection.data === undefined ? (
+          <AdminErrorState error={inspection.error} onRetry={() => void inspection.refetch()} />
+        ) : null}
+        {notice !== null ? <Text style={styles.notice}>{notice}</Text> : null}
+
         {/* ─── Top Card: Audit Information ─── */}
         <View style={styles.card} testID="auditOverview.info">
           <View style={styles.gridRow}>
@@ -173,6 +223,7 @@ export function AuditInspectionOverviewScreen({
         <View style={styles.sectionList}>
           {AUDIT_12_SECTIONS.map((sec) => {
             const isDone = done.has(sec.id);
+            const started = sections?.states[sec.id] === 'IN_PROGRESS';
             const title = tr(sec.title);
             return (
               <TouchableOpacity
@@ -193,7 +244,7 @@ export function AuditInspectionOverviewScreen({
                     {title}
                   </Text>
                   <Text style={styles.sectionSubText} numberOfLines={1}>
-                    {sectionSubtitle(sec, isDone)}
+                    {sectionSubtitle(sec, isDone, sections?.missing[sec.id])}
                   </Text>
                 </View>
 
@@ -202,7 +253,9 @@ export function AuditInspectionOverviewScreen({
                   <Text style={[styles.statusBadgeText, isDone ? styles.statusTextCompleted : styles.statusTextNotStarted]}>
                     {isDone
                       ? tr('admin.audits.inspectionOverview.badge.done')
-                      : tr('admin.audits.inspectionOverview.badge.notStarted')}
+                      : started
+                        ? t('auditFlow.badge.inProgress')
+                        : tr('admin.audits.inspectionOverview.badge.notStarted')}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -236,9 +289,40 @@ export function AuditInspectionOverviewScreen({
           accessibilityRole="button"
           accessibilityState={{ disabled: !actions.canSaveDraft }}
         >
-          <Text style={styles.draftBtnText}>{tr('admin.audits.inspectionOverview.saveDraft')}</Text>
+          <Text style={styles.draftBtnText}>
+            {live && actions.draftStartsAudit ? t('auditFlow.startAudit') : tr('admin.audits.inspectionOverview.saveDraft')}
+          </Text>
         </TouchableOpacity>
       </View>
+
+      {pickingAuditor ? (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setPickingAuditor(false)}>
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalCard}>
+              <Text style={styles.sectionTitleText}>{t('auditFlow.auditor.title')}</Text>
+              <Text style={styles.notice}>{t('auditFlow.auditor.neededBody')}</Text>
+              {can !== undefined && canListAuditors(can) ? (
+                <AuditorOptions
+                  onSelect={(auditor) => {
+                    setPickingAuditor(false);
+                    startLive(auditor.id);
+                  }}
+                />
+              ) : (
+                <Text style={styles.notice}>{t('auditFlow.auditor.noAccess')}</Text>
+              )}
+              <TouchableOpacity
+                testID="auditOverview.closeAuditors"
+                style={styles.draftBtn}
+                onPress={() => setPickingAuditor(false)}
+                accessibilityRole="button"
+              >
+                <Text style={styles.draftBtnText}>{t('auditFlow.close')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -461,6 +545,23 @@ const styles = StyleSheet.create({
     ...adminType.body,
     fontWeight: '700',
     color: adminColors.ink,
+  },
+  notice: {
+    ...adminType.rowMeta,
+    color: adminColors.muted,
+    marginBottom: adminSpacing.md,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: adminOverlay.scrim,
+    justifyContent: 'center',
+    padding: adminSpacing.lg,
+  },
+  modalCard: {
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.lg,
+    padding: adminSpacing.md,
+    maxHeight: '80%',
   },
   btnDisabled: {
     opacity: 0.5,

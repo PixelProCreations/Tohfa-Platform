@@ -199,6 +199,7 @@ export function MarketControlCard({ can, onOpenSchedule }: MarketControlCardProp
           style={styles.scheduleButton}
           activeOpacity={0.75}
           onPress={() => onOpenSchedule()}
+          testID="marketControl.schedule"
           accessibilityRole="button"
         >
           <CalendarIcon size={16} color={adminColors.onBrand} />

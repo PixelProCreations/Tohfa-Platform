@@ -93,9 +93,11 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
     setActiveSubScreen('cropData');
   };
   const backToCalendar = () => setActiveSubScreen('calendar');
+  // A host may open the flow on Crop Data or on the zone breakdown: back from there leaves the flow.
+  const opensAsRoot = initialScreen === 'cropData' || initialScreen === 'zoneBreakdown';
 
   const handleBack = (): boolean => {
-    if (activeSubScreen === 'calendar' || (activeSubScreen === 'cropData' && initialScreen === 'cropData')) return false;
+    if (activeSubScreen === 'calendar' || (activeSubScreen === initialScreen && opensAsRoot)) return false;
     if (activeSubScreen === 'cropData') {
       backToCalendar();
     } else if (activeSubScreen === 'addCropType' || activeSubScreen === 'createEvent' || activeSubScreen === 'farmRecordForm') {
@@ -170,7 +172,7 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
           farmerId={filterFarmerId}
           zoneId={filterZoneId}
           cropId={filterCropId}
-          onBack={backToCalendar}
+          onBack={initialScreen === 'zoneBreakdown' ? onBack : backToCalendar}
           onOpenFilters={() => setShowFiltersModal(true)}
           onSelectCropRecord={(recordId, record) => {
             setSelectedRecordId(recordId);

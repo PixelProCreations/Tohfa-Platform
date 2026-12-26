@@ -28,6 +28,7 @@ import type { Can } from '../../permissions/can';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import {
+  AUDIT_KPI_STATUS,
   auditBadge,
   auditKpiTiles,
   auditRowDetails,
@@ -43,6 +44,7 @@ import {
   shiftMonth,
   tm,
   type AuditBadgeTone,
+  type AuditKpiId,
   type AuditMgmtKey,
   type CalendarMonth,
   type DayMarker,
@@ -142,12 +144,15 @@ export type DayAuditItem = AuditSummaryDto;
 export const AUDIT_MANAGEMENT_CODES = {
   view: 'audit.view',
   generateReport: 'audit.report.generate',
+  schedule: 'audit.schedule',
 } as const;
 
 export interface AuditManagementScreenProps {
   /** Fail closed: without it nothing is fetched and every action is disabled. */
   can?: Can | undefined;
   onBack?: (() => void) | undefined;
+  /** Opens the empty Schedule Audit form; the action is drawn only with audit.schedule. */
+  onOpenNewAudit?: (() => void) | undefined;
   onOpenSchedule?: (() => void) | undefined;
   onOpenHistory?: (() => void) | undefined;
   onOpenGenerateReport?: (() => void) | undefined;
@@ -180,6 +185,8 @@ export function AuditManagementScreen(props: AuditManagementScreenProps) {
 
 interface LayoutData {
   counts: AuditComplianceCountsDto | undefined;
+  /** The year `counts` covers, so a tile's list matches its number. */
+  fiscalYear: string | undefined;
   complianceError: unknown;
   onRetryCompliance: (() => void) | undefined;
   audits: AuditSummaryDto[];
@@ -190,6 +197,7 @@ interface LayoutData {
 
 const NO_DATA: LayoutData = {
   counts: undefined,
+  fiscalYear: undefined,
   complianceError: null,
   onRetryCompliance: undefined,
   audits: [],
@@ -228,6 +236,7 @@ function LiveAuditManagement(shared: SharedProps) {
 
   const data: LayoutData = {
     counts: compliance.data?.counts,
+    fiscalYear: compliance.data?.fiscalYear,
     complianceError: compliance.error,
     onRetryCompliance: () => {
       void compliance.refetch();
@@ -259,7 +268,7 @@ function AuditManagementLayout({
   canView,
   data,
 }: SharedProps & { data: LayoutData }) {
-  const { can, onBack, onOpenSchedule, onOpenHistory, onOpenGenerateReport, onOpenReportHistory, onSelectAuditItem } = props;
+  const { can, onBack, onOpenNewAudit, onOpenSchedule, onOpenHistory, onOpenGenerateReport, onOpenReportHistory, onSelectAuditItem, onNavigateSchedule } = props;
   const canReport = can?.(AUDIT_MANAGEMENT_CODES.generateReport) === true;
 
   const kpiCards = auditKpiTiles(data.counts);
@@ -269,11 +278,21 @@ function AuditManagementLayout({
   const dayAudits = useMemo(() => auditsOnDay(data.audits, selectedDate), [data.audits, selectedDate]);
 
   const quickActions: Array<{ key: AuditMgmtKey; icon: React.ReactNode; onPress: (() => void) | undefined; allowed: boolean }> = [
+    ...(can?.(AUDIT_MANAGEMENT_CODES.schedule) === true && onOpenNewAudit !== undefined
+      ? [{ key: 'auditFlow.hub.newAudit' as const, icon: <ActionCalendarIcon />, onPress: onOpenNewAudit, allowed: true }]
+      : []),
     { key: 'admin.audits.management.quick.schedule', icon: <ActionCalendarIcon />, onPress: onOpenSchedule, allowed: canView },
     { key: 'admin.audits.management.quick.history', icon: <ActionHistoryIcon />, onPress: onOpenHistory, allowed: canView },
     { key: 'admin.audits.management.quick.generateReport', icon: <ActionReportDocIcon />, onPress: onOpenGenerateReport, allowed: canReport },
     { key: 'admin.audits.management.quick.reportHistory', icon: <ActionHistoryIcon />, onPress: onOpenReportHistory, allowed: canView },
   ];
+
+  const openTile = (id: AuditKpiId) => {
+    const status = AUDIT_KPI_STATUS[id];
+    if (!canView || status === undefined || onNavigateSchedule === undefined) return undefined;
+    return () =>
+      onNavigateSchedule({ status: [status], ...(data.fiscalYear !== undefined ? { fiscalYear: data.fiscalYear } : {}) }, undefined);
+  };
 
   const renderDayList = () => {
     if (!canView) return <AdminEmptyState title={tm('admin.audits.management.day.noAccess')} />;
@@ -347,6 +366,7 @@ function AuditManagementLayout({
               icon={kpi.icon === 'clipboard' ? <KpiClipboardIcon /> : kpi.icon}
               tone={kpi.tone}
               titlePosition="bottom"
+              onPress={openTile(kpi.id)}
             />
           ))}
         </OverviewCardsGrid>

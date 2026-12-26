@@ -26,6 +26,7 @@ import { formatAdminDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import { countText, moneyText } from '../dashboard/saOverviewFormat';
+import { useStepBack } from '../warehouse/useFlowBack';
 import { LiveInvoiceDetail } from '../warehouse/billing-invoices';
 import { invoiceListBuyer, invoiceListOrderNumber } from '../warehouse/billing-invoices/mappers';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
@@ -148,6 +149,14 @@ export function InvoicesGstBillingScreen({ onBack, can = () => false }: Invoices
   function handlePreview(invoiceId: string, invoiceNumber: string) {
     preview.open({ key: invoiceId, contentType: 'application/pdf', source: { getUrl: () => getInvoiceDownloadUrl(invoiceId) }, title: invoiceNumber });
   }
+
+  // Android back closes the open record first; at the list the press is the host's.
+  useStepBack(showHistory ? 'history' : (openInvoiceId ?? 'list'), () => {
+    if (!showHistory && openInvoiceId === null) return false;
+    if (showHistory) setShowHistory(false);
+    else setOpenInvoiceId(null);
+    return true;
+  });
 
   if (showHistory) {
     return <TransactionHistoryScreen can={can} onBack={() => setShowHistory(false)} />;

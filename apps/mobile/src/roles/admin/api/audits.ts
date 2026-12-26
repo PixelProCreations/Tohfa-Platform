@@ -243,6 +243,10 @@ export interface AuditComplianceCountsDto {
   redFlaggedFarmers: number;
   openMajorFindings: number;
   scheduledThisQuarter: number;
+  /** This fiscal year's audits by status (BR-336); absent from an older server. */
+  scheduledAudits?: number;
+  inProgressAudits?: number;
+  completedAudits?: number;
 }
 
 /**
@@ -441,6 +445,11 @@ export interface ListAuditsParams {
   overdue?: boolean | undefined;
   /** At least one unresolved MAJOR finding. */
   hasOpenMajorFindings?: boolean | undefined;
+  /** Farmer name, farmer code or audit text, matched on the server. */
+  q?: string | undefined;
+  /** 0-100, inclusive; an audit without a score never matches a bound. */
+  minScore?: number | undefined;
+  maxScore?: number | undefined;
   sort?: AuditSort | undefined;
   cursor?: string | undefined;
   /** Server default 20, max 100. */
@@ -505,6 +514,9 @@ export function listAudits(params: ListAuditsParams = {}, signal?: AbortSignal):
       redFlagged: params.redFlagged,
       overdue: params.overdue,
       hasOpenMajorFindings: params.hasOpenMajorFindings,
+      q: params.q,
+      minScore: params.minScore,
+      maxScore: params.maxScore,
       sort: params.sort,
       cursor: params.cursor,
       limit: params.limit,

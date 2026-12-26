@@ -160,10 +160,19 @@ export function parseScoreBound(text: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** A typed score range as the list's query, or null when it is not whole numbers 0-100 in order. */
+export function scoreRangeFilter(min: string, max: string): Pick<AuditListFilters, 'minScore' | 'maxScore'> | null {
+  const from = parseScoreBound(min);
+  const to = parseScoreBound(max);
+  const readable = (text: string, n: number | null) => (n === null ? text.trim() === '' : Number.isInteger(n) && n >= 0 && n <= 100);
+  if (!readable(min, from) || !readable(max, to) || (from !== null && to !== null && from > to)) return null;
+  return { ...(from !== null ? { minScore: from } : {}), ...(to !== null ? { maxScore: to } : {}) };
+}
+
 /**
- * Score range filter. GET /admin/audits has no score query, so this runs on
- * the loaded rows only. With a bound set, an audit without a score (not yet
- * completed) does not match.
+ * The same range on a row already loaded. The server filters the list; this
+ * keeps a row out while the previous list still shows. With a bound set, an
+ * audit without a score (not yet completed) does not match.
  */
 export function withinScore(audit: Pick<AuditSummaryDto, 'totalScore'>, min: number | null, max: number | null): boolean {
   if (min === null && max === null) return true;
@@ -226,17 +235,25 @@ export function parseDayInput(text: string): string | null {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+/** IST days as typed, whole days inclusive. Unparseable dates are not sent. */
+export function dayRangeFilter(dateFrom: string, dateTo: string): Pick<AuditListFilters, 'scheduledFrom' | 'scheduledTo'> {
+  const from = parseDayInput(dateFrom);
+  const to = parseDayInput(dateTo);
+  return {
+    scheduledFrom: from === null ? undefined : `${from}T00:00:00${IST_OFFSET}`,
+    scheduledTo: to === null ? undefined : `${to}T23:59:59${IST_OFFSET}`,
+  };
+}
+
 /** The server filters for the applied modal values. Unparseable dates are not sent. */
 export function toListFilters(f: ScheduleFilterValues): AuditListFilters {
-  const from = parseDayInput(f.dateFrom);
-  const to = parseDayInput(f.dateTo);
   return {
     status: SCHEDULE_LIST_STATUSES,
     farmerId: f.farmerId ?? undefined,
     zoneId: f.zoneId ?? undefined,
     type: f.type ?? undefined,
-    scheduledFrom: from === null ? undefined : `${from}T00:00:00${IST_OFFSET}`,
-    scheduledTo: to === null ? undefined : `${to}T23:59:59${IST_OFFSET}`,
+    ...dayRangeFilter(f.dateFrom, f.dateTo),
+    ...(scoreRangeFilter(f.minScore, f.maxScore) ?? {}),
   };
 }
 
@@ -335,6 +352,8 @@ export interface ScheduleAuditDraft {
   farmLabel: string;
   auditType: AuditType;
   auditorUserId: string | null;
+  /** The picked auditor as the picker showed them; absent when nobody was picked here. */
+  auditorLabel?: string;
   /** EXTERNAL only. */
   externalAgencyName: string;
   date: string;
@@ -444,5 +463,6 @@ export function auditorFieldValue(audit: AuditDetailDto | undefined, draft: Sche
   if (audit !== undefined && draft.auditorUserId !== null && draft.auditorUserId === audit.auditorUserId) {
     return orDash(audit.auditorName);
   }
+  if (draft.auditorUserId !== null) return orDash(draft.auditorLabel);
   return ADMIN_NO_VALUE;
 }
