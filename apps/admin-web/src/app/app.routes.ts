@@ -1,4 +1,5 @@
 import type { CanDeactivateFn, Routes } from '@angular/router';
+import { LEDGER_ACCESS, PURCHASES_ACCESS, WAREHOUSE_READ_ACCESS } from './core/nav-access.logic';
 import { authGuard, guestGuard, mutationGuard, permissionGuard } from './core/permission.guard';
 
 /**
@@ -12,21 +13,24 @@ export interface NavRoute {
   path: string;
   label: string;
   permission: string;
+  /** Codes that open the item on their own (any-of), for a screen with two halves. */
+  orPermissions?: readonly string[];
   icon?: string;
-  badge?: string;
+  /** A live count shown beside the label; the shell resolves it. */
+  badge?: 'pendingApprovals';
 }
 
 /** Drives both the router and the sidebar. Add a screen here, once. */
 export const NAV: readonly NavRoute[] = [
   { path: 'dashboard', label: 'Dashboard', permission: 'auth.principal.view_own', icon: 'dashboard' },
-  { path: 'approvals', label: 'Approvals Inbox', permission: 'farmer.application.list_pending', icon: 'inbox', badge: '7' },
+  { path: 'approvals', label: 'Approvals Inbox', permission: 'farmer.application.list_pending', icon: 'inbox', badge: 'pendingApprovals' },
   { path: 'farmers', label: 'Farmers Management', permission: 'farmer.application.list_pending', icon: 'groups' },
   { path: 'produce', label: 'Produce & Crop', permission: 'produce.calendar.view_consolidated', icon: 'agriculture' },
   { path: 'audits', label: 'Audit Management', permission: 'audit.view', icon: 'fact_check' },
   { path: 'inputs-pest', label: 'Inputs & Pest Management', permission: 'inputs.catalog.manage', icon: 'pest_control' },
   { path: 'pricing', label: 'Market & Pricing', permission: 'pricing.fair_price.view', icon: 'currency_rupee' },
-  { path: 'purchases', label: 'Purchase & Sales Management', permission: 'inventory.goods_receipt.record', icon: 'shopping_cart' },
-  { path: 'inventory', label: 'Inventory & Warehouse', permission: 'inventory.stock_ledger.view_own', icon: 'warehouse' },
+  { path: 'purchases', label: 'Purchase & Sales Management', ...PURCHASES_ACCESS, icon: 'shopping_cart' },
+  { path: 'inventory', label: 'Inventory & Warehouse', ...LEDGER_ACCESS, icon: 'warehouse' },
   { path: 'customers', label: 'Customers Management', permission: 'customer.list.view', icon: 'groups' },
   { path: 'payouts', label: 'Accounts & Finance', permission: 'payout.dues.view', icon: 'account_balance_wallet' },
   { path: 'workforce', label: 'Workforce & Staff', permission: 'admin.staff.list_view', icon: 'badge' },
@@ -105,93 +109,14 @@ export const routes: Routes = [
       },
 
       {
-        // Add Warehouse Profile wizard. rbac.json has no warehouse-create code (BR-23b: no endpoint
-        // creates one), so it is guarded like the Inventory dashboard's "Add Warehouse" link.
-        path: 'warehouses/new',
-        canActivate: [permissionGuard('warehouse.capacity.set')],
-        loadComponent: async () =>
-          (await import('./features/warehouses/warehouse-add.component')).WarehouseAddComponent,
-      },
-
-      {
-        // Edit Warehouse (designs 16–19): one shell, one tab per child route, so switching tabs
-        // keeps the shared draft. Guarded by PATCH /warehouses/{id}'s x-permission; the leave guard
-        // asks before discarding unsaved edits (only leaving the shell triggers it, not a tab change).
-        path: 'warehouses/:id/edit',
-        canActivate: [mutationGuard('warehouse.profile.edit')],
-        canDeactivate: [unsavedChangesGuard],
-        loadComponent: async () =>
-          (await import('./features/warehouses/warehouse-edit.component')).WarehouseEditComponent,
-        children: [
-          {
-            path: '',
-            pathMatch: 'full',
-            data: { tab: 'details' },
-            loadComponent: async () =>
-              (await import('./features/warehouses/warehouse-edit-details.component')).WarehouseEditDetailsComponent,
-          },
-          {
-            path: 'contact',
-            data: { tab: 'contact' },
-            loadComponent: async () =>
-              (await import('./features/warehouses/warehouse-edit-contact.component')).WarehouseEditContactComponent,
-          },
-          {
-            path: 'storage',
-            data: { tab: 'storage' },
-            loadComponent: async () =>
-              (await import('./features/warehouses/warehouse-edit-storage.component')).WarehouseEditStorageComponent,
-          },
-          {
-            path: 'operations',
-            data: { tab: 'operations' },
-            loadComponent: async () =>
-              (await import('./features/warehouses/warehouse-edit-operations.component')).WarehouseEditOperationsComponent,
-          },
-        ],
-      },
-
-      {
+        // Warehouse comparison list (mobile's Warehouse tab); a row opens that warehouse's stock list.
+        // GET /warehouses is `warehouse.all.view` only, so this is not widened to own-scope users.
         path: 'warehouses',
         canActivate: [permissionGuard('warehouse.all.view')],
         loadComponent: async () =>
           (await import('./features/warehouses/warehouses.component')).WarehousesComponent,
       },
 
-      // Warehouse view screens. Declared after `warehouses/new` so "new" is never read as an id;
-      // each is guarded by its main GET endpoint's x-permission.
-      {
-        path: 'warehouses/:id',
-        canActivate: [permissionGuard('warehouse.own.view')],
-        loadComponent: async () =>
-          (await import('./features/warehouses/warehouse-profile.component')).WarehouseProfileComponent,
-      },
-      {
-        path: 'warehouses/:id/operating',
-        canActivate: [permissionGuard('warehouse.own.view')],
-        loadComponent: async () =>
-          (await import('./features/warehouses/warehouse-operating.component')).WarehouseOperatingComponent,
-      },
-      {
-        path: 'warehouses/:id/storage',
-        canActivate: [permissionGuard('inventory.batch.view')],
-        loadComponent: async () =>
-          (await import('./features/warehouses/warehouse-storage.component')).WarehouseStorageComponent,
-      },
-      {
-        // Read-only Warehouse Contact, designed without a reference image; guarded like the profile.
-        path: 'warehouses/:id/contact',
-        canActivate: [permissionGuard('warehouse.own.view')],
-        loadComponent: async () =>
-          (await import('./features/warehouses/warehouse-contact.component')).WarehouseContactComponent,
-      },
-      {
-        // Designed without a reference image (BR-105 has no screen); read-only.
-        path: 'warehouses/:id/documents',
-        canActivate: [permissionGuard('warehouse.document.view')],
-        loadComponent: async () =>
-          (await import('./features/warehouses/warehouse-documents.component')).WarehouseDocumentsComponent,
-      },
 
       {
         path: 'pricing',
@@ -217,7 +142,8 @@ export const routes: Routes = [
 
       {
         path: 'purchases',
-        canActivate: [permissionGuard('inventory.goods_receipt.record')],
+        // Two halves: purchase orders (purchase.order.view) and sales orders (order.list.view_all).
+        canActivate: [permissionGuard(PURCHASES_ACCESS.permission, ...PURCHASES_ACCESS.orPermissions)],
         loadComponent: async () =>
           (await import('./features/purchase-sales/purchase-sales.component'))
             .PurchaseSalesComponent,
@@ -307,7 +233,7 @@ export const routes: Routes = [
       {
         // Inventory & Warehouse dashboard (KPIs, warehouse comparison, stock items, quick links).
         path: 'inventory',
-        canActivate: [permissionGuard('inventory.stock_ledger.view_own')],
+        canActivate: [permissionGuard(LEDGER_ACCESS.permission, ...LEDGER_ACCESS.orPermissions)],
         loadComponent: async () =>
           (await import('./features/inventory/inventory-dashboard.component'))
             .InventoryDashboardComponent,
@@ -316,14 +242,15 @@ export const routes: Routes = [
       {
         // Stock ledger / batches / allocations tabs, reached from the dashboard's quick links.
         path: 'inventory/stock',
-        canActivate: [permissionGuard('inventory.stock_ledger.view_own')],
+        canActivate: [permissionGuard(LEDGER_ACCESS.permission, ...LEDGER_ACCESS.orPermissions)],
         loadComponent: async () =>
           (await import('./features/inventory/inventory-shell.component'))
             .InventoryShellComponent,
       },
 
       {
-        // Stock Physical Count & Adjustment, opened from the Verify tab (same permission). Mock data.
+        // Stock Physical Count & Adjustment, opened from the Verify tab (same permission). Real API: batches via
+        // stock-tabs.service, count submission via stock-verification.service.
         path: 'inventory/stock/count',
         canActivate: [permissionGuard('inventory.stock_verification.perform')],
         loadComponent: async () =>
@@ -332,25 +259,45 @@ export const routes: Routes = [
       },
 
       {
-        // Stock Overview: one product across all four warehouses (dashboard quick link). Mock data.
-        path: 'inventory/overview',
-        canActivate: [permissionGuard('inventory.batch.view')],
+        // Stock Adjustments (BR-37). Reading needs the create code: rbac.json has no view code.
+        path: 'inventory/adjustments',
+        canActivate: [permissionGuard('inventory.stock_adjustment.create')],
         loadComponent: async () =>
-          (await import('./features/inventory/stock-overview.component'))
-            .StockOverviewComponent,
+          (await import('./features/inventory/stock-adjustments-list.component'))
+            .StockAdjustmentsListComponent,
       },
 
       {
-        // Warehouse Capacity (dashboard quick link "View Capacity"). Mock data.
+        // Before `:id`, which would otherwise match "new".
+        path: 'inventory/adjustments/new',
+        canActivate: [permissionGuard('inventory.stock_adjustment.create')],
+        loadComponent: async () =>
+          (await import('./features/inventory/stock-adjustment-create.component'))
+            .StockAdjustmentCreateComponent,
+      },
+
+      {
+        // Approve and reject are gated on the page by `inventory.stock_adjustment.approve`.
+        path: 'inventory/adjustments/:id',
+        canActivate: [permissionGuard('inventory.stock_adjustment.create')],
+        loadComponent: async () =>
+          (await import('./features/inventory/stock-adjustment-detail.component'))
+            .StockAdjustmentDetailComponent,
+      },
+
+      {
+        // Warehouse Capacity (dashboard quick link "View Capacity"). Real API (warehouses + capacity).
+        // Any-of all/own: a Sub Warehouse Admin reads their own warehouse's capacity.
         path: 'inventory/capacity',
-        canActivate: [permissionGuard('warehouse.all.view')],
+        canActivate: [permissionGuard(WAREHOUSE_READ_ACCESS.permission, ...WAREHOUSE_READ_ACCESS.orPermissions)],
         loadComponent: async () =>
           (await import('./features/inventory/warehouse-capacity.component'))
             .WarehouseCapacityComponent,
       },
 
       {
-        // Storage Locations (dashboard quick link; Warehouse Capacity "View"). Mock data.
+        // Storage Locations (dashboard quick link; Warehouse Capacity "View"). Real API (warehouses,
+        // storage-locations, capacity); Sub Warehouse Admins read their own warehouse by id.
         path: 'inventory/storage-locations',
         canActivate: [permissionGuard('inventory.batch.view')],
         loadComponent: async () =>
@@ -435,13 +382,8 @@ export const routes: Routes = [
             .AllocationOverrideComponent,
       },
 
-      {
-        path: 'fulfilment',
-        canActivate: [permissionGuard('order.list.view_all')],
-        loadComponent: async () =>
-          (await import('./features/fulfilment/fulfilment.component'))
-            .FulfilmentComponent,
-      },
+      // Retired: its actions are on the sales order detail. Kept so old bookmarks still work.
+      { path: 'fulfilment', pathMatch: 'full', redirectTo: '/purchases?view=orders&tab=Sales' },
 
       {
         // Mobile's bottom tab "Finance" (FinanceManagementFlow). Every view is a ?tab= gated by its own code.
@@ -576,12 +518,8 @@ export const routes: Routes = [
     loadComponent: async () => (await import('./features/settings/settings.component')).SettingsComponent,
   },
 
-  {
-    path: 'work-queue',
-    canActivate: [permissionGuard('auth.principal.view_own')],
-    loadComponent: async () =>
-      (await import('./features/dashboard/dashboard.component')).DashboardComponent,
-  },
+  // Retired: the dashboard's Work Queue modal is the Assigned Tasks screen. Kept for old bookmarks.
+  { path: 'work-queue', redirectTo: '/notifications/tasks' },
 
   {
     path: 'forbidden',

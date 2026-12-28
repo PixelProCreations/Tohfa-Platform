@@ -18,10 +18,14 @@
  * Confirm the overall being replaced becomes the new stored `previousOverall`.
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, Input, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Input, computed, inject, signal, type OnChanges } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { AuthService } from '../../core/auth.service';
+import { RbacService } from '../../core/rbac.service';
+import { RATING_EDIT_PERMISSION, RATING_VIEW_PERMISSION } from '../farm-rating/farm-rating.logic';
+import { FarmRatingService, type FarmRating } from '../farm-rating/farm-rating.service';
 import { DialogFocusDirective } from './dialog-focus.directive';
 import {
-  FARMER_RATINGS_MOCK,
   RATING_CATEGORY_MAX,
   RATING_REMARKS_MAX,
   RATING_TIER_FAIR,
@@ -756,13 +760,19 @@ function pad2(n: number): string {
   template: `
     <!-- ======================= View ======================= -->
     <div class="page" *ngIf="mode() === 'view'">
+      <p class="tohfa-banner tohfa-banner-danger" *ngIf="!canView()" role="alert">{{ S.NO_ACCESS }}</p>
+      <p class="tohfa-banner tohfa-banner-info" *ngIf="state() === 'loading'" role="status">{{ S.LOADING }}</p>
+      <ng-container *ngIf="state() === 'error'">
+        <p class="tohfa-banner tohfa-banner-danger" role="alert">{{ S.LOAD_ERROR }}</p>
+        <div><button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="load()">{{ S.RETRY }}</button></div>
+      </ng-container>
       <div class="head">
         <div class="head-text">
           <span class="material-symbols-outlined head-icon" aria-hidden="true">star</span>
           <h2 class="title" tabindex="-1" data-view-title>{{ S.VIEW_TITLE }}</h2>
           <p class="subtitle">{{ S.VIEW_SUBTITLE }}</p>
         </div>
-        <button type="button" class="tohfa-btn tohfa-btn-primary btn-edit" data-edit-rating (click)="startEdit()">
+        <button type="button" class="tohfa-btn tohfa-btn-primary btn-edit" data-edit-rating *ngIf="canEdit()" [disabled]="state() !== 'ready'" (click)="startEdit()">
           <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>{{ S.BTN_EDIT_RATING }}
         </button>
       </div>
@@ -837,6 +847,7 @@ function pad2(n: number): string {
 
     <!-- ======================= Edit ======================= -->
     <div class="page" *ngIf="mode() === 'edit'">
+      <p class="tohfa-banner tohfa-banner-danger" *ngIf="saveError() as e" role="alert">{{ e }}</p>
       <div class="head">
         <div class="head-text">
           <span class="material-symbols-outlined head-icon" aria-hidden="true">edit_note</span>
@@ -1070,7 +1081,7 @@ function pad2(n: number): string {
 
         <div class="dialog-actions">
           <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="closeConfirm()">{{ S.BTN_CANCEL }}</button>
-          <button type="button" class="tohfa-btn tohfa-btn-primary-l" data-autofocus (click)="confirmSave()">
+          <button type="button" class="tohfa-btn tohfa-btn-primary-l" data-autofocus [disabled]="saving()" (click)="confirmSave()">
             <span class="material-symbols-outlined icon" aria-hidden="true">check</span>{{ S.BTN_CONFIRM_SAVE }}
           </button>
         </div>
@@ -1078,8 +1089,15 @@ function pad2(n: number): string {
     </div>
   `,
 })
-export class FarmerRatingsTabComponent {
+export class FarmerRatingsTabComponent implements OnChanges {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly service = inject(FarmRatingService);
+  private readonly rbac = inject(RbacService);
+  private readonly auth = inject(AuthService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  /** The farmer whose rating is shown (`AdminFarmerDetail.id`). */
+  @Input({ required: true }) farmerId = '';
 
   /** Shown in the confirmation dialog: "You're about to update {farmerName}'s farmer rating." */
   @Input() farmerName: string = S.DEFAULT_FARMER_NAME;
@@ -1087,7 +1105,7 @@ export class FarmerRatingsTabComponent {
   readonly S = S;
   readonly scoreOptions = SCORE_OPTIONS;
   readonly remarksMax = RATING_REMARKS_MAX;
-  readonly sourceOptions = FARMER_RATINGS_MOCK.sourceOptions;
+  readonly sourceOptions = S.SOURCE_OPTIONS;
 
   readonly ids = (() => {
     const p = `farmer-ratings-${nextRatingsId++}`;
@@ -1112,9 +1130,18 @@ export class FarmerRatingsTabComponent {
   })();
 
   // ---------- Saved state (local only; see the file header) ----------
-  readonly categories = signal<readonly FarmerRatingCategory[]>(FARMER_RATINGS_MOCK.categories);
-  readonly previousOverall = signal(FARMER_RATINGS_MOCK.previousOverall);
-  readonly history = signal<readonly FarmerRatingHistoryEntry[]>(FARMER_RATINGS_MOCK.history);
+  readonly categories = signal<readonly FarmerRatingCategory[]>([]);
+  /** The overall being replaced by an edit: the saved overall (there is no history endpoint). */
+  readonly previousOverall = signal(0);
+  /** No rating-history endpoint exists (mobile shows its empty state), so this stays empty. */
+  readonly history = signal<readonly FarmerRatingHistoryEntry[]>([]);
+
+  // UI courtesy only; the API re-checks both codes.
+  readonly canView = computed(() => this.rbac.can(RATING_VIEW_PERMISSION));
+  readonly canEdit = computed(() => this.rbac.canMutate(RATING_EDIT_PERMISSION));
+  readonly state = signal<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  readonly saving = signal(false);
+  readonly saveError = signal<string | null>(null);
   /** The overall rating is the sum of the ten category scores, out of 100. */
   readonly overall = computed(() => sum(this.categories().map((c) => c.score)));
 
@@ -1165,16 +1192,43 @@ export class FarmerRatingsTabComponent {
 
   // ---------- View → edit ----------
 
+  ngOnChanges(): void {
+    this.load();
+  }
+
+  load(): void {
+    if (!this.canView() || this.farmerId === '') {
+      this.state.set('idle');
+      return;
+    }
+    this.state.set('loading');
+    this.service
+      .getFarmerRating(this.farmerId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (r) => {
+          this.apply(r);
+          this.state.set('ready');
+        },
+        error: () => this.state.set('error'),
+      });
+  }
+
+  private apply(r: FarmRating): void {
+    this.categories.set(r.modules.map((m) => ({ id: m.categoryCode, name: m.name, score: m.score ?? 0, remarks: '' })));
+    this.previousOverall.set(r.overallRating ?? 0);
+  }
+
   startEdit(): void {
     const cats = this.categories();
-    const d = FARMER_RATINGS_MOCK.updateDefaults;
     this.draftScores.set(cats.map((c) => c.score));
     this.draftRemarks.set(cats.map((c) => c.remarks));
     this.openIndex.set(0);
-    this.ratedOn.set(d.ratedOn);
-    this.source.set(d.source);
-    this.ratedBy.set(d.ratedBy);
-    this.remarks.set(d.remarks);
+    this.ratedOn.set(new Date().toISOString().slice(0, 10));
+    this.source.set(this.sourceOptions[0] ?? '');
+    this.ratedBy.set(this.auth.user()?.fullName ?? '');
+    this.remarks.set('');
+    this.saveError.set(null);
     this.showErrors.set(false);
     this.mode.set('edit');
     this.focusLater('[data-edit-title]');
@@ -1211,27 +1265,32 @@ export class FarmerRatingsTabComponent {
     this.confirmOpen.set(false);
   }
 
-  /** Applies the draft locally: new scores, previous = the overall being replaced, a new history row. */
+  /** PUT the draft, then re-read the server's rating (mobile sends reason + scores only). */
   confirmSave(): void {
-    if (!this.formValid()) return;
-    const replaced = this.overall();
+    if (!this.formValid() || this.saving()) return;
     const scores = this.draftScores();
     const remarks = this.draftRemarks();
-    const entry: FarmerRatingHistoryEntry = {
-      id: `local-${Date.now()}`,
-      score: this.draftOverall(),
-      ratedOn: this.ratedOn(),
-      previous: String(replaced),
-      source: this.source(),
-      ratedBy: this.ratedBy().trim(),
-    };
-    this.categories.update((cats) => cats.map((c, i) => ({ ...c, score: scores[i] ?? c.score, remarks: remarks[i] ?? c.remarks })));
-    this.previousOverall.set(replaced);
-    this.history.update((h) => [entry, ...h]);
-    this.confirmOpen.set(false);
-    this.mode.set('view');
-    // The dialog's opener (Save Rating) is gone with the edit view, so focus the view's heading.
-    this.focusLater('[data-view-title]');
+    const modules = this.categories().map((c, i) => ({ categoryCode: c.id, score: scores[i] ?? c.score, remarks: remarks[i] ?? '' }));
+    this.saving.set(true);
+    this.saveError.set(null);
+    this.service
+      .submitFarmerRating(this.farmerId, { modules, reason: this.remarks() })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (r) => {
+          this.saving.set(false);
+          this.apply(r);
+          this.confirmOpen.set(false);
+          this.mode.set('view');
+          // The dialog's opener (Save Rating) is gone with the edit view, so focus the view's heading.
+          this.focusLater('[data-view-title]');
+        },
+        error: () => {
+          this.saving.set(false);
+          this.confirmOpen.set(false);
+          this.saveError.set(S.SAVE_ERROR);
+        },
+      });
   }
 
   /** Moves focus once the *ngIf'd view has rendered; the element it would return to no longer exists. */

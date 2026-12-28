@@ -2,10 +2,22 @@
  * Pure logic of the Warehouses list screen (route `/warehouses`). Framework-free so it is unit
  * tested with `node --test` (test/warehouses-list.logic.test.ts).
  *
- * Quantities arrive as decimal kg strings with 3 decimals (`Warehouse.capacityKg`,
- * `WarehouseCapacity.usedKg`). They are summed as integer grams so a total never picks up float
+ * Quantities arrive as decimal kg strings with 3 decimals (`WarehouseCapacity.capacityKg`,
+ * `InventoryOverview.warehouses[].availableQtyKg`). They are summed as integer grams so a total never picks up float
  * drift; only the final display divides.
  */
+import {
+  availableText,
+  countText,
+  fetchedText,
+  kgText,
+  pageCountText,
+  type Fetched,
+  type OverviewLike,
+  type WarehouseFigures,
+} from './warehouse-overview.logic';
+
+export { formatKg, parseKgToGrams } from './warehouse-overview.logic';
 
 /** The `Warehouse` fields this screen reads (docs/openapi.yaml `Warehouse`). */
 export interface WarehouseLike {
@@ -15,15 +27,6 @@ export interface WarehouseLike {
   type: 'MAIN' | 'SUB';
   city: string | null;
   isActive: boolean;
-  staffCount: number;
-}
-
-/** The `WarehouseCapacity` fields this screen reads (GET /warehouses/{id}/capacity, BR-66 / BR-131). */
-export interface CapacityLike {
-  warehouseId: string;
-  usedKg: string;
-  utilizationPercent: number | null;
-  thresholdPercent: number | null;
 }
 
 /**
@@ -37,20 +40,33 @@ export type UtilizationTone = 'ok' | 'near' | 'unknown' | 'none';
 
 export interface WarehouseListRow {
   [key: string]: unknown;
-  /** 1-based position in the filtered list (the `#` column). */
-  sno: number;
   id: string;
   code: string;
   name: string;
   type: 'MAIN' | 'SUB';
   city: string | null;
   isActive: boolean;
-  staffCount: number;
-  /** Null when the capacity call failed or was not allowed. */
-  inventoryGrams: number | null;
+  /** The capacity read failed: the cell says so instead of a dash (as mobile's card does). */
+  capacityFailed: boolean;
+  capacity: string;
   utilization: number | null;
   tone: UtilizationTone;
+  products: string;
+  batches: string;
+  available: string;
+  pendingReceipts: string;
+  transfers: string;
+  discrepancies: string;
 }
+
+/** Every per-warehouse source before its request starts. */
+export const LOADING_FIGURES: WarehouseFigures = {
+  capacity: { status: 'loading' },
+  batches: { status: 'loading' },
+  pendingReceipts: { status: 'loading' },
+  transfers: { status: 'loading' },
+  discrepancies: { status: 'loading' },
+};
 
 export type StatusFilter = '' | 'ACTIVE' | 'INACTIVE';
 
@@ -61,42 +77,9 @@ export interface WarehouseFilters {
   location: string;
 }
 
-export interface WarehouseSummary {
-  total: number;
-  /** Sum of the known inventories, in grams; null when no inventory is known at all. */
-  inventoryGrams: number | null;
-  /** Mean of the known utilization percentages; null when none is known. */
-  avgUtilization: number | null;
-  staff: number;
-}
+const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
 
-const GRAMS_PER_KG = 1000;
-const QUANTITY = /^(-?)(\d+)(?:\.(\d{1,3}))?$/;
-
-/** Decimal kg string → integer grams; null for null or an unparseable value. */
-export function parseKgToGrams(value: string | null | undefined): number | null {
-  if (value === null || value === undefined) return null;
-  const m = QUANTITY.exec(value.trim());
-  if (!m) return null;
-  const grams = Number(m[2]) * GRAMS_PER_KG + Number((m[3] ?? '').padEnd(3, '0'));
-  return m[1] === '-' ? -grams : grams;
-}
-
-const GROUPING = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
-
-/** Grams → grouped kg (`20,540`, `1,200.5`); decimals only when they are not zero. */
-export function formatKg(grams: number): string {
-  const sign = grams < 0 ? '-' : '';
-  const abs = Math.abs(grams);
-  const whole = Math.trunc(abs / GRAMS_PER_KG);
-  const frac = abs % GRAMS_PER_KG;
-  const fracText = frac === 0 ? '' : `.${String(frac).padStart(3, '0').replace(/0+$/, '')}`;
-  return `${sign}${GROUPING.format(whole)}${fracText}`;
-}
-
-const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
-
-/** A percentage as the design prints it: whole numbers (`68`). */
+/** A percentage as the API sends it (up to 2 decimals), so 89.6 never reads as a 90 threshold reached. */
 export function formatPercent(value: number): string {
   return PERCENT.format(value);
 }
@@ -114,26 +97,42 @@ export function barWidth(utilization: number | null): number {
   return Math.min(100, Math.max(0, utilization));
 }
 
-/** Joins each warehouse with its capacity (by id). A warehouse without one keeps null figures. */
+/** Mobile's order: active first, MAIN before SUB, then by name. */
+export function sortWarehouses<T extends WarehouseLike>(warehouses: readonly T[]): T[] {
+  return [...warehouses].sort((a, b) => {
+    if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+    if (a.type !== b.type) return a.type === 'MAIN' ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+/** Joins each warehouse with its figures (by id). Every figure degrades on its own. */
 export function toRows(
   warehouses: readonly WarehouseLike[],
-  capacities: ReadonlyMap<string, CapacityLike>,
+  overview: Fetched<OverviewLike>,
+  figuresById: Readonly<Record<string, WarehouseFigures>>,
 ): WarehouseListRow[] {
-  return warehouses.map((w, i) => {
-    const cap = capacities.get(w.id);
-    const utilization = cap?.utilizationPercent ?? null;
+  return warehouses.map((w) => {
+    const f = figuresById[w.id] ?? LOADING_FIGURES;
+    const capacity = f.capacity.status === 'ok' ? f.capacity.data : null;
+    const utilization = capacity?.utilizationPercent ?? null;
     return {
-      sno: i + 1,
       id: w.id,
       code: w.code,
       name: w.name,
       type: w.type,
       city: w.city,
       isActive: w.isActive,
-      staffCount: w.staffCount,
-      inventoryGrams: cap === undefined ? null : parseKgToGrams(cap.usedKg),
+      capacityFailed: f.capacity.status === 'failed',
+      capacity: fetchedText(f.capacity, (c) => kgText(c.capacityKg)),
       utilization,
-      tone: utilizationTone(utilization, cap?.thresholdPercent ?? null),
+      tone: utilizationTone(utilization, capacity?.thresholdPercent ?? null),
+      products: fetchedText(f.batches, (b) => pageCountText(b.products)),
+      batches: fetchedText(f.batches, (b) => pageCountText(b.batches)),
+      available: availableText(overview, w.id),
+      pendingReceipts: fetchedText(f.pendingReceipts, pageCountText),
+      transfers: fetchedText(f.transfers, countText),
+      discrepancies: fetchedText(f.discrepancies, countText),
     };
   });
 }
@@ -150,35 +149,20 @@ export function locationOptions(warehouses: readonly WarehouseLike[]): string[] 
 
 /**
  * Search (name, code or city, case-insensitive), status and location. Convenience only: the API
- * already scoped the list (BR-30). Rows are renumbered so `#` stays 1..n after filtering.
+ * already scoped the list (BR-30).
  */
 export function filterRows(rows: readonly WarehouseListRow[], f: WarehouseFilters): WarehouseListRow[] {
   const q = f.query.trim().toLowerCase();
-  return rows
-    .filter((r) => {
-      if (q) {
-        const haystack = [r.name, r.code, r.city ?? ''].map((s) => s.toLowerCase());
-        if (!haystack.some((s) => s.includes(q))) return false;
-      }
-      if (f.status === 'ACTIVE' && !r.isActive) return false;
-      if (f.status === 'INACTIVE' && r.isActive) return false;
-      if (f.location && (r.city ?? '').trim() !== f.location) return false;
-      return true;
-    })
-    .map((r, i) => ({ ...r, sno: i + 1 }));
-}
-
-/** The four KPI tiles, over the rows shown (all of them while no filter is set). */
-export function summarize(rows: readonly WarehouseListRow[]): WarehouseSummary {
-  const inventories = rows.map((r) => r.inventoryGrams).filter((g): g is number => g !== null);
-  const utilizations = rows.map((r) => r.utilization).filter((u): u is number => u !== null);
-  return {
-    total: rows.length,
-    inventoryGrams: inventories.length === 0 ? null : inventories.reduce((a, g) => a + g, 0),
-    avgUtilization:
-      utilizations.length === 0 ? null : utilizations.reduce((a, u) => a + u, 0) / utilizations.length,
-    staff: rows.reduce((a, r) => a + r.staffCount, 0),
-  };
+  return rows.filter((r) => {
+    if (q) {
+      const haystack = [r.name, r.code, r.city ?? ''].map((s) => s.toLowerCase());
+      if (!haystack.some((s) => s.includes(q))) return false;
+    }
+    if (f.status === 'ACTIVE' && !r.isActive) return false;
+    if (f.status === 'INACTIVE' && r.isActive) return false;
+    if (f.location && (r.city ?? '').trim() !== f.location) return false;
+    return true;
+  });
 }
 
 /** One page of rows (1-based page). */

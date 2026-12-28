@@ -1,26 +1,33 @@
 /**
  * Farmers Management → Farmer Details → Subscription tab.
  *
- * UI ONLY. There is no subscription endpoint wired yet, so every value comes from
- * `farmer-subscription.mock.ts` and every action (Extend, Waive) changes local state only — nothing
- * is persisted and no permission is checked. When the API lands, the mock import is replaced by a
- * service call, each action gains its `requirePermission` code from docs/rbac.json, and the
- * money-moving Waive gets an Idempotency-Key (root CLAUDE.md §2.4).
+ * Wired to the API as the Super Admin mobile module does (see farmer-subscription.service.ts):
+ * GET /v1/admin/farmers/{id}/subscription, POST .../subscription/extend {days, reason} and POST
+ * .../subscription/waive {reason}. The server returns the tier, status, period and the free-tier
+ * listing limit only; a value it does not send (price, storage days, reset date) is not shown rather
+ * than invented (BR-14). Authorization is the server's; the cards are hidden without the
+ * permission as a courtesy.
  *
  * Dates are ISO calendar strings (yyyy-mm-dd) and the arithmetic is done in UTC so a timezone
- * offset can never move the expiry by a day. Amounts are `Money` strings formatted through the
- * shared helper, never floats.
+ * offset can never move the expiry by a day.
  */
 import { CommonModule, formatDate } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Input, LOCALE_ID, ViewChild, computed, inject, signal, type ElementRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, Input, LOCALE_ID, ViewChild, computed, inject, signal, type ElementRef, type OnChanges } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { format as formatMoney } from '@tohfa/shared-types';
+import { RbacService } from '../../core/rbac.service';
 import { DialogFocusDirective } from './dialog-focus.directive';
-import { FARMER_SUBSCRIPTION_MOCK, type SubscriptionPlanMock } from './farmer-subscription.mock';
+import {
+  SUBSCRIPTION_VIEW_PERMISSION,
+  SUBSCRIPTION_WRITE_PERMISSION,
+  addDays,
+  daysBetween,
+  type FarmerSubscriptionView,
+} from './farmer-subscription.logic';
+import { FarmerSubscriptionService } from './farmer-subscription.service';
 import { FARMER_SUBSCRIPTION_STRINGS as S } from './farmer-subscription-tab.strings';
 
 type ExtendDays = 30 | 90 | 365;
-type WaiveScope = 'CURRENT_RENEWAL' | 'FULL_PLAN';
 
 interface SuccessRow {
   icon: string;
@@ -33,8 +40,6 @@ interface SuccessDialog {
   title: string;
   subtitle: string;
   rows: SuccessRow[];
-  /** Applied to local state when the dialog closes (Okay, X, Escape or backdrop). */
-  newPeriodEnd: string | null;
 }
 
 const EXTEND_OPTIONS: ReadonlyArray<{ days: ExtendDays; label: string }> = [
@@ -42,17 +47,6 @@ const EXTEND_OPTIONS: ReadonlyArray<{ days: ExtendDays; label: string }> = [
   { days: 90, label: S.DURATION_90 },
   { days: 365, label: S.DURATION_365 },
 ];
-
-/** yyyy-mm-dd + n days, computed in UTC. */
-function addDays(isoDate: string, days: number): string {
-  const [y, m, d] = isoDate.split('-').map(Number);
-  return new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, (d ?? 1) + days)).toISOString().slice(0, 10);
-}
-
-/** Whole days from `from` to `to` (both yyyy-mm-dd). */
-function daysBetween(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
-}
 
 let nextId = 0;
 
@@ -321,7 +315,15 @@ let nextId = 0;
       </div>
     </header>
 
-    <div class="grid">
+    <p class="tohfa-banner tohfa-banner-danger" *ngIf="!canView()" role="alert">{{ S.NO_ACCESS }}</p>
+    <p class="tohfa-banner tohfa-banner-info" *ngIf="state() === 'loading'" role="status">{{ S.LOADING }}</p>
+    <ng-container *ngIf="state() === 'error'">
+      <p class="tohfa-banner tohfa-banner-danger" role="alert">{{ S.LOAD_ERROR }}</p>
+      <div><button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="load()">{{ S.RETRY }}</button></div>
+    </ng-container>
+    <p class="tohfa-banner tohfa-banner-danger" *ngIf="actionError() as e" role="alert">{{ e }}</p>
+
+    <div class="grid" *ngIf="state() === 'ready'">
       <!-- ================= Current Plan ================= -->
       <section class="tohfa-card" [attr.aria-labelledby]="ids.plan">
         <h3 class="card-title" [id]="ids.plan">
@@ -330,23 +332,20 @@ let nextId = 0;
         <dl>
           <div class="kv">
             <dt>{{ S.PLAN }}</dt>
-            <dd>{{ plan().planName }}</dd>
+            <dd>{{ planName() }}</dd>
           </div>
           <div class="kv">
             <dt>{{ S.STATUS }}</dt>
             <dd>
-              <span class="tohfa-badge tohfa-badge-sm" [ngClass]="plan().status === 'ACTIVE' ? 'tohfa-badge-success' : 'tohfa-badge-neutral'">
-                {{ S.STATUS_LABEL[plan().status] }}
+              <span *ngIf="plan().status as st; else noStatus" class="tohfa-badge tohfa-badge-sm" [ngClass]="st === 'ACTIVE' || st === 'WAIVED' ? 'tohfa-badge-success' : 'tohfa-badge-neutral'">
+                {{ S.STATUS_LABEL[st] }}
               </span>
+              <ng-template #noStatus>{{ S.EMPTY_VALUE }}</ng-template>
             </dd>
           </div>
           <div class="kv">
             <dt>{{ S.PERIOD }}</dt>
             <dd>{{ periodText() }}</dd>
-          </div>
-          <div class="kv">
-            <dt>{{ S.AMOUNT }}</dt>
-            <dd>{{ S.amountPer(amountText(), plan().billingCycle) }}</dd>
           </div>
         </dl>
       </section>
@@ -358,22 +357,18 @@ let nextId = 0;
         </h3>
         <dl>
           <div class="kv">
+            <dt>{{ S.LIMITS_ENFORCED }}</dt>
+            <dd>{{ limitsEnforced() ? S.YES : S.NO }}</dd>
+          </div>
+          <div class="kv">
             <dt>{{ S.FREE_LISTINGS }}</dt>
-            <dd>{{ S.usedOf(freeTier.listingsUsed, freeTier.listingsLimit) }}</dd>
-          </div>
-          <div class="kv">
-            <dt>{{ S.FREE_STORAGE }}</dt>
-            <dd>{{ S.usedOf(freeTier.storageDaysUsed, freeTier.storageDaysLimit) }}</dd>
-          </div>
-          <div class="kv">
-            <dt>{{ S.RESETS }}</dt>
-            <dd>{{ date(freeTier.resetsOn) }}</dd>
+            <dd>{{ listingLimitText() }}</dd>
           </div>
         </dl>
       </section>
 
       <!-- ================= Extend Subscription ================= -->
-      <section class="tohfa-card" [attr.aria-labelledby]="ids.extend">
+      <section class="tohfa-card" *ngIf="canWrite()" [attr.aria-labelledby]="ids.extend">
         <h3 class="card-title" [id]="ids.extend">
           <span class="material-symbols-outlined icon" aria-hidden="true">schedule</span>{{ S.EXTEND_TITLE }}
         </h3>
@@ -422,26 +417,16 @@ let nextId = 0;
           ></textarea>
         </div>
 
-        <button type="button" class="tohfa-btn tohfa-btn-primary action" [disabled]="!canExtend()" (click)="extend()">
+        <button type="button" class="tohfa-btn tohfa-btn-primary action" [disabled]="!canExtend() || saving()" (click)="extend()">
           {{ S.BTN_EXTEND }}
         </button>
       </section>
 
       <!-- ================= Waive Fee ================= -->
-      <section class="tohfa-card" [attr.aria-labelledby]="ids.waive">
+      <section class="tohfa-card" *ngIf="canWrite()" [attr.aria-labelledby]="ids.waive">
         <h3 class="card-title" [id]="ids.waive">
           <span class="material-symbols-outlined icon" aria-hidden="true">shield</span>{{ S.WAIVE_TITLE }}
         </h3>
-
-        <span class="group-label" [id]="ids.waiveScope">{{ S.WAIVE }}</span>
-        <div class="segments" role="group" [attr.aria-labelledby]="ids.waiveScope">
-          <button type="button" class="segment" [attr.aria-pressed]="waiveScope() === 'CURRENT_RENEWAL'" (click)="waiveScope.set('CURRENT_RENEWAL')">
-            {{ currentRenewalLabel() }}
-          </button>
-          <button type="button" class="segment" [attr.aria-pressed]="waiveScope() === 'FULL_PLAN'" (click)="waiveScope.set('FULL_PLAN')">
-            {{ S.WAIVE_FULL_PLAN }}
-          </button>
-        </div>
 
         <div class="field">
           <label class="group-label" [for]="ids.waiveReason">{{ S.REASON }} <span class="req" aria-hidden="true">*</span></label>
@@ -457,7 +442,7 @@ let nextId = 0;
           ></textarea>
         </div>
 
-        <button type="button" class="tohfa-btn btn-waive action" [disabled]="!canWaive()" (click)="waive()">
+        <button type="button" class="tohfa-btn btn-waive action" [disabled]="!canWaive() || saving()" (click)="waive()">
           {{ S.BTN_WAIVE }}
         </button>
       </section>
@@ -494,18 +479,22 @@ let nextId = 0;
     </div>
   `,
 })
-export class FarmerSubscriptionTabComponent {
+export class FarmerSubscriptionTabComponent implements OnChanges {
   private readonly locale = inject(LOCALE_ID);
+  private readonly service = inject(FarmerSubscriptionService);
+  private readonly rbac = inject(RbacService);
+  private readonly destroyRef = inject(DestroyRef);
 
   @ViewChild('extendReasonInput') private extendReasonInput?: ElementRef<HTMLTextAreaElement>;
   @ViewChild('waiveReasonInput') private waiveReasonInput?: ElementRef<HTMLTextAreaElement>;
 
+  /** The farmer whose subscription is shown (`AdminFarmerDetail.id`). */
+  @Input({ required: true }) farmerId = '';
   /** Display name used in the success dialog subtitle. */
   @Input() farmerName = 'the farmer';
 
   readonly S = S;
   readonly extendOptions = EXTEND_OPTIONS;
-  readonly freeTier = FARMER_SUBSCRIPTION_MOCK.freeTier;
 
   private readonly uid = nextId++;
   readonly ids = {
@@ -516,31 +505,86 @@ export class FarmerSubscriptionTabComponent {
     expiry: `sub-expiry-${this.uid}`,
     extendReason: `sub-extend-reason-${this.uid}`,
     waive: `sub-waive-${this.uid}`,
-    waiveScope: `sub-waive-scope-${this.uid}`,
     waiveReason: `sub-waive-reason-${this.uid}`,
     dlgTitle: `sub-dlg-title-${this.uid}`,
     dlgSub: `sub-dlg-sub-${this.uid}`,
   };
 
-  // ---------- State (local only) ----------
-  readonly plan = signal<SubscriptionPlanMock>({ ...FARMER_SUBSCRIPTION_MOCK.plan });
+  // UI courtesy only; the API re-checks both codes.
+  readonly canView = computed(() => this.rbac.can(SUBSCRIPTION_VIEW_PERMISSION));
+  readonly canWrite = computed(() => this.rbac.can(SUBSCRIPTION_WRITE_PERMISSION));
+
+  // ---------- State ----------
+  readonly state = signal<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  readonly saving = signal(false);
+  readonly actionError = signal<string | null>(null);
+  readonly plan = signal<FarmerSubscriptionView>({
+    hasSubscription: false,
+    tier: null,
+    status: null,
+    periodStart: null,
+    periodEnd: null,
+    limitsEnforced: false,
+    listingLimit: null,
+  });
   readonly extendDays = signal<ExtendDays>(30);
-  readonly newExpiry = signal<string>(addDays(FARMER_SUBSCRIPTION_MOCK.plan.periodEnd, 30));
-  readonly extendReason = signal('Goodwill extension for a payment delay (demo).');
-  readonly waiveScope = signal<WaiveScope>('CURRENT_RENEWAL');
-  readonly waiveReason = signal('Waived as compensation for a platform outage (demo).');
+  readonly newExpiry = signal<string>('');
+  readonly extendReason = signal('');
+  readonly waiveReason = signal('');
   readonly dialog = signal<SuccessDialog | null>(null);
 
   // ---------- Derived ----------
-  readonly amountText = computed(() => formatMoney(this.plan().amount));
-  readonly periodText = computed(() => S.period(this.date(this.plan().periodStart), this.date(this.plan().periodEnd)));
-  readonly currentRenewalLabel = computed(() => S.waiveCurrentRenewal(this.amountText()));
-  readonly minExpiry = computed(() => addDays(this.plan().periodEnd, 1));
-  readonly canExtend = computed(() => {
-    const expiry = this.newExpiry();
-    return expiry !== '' && expiry > this.plan().periodEnd && this.extendReason().trim() !== '';
+  readonly planName = computed(() => {
+    const t = this.plan().tier;
+    return t === null ? S.NO_SUBSCRIPTION : S.TIER_LABEL[t];
   });
-  readonly canWaive = computed(() => this.waiveReason().trim() !== '');
+  readonly periodText = computed(() => {
+    const { periodStart, periodEnd } = this.plan();
+    return periodStart === null || periodEnd === null ? S.EMPTY_VALUE : S.period(this.date(periodStart), this.date(periodEnd));
+  });
+  readonly limitsEnforced = computed(() => this.plan().limitsEnforced);
+  /** BR-14: null while the gate is off means "not configured", never a number. */
+  readonly listingLimitText = computed(() => {
+    const limit = this.plan().listingLimit;
+    return limit === null ? S.NOT_CONFIGURED : String(limit);
+  });
+  readonly minExpiry = computed(() => {
+    const end = this.plan().periodEnd;
+    return end === null ? '' : addDays(end, 1);
+  });
+  readonly canExtend = computed(() => {
+    const end = this.plan().periodEnd;
+    const expiry = this.newExpiry();
+    return end !== null && expiry !== '' && expiry > end && this.extendReason().trim() !== '';
+  });
+  readonly canWaive = computed(() => this.plan().hasSubscription && this.waiveReason().trim() !== '');
+
+  ngOnChanges(): void {
+    this.load();
+  }
+
+  load(): void {
+    if (!this.canView() || this.farmerId === '') {
+      this.state.set('idle');
+      return;
+    }
+    this.state.set('loading');
+    this.service
+      .get(this.farmerId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (v) => {
+          this.apply(v);
+          this.state.set('ready');
+        },
+        error: () => this.state.set('error'),
+      });
+  }
+
+  private apply(v: FarmerSubscriptionView): void {
+    this.plan.set(v);
+    this.newExpiry.set(v.periodEnd === null ? '' : addDays(v.periodEnd, this.extendDays()));
+  }
 
   date(isoDate: string): string {
     return formatDate(isoDate, 'd MMM y', this.locale);
@@ -548,56 +592,81 @@ export class FarmerSubscriptionTabComponent {
 
   selectDuration(days: ExtendDays): void {
     this.extendDays.set(days);
-    this.newExpiry.set(addDays(this.plan().periodEnd, days));
+    const end = this.plan().periodEnd;
+    if (end !== null) this.newExpiry.set(addDays(end, days));
   }
 
   extend(): void {
-    if (!this.canExtend()) return;
+    const end = this.plan().periodEnd;
+    if (!this.canExtend() || this.saving() || end === null) return;
     const expiry = this.newExpiry();
-    // The date stays editable, so report the real gap rather than the selected button.
-    const gap = daysBetween(this.plan().periodEnd, expiry);
-    this.dialog.set({
-      kind: 'extend',
-      title: S.EXTEND_SUCCESS_TITLE,
-      subtitle: S.extendSuccessSubtitle(this.farmerName),
-      rows: [
-        { icon: 'calendar_today', label: S.PLAN, value: this.plan().planName },
-        { icon: 'schedule', label: S.EXTENDED_BY, value: gap === 365 ? S.DURATION_365 : S.days(gap) },
-        { icon: 'event', label: S.NEW_EXPIRY_DATE, value: this.date(expiry) },
-        { icon: 'description', label: S.REASON, value: this.extendReason().trim() },
-      ],
-      newPeriodEnd: expiry,
-    });
+    const reason = this.extendReason().trim();
+    this.saving.set(true);
+    this.actionError.set(null);
+    this.service
+      .extend(this.farmerId, end, expiry, reason)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (v) => {
+          this.saving.set(false);
+          // The date stays editable, so report the real gap rather than the selected button.
+          const gap = daysBetween(end, expiry);
+          this.dialog.set({
+            kind: 'extend',
+            title: S.EXTEND_SUCCESS_TITLE,
+            subtitle: S.extendSuccessSubtitle(this.farmerName),
+            rows: [
+              { icon: 'calendar_today', label: S.PLAN, value: this.planName() },
+              { icon: 'schedule', label: S.EXTENDED_BY, value: gap === 365 ? S.DURATION_365 : S.days(gap) },
+              { icon: 'event', label: S.NEW_EXPIRY_DATE, value: this.date(v.periodEnd ?? expiry) },
+              { icon: 'description', label: S.REASON, value: reason },
+            ],
+          });
+          this.apply(v);
+        },
+        error: () => {
+          this.saving.set(false);
+          this.actionError.set(S.EXTEND_ERROR);
+        },
+      });
   }
 
   waive(): void {
-    if (!this.canWaive()) return;
-    this.dialog.set({
-      kind: 'waive',
-      title: S.WAIVE_SUCCESS_TITLE,
-      subtitle: S.waiveSuccessSubtitle(this.farmerName),
-      rows: [
-        { icon: 'calendar_today', label: S.PLAN, value: this.plan().planName },
-        { icon: 'shield', label: S.WAIVED, value: this.waiveScope() === 'CURRENT_RENEWAL' ? this.currentRenewalLabel() : S.WAIVE_FULL_PLAN },
-        { icon: 'description', label: S.REASON, value: this.waiveReason().trim() },
-      ],
-      newPeriodEnd: null,
-    });
+    if (!this.canWaive() || this.saving()) return;
+    const reason = this.waiveReason().trim();
+    this.saving.set(true);
+    this.actionError.set(null);
+    this.service
+      .waive(this.farmerId, reason)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (v) => {
+          this.saving.set(false);
+          this.dialog.set({
+            kind: 'waive',
+            title: S.WAIVE_SUCCESS_TITLE,
+            subtitle: S.waiveSuccessSubtitle(this.farmerName),
+            rows: [
+              { icon: 'calendar_today', label: S.PLAN, value: this.planName() },
+              { icon: 'shield', label: S.WAIVED, value: v.status === null ? S.EMPTY_VALUE : S.STATUS_LABEL[v.status] },
+              { icon: 'description', label: S.REASON, value: reason },
+            ],
+          });
+          this.apply(v);
+        },
+        error: () => {
+          this.saving.set(false);
+          this.actionError.set(S.WAIVE_ERROR);
+        },
+      });
   }
 
-  /** The action already "succeeded" when the dialog opened, so every way of closing applies it. */
   closeDialog(): void {
     const d = this.dialog();
     if (!d) return;
     this.dialog.set(null);
-    if (d.kind === 'extend' && d.newPeriodEnd !== null) {
-      const end = d.newPeriodEnd;
-      this.plan.update((p) => ({ ...p, periodEnd: end }));
-      this.extendReason.set('');
-      this.newExpiry.set(addDays(end, this.extendDays()));
-    } else if (d.kind === 'waive') {
-      this.waiveReason.set('');
-    }
+    if (d.kind === 'extend') this.extendReason.set('');
+    else this.waiveReason.set('');
     // Clearing the reason disables the button that opened the dialog, so the focus the dialog
     // directive returns to it would be lost; move it to the (now empty) reason field instead.
     const target = d.kind === 'extend' ? this.extendReasonInput : this.waiveReasonInput;

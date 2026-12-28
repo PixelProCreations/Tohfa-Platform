@@ -1,148 +1,103 @@
 /**
- * Farmers Management → Farmer Applications → Application Review (SA-M3-S016a/b, designs 55–59).
+ * Farmers Management → Farmer Applications → Application Review (SA-M3-S016a/b, designs 55–58).
  *
- * UI-ONLY by explicit request: this screen makes NO API calls. The record comes from the static
- * placeholder data in farmer-application-review.mock.ts (keyed by application code, with a generic
- * fallback so the page never errors) and every action — Mark Verified, Request More Information,
- * Save Progress, Approve, Reject, Schedule Audit — only updates the record held on this screen.
- * Reloading the page restores the mock data. When the screen is integrated, the contract is
- * GET/POST /v1/admin/farmer-applications/{id}/… in docs/openapi.yaml (see
- * farmer-application-review.service.ts, deliberately left unused here).
+ * Wired to the API through FarmerApplicationReviewService, behaving as the final Super Admin
+ * mobile review does (Dev: screens/registration/AdminApplicationDetailScreen.tsx and detail/*):
  *
- * Permissions: with no API there is nothing to authorize against, so this preview treats the
- * viewer as holding every review permission (farmer.application.approve / reject / request_info /
- * verify_document / verify_fmb / add_note, audit.schedule). Restore the `rbac.canMutate(...)`
- * gates per action when integrating — and remember the API re-checks each one.
+ *   GET  /v1/admin/farmer-applications/{id}                                  farmer.application.view
+ *   POST …/documents/{documentKey}/review   verify / reject a document       farmer.application.verify_document (BR-215)
+ *   POST …/locations/{locationId}/fmb-review verify / reject an FMB boundary  farmer.application.verify_fmb (BR-216)
+ *   POST …/advance                          DOCS_REVIEW → FARM_VERIFICATION   farmer.application.advance (BR-214)
+ *   POST …/request-info                     checklist + message              farmer.application.request_info (BR-217)
+ *   POST …/notes                            review note                      farmer.application.add_note (BR-218)
+ *   POST …/approve | …/reject               the decision                     farmer.application.approve + .reject
  *
- * Which layout shows is decided from the record:
+ * Every mutation sends an Idempotency-Key (the service adds it) and, once the server answers,
+ * the application is re-read so the screen shows the server's state, never a local guess.
+ * Pure mapping and gate wording live in farmer-applications.logic.ts.
  *
- *   status                                    | layout
- *   ------------------------------------------+-------------------------------------------------
- *   Pending Review, Request Document, On Hold | 'pending' (design 55/56) while identity proof,
- *                                             |   land proof or the FMB sketch is unverified
- *   same statuses, those three verified       | 'ready'   (design 57)
- *   Approved and the audit stages after it,   | 'decided' (design 58); Schedule Audit only while
- *   Rejected                                  |   Approved; Rejected shows its reason
+ * Layout (from the server's status and `reviewGates`):
+ *   'pending'  undecided, not yet approvable                (design 55/56)
+ *   'ready'    FARM_VERIFICATION with the approval gate met  (design 57)
+ *   'decided'  APPROVED or REJECTED                          (design 58)
  *
- * Bank details are shown and can be verified but never block approval (design 58 approves with
- * them Pending). Dates are formatted in UTC so a value never shifts a day between viewers.
+ * Not drawn, because the mobile flow has no equivalent: Schedule Audit and View Audit Schedule
+ * (audit is a separate flow, owner decision 2026-11-25), and the design's ON_HOLD / audit stages.
+ * Permissions gate each control as a courtesy; the API re-checks every call.
  */
 import { CommonModule, formatDate } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, inject, signal, type OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import type { Observable } from 'rxjs';
+import { RbacService } from '../../core/rbac.service';
 import { DialogFocusDirective } from '../farmers/dialog-focus.directive';
+import { FarmersService } from '../farmers/farmers.service';
 import {
-  FarmerApplicationScheduleAuditDialogComponent,
-  type LocalAuditScheduled,
-} from './farmer-application-schedule-audit-dialog.component';
-import {
-  MOCK_DECISION_DATE,
-  mockApplicationReview,
-  type MockApplicationReview,
-  type MockDocKind,
-  type MockHistoryItem,
-  type MockInfoItem,
-  type MockRejectCode,
-  type MockReviewDocument,
-  type MockReviewState,
-  type MockReviewStatus,
-} from './farmer-application-review.mock';
+  FarmerApplicationReviewService,
+  type InfoRequestItem,
+  type RejectReasonCode,
+} from './farmer-application-review.service';
 import { APPLICATION_REVIEW_STRINGS as S } from './farmer-application-review.strings';
-
-type Layout = 'pending' | 'ready' | 'decided';
-type Tone = 'success' | 'warning' | 'danger' | 'neutral' | 'info';
-interface Pill {
-  label: string;
-  tone: Tone;
-}
-
-const DOC_TITLE: Record<MockDocKind, string> = {
-  IDENTITY: S.DOC_IDENTITY,
-  LAND: S.DOC_LAND,
-  BANK: S.DOC_BANK,
-};
-
-const DOC_ICON: Record<MockDocKind, string> = {
-  IDENTITY: 'badge',
-  LAND: 'description',
-  BANK: 'account_balance',
-};
-
-const STATUS_LABEL: Record<MockReviewStatus, string> = {
-  PENDING_REVIEW: S.STATUS_PENDING_REVIEW,
-  REQUEST_DOCUMENT: S.STATUS_REQUEST_DOCUMENT,
-  ON_HOLD: S.STATUS_ON_HOLD,
-  APPROVED: S.STATUS_APPROVED,
-  AUDIT_SCHEDULED: S.STATUS_AUDIT_SCHEDULED,
-  AUDIT_IN_PROGRESS: S.STATUS_AUDIT_IN_PROGRESS,
-  AUDIT_COMPLETED: S.STATUS_AUDIT_COMPLETED,
-  FINAL_APPROVED: S.STATUS_FINAL_APPROVED,
-  REJECTED: S.STATUS_REJECTED,
-};
-
-const STATUS_TONE: Record<MockReviewStatus, Tone> = {
-  PENDING_REVIEW: 'warning',
-  REQUEST_DOCUMENT: 'info',
-  ON_HOLD: 'neutral',
-  APPROVED: 'success',
-  AUDIT_SCHEDULED: 'success',
-  AUDIT_IN_PROGRESS: 'success',
-  AUDIT_COMPLETED: 'success',
-  FINAL_APPROVED: 'success',
-  REJECTED: 'danger',
-};
-
-/** Statuses that are still awaiting a decision. Everything else is 'decided'. */
-const UNDECIDED: ReadonlySet<MockReviewStatus> = new Set<MockReviewStatus>(['PENDING_REVIEW', 'REQUEST_DOCUMENT', 'ON_HOLD']);
-
-const STATE_PILL: Record<MockReviewState, Pill> = {
-  PENDING: { label: S.PILL_PENDING, tone: 'warning' },
-  VERIFIED: { label: S.PILL_VERIFIED, tone: 'success' },
-  MISSING: { label: S.PILL_MISSING, tone: 'danger' },
-};
-
-/** The design's five chips. */
-const INFO_CHIPS: ReadonlyArray<{ item: MockInfoItem; label: string }> = [
-  { item: 'IDENTITY', label: S.RI_CHIP_IDENTITY },
-  { item: 'FMB', label: S.RI_CHIP_FMB },
-  { item: 'LAND', label: S.RI_CHIP_LAND },
-  { item: 'BANK', label: S.RI_CHIP_BANK },
-  { item: 'OTHER', label: S.RI_CHIP_OTHER },
-];
-
-const REJECT_CODES: ReadonlyArray<{ code: MockRejectCode; label: string }> = [
-  { code: 'DOCUMENTS_INVALID', label: S.REASON_DOCUMENTS_INVALID },
-  { code: 'LAND_NOT_VERIFIED', label: S.REASON_LAND_NOT_VERIFIED },
-  { code: 'DUPLICATE_APPLICANT', label: S.REASON_DUPLICATE_APPLICANT },
-  { code: 'OUTSIDE_SERVICE_AREA', label: S.REASON_OUTSIDE_SERVICE_AREA },
-  { code: 'OTHER', label: S.REASON_OTHER },
-];
-
-/** Form bounds kept from docs/openapi.yaml (message 5..1000, reject reason 5..500); notes 500 per design 57. */
-const MESSAGE_MIN = 5;
-const MESSAGE_MAX = 1000;
-const NOTE_MAX = 500;
-const REJECT_MAX = 500;
-const APPROVE_NOTE_MAX = 500;
-
-interface DocRowVm {
-  kind: MockDocKind;
-  title: string;
-  icon: string;
-  /** Pending table "Details" column. */
-  details: string;
-  /** Ready / decided list sub-line. */
-  subline: string;
-  submitted: string;
-  pill: Pill;
-  doc: MockReviewDocument;
-}
+import {
+  APPROVE_NOTE_MAX,
+  FMB_VIEW_H,
+  FMB_VIEW_W,
+  INFO_MESSAGE_MAX,
+  INFO_MESSAGE_MIN,
+  INFO_REQUEST_OPTIONS,
+  REASON_MAX,
+  REJECT_REASONS,
+  REVIEW_NOTE_MAX,
+  STATE_PILL,
+  applicationAccess,
+  applicationErrorMessage,
+  isNotFound,
+  isReviewable,
+  isUndecided,
+  requestInfoBody,
+  requiredDocState,
+  reviewLayout,
+  statusLabel,
+  statusTone,
+  toApplicationReview,
+  validateReason,
+  validateRequestInfo,
+  type ApplicationReviewVm,
+  type HistoryVm,
+  type Pill,
+  type ReviewDocRowVm,
+  type ReviewLayout,
+  type ReviewLocationVm,
+  type Tone,
+} from './farmer-applications.logic';
 
 interface RequirementVm {
   label: string;
   pill: Pill;
+}
+
+/** What the review-reject dialog is rejecting. */
+type ReviewRejectTarget =
+  | { kind: 'doc'; key: string; title: string }
+  | { kind: 'fmb'; key: string; title: string };
+
+/** The preview dialog's content, captured when it opens. */
+interface PreviewVm {
+  kind: 'doc' | 'fmb';
+  /** documentKey or locationId. */
+  key: string;
+  title: string;
+  icon: string;
+  pill: Pill;
+  detailLabel: string;
+  details: string;
+  extraLabel: string | null;
+  extraValue: string | null;
+  fileUrl: string | null;
+  polygon: string | null;
+  canVerify: boolean;
 }
 
 function fmtDate(value: string | null | undefined): string {
@@ -153,19 +108,10 @@ function fmtStamp(value: string): string {
   return formatDate(value, 'd MMM yyyy, HH:mm', 'en-US', 'UTC');
 }
 
-function joinPhrases(parts: string[]): string {
-  if (parts.length <= 1) return parts[0] ?? '';
-  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
-}
-
-function capitalise(text: string): string {
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
-}
-
 @Component({
   selector: 'tohfa-farmer-application-detail',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, DialogFocusDirective, FarmerApplicationScheduleAuditDialogComponent],
+  imports: [CommonModule, FormsModule, RouterLink, DialogFocusDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -901,12 +847,42 @@ function capitalise(text: string): string {
         border: 1px solid var(--tohfa-border);
         border-radius: var(--r-sm);
         overflow: hidden;
-        background: #eaf4e2;
+        background: var(--ok-bg);
       }
       .pm-sketch svg {
         width: 100%;
         height: 180px;
         display: block;
+      }
+      .sketch-shape {
+        fill: var(--ok-bg);
+        stroke: var(--ok);
+        stroke-width: 3;
+      }
+      .state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-8);
+        padding: var(--space-18);
+        text-align: center;
+        color: var(--tohfa-slate);
+      }
+      .state.error {
+        color: var(--err);
+      }
+      .loc-list {
+        list-style: none;
+        margin: var(--space-10) 0 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-8);
+      }
+      .reason {
+        display: block;
+        color: var(--err);
+        font-size: var(--fs-dense);
       }
     `,
   ],
@@ -918,6 +894,14 @@ function capitalise(text: string): string {
 
     <!-- Polite live region for outcomes; errors use role=alert below. -->
     <p class="sr-only" aria-live="polite">{{ statusMsg() }}</p>
+
+    <section class="tohfa-card state error" role="alert" *ngIf="!access.canView">{{ S.DENIED }}</section>
+    <section class="tohfa-card state" role="status" *ngIf="access.canView && loading() && !app()">{{ S.LOADING }}</section>
+    <section class="tohfa-card state error" role="alert" *ngIf="access.canView && !loading() && loadError() !== null">
+      <strong>{{ S.ERROR_TITLE }}</strong>
+      <span>{{ loadError() }}</span>
+      <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="reload()">{{ S.RETRY }}</button>
+    </section>
 
     <ng-container *ngIf="app() as a">
       <p class="msg msg-ok" *ngIf="statusMsg()">{{ statusMsg() }}</p>
@@ -939,7 +923,7 @@ function capitalise(text: string): string {
         <dl class="head-blocks" *ngIf="layout() === 'pending'">
           <div class="hb">
             <dt>{{ S.HEAD_STATUS }}</dt>
-            <dd><span class="tohfa-badge tohfa-badge-lg dot" [ngClass]="'tohfa-badge-' + statusTone()">{{ statusLabel() }}</span></dd>
+            <dd><span class="tohfa-badge tohfa-badge-lg dot" [ngClass]="'tohfa-badge-' + tone()">{{ label() }}</span></dd>
           </div>
           <div class="hb">
             <dt>{{ S.HEAD_ZONE }}</dt>
@@ -951,7 +935,7 @@ function capitalise(text: string): string {
           </div>
           <div class="hb">
             <dt>{{ S.HEAD_SUBMITTED_ON }}</dt>
-            <dd><span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>{{ submittedOn() }}</dd>
+            <dd><span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>{{ formatDay(a.submittedAt) }}</dd>
           </div>
         </dl>
 
@@ -962,7 +946,7 @@ function capitalise(text: string): string {
               <span class="state-block" [ngClass]="a.status === 'REJECTED' ? 'state-danger' : 'state-success'">
                 <span class="row">
                   <span class="material-symbols-outlined" aria-hidden="true">{{ a.status === 'REJECTED' ? 'cancel' : 'check_circle' }}</span>
-                  {{ layout() === 'ready' ? S.DOCS_COMPLETE : statusLabel() }}
+                  {{ layout() === 'ready' ? S.DOCS_COMPLETE : label() }}
                 </span>
                 <small *ngIf="layout() === 'ready'">{{ S.READY_FOR_APPROVAL }}</small>
               </span>
@@ -970,12 +954,12 @@ function capitalise(text: string): string {
           </div>
           <div class="hb">
             <dt>{{ S.HEAD_SUBMITTED }}</dt>
-            <dd><span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>{{ submittedOn() }}</dd>
+            <dd><span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>{{ formatDay(a.submittedAt) }}</dd>
           </div>
-          <div class="hb">
+          <div class="hb" *ngIf="layout() === 'decided'">
             <dt>{{ a.status === 'REJECTED' ? S.HEAD_REJECTED : S.HEAD_APPROVED }}</dt>
             <dd>
-              <span class="material-symbols-outlined" aria-hidden="true" *ngIf="a.decidedAt">calendar_today</span>{{ decidedOn() }}
+              <span class="material-symbols-outlined" aria-hidden="true" *ngIf="a.decidedAt">calendar_today</span>{{ formatDay(a.decidedAt) }}
             </dd>
           </div>
           <div class="hb">
@@ -996,7 +980,7 @@ function capitalise(text: string): string {
               <div class="kv-row"><dt>{{ S.F_NAME }}</dt><dd>{{ a.fullName }}</dd></div>
               <div class="kv-row"><dt>{{ S.F_PHONE }}</dt><dd>{{ a.phone }}</dd></div>
               <div class="kv-row"><dt>{{ S.F_ADDRESS }}</dt><dd>{{ a.address }}</dd></div>
-              <div class="kv-row"><dt>{{ S.F_SUBMITTED }}</dt><dd>{{ submittedOn() }}</dd></div>
+              <div class="kv-row"><dt>{{ S.F_SUBMITTED }}</dt><dd>{{ formatDay(a.submittedAt) }}</dd></div>
             </dl>
           </section>
 
@@ -1009,6 +993,8 @@ function capitalise(text: string): string {
             <dl class="grid">
               <div><dt>{{ S.F_FARMING_TYPE }}</dt><dd>{{ a.farmingMethod }}</dd></div>
               <div><dt>{{ S.F_CROPS }}</dt><dd>{{ a.crops }}</dd></div>
+              <div><dt>{{ S.F_FARM_NAME }}</dt><dd>{{ a.farmName }}</dd></div>
+              <div><dt>{{ S.F_WATER_SOURCE }}</dt><dd>{{ a.waterSource }}</dd></div>
             </dl>
           </section>
 
@@ -1027,30 +1013,42 @@ function capitalise(text: string): string {
                 </tr>
               </thead>
               <tbody>
-                <tr *ngFor="let row of docRows(); trackBy: trackRow">
+                <tr *ngFor="let row of a.documents; trackBy: trackRow">
                   <th scope="row" class="row-head">
                     <span class="doc-name"><span class="material-symbols-outlined" aria-hidden="true">{{ row.icon }}</span>{{ row.title }}</span>
                   </th>
-                  <td>{{ row.details }}</td>
-                  <td>{{ row.submitted }}</td>
+                  <td>
+                    {{ row.details }}
+                    <span class="reason" *ngIf="row.reason">{{ row.reason }}</span>
+                  </td>
+                  <td>{{ row.documentKey ? formatDay(a.submittedAt) : S.DASH }}</td>
                   <td><span class="tohfa-badge" [ngClass]="'tohfa-badge-' + row.pill.tone">{{ row.pill.label }}</span></td>
                   <td>
                     <span class="actions">
                       <button
-                        *ngIf="row.doc.status !== 'MISSING'"
+                        *ngIf="row.documentKey"
                         type="button"
                         class="tohfa-btn tohfa-btn-secondary btn-xs"
                         [attr.aria-label]="S.PREVIEW + ' ' + row.title"
                         (click)="openDocPreview(row)"
                       >{{ S.PREVIEW }}</button>
-                      <button
-                        *ngIf="row.doc.status === 'PENDING'"
-                        type="button"
-                        class="tohfa-btn tohfa-btn-outline-amber btn-xs"
-                        [attr.aria-label]="S.MARK_VERIFIED + ' ' + row.title"
-                        (click)="verifyDocument(row.kind)"
-                      >{{ S.MARK_VERIFIED }}</button>
-                      <span *ngIf="row.doc.status === 'MISSING'" class="muted">{{ S.DASH }}</span>
+                      <ng-container *ngIf="canReviewDoc(row)">
+                        <button
+                          type="button"
+                          class="tohfa-btn tohfa-btn-outline-amber btn-xs"
+                          [disabled]="busy()"
+                          [attr.aria-label]="S.MARK_VERIFIED + ' ' + row.title"
+                          (click)="verifyDocument(row)"
+                        >{{ S.MARK_VERIFIED }}</button>
+                        <button
+                          type="button"
+                          class="tohfa-btn btn-reject btn-xs"
+                          [disabled]="busy()"
+                          [attr.aria-label]="S.REJECT_DOC + ' ' + row.title"
+                          (click)="openDocReject(row)"
+                        >{{ S.REJECT_DOC }}</button>
+                      </ng-container>
+                      <span *ngIf="!row.documentKey" class="muted">{{ S.DASH }}</span>
                     </span>
                   </td>
                 </tr>
@@ -1058,62 +1056,83 @@ function capitalise(text: string): string {
             </table>
             <div class="info">
               <span class="material-symbols-outlined" aria-hidden="true">info</span>
-              <span>{{ S.DOC_NOTE_PENDING }}</span>
+              <span>{{ reviewable() ? S.DOC_NOTE_PENDING : S.NOT_REVIEWABLE }}</span>
             </div>
           </section>
         </div>
 
         <div class="col">
-          <section class="tohfa-card" aria-labelledby="c-request">
+          <section class="tohfa-card" aria-labelledby="c-request" *ngIf="access.canRequestInfo || a.infoRequest">
             <h3 class="card-title" id="c-request">
               <span class="material-symbols-outlined" aria-hidden="true">mail</span>05 {{ S.CARD_REQUEST_INFO }}
             </h3>
-            <p class="banner banner-success" *ngIf="a.infoRequest">
+            <p class="banner banner-success" *ngIf="a.infoRequest as open">
               <span class="material-symbols-outlined" aria-hidden="true">schedule_send</span>
-              <span>{{ S.RI_OPEN(formatDay(a.infoRequest.requestedAt)) }}</span>
+              <span>{{ S.RI_OPEN(formatDay(open.requestedAt), open.items) }}<br />{{ open.message }}</span>
             </p>
-            <fieldset class="group" [attr.aria-describedby]="riTouched() && riItems().length === 0 ? 'ri-items-err' : null">
-              <legend class="tohfa-label tohfa-label-required">{{ S.RI_WHAT_MISSING }}</legend>
-              <div class="chips">
-                <button
-                  *ngFor="let chip of infoChips"
-                  type="button"
-                  class="chip"
-                  [attr.aria-pressed]="riItems().includes(chip.item)"
-                  (click)="toggleChip(chip.item)"
-                >{{ chip.label }}</button>
+            <ng-container *ngIf="access.canRequestInfo && reviewable()">
+              <fieldset class="group" [attr.aria-describedby]="riProblem() === 'items' ? 'ri-items-err' : null">
+                <legend class="tohfa-label tohfa-label-required">{{ S.RI_WHAT_MISSING }}</legend>
+                <div class="chips">
+                  <button
+                    *ngFor="let chip of infoOptions"
+                    type="button"
+                    class="chip"
+                    [attr.aria-pressed]="riItems().includes(chip.item)"
+                    (click)="toggleChip(chip.item)"
+                  >{{ chip.label }}</button>
+                </div>
+                <p class="error" id="ri-items-err" *ngIf="riProblem() === 'items'">{{ S.RI_ERR_ITEMS }}</p>
+              </fieldset>
+              <div class="field">
+                <label class="tohfa-label tohfa-label-required" for="ri-message">{{ S.RI_MESSAGE }}</label>
+                <textarea
+                  id="ri-message"
+                  class="tohfa-input"
+                  [placeholder]="S.RI_PLACEHOLDER"
+                  [maxLength]="messageMax"
+                  [(ngModel)]="riMessage"
+                  [attr.aria-invalid]="riProblem() === 'message'"
+                  [attr.aria-describedby]="riProblem() === 'message' ? 'ri-msg-err' : null"
+                ></textarea>
+                <p class="error" id="ri-msg-err" *ngIf="riProblem() === 'message'">{{ S.RI_ERR_MESSAGE(messageMin) }}</p>
               </div>
-              <p class="error" id="ri-items-err" *ngIf="riTouched() && riItems().length === 0">{{ S.RI_ERR_ITEMS }}</p>
-            </fieldset>
-            <div class="field">
-              <label class="tohfa-label tohfa-label-required" for="ri-message">{{ S.RI_MESSAGE }}</label>
-              <textarea
-                id="ri-message"
-                class="tohfa-input"
-                [placeholder]="S.RI_PLACEHOLDER"
-                [maxLength]="messageMax"
-                [(ngModel)]="riMessage"
-                [attr.aria-invalid]="riTouched() && riMessage.trim().length < messageMin"
-                [attr.aria-describedby]="riTouched() && riMessage.trim().length < messageMin ? 'ri-msg-err' : null"
-              ></textarea>
-              <p class="error" id="ri-msg-err" *ngIf="riTouched() && riMessage.trim().length < messageMin">{{ S.RI_ERR_MESSAGE }}</p>
-            </div>
-            <div class="info">
+              <div class="info">
+                <span class="material-symbols-outlined" aria-hidden="true">info</span>
+                <span>{{ S.RI_NOTE }}</span>
+              </div>
+              <button type="button" class="tohfa-btn tohfa-btn-primary-l block-btn" [disabled]="busy()" (click)="sendRequestInfo()">
+                <span class="material-symbols-outlined" aria-hidden="true">send</span>{{ busy() ? S.WORKING : S.RI_SEND }}
+              </button>
+            </ng-container>
+            <div class="info" *ngIf="access.canRequestInfo && !reviewable()">
               <span class="material-symbols-outlined" aria-hidden="true">info</span>
-              <span>{{ S.RI_NOTE }}</span>
+              <span>{{ S.RI_NOT_REVIEWABLE }}</span>
             </div>
-            <button type="button" class="tohfa-btn tohfa-btn-primary-l block-btn" (click)="sendRequestInfo()">
-              <span class="material-symbols-outlined" aria-hidden="true">send</span>{{ S.RI_SEND }}
-            </button>
           </section>
 
           <section class="tohfa-card" aria-labelledby="c-decision">
             <h3 class="card-title" id="c-decision">
               <span class="material-symbols-outlined" aria-hidden="true">gavel</span>06 {{ S.CARD_DECISION }}
             </h3>
-            <p class="banner banner-danger" *ngIf="blockedSentence()" id="blocked-msg">
+            <ng-container *ngIf="a.status === 'DOCS_REVIEW' && access.canAdvance">
+              <p class="banner banner-danger" *ngIf="a.advanceBlocked" id="advance-blocked">
+                <span class="material-symbols-outlined" aria-hidden="true">warning</span>
+                <span><strong>{{ S.ADVANCE_BLOCKED_PREFIX }}</strong> {{ a.advanceBlocked }}</span>
+              </p>
+              <button
+                type="button"
+                class="tohfa-btn tohfa-btn-primary-l block-btn"
+                [disabled]="busy() || !a.gates.farmVerification.met"
+                [attr.aria-describedby]="a.advanceBlocked ? 'advance-blocked' : null"
+                (click)="advance()"
+              >
+                <span class="material-symbols-outlined" aria-hidden="true">travel_explore</span>{{ S.ADVANCE }}
+              </button>
+            </ng-container>
+            <p class="banner banner-danger" *ngIf="a.approveBlocked" id="blocked-msg">
               <span class="material-symbols-outlined" aria-hidden="true">warning</span>
-              <span><strong>{{ S.BLOCKED_PREFIX }}</strong> {{ blockedSentence() }}</span>
+              <span><strong>{{ S.BLOCKED_PREFIX }}</strong> {{ a.approveBlocked }}</span>
             </p>
             <ng-container *ngTemplateOutlet="notesEditor"></ng-container>
           </section>
@@ -1135,7 +1154,7 @@ function capitalise(text: string): string {
               <div><dt>{{ S.F_PHONE }}</dt><dd>{{ a.phone }}</dd></div>
               <div><dt>{{ S.F_APPLICATION_ID }}</dt><dd>{{ a.applicationCode }}</dd></div>
               <div><dt>{{ S.F_ADDRESS }}</dt><dd>{{ a.address }}</dd></div>
-              <div><dt>{{ S.F_SUBMITTED }}</dt><dd>{{ submittedOn() }}</dd></div>
+              <div><dt>{{ S.F_SUBMITTED }}</dt><dd>{{ formatDay(a.submittedAt) }}</dd></div>
             </dl>
             <dl class="kv" *ngIf="layout() === 'decided'">
               <div class="kv-row"><dt>{{ S.F_NAME }}</dt><dd>{{ a.fullName }}</dd></div>
@@ -1145,11 +1164,11 @@ function capitalise(text: string): string {
               <div class="kv-row"><dt>{{ S.F_APPLICATION_ID }}</dt><dd>{{ a.applicationCode }}</dd></div>
               <div class="kv-row">
                 <dt>{{ S.F_APPLICATION_STATUS }}</dt>
-                <dd><span class="tohfa-badge" [ngClass]="'tohfa-badge-' + statusTone()">{{ statusLabel() }}</span></dd>
+                <dd><span class="tohfa-badge" [ngClass]="'tohfa-badge-' + tone()">{{ label() }}</span></dd>
               </div>
-              <div class="kv-row"><dt>{{ S.F_SUBMITTED }}</dt><dd>{{ submittedOn() }}</dd></div>
+              <div class="kv-row"><dt>{{ S.F_SUBMITTED }}</dt><dd>{{ formatDay(a.submittedAt) }}</dd></div>
               <div class="kv-row">
-                <dt>{{ a.status === 'REJECTED' ? S.HEAD_REJECTED : S.F_APPROVED }}</dt><dd>{{ decidedOn() }}</dd>
+                <dt>{{ a.status === 'REJECTED' ? S.HEAD_REJECTED : S.F_APPROVED }}</dt><dd>{{ formatDay(a.decidedAt) }}</dd>
               </div>
             </dl>
           </section>
@@ -1161,35 +1180,39 @@ function capitalise(text: string): string {
               <span class="material-symbols-outlined" aria-hidden="true">description</span>03 · {{ S.CARD_KYC }}
             </h3>
             <ul class="doc-list">
-              <li class="doc-item" *ngFor="let row of docRows(); trackBy: trackRow">
+              <li class="doc-item" *ngFor="let row of a.documents; trackBy: trackRow">
                 <span class="tile" aria-hidden="true"><span class="material-symbols-outlined">{{ row.icon }}</span></span>
                 <span class="doc-text">
                   <strong>{{ row.title }}</strong>
-                  <small>{{ row.subline }}</small>
+                  <small>{{ row.details }}</small>
+                  <small class="reason" *ngIf="row.reason">{{ row.reason }}</small>
                 </span>
                 <span class="tohfa-badge" [ngClass]="'tohfa-badge-' + row.pill.tone">
                   <span class="material-symbols-outlined" aria-hidden="true" *ngIf="row.pill.tone === 'success'" style="font-size: var(--icon-row-action)">check_circle</span>
                   {{ row.pill.label }}
                 </span>
-                <span class="actions" *ngIf="row.kind !== 'BANK' && row.doc.status !== 'MISSING'">
+                <span class="actions" *ngIf="row.documentKey">
                   <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-xs" [attr.aria-label]="S.PREVIEW + ' ' + row.title" (click)="openDocPreview(row)">
                     <span class="material-symbols-outlined" aria-hidden="true">visibility</span>{{ S.PREVIEW }}
                   </button>
-                  <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-xs" [attr.aria-label]="S.DOWNLOAD + ' ' + row.title" (click)="downloadDoc(row.title, row.details)">
-                    <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ S.DOWNLOAD }}
-                  </button>
+                  <a
+                    *ngIf="row.fileUrl"
+                    class="tohfa-btn tohfa-btn-outline-amber btn-xs"
+                    [href]="row.fileUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    [attr.aria-label]="S.OPEN_FILE + ' ' + row.title"
+                  >
+                    <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>{{ S.OPEN_FILE }}
+                  </a>
                 </span>
-                <span class="actions" *ngIf="row.kind === 'BANK' && row.doc.status === 'VERIFIED'">
-                  <button type="button" class="tohfa-btn tohfa-btn-secondary btn-xs" (click)="openDocPreview(row)">
-                    <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>{{ S.VIEW_ACCOUNT }}
-                  </button>
-                </span>
-                <span class="actions" *ngIf="row.doc.status === 'PENDING' && undecided()">
+                <span class="actions" *ngIf="canReviewDoc(row)">
                   <button
                     type="button"
                     class="tohfa-btn tohfa-btn-outline-amber btn-xs"
+                    [disabled]="busy()"
                     [attr.aria-label]="S.MARK_VERIFIED + ' ' + row.title"
-                    (click)="verifyDocument(row.kind)"
+                    (click)="verifyDocument(row)"
                   >{{ S.MARK_VERIFIED }}</button>
                 </span>
               </li>
@@ -1209,7 +1232,8 @@ function capitalise(text: string): string {
             <dl class="kv">
               <div class="kv-row"><dt>{{ S.F_FARMING_TYPE }}</dt><dd>{{ a.farmingMethod }}</dd></div>
               <div class="kv-row"><dt>{{ S.F_CROPS }}</dt><dd>{{ a.crops }}</dd></div>
-              <div class="kv-row"><dt>{{ S.F_DECLARATION }}</dt><dd>{{ a.declaration }}</dd></div>
+              <div class="kv-row"><dt>{{ S.F_FARM_NAME }}</dt><dd>{{ a.farmName }}</dd></div>
+              <div class="kv-row"><dt>{{ S.F_WATER_SOURCE }}</dt><dd>{{ a.waterSource }}</dd></div>
             </dl>
           </section>
 
@@ -1237,13 +1261,13 @@ function capitalise(text: string): string {
             </div>
             <div class="field" *ngIf="a.status === 'REJECTED'">
               <span class="tohfa-label" id="ro-reason">{{ S.REJECTION_REASON }}</span>
-              <div class="readonly-box" aria-labelledby="ro-reason"><p>{{ rejectionText() }}</p></div>
+              <div class="readonly-box" aria-labelledby="ro-reason"><p>{{ a.rejectionText }}</p></div>
             </div>
             <div class="field">
               <span class="tohfa-label" id="ro-notes">{{ S.REVIEW_NOTES }}</span>
               <div class="readonly-box" aria-labelledby="ro-notes">
-                <p *ngIf="a.reviewNotes">{{ a.reviewNotes }}</p>
-                <p class="muted" *ngIf="!a.reviewNotes">{{ S.NOTES_EMPTY }}</p>
+                <p *ngFor="let n of a.notes">{{ n }}</p>
+                <p class="muted" *ngIf="a.notes.length === 0">{{ S.NOTES_EMPTY }}</p>
               </div>
             </div>
           </section>
@@ -1253,42 +1277,35 @@ function capitalise(text: string): string {
       </div>
 
       <!-- ================= Footer ================= -->
-      <div class="footer">
-        <!-- design 56: Approve (disabled while blocked) then Reject -->
-        <ng-container *ngIf="layout() === 'pending'">
-          <button
-            type="button"
-            class="tohfa-btn tohfa-btn-primary-l"
-            [disabled]="!canApproveNow()"
-            [title]="blockedSentence() ? S.BLOCKED_PREFIX + ' ' + blockedSentence() : ''"
-            [attr.aria-describedby]="blockedSentence() ? 'blocked-msg' : null"
-            (click)="showApprove.set(true)"
-          >
-            <span class="material-symbols-outlined" aria-hidden="true">check</span>{{ S.APPROVE }}
-          </button>
-          <button type="button" class="tohfa-btn btn-reject" (click)="openReject()">
-            <span class="material-symbols-outlined" aria-hidden="true">close</span>{{ S.REJECT }}
-          </button>
+      <div class="footer" *ngIf="layout() !== 'decided'">
+        <ng-container *ngIf="access.canDecide; else readOnly">
+          <!-- design 56: Approve (disabled while blocked) then Reject -->
+          <ng-container *ngIf="layout() === 'pending'">
+            <button
+              type="button"
+              class="tohfa-btn tohfa-btn-primary-l"
+              [disabled]="!canApproveNow() || busy()"
+              [title]="a.approveBlocked ? S.BLOCKED_PREFIX + ' ' + a.approveBlocked : ''"
+              [attr.aria-describedby]="a.approveBlocked ? 'blocked-msg' : null"
+              (click)="showApprove.set(true)"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">check</span>{{ S.APPROVE }}
+            </button>
+            <button type="button" class="tohfa-btn btn-reject" [disabled]="busy() || a.status === 'AUDIT'" (click)="openReject()">
+              <span class="material-symbols-outlined" aria-hidden="true">close</span>{{ S.REJECT }}
+            </button>
+          </ng-container>
+          <!-- design 57: Reject then Approve Application -->
+          <ng-container *ngIf="layout() === 'ready'">
+            <button type="button" class="tohfa-btn btn-reject" [disabled]="busy()" (click)="openReject()">
+              <span class="material-symbols-outlined" aria-hidden="true">close</span>{{ S.REJECT }}
+            </button>
+            <button type="button" class="tohfa-btn tohfa-btn-primary-l" [disabled]="busy()" (click)="showApprove.set(true)">
+              <span class="material-symbols-outlined" aria-hidden="true">check</span>{{ S.APPROVE_APPLICATION }}
+            </button>
+          </ng-container>
         </ng-container>
-        <!-- design 57: Reject then Approve Application -->
-        <ng-container *ngIf="layout() === 'ready'">
-          <button type="button" class="tohfa-btn btn-reject" (click)="openReject()">
-            <span class="material-symbols-outlined" aria-hidden="true">close</span>{{ S.REJECT }}
-          </button>
-          <button type="button" class="tohfa-btn tohfa-btn-primary-l" (click)="showApprove.set(true)">
-            <span class="material-symbols-outlined" aria-hidden="true">check</span>{{ S.APPROVE_APPLICATION }}
-          </button>
-        </ng-container>
-        <button *ngIf="a.status === 'APPROVED'" type="button" class="tohfa-btn tohfa-btn-primary-l" (click)="showSchedule.set(true)">
-          <span class="material-symbols-outlined" aria-hidden="true">event_available</span>{{ S.SCHEDULE_AUDIT }}
-        </button>
-        <a
-          *ngIf="a.status === 'AUDIT_SCHEDULED' || a.status === 'AUDIT_IN_PROGRESS' || a.status === 'AUDIT_COMPLETED'"
-          class="tohfa-btn tohfa-btn-outline-amber"
-          routerLink="/audits/schedule"
-        >
-          <span class="material-symbols-outlined" aria-hidden="true">event_available</span>View Audit Schedule
-        </a>
+        <ng-template #readOnly><p class="muted">{{ S.READ_ONLY }}</p></ng-template>
       </div>
 
       <!-- ================= Shared fragments ================= -->
@@ -1299,38 +1316,52 @@ function capitalise(text: string): string {
           </h3>
           <dl class="grid" [class.four]="compact">
             <div><dt>{{ compact ? S.F_LOCATION : S.F_FARM_LOCATION }}</dt><dd>{{ a.farmLocation }}</dd></div>
-            <div *ngIf="compact"><dt>{{ S.F_ZONE }}</dt><dd>{{ a.zoneCode }}</dd></div>
+            <div *ngIf="compact"><dt>{{ S.F_ZONE }}</dt><dd>{{ a.zone }}</dd></div>
             <div><dt>{{ S.F_LAND_AREA }}</dt><dd>{{ a.landArea }}</dd></div>
             <div *ngIf="compact">
               <dt>{{ S.F_FMB_SKETCH }}</dt>
               <dd><span class="tohfa-badge" [ngClass]="'tohfa-badge-' + fmbPill().tone">{{ fmbPill().label }}</span></dd>
             </div>
-            <div *ngIf="!compact"><dt>{{ S.F_AREA_TYPE }}</dt><dd>{{ a.areaType }}</dd></div>
+            <div *ngIf="!compact"><dt>{{ S.F_MARKED_AREA }}</dt><dd>{{ a.markedArea }}</dd></div>
           </dl>
-          <!-- Design 55 shows only the pill while the sketch is missing; a submitted sketch gets a file row. -->
-          <div class="file-row" *ngIf="!compact || a.fmb.status !== 'MISSING'">
-            <span class="material-symbols-outlined" aria-hidden="true">map</span>
-            <span class="file-meta">
-              <small>{{ S.F_FMB_SKETCH }}</small>
-              <strong>{{ a.fmb.fileName ? S.FMB_FILE(a.fmb.fileName, a.fmb.fileSize ?? S.DASH) : S.FMB_NOT_UPLOADED }}</strong>
-            </span>
-            <span class="tohfa-badge" *ngIf="compact || a.fmb.status !== 'VERIFIED'" [ngClass]="'tohfa-badge-' + fmbPill().tone">{{ fmbPill().label }}</span>
-            <span class="actions" *ngIf="a.fmb.fileName">
-              <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-xs" [attr.aria-label]="S.VIEW + ' ' + S.F_FMB_SKETCH" (click)="openFmbPreview(a)">
-                <span class="material-symbols-outlined" aria-hidden="true">visibility</span>{{ S.VIEW }}
-              </button>
-              <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-xs" [attr.aria-label]="S.DOWNLOAD + ' ' + S.F_FMB_SKETCH" (click)="downloadDoc(S.F_FMB_SKETCH, a.fmb.fileName)">
-                <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ S.DOWNLOAD }}
-              </button>
-              <button
-                *ngIf="a.fmb.status === 'PENDING' && undecided()"
-                type="button"
-                class="tohfa-btn tohfa-btn-outline-amber btn-xs"
-                [attr.aria-label]="S.MARK_VERIFIED + ' ' + S.F_FMB_SKETCH"
-                (click)="verifyFmb()"
-              >{{ S.MARK_VERIFIED }}</button>
-            </span>
-          </div>
+          <ul class="loc-list">
+            <li class="file-row" *ngFor="let loc of a.locations; trackBy: trackLocation">
+              <span class="material-symbols-outlined" aria-hidden="true">map</span>
+              <span class="file-meta">
+                <small>{{ loc.label }} · {{ loc.place }}</small>
+                <strong>{{ loc.hasBoundary ? loc.markedArea : S.FMB_NO_BOUNDARY }}</strong>
+                <small class="reason" *ngIf="loc.reason">{{ loc.reason }}</small>
+              </span>
+              <span class="tohfa-badge" [ngClass]="'tohfa-badge-' + loc.pill.tone">{{ loc.pill.label }}</span>
+              <span class="actions">
+                <button
+                  *ngIf="loc.polygon"
+                  type="button"
+                  class="tohfa-btn tohfa-btn-outline-amber btn-xs"
+                  [attr.aria-label]="S.VIEW + ' ' + loc.label"
+                  (click)="openFmbPreview(loc)"
+                >
+                  <span class="material-symbols-outlined" aria-hidden="true">visibility</span>{{ S.VIEW }}
+                </button>
+                <ng-container *ngIf="canReviewFmb(loc)">
+                  <button
+                    type="button"
+                    class="tohfa-btn tohfa-btn-outline-amber btn-xs"
+                    [disabled]="busy()"
+                    [attr.aria-label]="S.VERIFY_FMB + ' ' + loc.label"
+                    (click)="verifyFmb(loc)"
+                  >{{ S.VERIFY_FMB }}</button>
+                  <button
+                    type="button"
+                    class="tohfa-btn btn-reject btn-xs"
+                    [disabled]="busy()"
+                    [attr.aria-label]="S.REJECT_FMB + ' ' + loc.label"
+                    (click)="openFmbReject(loc)"
+                  >{{ S.REJECT_FMB }}</button>
+                </ng-container>
+              </span>
+            </li>
+          </ul>
         </section>
       </ng-template>
 
@@ -1347,30 +1378,32 @@ function capitalise(text: string): string {
       </ng-template>
 
       <ng-template #notesEditor>
-        <div class="field">
-          <label class="tohfa-label" for="review-notes">{{ S.REVIEW_NOTES }}</label>
-          <textarea
-            id="review-notes"
-            class="tohfa-input"
-            [placeholder]="S.NOTES_PLACEHOLDER"
-            [maxLength]="noteMax"
-            [(ngModel)]="noteText"
-            aria-describedby="notes-counter"
-          ></textarea>
-          <div class="counter" id="notes-counter">{{ S.NOTES_COUNTER(noteText.length, noteMax) }}</div>
-        </div>
-        <button type="button" class="tohfa-btn btn-outline-full block-btn" [disabled]="noteText.trim().length === 0" (click)="saveNote()">
-          <span class="material-symbols-outlined" aria-hidden="true">save</span>{{ S.SAVE_PROGRESS }}
-        </button>
+        <ng-container *ngIf="access.canAddNote">
+          <div class="field">
+            <label class="tohfa-label" for="review-notes">{{ S.REVIEW_NOTES }}</label>
+            <textarea
+              id="review-notes"
+              class="tohfa-input"
+              [placeholder]="S.NOTES_PLACEHOLDER"
+              [maxLength]="noteMax"
+              [(ngModel)]="noteText"
+              aria-describedby="notes-counter"
+            ></textarea>
+            <div class="counter" id="notes-counter">{{ S.NOTES_COUNTER(noteText.length, noteMax) }}</div>
+          </div>
+          <button type="button" class="tohfa-btn btn-outline-full block-btn" [disabled]="noteText.trim().length === 0 || busy()" (click)="saveNote()">
+            <span class="material-symbols-outlined" aria-hidden="true">save</span>{{ S.SAVE_PROGRESS }}
+          </button>
+        </ng-container>
       </ng-template>
 
       <ng-template #historyCard>
-        <section class="tohfa-card" aria-labelledby="c-history" *ngIf="history().length">
+        <section class="tohfa-card" aria-labelledby="c-history" *ngIf="a.history.length">
           <h3 class="card-title history" id="c-history">
             <span class="material-symbols-outlined" aria-hidden="true">history</span>{{ S.CARD_HISTORY }}
           </h3>
           <ol class="history-list">
-            <li *ngFor="let h of history()" class="history-item" [class.ok]="h.tone === 'ok'" [class.bad]="h.tone === 'bad'">
+            <li *ngFor="let h of a.history" class="history-item" [class.ok]="h.tone === 'ok'" [class.bad]="h.tone === 'bad'">
               <span class="when"><span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>{{ historyWhen(h) }}</span>
               <strong>{{ h.label }}</strong>
               <p *ngIf="h.note">{{ h.note }}</p>
@@ -1388,12 +1421,14 @@ function capitalise(text: string): string {
           <textarea id="approve-note" class="tohfa-input" data-autofocus [maxLength]="approveNoteMax" [(ngModel)]="approveNote"></textarea>
           <div class="modal-actions">
             <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="showApprove.set(false)">{{ S.CANCEL }}</button>
-            <button type="button" class="tohfa-btn tohfa-btn-primary-l" (click)="confirmApprove()">{{ S.APPROVE_CONFIRM }}</button>
+            <button type="button" class="tohfa-btn tohfa-btn-primary-l" [disabled]="busy()" (click)="confirmApprove()">
+              {{ busy() ? S.WORKING : S.APPROVE_CONFIRM }}
+            </button>
           </div>
         </div>
       </div>
 
-      <!-- ================= Reject dialog ================= -->
+      <!-- ================= Reject application dialog ================= -->
       <div class="backdrop" *ngIf="showReject()" (click)="onBackdrop($event, 'reject')">
         <div class="modal" role="dialog" aria-modal="true" aria-labelledby="reject-title" aria-describedby="reject-body" tohfaDialogFocus (dialogClose)="showReject.set(false)">
           <h2 id="reject-title">{{ S.REJECT_TITLE }}</h2>
@@ -1401,7 +1436,7 @@ function capitalise(text: string): string {
           <div class="field">
             <label class="tohfa-label tohfa-label-required" for="reject-code">{{ S.REJECT_CODE }}</label>
             <select id="reject-code" class="tohfa-input" data-autofocus [(ngModel)]="rejectCode">
-              <option *ngFor="let c of rejectCodes" [value]="c.code">{{ c.label }}</option>
+              <option *ngFor="let c of rejectReasons" [value]="c.code">{{ c.label }}</option>
             </select>
           </div>
           <div class="field">
@@ -1410,31 +1445,48 @@ function capitalise(text: string): string {
               id="reject-reason"
               class="tohfa-input"
               [placeholder]="S.REJECT_PLACEHOLDER"
-              [maxLength]="rejectMax"
+              [maxLength]="reasonMax"
               [(ngModel)]="rejectReason"
-              [attr.aria-invalid]="rejectTouched() && rejectReason.trim().length < messageMin"
-              [attr.aria-describedby]="rejectTouched() && rejectReason.trim().length < messageMin ? 'reject-err' : null"
+              [attr.aria-invalid]="rejectProblem() !== null"
+              [attr.aria-describedby]="rejectProblem() !== null ? 'reject-err' : null"
             ></textarea>
-            <p class="error" id="reject-err" *ngIf="rejectTouched() && rejectReason.trim().length < messageMin">{{ S.REJECT_ERR }}</p>
+            <p class="error" id="reject-err" *ngIf="rejectProblem() as problem">{{ problem }}</p>
           </div>
           <div class="modal-actions">
             <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="showReject.set(false)">{{ S.CANCEL }}</button>
-            <button type="button" class="tohfa-btn btn-reject" (click)="confirmReject()">{{ S.REJECT_CONFIRM }}</button>
+            <button type="button" class="tohfa-btn btn-reject" [disabled]="busy()" (click)="confirmReject()">
+              {{ busy() ? S.WORKING : S.REJECT_CONFIRM }}
+            </button>
           </div>
         </div>
       </div>
 
-      <tohfa-farmer-application-schedule-audit-dialog
-        *ngIf="showSchedule()"
-        [fullName]="a.fullName"
-        [farmerCode]="a.farmerCode"
-        [farmName]="a.farmName"
-        [zone]="a.zone"
-        [zoneCode]="a.zoneCode"
-        (closed)="showSchedule.set(false)"
-        (scheduled)="onAuditScheduled($event)"
-        (drafted)="onAuditDrafted($event)"
-      ></tohfa-farmer-application-schedule-audit-dialog>
+      <!-- ================= Reject document / FMB dialog ================= -->
+      <div class="backdrop" *ngIf="reviewReject() as target" (click)="closeReviewReject($event)">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rr-title" tohfaDialogFocus (dialogClose)="reviewReject.set(null)">
+          <h2 id="rr-title">{{ S.REVIEW_REJECT_TITLE(target.title) }}</h2>
+          <div class="field">
+            <label class="tohfa-label tohfa-label-required" for="rr-reason">{{ S.REVIEW_REJECT_LABEL }}</label>
+            <textarea
+              id="rr-reason"
+              class="tohfa-input"
+              data-autofocus
+              [placeholder]="S.REVIEW_REJECT_PLACEHOLDER"
+              [maxLength]="reasonMax"
+              [(ngModel)]="reviewRejectReason"
+              [attr.aria-invalid]="reviewRejectProblem() !== null"
+              [attr.aria-describedby]="reviewRejectProblem() !== null ? 'rr-err' : null"
+            ></textarea>
+            <p class="error" id="rr-err" *ngIf="reviewRejectProblem() as problem">{{ problem }}</p>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="reviewReject.set(null)">{{ S.CANCEL }}</button>
+            <button type="button" class="tohfa-btn btn-reject" [disabled]="busy()" (click)="confirmReviewReject()">
+              {{ busy() ? S.WORKING : target.kind === 'doc' ? S.REJECT_DOC : S.REJECT_FMB }}
+            </button>
+          </div>
+        </div>
+      </div>
 
       <!-- ================= Document / FMB preview dialog ================= -->
       <div class="backdrop" *ngIf="previewTarget() as p" (click)="previewTarget.set(null)">
@@ -1462,34 +1514,24 @@ function capitalise(text: string): string {
 
           <div class="pm-card">
             <dl class="pm-kv">
-              <div><dt>Applicant</dt><dd>{{ a.fullName }} ({{ a.applicationCode }})</dd></div>
-              <div><dt>{{ S.COL_SUBMITTED_ON }}</dt><dd>{{ p.submitted }}</dd></div>
-              <div><dt>{{ S.COL_DETAILS }}</dt><dd>{{ p.details }}</dd></div>
+              <div><dt>{{ S.F_NAME }}</dt><dd>{{ a.fullName }} ({{ a.applicationCode }})</dd></div>
+              <div><dt>{{ S.COL_SUBMITTED_ON }}</dt><dd>{{ formatDay(a.submittedAt) }}</dd></div>
+              <div><dt>{{ p.detailLabel }}</dt><dd>{{ p.details }}</dd></div>
               <div *ngIf="p.extraLabel"><dt>{{ p.extraLabel }}</dt><dd>{{ p.extraValue }}</dd></div>
             </dl>
-            <div class="pm-sketch" *ngIf="p.kind === 'FMB'">
-              <svg viewBox="0 0 400 180" aria-hidden="true">
-                <rect width="400" height="180" fill="#eef5e8" />
-                <path d="M0 90 H400 M120 0 V180 M280 0 V180" stroke="#c8d8be" stroke-width="1" stroke-dasharray="4 4" />
-                <polygon points="95,38 295,28 320,132 78,144" fill="#a8d5a2" fill-opacity="0.55" stroke="#2d7a36" stroke-width="3" />
-                <text x="198" y="90" text-anchor="middle" fill="#1e4620" font-size="14" font-weight="700">
-                  {{ a.landArea }} · {{ a.areaType }}
-                </text>
+            <div class="pm-sketch" *ngIf="p.polygon">
+              <svg [attr.viewBox]="'0 0 ' + fmbW + ' ' + fmbH" role="img" [attr.aria-label]="S.FMB_PREVIEW_NOTE">
+                <polygon class="sketch-shape" [attr.points]="p.polygon" />
               </svg>
             </div>
           </div>
 
           <div class="modal-actions">
-            <button
-              *ngIf="p.status === 'PENDING' && undecided()"
-              type="button"
-              class="tohfa-btn tohfa-btn-outline-amber"
-              (click)="verifyFromPreview(p)"
-            >
-              {{ S.MARK_VERIFIED }}
-            </button>
-            <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="downloadDoc(p.title, p.details)">
-              <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ S.DOWNLOAD }}
+            <a *ngIf="p.fileUrl" class="tohfa-btn tohfa-btn-secondary" [href]="p.fileUrl" target="_blank" rel="noopener noreferrer">
+              <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>{{ S.OPEN_FILE }}
+            </a>
+            <button *ngIf="p.canVerify" type="button" class="tohfa-btn tohfa-btn-outline-amber" [disabled]="busy()" (click)="verifyFromPreview(p)">
+              {{ p.kind === 'doc' ? S.MARK_VERIFIED : S.VERIFY_FMB }}
             </button>
             <button type="button" class="tohfa-btn tohfa-btn-primary" (click)="previewTarget.set(null)">{{ S.CLOSE }}</button>
           </div>
@@ -1500,178 +1542,175 @@ function capitalise(text: string): string {
 })
 export class FarmerApplicationDetailComponent implements OnInit {
   protected readonly S = S;
-  protected readonly infoChips = INFO_CHIPS;
-  protected readonly rejectCodes = REJECT_CODES;
-  protected readonly messageMin = MESSAGE_MIN;
-  protected readonly messageMax = MESSAGE_MAX;
-  protected readonly noteMax = NOTE_MAX;
-  protected readonly rejectMax = REJECT_MAX;
+  protected readonly infoOptions = INFO_REQUEST_OPTIONS;
+  protected readonly rejectReasons = REJECT_REASONS;
+  protected readonly messageMin = INFO_MESSAGE_MIN;
+  protected readonly messageMax = INFO_MESSAGE_MAX;
+  protected readonly noteMax = REVIEW_NOTE_MAX;
+  protected readonly reasonMax = REASON_MAX;
   protected readonly approveNoteMax = APPROVE_NOTE_MAX;
+  protected readonly fmbW = FMB_VIEW_W;
+  protected readonly fmbH = FMB_VIEW_H;
 
   private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly api = inject(FarmerApplicationReviewService);
+  private readonly farmers = inject(FarmersService);
+  private readonly rbac = inject(RbacService);
 
-  /** The record on screen. Local actions replace it immutably; nothing is persisted. */
-  readonly app = signal<MockApplicationReview | null>(null);
+  readonly access = applicationAccess(
+    (code) => this.rbac.can(code),
+    (code) => this.rbac.canMutate(code),
+  );
+
+  private id = '';
+  private readonly zoneNames = signal<ReadonlyMap<string, string>>(new Map());
+
+  /** The record on screen, always the server's last answer. */
+  readonly app = signal<ApplicationReviewVm | null>(null);
+  readonly loading = signal(true);
+  readonly loadError = signal<string | null>(null);
+  /** A mutation is in flight; every action button is disabled meanwhile. */
+  readonly busy = signal(false);
   readonly statusMsg = signal('');
   readonly errorMsg = signal('');
   readonly backRoute = computed(() =>
     this.route.snapshot.queryParamMap.get('from') === 'approvals' ? '/approvals' : '/farmer-applications',
   );
   readonly backLabel = computed(() =>
-    this.route.snapshot.queryParamMap.get('from') === 'approvals' ? 'Back to Approvals Inbox' : S.BACK,
+    this.route.snapshot.queryParamMap.get('from') === 'approvals' ? S.BACK_APPROVALS : S.BACK,
   );
 
   readonly showApprove = signal(false);
   readonly showReject = signal(false);
-  readonly showSchedule = signal(false);
-  readonly previewTarget = signal<{
-    kind: MockDocKind | 'FMB';
-    title: string;
-    icon: string;
-    details: string;
-    submitted: string;
-    status: MockReviewState;
-    pill: Pill;
-    extraLabel?: string;
-    extraValue?: string;
-  } | null>(null);
+  readonly previewTarget = signal<PreviewVm | null>(null);
+  readonly reviewReject = signal<ReviewRejectTarget | null>(null);
+  readonly reviewRejectProblem = signal<string | null>(null);
+  readonly rejectProblem = signal<string | null>(null);
 
-  readonly riItems = signal<MockInfoItem[]>([]);
-  readonly riTouched = signal(false);
-  readonly rejectTouched = signal(false);
+  readonly riItems = signal<InfoRequestItem[]>([]);
+  readonly riProblem = signal<'items' | 'message' | null>(null);
   riMessage = '';
   noteText = '';
   approveNote = '';
-  rejectCode: MockRejectCode = 'DOCUMENTS_INVALID';
+  rejectCode: RejectReasonCode = 'DOCUMENTS_INVALID';
   rejectReason = '';
+  reviewRejectReason = '';
 
   // ---------- Stage ----------
-  readonly undecided = computed(() => {
+  readonly layout = computed<ReviewLayout>(() => {
     const a = this.app();
-    return !!a && UNDECIDED.has(a.status);
+    return a ? reviewLayout(a.status, a.gates.approval.met) : 'pending';
   });
-
-  /** Identity proof, land proof and the FMB sketch verified — bank details do not gate (design 58). */
-  readonly gateMet = computed(() => {
+  readonly reviewable = computed(() => isReviewable(this.app()?.status ?? ''));
+  readonly canApproveNow = computed(() => {
     const a = this.app();
-    if (!a) return false;
-    return this.docState(a, 'IDENTITY') === 'VERIFIED' && this.docState(a, 'LAND') === 'VERIFIED' && a.fmb.status === 'VERIFIED';
-  });
-
-  readonly canApproveNow = computed(() => this.undecided() && this.gateMet());
-
-  readonly layout = computed<Layout>(() => {
-    if (!this.undecided()) return 'decided';
-    return this.gateMet() ? 'ready' : 'pending';
+    return !!a && this.access.canDecide && a.status === 'FARM_VERIFICATION' && a.gates.approval.met;
   });
 
   // ---------- Header ----------
   readonly initials = computed(() => {
-    const parts = (this.app()?.fullName ?? '').trim().split(/\s+/).filter(Boolean);
+    const parts = (this.app()?.fullName ?? '').trim().split(/\s+/).filter((p) => p !== '' && p !== S.DASH);
     return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : '')).toUpperCase() || S.DASH;
   });
-  readonly statusLabel = computed(() => {
-    const a = this.app();
-    return a ? STATUS_LABEL[a.status] : S.DASH;
-  });
-  readonly statusTone = computed<Tone>(() => {
-    const a = this.app();
-    return a ? STATUS_TONE[a.status] : 'neutral';
-  });
-  readonly submittedOn = computed(() => fmtDate(this.app()?.submittedAt));
-  readonly decidedOn = computed(() => fmtDate(this.app()?.decidedAt));
-
-  readonly fmbPill = computed<Pill>(() => STATE_PILL[this.app()?.fmb.status ?? 'MISSING']);
-
-  // ---------- Documents ----------
-  readonly docRows = computed<DocRowVm[]>(() => {
-    const a = this.app();
-    if (!a) return [];
-    return a.documents.map((doc) => {
-      const submitted = fmtDate(doc.submittedAt);
-      let details: string;
-      let subline: string;
-      if (doc.kind === 'BANK') {
-        details = doc.number && doc.ifsc ? S.BANK_DETAIL(doc.number, doc.ifsc) : S.DASH;
-        subline = details;
-      } else {
-        details = doc.number ?? S.DASH;
-        const parts = [doc.number ? S.DOC_NUMBER(doc.number) : '', doc.submittedAt ? S.DOC_SUBMITTED(submitted) : ''].filter(Boolean);
-        subline = parts.length ? parts.join(' · ') : S.DASH;
-      }
-      return { kind: doc.kind, title: DOC_TITLE[doc.kind], icon: DOC_ICON[doc.kind], details, subline, submitted, pill: STATE_PILL[doc.status], doc };
-    });
-  });
+  readonly label = computed(() => statusLabel(this.app()?.status ?? ''));
+  readonly tone = computed<Tone>(() => statusTone(this.app()?.status ?? ''));
+  readonly fmbPill = computed<Pill>(() => STATE_PILL[this.app()?.fmbState ?? 'MISSING']);
 
   readonly requirements = computed<RequirementVm[]>(() => {
     const a = this.app();
     if (!a) return [];
-    const farm: Pill = a.fmb.status === 'VERIFIED' ? { label: S.PILL_PROVIDED, tone: 'success' } : STATE_PILL[a.fmb.status];
+    const farm: Pill = a.fmbState === 'VERIFIED' ? { label: S.PILL_PROVIDED, tone: 'success' } : STATE_PILL[a.fmbState];
     return [
-      { label: S.DOC_IDENTITY, pill: STATE_PILL[this.docState(a, 'IDENTITY')] },
-      { label: S.DOC_LAND, pill: STATE_PILL[this.docState(a, 'LAND')] },
-      { label: S.DOC_BANK, pill: STATE_PILL[this.docState(a, 'BANK')] },
+      { label: S.REQ_IDENTITY, pill: STATE_PILL[requiredDocState(a.documents, 'ID_PROOF')] },
+      { label: S.REQ_LAND, pill: STATE_PILL[requiredDocState(a.documents, 'FARM_DOC')] },
       { label: S.REQ_FARM, pill: farm },
     ];
   });
 
-  /**
-   * "Approval is blocked: …". The record's own sentence (the design's wording) is shown until the
-   * reviewer changes a document or the FMB state; after that it is derived from the live state.
-   */
-  readonly blockedSentence = computed(() => {
-    const a = this.app();
-    if (!a || !this.undecided() || this.gateMet()) return '';
-    if (a.blockedNote) return a.blockedNote;
-    const phrases: string[] = [];
-    for (const kind of ['IDENTITY', 'LAND'] as const) {
-      const state = this.docState(a, kind);
-      if (state === 'MISSING') phrases.push(S.BLOCK_DOC_MISSING(DOC_TITLE[kind]));
-      else if (state === 'PENDING') phrases.push(S.BLOCK_DOC_PENDING(DOC_TITLE[kind]));
-    }
-    if (a.fmb.status === 'MISSING') phrases.push(S.BLOCK_FMB_MISSING);
-    else if (a.fmb.status === 'PENDING') phrases.push(S.BLOCK_FMB_PENDING);
-    return phrases.length ? `${capitalise(joinPhrases(phrases))}.` : '';
-  });
-
-  // ---------- History ----------
-  readonly history = computed<MockHistoryItem[]>(() => [...(this.app()?.history ?? [])].sort((x, y) => y.at.localeCompare(x.at)));
-  readonly rejectionText = computed(() => {
-    const a = this.app();
-    const code = REJECT_CODES.find((c) => c.code === a?.rejectionCode)?.label;
-    return [code, a?.rejectionReason ?? ''].filter(Boolean).join(' · ') || S.DASH;
-  });
-
   ngOnInit(): void {
-    this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => this.load(params.get('id') ?? ''));
+    if (!this.access.canView) {
+      this.loading.set(false);
+      return;
+    }
+    // Zone names only label the record; a failure leaves the zone as the dash.
+    this.farmers
+      .zones()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (zones) => {
+          this.zoneNames.set(new Map(zones.map((z) => [z.id, z.name])));
+          if (this.app()) this.reload(true);
+        },
+        error: () => undefined,
+      });
+    this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
+      this.id = params.get('id') ?? '';
+      this.app.set(null);
+      this.resetForms();
+      this.reload();
+    });
   }
 
-  private load(code: string): void {
-    const record = mockApplicationReview(code);
-    this.app.set(record);
-    this.statusMsg.set('');
-    this.errorMsg.set('');
-    this.riItems.set(record.infoDraft ? [...record.infoDraft.items] : []);
-    this.riMessage = record.infoDraft?.message ?? '';
-    this.riTouched.set(false);
-    this.noteText = UNDECIDED.has(record.status) ? record.reviewNotes : '';
+  /** GET the application. `quiet` keeps the current record on screen while it re-reads. */
+  reload(quiet = false): void {
+    if (this.id === '') {
+      this.loading.set(false);
+      this.loadError.set(S.NOT_FOUND);
+      return;
+    }
+    if (!quiet) {
+      this.loading.set(true);
+      this.loadError.set(null);
+    }
+    this.api
+      .getReviewDetail(this.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (dto) => {
+          this.app.set(toApplicationReview(dto, this.zoneNames()));
+          this.loading.set(false);
+          this.loadError.set(null);
+        },
+        error: (err: unknown) => {
+          this.loading.set(false);
+          if (quiet && this.app()) {
+            this.errorMsg.set(applicationErrorMessage(err));
+            return;
+          }
+          this.app.set(null);
+          this.loadError.set(isNotFound(err) ? S.NOT_FOUND : applicationErrorMessage(err));
+        },
+      });
   }
 
   // ---------- Template helpers ----------
-  trackRow = (_: number, row: DocRowVm): string => row.kind;
+  trackRow = (_: number, row: ReviewDocRowVm): string => row.rowKey;
+  trackLocation = (_: number, loc: ReviewLocationVm): string => loc.locationId;
   formatDay(value: string | null | undefined): string {
     return fmtDate(value);
   }
-  historyWhen(h: MockHistoryItem): string {
-    return S.HISTORY_WHEN(fmtStamp(h.at), h.actor);
+  historyWhen(h: HistoryVm): string {
+    return fmtStamp(h.at);
+  }
+
+  canReviewDoc(row: ReviewDocRowVm): boolean {
+    return this.access.canVerifyDocument && this.reviewable() && row.documentKey !== null && row.state !== 'VERIFIED';
+  }
+
+  canReviewFmb(loc: ReviewLocationVm): boolean {
+    return this.access.canVerifyFmb && this.reviewable() && loc.hasBoundary && loc.state !== 'VERIFIED';
   }
 
   onBackdrop(event: MouseEvent, which: 'approve' | 'reject'): void {
     if (event.target !== event.currentTarget) return;
     if (which === 'approve') this.showApprove.set(false);
     else this.showReject.set(false);
+  }
+
+  closeReviewReject(event: MouseEvent): void {
+    if (event.target === event.currentTarget) this.reviewReject.set(null);
   }
 
   copyId(): void {
@@ -1687,179 +1726,176 @@ export class FarmerApplicationDetailComponent implements OnInit {
     );
   }
 
-  openDocPreview(row: DocRowVm): void {
-    const a = this.app();
+  openDocPreview(row: ReviewDocRowVm): void {
     this.previewTarget.set({
-      kind: row.kind,
+      kind: 'doc',
+      key: row.documentKey ?? row.rowKey,
       title: row.title,
       icon: row.icon,
-      details:
-        row.kind === 'BANK' && a
-          ? `Account Holder: ${a.fullName} · ${row.details}`
-          : row.details,
-      submitted: row.submitted,
-      status: row.doc.status,
       pill: row.pill,
-      ...(row.kind === 'BANK' && row.doc.ifsc
-        ? { extraLabel: 'Bank Branch & IFSC', extraValue: `State Bank of India · ${row.doc.ifsc}` }
-        : {}),
+      detailLabel: S.COL_DETAILS,
+      details: row.details,
+      extraLabel: row.reason ? S.REVIEW_REJECT_LABEL : null,
+      extraValue: row.reason,
+      fileUrl: row.fileUrl,
+      polygon: null,
+      canVerify: this.canReviewDoc(row),
     });
   }
 
-  openFmbPreview(a: MockApplicationReview): void {
+  openFmbPreview(loc: ReviewLocationVm): void {
     this.previewTarget.set({
-      kind: 'FMB',
-      title: S.F_FMB_SKETCH,
+      kind: 'fmb',
+      key: loc.locationId,
+      title: loc.label,
       icon: 'map',
-      details: a.fmb.fileName ? S.FMB_FILE(a.fmb.fileName, a.fmb.fileSize ?? S.DASH) : S.FMB_NOT_UPLOADED,
-      submitted: this.submittedOn(),
-      status: a.fmb.status,
-      pill: this.fmbPill(),
-      extraLabel: S.F_FARM_LOCATION,
-      extraValue: `${a.farmLocation} (${a.landArea})`,
+      pill: loc.pill,
+      detailLabel: S.F_FARM_LOCATION,
+      details: loc.place,
+      extraLabel: S.F_MARKED_AREA,
+      extraValue: loc.markedArea,
+      fileUrl: null,
+      polygon: loc.polygon,
+      canVerify: this.canReviewFmb(loc),
     });
   }
 
-  verifyFromPreview(p: { kind: MockDocKind | 'FMB' }): void {
-    if (p.kind === 'FMB') this.verifyFmb();
-    else this.verifyDocument(p.kind);
-    this.previewTarget.set(null);
+  verifyFromPreview(p: PreviewVm): void {
+    const call =
+      p.kind === 'doc'
+        ? this.api.reviewDocument(this.id, p.key, { decision: 'VERIFIED' })
+        : this.api.reviewFmb(this.id, p.key, { decision: 'VERIFIED' });
+    this.run(call, p.kind === 'doc' ? S.DOC_VERIFIED_MSG : S.FMB_VERIFIED_MSG, () => this.previewTarget.set(null));
   }
 
-  downloadDoc(title: string, details: string): void {
-    const a = this.app();
-    const content = [
-      `Application: ${a?.applicationCode ?? ''} (${a?.fullName ?? ''})`,
-      `Document: ${title}`,
-      `Details: ${details}`,
-    ].join('\n');
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${a?.applicationCode ?? 'application'}-${title.toLowerCase().replace(/\s+/g, '-')}.txt`;
-    link.click();
-    URL.revokeObjectURL(url);
-    this.announce(`Downloaded ${title}`);
-  }
-
-  /** Preview / Download / View Account fallback. */
-  filePlaceholder(what: string): void {
-    this.announce(S.FILE_PLACEHOLDER(what));
-  }
-
-  toggleChip(item: MockInfoItem): void {
+  toggleChip(item: InfoRequestItem): void {
     this.riItems.update((items) => (items.includes(item) ? items.filter((i) => i !== item) : [...items, item]));
+    if (this.riProblem() === 'items') this.riProblem.set(null);
   }
 
-  // ---------- Local actions ----------
-  verifyDocument(kind: MockDocKind): void {
-    this.patch((a) => ({
-      ...a,
-      blockedNote: null,
-      documents: a.documents.map((d) => (d.kind === kind ? { ...d, status: 'VERIFIED' } : d)),
-    }));
-    this.announce(S.DOC_VERIFIED_MSG(DOC_TITLE[kind]));
+  // ---------- Server actions ----------
+  verifyDocument(row: ReviewDocRowVm): void {
+    if (row.documentKey === null || !this.canReviewDoc(row)) return;
+    this.run(this.api.reviewDocument(this.id, row.documentKey, { decision: 'VERIFIED' }), S.DOC_VERIFIED_MSG);
   }
 
-  verifyFmb(): void {
-    this.patch((a) => ({ ...a, blockedNote: null, fmb: { ...a.fmb, status: 'VERIFIED' } }));
-    this.announce(S.FMB_VERIFIED_MSG);
+  verifyFmb(loc: ReviewLocationVm): void {
+    if (!this.canReviewFmb(loc)) return;
+    this.run(this.api.reviewFmb(this.id, loc.locationId, { decision: 'VERIFIED' }), S.FMB_VERIFIED_MSG);
+  }
+
+  openDocReject(row: ReviewDocRowVm): void {
+    if (row.documentKey === null) return;
+    this.openReviewReject({ kind: 'doc', key: row.documentKey, title: row.title });
+  }
+
+  openFmbReject(loc: ReviewLocationVm): void {
+    this.openReviewReject({ kind: 'fmb', key: loc.locationId, title: loc.label });
+  }
+
+  confirmReviewReject(): void {
+    const target = this.reviewReject();
+    if (!target) return;
+    const problem = validateReason(this.reviewRejectReason);
+    this.reviewRejectProblem.set(problem);
+    if (problem !== null) return;
+    const body = { decision: 'REJECTED' as const, reason: this.reviewRejectReason.trim() };
+    const call = target.kind === 'doc' ? this.api.reviewDocument(this.id, target.key, body) : this.api.reviewFmb(this.id, target.key, body);
+    this.run(call, target.kind === 'doc' ? S.DOC_REJECTED_MSG : S.FMB_REJECTED_MSG, () => this.reviewReject.set(null));
+  }
+
+  advance(): void {
+    const a = this.app();
+    if (!a || a.status !== 'DOCS_REVIEW' || !a.gates.farmVerification.met || !this.access.canAdvance) return;
+    this.run(this.api.advance(this.id), S.ADVANCED_MSG);
   }
 
   sendRequestInfo(): void {
-    this.riTouched.set(true);
-    const message = this.riMessage.trim();
-    if (this.riItems().length === 0 || message.length < MESSAGE_MIN) return;
-    const at = new Date().toISOString();
-    const items = this.riItems();
-    this.patch((a) => ({
-      ...a,
-      status: 'REQUEST_DOCUMENT',
-      infoRequest: { items, message, requestedAt: at },
-      history: [...a.history, { at, actor: S.ACTOR_REVIEWER, label: S.STATUS_REQUEST_DOCUMENT, tone: 'neutral', note: message }],
-    }));
-    this.riItems.set([]);
-    this.riMessage = '';
-    this.riTouched.set(false);
-    this.announce(S.RI_SENT);
+    const problem = validateRequestInfo(this.riItems(), this.riMessage);
+    this.riProblem.set(problem);
+    if (problem !== null || !this.access.canRequestInfo || !this.reviewable()) return;
+    this.run(this.api.requestInfo(this.id, requestInfoBody(this.riItems(), this.riMessage)), S.RI_SENT, () => {
+      this.riItems.set([]);
+      this.riMessage = '';
+    });
   }
 
-  /** Save Progress: the text stays in the box (it is the current review note) and is logged. */
   saveNote(): void {
     const note = this.noteText.trim();
-    if (!note) return;
-    this.patch((a) => ({
-      ...a,
-      reviewNotes: note,
-      history: [...a.history, { at: new Date().toISOString(), actor: S.ACTOR_REVIEWER, label: S.STATUS_NOTE, tone: 'neutral', note }],
-    }));
-    this.announce(S.NOTE_SAVED);
+    if (!note || !this.access.canAddNote) return;
+    this.run(this.api.addNote(this.id, note), S.NOTE_SAVED, () => (this.noteText = ''));
   }
 
   openReject(): void {
-    this.rejectTouched.set(false);
+    this.rejectProblem.set(null);
     this.showReject.set(true);
   }
 
   confirmApprove(): void {
     if (!this.canApproveNow()) return;
-    const note = this.approveNote.trim();
-    this.patch((a) => ({
-      ...a,
-      status: 'APPROVED',
-      decidedAt: MOCK_DECISION_DATE,
-      history: [...a.history, { at: new Date().toISOString(), actor: S.ACTOR_REVIEWER, label: S.STATUS_APPROVED, tone: 'ok', ...(note ? { note } : {}) }],
-    }));
-    this.showApprove.set(false);
-    this.approveNote = '';
-    this.noteText = '';
-    this.announce(S.APPROVED_MSG);
-    this.focusHeading();
+    this.run(this.api.approve(this.id, this.approveNote.trim()), S.APPROVED_MSG, () => {
+      this.showApprove.set(false);
+      this.approveNote = '';
+      this.focusHeading();
+    });
   }
 
   confirmReject(): void {
-    this.rejectTouched.set(true);
-    const reason = this.rejectReason.trim();
-    if (reason.length < MESSAGE_MIN) return;
-    const code = this.rejectCode;
-    this.patch((a) => ({
-      ...a,
-      status: 'REJECTED',
-      decidedAt: MOCK_DECISION_DATE,
-      rejectionCode: code,
-      rejectionReason: reason,
-      history: [...a.history, { at: new Date().toISOString(), actor: S.ACTOR_REVIEWER, label: S.STATUS_REJECTED, tone: 'bad', note: reason }],
-    }));
-    this.showReject.set(false);
-    this.rejectReason = '';
-    this.noteText = '';
-    this.announce(S.REJECTED_MSG);
-    this.focusHeading();
-  }
-
-  onAuditScheduled(event: LocalAuditScheduled): void {
-    this.patch((a) => ({
-      ...a,
-      status: 'AUDIT_SCHEDULED',
-      history: [
-        ...a.history,
-        { at: new Date().toISOString(), actor: S.ACTOR_REVIEWER, label: S.STATUS_AUDIT_SCHEDULED, tone: 'neutral', note: S.SA_HISTORY_NOTE(event.auditId, event.auditor) },
-      ],
-    }));
-    this.showSchedule.set(false);
-    this.announce(event.message);
-    this.focusHeading();
-  }
-
-  onAuditDrafted(message: string): void {
-    this.showSchedule.set(false);
-    this.announce(message);
-  }
-
-  private patch(change: (a: MockApplicationReview) => MockApplicationReview): void {
     const a = this.app();
-    if (a) this.app.set(change(a));
+    if (!a || !this.access.canDecide || !isUndecided(a.status)) return;
+    const problem = validateReason(this.rejectReason);
+    this.rejectProblem.set(problem);
+    if (problem !== null) return;
+    this.run(this.api.reject(this.id, { reasonCode: this.rejectCode, reason: this.rejectReason.trim() }), S.REJECTED_MSG, () => {
+      this.showReject.set(false);
+      this.rejectReason = '';
+      this.focusHeading();
+    });
+  }
+
+  private openReviewReject(target: ReviewRejectTarget): void {
+    this.reviewRejectReason = '';
+    this.reviewRejectProblem.set(null);
+    this.reviewReject.set(target);
+  }
+
+  /**
+   * Sends one mutation; on success runs `done`, announces `message` and re-reads the application
+   * so the screen shows the server's state. A refusal is shown in the server's terms and nothing
+   * on screen changes.
+   */
+  private run(call: Observable<unknown>, message: string, done?: () => void): void {
+    if (this.busy()) return;
+    this.busy.set(true);
+    this.errorMsg.set('');
+    call.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => {
+        this.busy.set(false);
+        done?.();
+        this.announce(message);
+        this.reload(true);
+      },
+      error: (err: unknown) => {
+        this.busy.set(false);
+        this.statusMsg.set('');
+        this.errorMsg.set(applicationErrorMessage(err));
+      },
+    });
+  }
+
+  private resetForms(): void {
+    this.statusMsg.set('');
+    this.errorMsg.set('');
+    this.riItems.set([]);
+    this.riProblem.set(null);
+    this.riMessage = '';
+    this.noteText = '';
+    this.approveNote = '';
+    this.rejectReason = '';
+    this.showApprove.set(false);
+    this.showReject.set(false);
+    this.previewTarget.set(null);
+    this.reviewReject.set(null);
   }
 
   private announce(message: string): void {
@@ -1873,9 +1909,5 @@ export class FarmerApplicationDetailComponent implements OnInit {
    */
   private focusHeading(): void {
     setTimeout(() => this.host.nativeElement.querySelector<HTMLElement>('#applicant-name')?.focus());
-  }
-
-  private docState(a: MockApplicationReview, kind: MockDocKind): MockReviewState {
-    return a.documents.find((d) => d.kind === kind)?.status ?? 'MISSING';
   }
 }

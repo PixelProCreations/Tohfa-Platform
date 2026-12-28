@@ -177,11 +177,9 @@ describe('client-side paging', () => {
 describe('quick links', () => {
   const link = (label: string) => INVENTORY_QUICK_LINKS.find((q) => q.label === label);
 
-  it('Stock Overview opens /inventory/overview, gated on inventory.batch.view', () => {
-    assert.deepEqual(
-      { route: link('Stock Overview')?.route, permission: link('Stock Overview')?.permission },
-      { route: '/inventory/overview', permission: 'inventory.batch.view' },
-    );
+  it('has no Stock Overview tile: the mobile app has no such screen', () => {
+    assert.equal(link('Stock Overview'), undefined);
+    assert.equal(INVENTORY_QUICK_LINKS.some((q) => q.route === '/inventory/overview'), false);
   });
 
   it('Inter-Warehouse Transfers opens /transfers, gated on transfer.inter_warehouse.view', () => {
@@ -191,10 +189,10 @@ describe('quick links', () => {
     );
   });
 
-  it('View Capacity opens /inventory/capacity, gated on warehouse.all.view', () => {
+  it('View Capacity opens /inventory/capacity, gated on warehouse.own.view (all-warehouse admins hold it too)', () => {
     assert.deepEqual(
       { route: link('View Capacity')?.route, permission: link('View Capacity')?.permission },
-      { route: '/inventory/capacity', permission: 'warehouse.all.view' },
+      { route: '/inventory/capacity', permission: 'warehouse.own.view' },
     );
   });
 

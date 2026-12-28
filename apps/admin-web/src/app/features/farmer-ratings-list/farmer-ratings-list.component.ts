@@ -1,9 +1,11 @@
 /**
- * Farmers Management → Farmer Ratings (list). UI ONLY: placeholder rows (farmer-ratings-list.mock.ts).
+ * Farmers Management → Farmer Ratings (list). Rows come from GET /v1/admin/farmers (see
+ * farmer-ratings-list.service.ts), the directory the Super Admin mobile app reads.
  * "View" opens the existing per-farmer rating screen (/farmers/:id/rating).
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import {
   DataTableCellDirective,
@@ -11,7 +13,9 @@ import {
   type Column,
   type Row,
 } from '../../shared/data-table/data-table.component';
-import { FARMER_RATINGS_MOCK, type FarmerRatingRow } from './farmer-ratings-list.mock';
+import { RbacService } from '../../core/rbac.service';
+import { RATINGS_LIST_PERMISSION, type FarmerRatingRow } from './farmer-ratings-list.logic';
+import { FarmerRatingsListService } from './farmer-ratings-list.service';
 import { FARMER_RATINGS_LIST_STRINGS as S } from './farmer-ratings-list.strings';
 
 @Component({
@@ -89,13 +93,20 @@ import { FARMER_RATINGS_LIST_STRINGS as S } from './farmer-ratings-list.strings'
 
     <h1 class="page-title">{{ S.TITLE }}</h1>
 
+    <p class="tohfa-banner tohfa-banner-danger" *ngIf="!canView()" role="alert">{{ S.NO_ACCESS }}</p>
+    <p class="tohfa-banner tohfa-banner-info" *ngIf="loading()" role="status">{{ S.LOADING }}</p>
+    <ng-container *ngIf="loadError()">
+      <p class="tohfa-banner tohfa-banner-danger" role="alert">{{ S.LOAD_ERROR }}</p>
+      <div><button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="load()">{{ S.RETRY }}</button></div>
+    </ng-container>
+
     <div class="table-wrap">
       <tohfa-data-table
         [columns]="columns"
-        [rows]="rows"
-        [total]="rows.length"
+        [rows]="rows()"
+        [total]="rows().length"
         [page]="1"
-        [pageSize]="rows.length"
+        [pageSize]="rows().length || 1"
         [emptyMessage]="S.EMPTY"
       >
         <ng-template tohfaCell="rating" let-row>{{ ratingText(row) }}</ng-template>
@@ -126,7 +137,38 @@ export class FarmerRatingsListComponent {
     { key: 'actions', header: S.COL_ACTIONS },
   ];
 
-  readonly rows: readonly Row[] = FARMER_RATINGS_MOCK.map((r) => ({ ...r, actions: null }));
+  private readonly service = inject(FarmerRatingsListService);
+  private readonly rbac = inject(RbacService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  // UI courtesy only; the API re-checks `farmer.profile.view_all`.
+  readonly canView = (): boolean => this.rbac.can(RATINGS_LIST_PERMISSION);
+  readonly rows = signal<readonly Row[]>([]);
+  readonly loading = signal(false);
+  readonly loadError = signal(false);
+
+  constructor() {
+    this.load();
+  }
+
+  load(): void {
+    if (!this.canView()) return;
+    this.loading.set(true);
+    this.loadError.set(false);
+    this.service
+      .list()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (list) => {
+          this.rows.set(list.map((r) => ({ ...r, actions: null })));
+          this.loading.set(false);
+        },
+        error: () => {
+          this.loading.set(false);
+          this.loadError.set(true);
+        },
+      });
+  }
 
   asRow(row: Row): FarmerRatingRow {
     return row as unknown as FarmerRatingRow;

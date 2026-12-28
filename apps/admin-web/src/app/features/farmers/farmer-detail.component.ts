@@ -925,12 +925,12 @@ function activityTone(action: string): ActivityTone {
         </ng-template>
         <ng-template #tabRatings>
           <div *ngIf="tab() === 'ratings'; else tabSubscription" role="tabpanel" id="panel-ratings" aria-labelledby="tab-ratings">
-            <tohfa-farmer-ratings-tab [farmerName]="f.fullName" />
+            <tohfa-farmer-ratings-tab [farmerId]="f.id" [farmerName]="f.fullName" />
           </div>
         </ng-template>
         <ng-template #tabSubscription>
           <div *ngIf="tab() === 'subscription'; else tabVerification" role="tabpanel" id="panel-subscription" aria-labelledby="tab-subscription">
-            <tohfa-farmer-subscription-tab [farmerName]="f.fullName" />
+            <tohfa-farmer-subscription-tab [farmerId]="f.id" [farmerName]="f.fullName" />
           </div>
         </ng-template>
         <ng-template #tabVerification>
@@ -948,6 +948,7 @@ function activityTone(action: string): ActivityTone {
             <tohfa-farmer-records-tab
               [farmerName]="f.fullName"
               [farmerCode]="f.tohfaFarmerId"
+              [farmerId]="f.id"
               (fullPageEditChange)="recordsFullPageEdit.set($event)"
             />
           </div>

@@ -1,14 +1,14 @@
 /**
- * Inventory & Warehouse → Inter-Warehouse Transfer list (design 22.png).
+ * Inventory & Warehouse -> Inter-Warehouse Transfer list.
  *
- * Data comes from TransfersService, which serves MOCK DATA today (see its header for the real
- * endpoints and the spec gaps). Filtering here is convenience only: what a role may see is decided
- * server-side (BR-30, BR-102 §7).
+ * Wired to the real API through TransfersService (GET /warehouse-transfers, offset-paged by `page`).
+ * Filters are the ones the API has: status, warehouse and direction (relative to that warehouse).
+ * Dropped from the earlier mock because the API cannot supply them: free-text search, created-date
+ * range, separate from/to warehouse pair, product names, quantity and expected arrival (list items
+ * are headers only). What a role may see is decided server-side (BR-30, BR-102).
  *
- * Filter behaviour: the status pills apply at once (they read as tabs); search, date range and the
- * two warehouse selects apply on "Apply Filters" (or Enter in the search box); "Reset" restores the
- * defaults. "View Transfer History" shows every received transfer across all dates (no separate
- * history screen exists).
+ * Cancel is shown only for a PENDING_APPROVAL transfer and `transfer.inter_warehouse.initiate`
+ * (BR-26). Approve and receive live on the detail page, each behind its own permission.
  */
 import { CommonModule } from '@angular/common';
 import {
@@ -24,6 +24,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { forkJoin } from 'rxjs';
 import { RbacService } from '../../core/rbac.service';
 import {
   DataTableCellDirective,
@@ -31,22 +32,24 @@ import {
   type Column,
   type Row,
 } from '../../shared/data-table/data-table.component';
-import { formatKg, parseKgToGrams } from '../inventory/inventory-dashboard.logic';
 import {
   EMPTY_FILTER,
   FILTER_STATUSES,
   STATUS_BADGE,
   STATUS_ICON,
-  formatDate,
-  formatDateRange,
+  TRANSFER_CODES,
+  cancelReasonOf,
   formatDateTime12,
-  type TransferCounts,
+  makeWarehouseNameOf,
+  problemCode,
+  toTransferRow,
+  transferActions,
   type TransferFilter,
-  type TransferRow,
   type TransferStatus,
+  type TransferSummaryDto,
+  type WarehouseNameOf,
 } from './transfers.logic';
-import type { MockWarehouse } from './transfers.mock';
-import { TransfersService } from './transfers.service';
+import { TransfersService, type WarehouseOption } from './transfers.service';
 import { TRANSFERS_STRINGS as S } from './transfers.strings';
 
 /** Rows per page (the design shows ten). */
@@ -57,9 +60,11 @@ const PAGE_WINDOW = 5;
 interface Kpi {
   icon: string;
   label: string;
-  value: number;
+  value: number | null;
   tone: 'amber' | 'info' | 'ok';
 }
+
+type KpiCounts = { total: number; pending: number; inTransit: number; received: number };
 
 @Component({
   selector: 'tohfa-transfers-list',
@@ -440,155 +445,135 @@ interface Kpi {
       </div>
     </header>
 
-    <p class="tohfa-banner tohfa-banner-success banner-row" *ngIf="notice() as n" role="status">
-      <span>{{ n }}</span>
-      <button type="button" class="banner-close" [attr.aria-label]="S.DISMISS" (click)="notice.set(null)">
-        <span class="material-symbols-outlined icon" aria-hidden="true">close</span>
-      </button>
-    </p>
-    <p class="tohfa-banner tohfa-banner-warning" *ngIf="error() as e" role="alert">{{ e }}</p>
+    <p class="tohfa-banner tohfa-banner-warning" *ngIf="!canView" role="alert">{{ S.NO_PERMISSION }}</p>
 
-    <ul class="kpis" [attr.aria-label]="S.KPI_REGION">
-      <li class="tohfa-kpi-card kpi" *ngFor="let k of kpis()">
-        <span class="tohfa-kpi-chip" [ngClass]="'tone-' + k.tone" aria-hidden="true">
-          <span class="material-symbols-outlined icon">{{ k.icon }}</span>
-        </span>
-        <span>
-          <span class="kpi-label">{{ k.label }}</span>
-          <span class="kpi-value">{{ k.value }}</span>
-        </span>
-      </li>
-    </ul>
-
-    <section class="filters" [attr.aria-label]="S.FILTERS_REGION">
-      <div class="filter-row">
-        <div class="search">
-          <span class="material-symbols-outlined icon" aria-hidden="true">search</span>
-          <label class="visually-hidden" for="trf-search">{{ S.SEARCH_LABEL }}</label>
-          <input
-            id="trf-search"
-            type="search"
-            class="tohfa-input"
-            [placeholder]="S.SEARCH_PLACEHOLDER"
-            [ngModel]="draft().query"
-            (ngModelChange)="patchDraft({ query: $event })"
-            (keydown.enter)="apply()"
-          />
-        </div>
-
-        <div class="pills" role="group" [attr.aria-label]="S.STATUS_FILTER">
-          <button type="button" class="pill" [class.active]="applied().status === ''" [attr.aria-pressed]="applied().status === ''" (click)="setStatus('')">
-            {{ S.ALL }}
-          </button>
-          <button
-            type="button"
-            class="pill"
-            *ngFor="let s of statuses"
-            [class.active]="applied().status === s"
-            [attr.aria-pressed]="applied().status === s"
-            (click)="setStatus(s)"
-          >
-            {{ S.STATUS[s] }}
-          </button>
-        </div>
-
-        <div class="date-wrap">
-          <button type="button" class="chip" [attr.aria-expanded]="dateOpen()" [attr.aria-label]="S.DATE_RANGE" (click)="toggleDates($event)">
-            <span class="material-symbols-outlined icon" aria-hidden="true">calendar_today</span>{{ rangeLabel() }}
-          </button>
-          <div class="date-panel" *ngIf="dateOpen()" (click)="$event.stopPropagation()">
-            <label>
-              {{ S.DATE_FROM }}
-              <input type="date" class="tohfa-input" [ngModel]="draft().dateFrom" (ngModelChange)="patchDraft({ dateFrom: $event ?? '' })" />
-            </label>
-            <label>
-              {{ S.DATE_TO }}
-              <input type="date" class="tohfa-input" [ngModel]="draft().dateTo" (ngModelChange)="patchDraft({ dateTo: $event ?? '' })" />
-            </label>
-            <div class="date-actions">
-              <button type="button" class="tohfa-btn btn-outline btn-small" (click)="patchDraft({ dateFrom: '', dateTo: '' })">{{ S.CLEAR_DATES }}</button>
-              <button type="button" class="tohfa-btn tohfa-btn-primary btn-small" (click)="dateOpen.set(false)">{{ S.DONE }}</button>
-            </div>
-          </div>
-        </div>
-
-        <label class="visually-hidden" for="trf-from">{{ S.FROM_WAREHOUSE }}</label>
-        <select id="trf-from" class="tohfa-input" [ngModel]="draft().fromWarehouseId" (ngModelChange)="patchDraft({ fromWarehouseId: $event })">
-          <option value="">{{ S.FROM_WAREHOUSE }}</option>
-          <option *ngFor="let w of warehouses()" [value]="w.id">{{ w.name }}</option>
-        </select>
-        <label class="visually-hidden" for="trf-to">{{ S.TO_WAREHOUSE }}</label>
-        <select id="trf-to" class="tohfa-input" [ngModel]="draft().toWarehouseId" (ngModelChange)="patchDraft({ toWarehouseId: $event })">
-          <option value="">{{ S.TO_WAREHOUSE }}</option>
-          <option *ngFor="let w of warehouses()" [value]="w.id">{{ w.name }}</option>
-        </select>
-      </div>
-      <div class="filter-row">
-        <button type="button" class="tohfa-btn tohfa-btn-primary" (click)="apply()">
-          <span class="material-symbols-outlined icon" aria-hidden="true">filter_alt</span>{{ S.APPLY_FILTERS }}
+    <ng-container *ngIf="canView">
+      <p class="tohfa-banner tohfa-banner-success banner-row" *ngIf="notice() as n" role="status">
+        <span>{{ n }}</span>
+        <button type="button" class="banner-close" [attr.aria-label]="S.DISMISS" (click)="notice.set(null)">
+          <span class="material-symbols-outlined icon" aria-hidden="true">close</span>
         </button>
-        <button type="button" class="tohfa-btn btn-outline" (click)="reset()">
-          <span class="material-symbols-outlined icon" aria-hidden="true">refresh</span>{{ S.RESET }}
-        </button>
-      </div>
-    </section>
+      </p>
+      <p class="tohfa-banner tohfa-banner-warning banner-row" *ngIf="error() as e" role="alert">
+        <span>{{ e }}</span>
+        <button type="button" class="tohfa-btn btn-outline btn-small" (click)="retry()">{{ S.RETRY }}</button>
+      </p>
 
-    <tohfa-data-table
-      [columns]="columns"
-      [headerTint]="true"
-      [iconPager]="true"
-      [alwaysShowPager]="true"
-      [pageWindowSize]="pageWindow"
-      [rows]="rows()"
-      [total]="total()"
-      [page]="page()"
-      [pageSize]="pageSize"
-      [footerLabel]="footer()"
-      [prevLabel]="S.PREV_PAGE"
-      [nextLabel]="S.NEXT_PAGE"
-      [emptyMessage]="S.EMPTY"
-      (pageChange)="goToPage($event)"
-    >
-      <ng-template tohfaCell="transferNumber" let-row>
-        <a class="tid" [routerLink]="['/transfers', row.id]" [attr.aria-label]="S.viewTransfer(text(row.transferNumber))">{{ row.transferNumber }}</a>
-      </ng-template>
-      <ng-template tohfaCell="fromWarehouseName" let-row><span class="wh">{{ row.fromWarehouseName }}</span></ng-template>
-      <ng-template tohfaCell="toWarehouseName" let-row><span class="wh">{{ row.toWarehouseName }}</span></ng-template>
-      <ng-template tohfaCell="qtyKg" let-row><span class="qty">{{ qty(row.qtyKg) }}</span></ng-template>
-      <ng-template tohfaCell="createdAt" let-row><span class="muted">{{ dateTime(row.createdAt) }}</span></ng-template>
-      <ng-template tohfaCell="expectedArrival" let-row><span class="muted">{{ date(row.expectedArrival) }}</span></ng-template>
-      <ng-template tohfaCell="status" let-row>
-        <span class="tohfa-badge tohfa-badge-sm status-badge" [ngClass]="badge(row.status)">
-          <span class="material-symbols-outlined icon" aria-hidden="true">{{ icon(row.status) }}</span>{{ label(row.status) }}
-        </span>
-      </ng-template>
-      <ng-template tohfaCell="id" let-row>
-        <span class="actions">
-          <a class="tohfa-btn tohfa-btn-outline-amber view-btn" [routerLink]="['/transfers', row.id]" [attr.aria-label]="S.viewTransfer(text(row.transferNumber))">
-            <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>{{ S.VIEW }}
-          </a>
-          <button
-            type="button"
-            class="kebab"
-            [attr.aria-label]="S.moreActions(text(row.transferNumber))"
-            [attr.aria-expanded]="menuFor() === row.id"
-            (click)="toggleMenu(text(row.id), $event)"
-          >
-            <span class="material-symbols-outlined icon" aria-hidden="true">more_vert</span>
-          </button>
-          <span class="menu" role="menu" *ngIf="menuFor() === row.id" (click)="$event.stopPropagation()">
-            <a role="menuitem" [routerLink]="['/transfers', row.id]">{{ S.MENU_VIEW }}</a>
-            <button *ngIf="canCreate && row.status === 'CREATED'" type="button" role="menuitem" class="danger" (click)="cancelTransfer(text(row.id))">
-              {{ S.MENU_CANCEL }}
-            </button>
+      <ul class="kpis" [attr.aria-label]="S.KPI_REGION">
+        <li class="tohfa-kpi-card kpi" *ngFor="let k of kpis()">
+          <span class="tohfa-kpi-chip" [ngClass]="'tone-' + k.tone" aria-hidden="true">
+            <span class="material-symbols-outlined icon">{{ k.icon }}</span>
           </span>
-        </span>
-      </ng-template>
+          <span>
+            <span class="kpi-label">{{ k.label }}</span>
+            <span class="kpi-value">{{ k.value ?? S.NOT_AVAILABLE }}</span>
+          </span>
+        </li>
+      </ul>
 
-      <button tohfaTableFooter type="button" class="tohfa-btn btn-outline history-btn" [title]="S.HISTORY_HINT" (click)="showHistory()">
-        <span class="material-symbols-outlined icon" aria-hidden="true">history</span>{{ S.VIEW_HISTORY }}
-      </button>
-    </tohfa-data-table>
+      <section class="filters" [attr.aria-label]="S.FILTERS_REGION">
+        <div class="filter-row">
+          <div class="pills" role="group" [attr.aria-label]="S.STATUS_FILTER">
+            <button type="button" class="pill" [class.active]="applied().status === ''" [attr.aria-pressed]="applied().status === ''" (click)="setStatus('')">
+              {{ S.ALL }}
+            </button>
+            <button
+              type="button"
+              class="pill"
+              *ngFor="let s of statuses"
+              [class.active]="applied().status === s"
+              [attr.aria-pressed]="applied().status === s"
+              (click)="setStatus(s)"
+            >
+              {{ S.STATUS[s] }}
+            </button>
+          </div>
+
+          <label class="visually-hidden" for="trf-wh">{{ S.WAREHOUSE }}</label>
+          <select id="trf-wh" class="tohfa-input" [ngModel]="draft().warehouseId" (ngModelChange)="setWarehouse($event)">
+            <option value="">{{ S.WAREHOUSE }}</option>
+            <option *ngFor="let w of warehouses()" [value]="w.id">{{ w.name }}</option>
+          </select>
+          <label class="visually-hidden" for="trf-dir">{{ S.ANY_DIRECTION }}</label>
+          <select
+            id="trf-dir"
+            class="tohfa-input"
+            [disabled]="draft().warehouseId === ''"
+            [ngModel]="draft().direction"
+            (ngModelChange)="patchDraft({ direction: $event })"
+          >
+            <option value="">{{ S.ANY_DIRECTION }}</option>
+            <option value="INBOUND">{{ S.INBOUND }}</option>
+            <option value="OUTBOUND">{{ S.OUTBOUND }}</option>
+          </select>
+          <button type="button" class="tohfa-btn tohfa-btn-primary" (click)="apply()">
+            <span class="material-symbols-outlined icon" aria-hidden="true">filter_alt</span>{{ S.APPLY_FILTERS }}
+          </button>
+          <button type="button" class="tohfa-btn btn-outline" (click)="reset()">
+            <span class="material-symbols-outlined icon" aria-hidden="true">refresh</span>{{ S.RESET }}
+          </button>
+        </div>
+      </section>
+
+      <p class="muted" *ngIf="loading()" role="status">{{ S.LOADING }}</p>
+
+      <tohfa-data-table
+        [columns]="columns"
+        [headerTint]="true"
+        [iconPager]="true"
+        [alwaysShowPager]="true"
+        [pageWindowSize]="pageWindow"
+        [rows]="rows()"
+        [total]="total()"
+        [page]="page()"
+        [pageSize]="pageSize"
+        [footerLabel]="footer()"
+        [prevLabel]="S.PREV_PAGE"
+        [nextLabel]="S.NEXT_PAGE"
+        [emptyMessage]="loading() ? S.LOADING : S.EMPTY"
+        (pageChange)="goToPage($event)"
+      >
+        <ng-template tohfaCell="transferNumber" let-row>
+          <a class="tid" [routerLink]="['/transfers', row.id]" [attr.aria-label]="S.viewTransfer(text(row.transferNumber))">{{ row.transferNumber }}</a>
+        </ng-template>
+        <ng-template tohfaCell="fromWarehouseName" let-row><span class="wh">{{ row.fromWarehouseName }}</span></ng-template>
+        <ng-template tohfaCell="toWarehouseName" let-row><span class="wh">{{ row.toWarehouseName }}</span></ng-template>
+        <ng-template tohfaCell="totalValue" let-row><span class="qty">{{ text(row.totalValue) || S.NOT_AVAILABLE }}</span></ng-template>
+        <ng-template tohfaCell="initiatedByName" let-row><span class="muted">{{ text(row.initiatedByName) || S.NOT_AVAILABLE }}</span></ng-template>
+        <ng-template tohfaCell="createdAt" let-row><span class="muted">{{ dateTime(row.createdAt) }}</span></ng-template>
+        <ng-template tohfaCell="status" let-row>
+          <span class="tohfa-badge tohfa-badge-sm status-badge" [ngClass]="badge(row.status)">
+            <span class="material-symbols-outlined icon" aria-hidden="true">{{ icon(row.status) }}</span>{{ label(row.status) }}
+          </span>
+        </ng-template>
+        <ng-template tohfaCell="id" let-row>
+          <span class="actions">
+            <a class="tohfa-btn tohfa-btn-outline-amber view-btn" [routerLink]="['/transfers', row.id]" [attr.aria-label]="S.viewTransfer(text(row.transferNumber))">
+              <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>{{ S.VIEW }}
+            </a>
+            <button
+              type="button"
+              class="kebab"
+              [attr.aria-label]="S.moreActions(text(row.transferNumber))"
+              [attr.aria-expanded]="menuFor() === row.id"
+              (click)="toggleMenu(text(row.id), $event)"
+            >
+              <span class="material-symbols-outlined icon" aria-hidden="true">more_vert</span>
+            </button>
+            <span class="menu" role="menu" *ngIf="menuFor() === row.id" (click)="$event.stopPropagation()">
+              <a role="menuitem" [routerLink]="['/transfers', row.id]">{{ S.MENU_VIEW }}</a>
+              <button *ngIf="canCancel(row.status)" type="button" role="menuitem" class="danger" (click)="cancelTransfer(row)">
+                {{ S.MENU_CANCEL }}
+              </button>
+            </span>
+          </span>
+        </ng-template>
+
+        <button tohfaTableFooter type="button" class="tohfa-btn btn-outline history-btn" [title]="S.HISTORY_HINT" (click)="showHistory()">
+          <span class="material-symbols-outlined icon" aria-hidden="true">history</span>{{ S.VIEW_HISTORY }}
+        </button>
+      </tohfa-data-table>
+    </ng-container>
   `,
 })
 export class TransfersListComponent implements OnInit {
@@ -603,26 +588,26 @@ export class TransfersListComponent implements OnInit {
   readonly pageSize = PAGE_SIZE;
   readonly pageWindow = PAGE_WINDOW;
 
-  // UI gating only; the API re-checks `transfer.inter_warehouse.initiate` (BR-26).
-  readonly canCreate = this.rbac.canMutate('transfer.inter_warehouse.initiate');
+  // UI gating only; the API re-checks every code (BR-26, BR-30).
+  readonly canView = this.rbac.can(TRANSFER_CODES.view);
+  readonly canCreate = this.rbac.canMutate(TRANSFER_CODES.initiate);
 
-  private readonly defaults: TransferFilter = { ...EMPTY_FILTER, ...this.transfers.defaultRange() };
-
-  /** What the controls show; search, dates and warehouses take effect on Apply. */
-  readonly draft = signal<TransferFilter>(this.defaults);
+  /** What the controls show; warehouse and direction take effect on Apply, status at once. */
+  readonly draft = signal<TransferFilter>(EMPTY_FILTER);
   /** What the table is filtered by. */
-  readonly applied = signal<TransferFilter>(this.defaults);
+  readonly applied = signal<TransferFilter>(EMPTY_FILTER);
   readonly page = signal(1);
-  readonly rows = signal<Row[]>([]);
+  private readonly dtos = signal<readonly TransferSummaryDto[]>([]);
+  readonly rows = computed<Row[]>(() => this.dtos().map((dto) => toTransferRow(dto, this.nameOf())));
   readonly total = signal(0);
-  readonly counts = signal<TransferCounts | null>(null);
-  readonly warehouses = signal<readonly MockWarehouse[]>([]);
-  readonly dateOpen = signal(false);
+  readonly counts = signal<KpiCounts | null>(null);
+  readonly warehouses = signal<readonly WarehouseOption[]>([]);
   readonly menuFor = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   readonly error = signal<string | null>(null);
+  readonly loading = signal(false);
 
-  readonly rangeLabel = computed(() => formatDateRange(this.draft().dateFrom, this.draft().dateTo) || S.ALL_DATES);
+  private readonly nameOf = computed<WarehouseNameOf>(() => makeWarehouseNameOf(this.warehouses(), S.OTHER_WAREHOUSE));
 
   readonly footer = computed(() => {
     const total = this.total();
@@ -635,10 +620,10 @@ export class TransfersListComponent implements OnInit {
   readonly kpis = computed<Kpi[]>(() => {
     const c = this.counts();
     return [
-      { icon: 'inventory_2', label: S.KPI_TOTAL, value: c?.total ?? 0, tone: 'amber' },
-      { icon: 'description', label: S.KPI_CREATED, value: c?.created ?? 0, tone: 'amber' },
-      { icon: 'local_shipping', label: S.KPI_IN_TRANSIT, value: c?.inTransit ?? 0, tone: 'info' },
-      { icon: 'check_circle', label: S.KPI_ARRIVED, value: c?.arrived ?? 0, tone: 'ok' },
+      { icon: 'inventory_2', label: S.KPI_TOTAL, value: c?.total ?? null, tone: 'amber' },
+      { icon: 'description', label: S.KPI_PENDING, value: c?.pending ?? null, tone: 'amber' },
+      { icon: 'local_shipping', label: S.KPI_IN_TRANSIT, value: c?.inTransit ?? null, tone: 'info' },
+      { icon: 'check_circle', label: S.KPI_RECEIVED, value: c?.received ?? null, tone: 'ok' },
     ];
   });
 
@@ -646,44 +631,48 @@ export class TransfersListComponent implements OnInit {
     { key: 'transferNumber', header: S.COL_ID },
     { key: 'fromWarehouseName', header: S.COL_FROM },
     { key: 'toWarehouseName', header: S.COL_TO },
-    { key: 'items', header: S.COL_ITEMS },
-    { key: 'qtyKg', header: S.COL_QTY },
+    { key: 'totalValue', header: S.COL_VALUE },
+    { key: 'initiatedByName', header: S.COL_INITIATED_BY },
     { key: 'createdAt', header: S.COL_CREATED },
-    { key: 'expectedArrival', header: S.COL_ARRIVAL },
     { key: 'status', header: S.COL_STATUS },
     { key: 'id', header: S.COL_ACTIONS },
   ];
 
   ngOnInit(): void {
+    if (!this.canView) return;
     this.fromDashboard = this.route.snapshot.queryParamMap.get('from') === 'dashboard';
+    // Warehouse names: `warehouse.all.view` is not held by a Sub Warehouse Admin, who then sees
+    // a generic name for the other side. Rows are rebuilt from the headers once the names arrive.
     this.transfers
       .warehouses()
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((w) => this.warehouses.set(w));
+      .subscribe({
+        next: (w) => this.warehouses.set(w),
+        error: () => undefined,
+      });
 
-    // Arriving from the create form: confirm it, and open the date range so the new row is visible
-    // (it is stamped today, outside the default range).
     const created = this.route.snapshot.queryParamMap.get('created');
     if (created !== null) {
-      this.notice.set(S.created(created));
-      const withoutDates = { ...this.defaults, dateFrom: '', dateTo: '' };
-      this.draft.set(withoutDates);
-      this.applied.set(withoutDates);
+      this.notice.set(S.created(created, this.route.snapshot.queryParamMap.get('dispatched') === '1'));
       void this.router.navigate([], { relativeTo: this.route, queryParams: {}, replaceUrl: true });
     }
     this.load();
     this.loadSummary();
   }
 
-  /** Closes the date panel and row menu on any click outside them. */
+  /** Closes the row menu on any click outside it. */
   @HostListener('document:click')
   closePopovers(): void {
-    this.dateOpen.set(false);
     this.menuFor.set(null);
   }
 
   patchDraft(patch: Partial<TransferFilter>): void {
     this.draft.update((d) => ({ ...d, ...patch }));
+  }
+
+  setWarehouse(warehouseId: string): void {
+    // A direction means nothing without a warehouse (the API answers 422), so it resets with it.
+    this.patchDraft(warehouseId === '' ? { warehouseId, direction: '' } : { warehouseId });
   }
 
   setStatus(status: TransferStatus | ''): void {
@@ -694,18 +683,21 @@ export class TransfersListComponent implements OnInit {
   }
 
   apply(): void {
-    this.dateOpen.set(false);
     this.applied.set({ ...this.draft() });
     this.page.set(1);
     this.load();
   }
 
   reset(): void {
-    this.dateOpen.set(false);
-    this.draft.set(this.defaults);
-    this.applied.set(this.defaults);
+    this.draft.set(EMPTY_FILTER);
+    this.applied.set(EMPTY_FILTER);
     this.page.set(1);
     this.load();
+  }
+
+  retry(): void {
+    this.load();
+    this.loadSummary();
   }
 
   showHistory(): void {
@@ -721,32 +713,37 @@ export class TransfersListComponent implements OnInit {
     this.load();
   }
 
-  toggleDates(event: Event): void {
-    event.stopPropagation();
-    this.menuFor.set(null);
-    this.dateOpen.update((open) => !open);
-  }
-
   toggleMenu(id: string, event: Event): void {
     event.stopPropagation();
-    this.dateOpen.set(false);
     this.menuFor.update((current) => (current === id ? null : id));
   }
 
-  cancelTransfer(id: string): void {
+  canCancel(status: unknown): boolean {
+    return transferActions(status as TransferStatus, (code) => this.rbac.canMutate(code)).cancel;
+  }
+
+  cancelTransfer(row: Row): void {
     this.menuFor.set(null);
-    if (!window.confirm(S.confirmCancel(id))) return;
+    const id = this.text(row['id']);
+    const number = this.text(row['transferNumber']);
+    const typed = window.prompt(S.cancelPrompt(number));
+    if (typed === null) return;
+    const reason = cancelReasonOf(typed);
+    if (reason === null) {
+      this.error.set(S.CANCEL_REASON_INVALID);
+      return;
+    }
     this.transfers
-      .cancel(id)
+      .cancel(id, reason)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => {
           this.error.set(null);
-          this.notice.set(S.cancelled(id));
+          this.notice.set(S.cancelled(number));
           this.load();
           this.loadSummary();
         },
-        error: () => this.error.set(S.CANCEL_FAILED),
+        error: (err: unknown) => this.error.set(S.problem(problemCode(err), S.ACTION_FAILED)),
       });
   }
 
@@ -754,17 +751,8 @@ export class TransfersListComponent implements OnInit {
     return typeof value === 'string' ? value : '';
   }
 
-  qty(value: unknown): string {
-    const grams = parseKgToGrams(this.text(value));
-    return grams === null ? S.NOT_AVAILABLE : S.kgUpper(formatKg(grams));
-  }
-
   dateTime(value: unknown): string {
     return formatDateTime12(this.text(value));
-  }
-
-  date(value: unknown): string {
-    return formatDate(this.text(value));
   }
 
   badge(status: unknown): string {
@@ -780,20 +768,38 @@ export class TransfersListComponent implements OnInit {
   }
 
   private load(): void {
+    this.loading.set(true);
     this.transfers
-      .list({ ...this.applied(), page: this.page(), pageSize: PAGE_SIZE })
+      .list(this.applied(), this.page(), PAGE_SIZE)
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((res) => {
-        this.rows.set(res.items satisfies TransferRow[]);
-        this.total.set(res.total);
-        this.page.set(res.page);
+      .subscribe({
+        next: (res) => {
+          this.error.set(null);
+          this.loading.set(false);
+          this.dtos.set(res.items);
+          this.total.set(res.total);
+          this.page.set(res.page);
+        },
+        error: () => {
+          this.loading.set(false);
+          this.dtos.set([]);
+          this.total.set(0);
+          this.error.set(S.LOAD_FAILED);
+        },
       });
   }
 
   private loadSummary(): void {
-    this.transfers
-      .summary()
+    forkJoin([
+      this.transfers.countByStatus(''),
+      this.transfers.countByStatus('PENDING_APPROVAL'),
+      this.transfers.countByStatus('IN_TRANSIT'),
+      this.transfers.countByStatus('RECEIVED'),
+    ])
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((c) => this.counts.set(c));
+      .subscribe({
+        next: ([total, pending, inTransit, received]) => this.counts.set({ total, pending, inTransit, received }),
+        error: () => this.counts.set(null),
+      });
   }
 }

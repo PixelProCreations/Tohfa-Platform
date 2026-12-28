@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { FINANCE_VIEWS, PERM, canOpen, financeQueryParams, parentTarget, parseFinanceView, viewPermissions } from '../src/app/features/finance/finance-views.logic';
+import { FINANCE_VIEWS, PERM, canOpen, canOpenPurchases, financeQueryParams, parentTarget, parseFinanceView, viewPermissions } from '../src/app/features/finance/finance-views.logic';
 
 const only = (...codes: string[]) => (code: string) => codes.includes(code);
 
@@ -52,6 +52,12 @@ describe('finance permission gating', () => {
     assert.equal(canOpen('dues', only('payout.dues.view', 'payout.view')), true);
     assert.equal(canOpen('profit-loss', only('finance.sales_income.view')), false);
     assert.equal(canOpen('overview', () => false), true);
+  });
+
+  it('opens the Purchase & Sales tile for the codes /purchases accepts, and no other', () => {
+    assert.equal(canOpenPurchases(only('purchase.order.view')), true);
+    assert.equal(canOpenPurchases(only('order.list.view_all')), true);
+    assert.equal(canOpenPurchases(only('inventory.goods_receipt.record')), false);
   });
 
   it('uses only codes that exist in docs/rbac.json', () => {

@@ -1,93 +1,106 @@
 /**
- * Data source for the inventory shell's Stock, Ledger and Verify tabs and the Stock Physical Count
- * & Adjustment screen.
+ * Reads behind the inventory shell's Stock and Ledger tabs, wired as the Super Admin mobile module
+ * does (Dev: apps/mobile/src/roles/admin/api/{inventory,alerts}.ts and useInventoryData.ts):
  *
- * CURRENTLY MOCK: every method returns `of(...)` from stock-tabs.mock.ts, at the user's request,
- * so the screens match the approved designs 25-28. Going live is a change to THIS FILE ONLY —
- * inject HttpClient and replace each `of(...)` with the call named on the method. The components
- * and stock-tabs.logic.ts already consume decimal-kg `Quantity` strings.
+ *   GET /admin/batches             cursor, limit, warehouseId, cropId, grade, status      inventory.batch.view
+ *   GET /admin/allocations         cursor, limit                                          allocation.dashboard.view
+ *   GET /admin/alerts              type=LOW_STOCK, cursor, limit                          alert.own.view
+ *   GET /admin/stock-ledger        cursor, limit, batchId, warehouseId, txnType, from, to inventory.stock_ledger.view_own
+ *   GET /admin/inventory/overview  thresholds, warehouse names                            inventory.batch.view
+ *   GET /warehouses                                                                       warehouse.all.view
+ *   GET /warehouses/{id}           a Sub Warehouse Admin's own warehouse                  warehouse.own.view
  *
- * SPEC GAPS the mock papers over:
- * - Reserved / allocated kg per crop + grade + warehouse in one list (Stock tab).
- * - DISPATCH / ALLOCATION_ONLINE / RESERVATION_HOLD movement types and a per-crop running balance
- *   in the ledger list (`stock_movement_type` has neither; see stock-tabs.logic.ts).
- * - A storage location on the verified batch and the adjustment timeline (Physical Count).
+ * Auth headers and problem+json -> ApiError come from auth.interceptor.
+ * Mapping lives in stock-tabs.logic.ts so it is unit-tested without Angular.
  */
-import { Injectable } from '@angular/core';
-import { of, type Observable } from 'rxjs';
-import type { LedgerMovement, StockItem, StockWarehouse, VerificationRecord, VerifyProduct } from './stock-tabs.logic';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { catchError, map, of, type Observable } from 'rxjs';
+import type { CursorPage } from '../approvals/approvals.logic';
+import { parseCursorPage } from '../purchase-sales/purchase-sales.logic';
+import { AdminInventoryService } from './inventory.service';
 import {
-  MOCK_COUNT_SESSION,
-  MOCK_DEFAULT_WAREHOUSE_ID,
-  MOCK_EARLIER_MOVEMENTS,
-  MOCK_GRADES,
-  MOCK_LEDGER_DEFAULT_RANGE,
-  MOCK_LEDGER_MOVEMENTS,
-  MOCK_STOCK_ITEMS,
-  MOCK_STOCK_THRESHOLDS,
-  MOCK_STOCK_WAREHOUSES,
-  MOCK_VERIFICATIONS,
-  MOCK_VERIFY_PRODUCTS,
-  type CountSession,
-} from './stock-tabs.mock';
+  WALK_PAGE_LIMIT,
+  collectPages,
+  ledgerQueryParams,
+  type AlertDto,
+  type AllocationDto,
+  type BatchDto,
+  type LedgerEntryDto,
+  type LedgerFilter,
+  type LedgerRequest,
+  type StockWarehouse,
+  type Walked,
+} from './stock-tabs.logic';
+
+export interface BatchQuery {
+  warehouseId?: string | undefined;
+  cropId?: string | undefined;
+  grade?: string | undefined;
+  status?: string | undefined;
+}
+
+export function toHttpParams(record: Readonly<Record<string, string | undefined>>): HttpParams {
+  let p = new HttpParams();
+  for (const [k, v] of Object.entries(record)) if (v) p = p.set(k, v);
+  return p;
+}
 
 @Injectable({ providedIn: 'root' })
 export class StockTabsService {
-  /** Real: `GET /admin/warehouses`. */
-  listWarehouses(): Observable<readonly StockWarehouse[]> {
-    return of(MOCK_STOCK_WAREHOUSES);
-  }
+  private readonly http = inject(HttpClient);
+  private readonly inventory = inject(AdminInventoryService);
 
-  /** The warehouse the Ledger and Verify tabs open on. Real: the caller's own warehouse, else the first. */
-  getDefaultWarehouseId(): Observable<string> {
-    return of(MOCK_DEFAULT_WAREHOUSE_ID);
-  }
-
-  /** The ledger's opening date range (inclusive `YYYY-MM-DD`). Real: the current month. */
-  getLedgerDefaultRange(): Observable<{ from: string; to: string }> {
-    return of({ ...MOCK_LEDGER_DEFAULT_RANGE });
-  }
-
-  /** Real: the `grade` enum in docs/openapi.yaml. */
-  listGrades(): Observable<readonly string[]> {
-    return of(MOCK_GRADES);
-  }
-
-  /** Real: `GET /admin/inventory/overview` → `thresholds.lowStockThresholdKg` (BR-165). */
-  getLowStockThresholdKg(): Observable<string | null> {
-    return of(MOCK_STOCK_THRESHOLDS.lowStockThresholdKg);
-  }
-
-  /** Real: `GET /admin/batches?status=ACTIVE`, grouped by crop, grade and warehouse. */
-  listStock(): Observable<readonly StockItem[]> {
-    return of(MOCK_STOCK_ITEMS);
-  }
-
-  /** Real: `GET /admin/stock-ledger?warehouseId=` (newest page). */
-  listLedger(): Observable<readonly LedgerMovement[]> {
-    return of(MOCK_LEDGER_MOVEMENTS);
-  }
-
-  /** Real: `GET /admin/stock-ledger?warehouseId=&cursor=` (the page before the oldest loaded). */
-  listEarlierLedger(): Observable<readonly LedgerMovement[]> {
-    return of(MOCK_EARLIER_MOVEMENTS);
-  }
-
-  /** Real: `GET /admin/batches?warehouseId=&status=ACTIVE`. */
-  listVerifyProducts(): Observable<readonly VerifyProduct[]> {
-    return of(MOCK_VERIFY_PRODUCTS);
-  }
-
-  /** Real: `GET /admin/stock-verifications?warehouseId=` (BR-107). */
-  listVerifications(): Observable<readonly VerificationRecord[]> {
-    return of(MOCK_VERIFICATIONS);
+  private page<T>(url: string, params: Readonly<Record<string, string | undefined>>): Observable<CursorPage<T>> {
+    return this.http.get<unknown>(url, { params: toHttpParams(params) }).pipe(
+      map((body) => {
+        const page = parseCursorPage<T>(body);
+        if (page === undefined) throw new Error(`Malformed response from ${url}`);
+        return page;
+      }),
+    );
   }
 
   /**
-   * Real: `GET /admin/stock-verifications/{id}` + `GET /admin/stock-adjustments/{adjustmentId}`
-   * (BR-107, BR-164). Recording (`POST /admin/stock-verifications`) is not wired: no API calls.
+   * Names for the warehouse pickers and columns: every warehouse, or a Sub Warehouse Admin's own
+   * (AdminInventoryService.listWarehouses). A failure only costs the names.
    */
-  getCountSession(): Observable<CountSession> {
-    return of(MOCK_COUNT_SESSION);
+  listWarehouses(): Observable<StockWarehouse[]> {
+    return this.inventory.listWarehouses().pipe(
+      map((res) => res.items.map((w) => ({ id: w.id, name: w.name, isMain: (w as { type?: unknown }).type === 'MAIN' }))),
+      catchError(() => of<StockWarehouse[]>([])),
+    );
+  }
+
+  /** BR-165: null when the threshold is not configured or could not be read; there is no stand-in. */
+  getLowStockThresholdKg(): Observable<string | null> {
+    return this.inventory.getOverview().pipe(
+      map((o) => o.thresholds.lowStockThresholdKg),
+      catchError(() => of(null)),
+    );
+  }
+
+  listBatches(q: BatchQuery, cursor?: string, limit = WALK_PAGE_LIMIT): Observable<CursorPage<BatchDto>> {
+    return this.page<BatchDto>('/v1/admin/batches', { ...q, cursor, limit: String(limit) });
+  }
+
+  /** Every batch in the caller's scope: totals need them all, not one page. */
+  walkBatches(q: BatchQuery = {}): Observable<Walked<BatchDto>> {
+    return collectPages((cursor) => this.listBatches(q, cursor));
+  }
+
+  walkAllocations(): Observable<Walked<AllocationDto>> {
+    return collectPages((cursor) => this.page<AllocationDto>('/v1/admin/allocations', { cursor, limit: String(WALK_PAGE_LIMIT) }));
+  }
+
+  walkLowStockAlerts(): Observable<Walked<AlertDto>> {
+    return collectPages((cursor) =>
+      this.page<AlertDto>('/v1/admin/alerts', { type: 'LOW_STOCK', cursor, limit: String(WALK_PAGE_LIMIT) }),
+    );
+  }
+
+  /** Newest first (BR-37). */
+  listLedger(filter: LedgerFilter, request: LedgerRequest): Observable<CursorPage<LedgerEntryDto>> {
+    return this.page<LedgerEntryDto>('/v1/admin/stock-ledger', ledgerQueryParams(filter, request));
   }
 }

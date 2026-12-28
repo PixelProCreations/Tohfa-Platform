@@ -5,30 +5,65 @@
  * Weights are integer grams; utilization reuses the BR-66 derivation and the BR-131 near-full
  * threshold from warehouse-capacity.logic.ts so both capacity screens agree.
  */
-import { displayPercent, isNearFull, type CapacityFigure, type StorageKind } from './warehouse-capacity.logic';
+import { parseKgToGrams } from './inventory-dashboard.logic';
+import { displayPercent, isNearFull, type LocationFigure } from './warehouse-capacity.logic';
 
-export type LocationStatus = 'OCCUPIED' | 'EMPTY';
+export type LocationStatus = 'OCCUPIED' | 'EMPTY' | 'INACTIVE';
 
 export interface StorageWarehouse {
   id: string;
   name: string;
 }
 
-/** The fields of a storage location (BR-125: used kg and batch count come with the read). */
-export interface StorageLocation extends CapacityFigure {
+/** The `StorageLocation` fields of docs/openapi.yaml the screen reads (BR-125). */
+export interface StorageLocationDto {
   id: string;
-  /** Location code, unique per warehouse (BR-125); what the search's "ID" matches. */
+  warehouseId: string;
+  code: string;
+  name: string;
+  /** Free text, not an enum. */
+  locationType: string | null;
+  /** Display-only capacity, a kg string with 3 decimals; null when none is set. */
+  capacityKg: string | null;
+  /** Active batches' on-hand kg linked to this location itself. */
+  usedKg: string;
+  batchCount: number;
+  isActive: boolean;
+}
+
+/** A storage location with weights as integer grams. */
+export interface StorageLocation extends Omit<LocationFigure, 'locationType'> {
+  /** Location code, unique per warehouse (BR-125); what the search matches. */
   code: string;
   warehouseId: string;
-  name: string;
-  type: StorageKind;
-  section: string;
-  /** Distinct stock items held (the read's batch count). */
+  /** Free-text storage type (BR-125); null when none was entered. */
+  type: string | null;
+  /** Distinct active batches held (the read's batch count). */
   stockItems: number;
 }
 
-/** BR-125e: a location holding any active stock is Occupied; one holding none is Empty. */
+export function toStorageLocation(d: StorageLocationDto): StorageLocation {
+  return {
+    id: d.id,
+    warehouseId: d.warehouseId,
+    code: d.code,
+    name: d.name,
+    type: d.locationType,
+    isActive: d.isActive,
+    stockItems: d.batchCount,
+    capacityGrams: parseKgToGrams(d.capacityKg),
+    usedGrams: parseKgToGrams(d.usedKg) ?? 0,
+  };
+}
+
+/** `LocationFigure` view of a location, for the capacity roll-ups. */
+export function toLocationFigure(l: StorageLocation): LocationFigure {
+  return { id: l.id, name: l.name, locationType: l.type, isActive: l.isActive, capacityGrams: l.capacityGrams, usedGrams: l.usedGrams };
+}
+
+/** A deactivated location is Inactive; BR-125e: one holding any active stock is Occupied, else Empty. */
 export function locationStatus(l: StorageLocation): LocationStatus {
+  if (!l.isActive) return 'INACTIVE';
   return l.usedGrams > 0 || l.stockItems > 0 ? 'OCCUPIED' : 'EMPTY';
 }
 
@@ -37,12 +72,11 @@ export interface LocationRow {
   id: string;
   code: string;
   name: string;
-  type: StorageKind;
-  section: string;
+  type: string | null;
   stockItems: number;
   status: LocationStatus;
   usedGrams: number;
-  capacityGrams: number;
+  capacityGrams: number | null;
   percent: number | null;
   nearFull: boolean;
 }
@@ -60,7 +94,6 @@ export function toLocationRows(
       code: l.code,
       name: l.name,
       type: l.type,
-      section: l.section,
       stockItems: l.stockItems,
       status: locationStatus(l),
       usedGrams: l.usedGrams,
@@ -76,7 +109,8 @@ export interface LocationFilter {
   /** '' for all warehouses. */
   warehouseId: string;
   /** '' for all storage types. */
-  type: StorageKind | '';
+  /** '' for all; otherwise the exact free-text type. */
+  type: string;
   /** '' for every status. */
   status: LocationStatus | '';
 }
@@ -94,7 +128,7 @@ export function filterLocations(locations: readonly StorageLocation[], f: Locati
       (q === '' ||
         l.name.toLowerCase().includes(q) ||
         l.code.toLowerCase().includes(q) ||
-        l.section.toLowerCase().includes(q)),
+        (l.type ?? '').toLowerCase().includes(q)),
   );
 }
 
@@ -102,6 +136,16 @@ export interface LocationGroup {
   warehouseId: string;
   name: string;
   rows: LocationRow[];
+}
+
+/** Distinct non-empty storage types, sorted, for the type filter. */
+export function locationTypes(locations: readonly StorageLocation[]): string[] {
+  const types = new Set<string>();
+  for (const l of locations) {
+    const t = l.type?.trim() ?? '';
+    if (t !== '') types.add(t);
+  }
+  return [...types].sort((a, b) => a.localeCompare(b));
 }
 
 /** One group per warehouse, in warehouse order; a warehouse with no (matching) location is dropped. */
@@ -134,11 +178,19 @@ export function locationSummary(
   warehouses: readonly StorageWarehouse[],
   locations: readonly StorageLocation[],
 ): LocationSummary {
-  const occupied = locations.filter((l) => locationStatus(l) === 'OCCUPIED').length;
   return {
     warehouses: warehouses.length,
     locations: locations.length,
-    occupied,
-    empty: locations.length - occupied,
+    occupied: locations.filter((l) => locationStatus(l) === 'OCCUPIED').length,
+    empty: locations.filter((l) => locationStatus(l) === 'EMPTY').length,
   };
+}
+
+/**
+ * Warehouses a caller is assigned to, from the principal's roles. A Sub Warehouse Admin holds
+ * `warehouse.own.view` but not `warehouse.all.view`, so GET /warehouses is refused (403) and the
+ * screen reads each assigned warehouse by id instead.
+ */
+export function ownWarehouseIds(roles: readonly { warehouseId?: string | null }[]): string[] {
+  return [...new Set(roles.flatMap((r) => (r.warehouseId ? [r.warehouseId] : [])))];
 }

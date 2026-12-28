@@ -7,7 +7,7 @@ import { lastDays, todayInIndia } from './finance-dates.logic';
 import { moneyText } from './finance-money.logic';
 import { FIN_PARTS, FIN_STYLES, type FinanceRecord } from './finance-parts.component';
 import { countText, overviewKpis } from './finance-reports.logic';
-import { PERM, canOpen, type FinanceView } from './finance-views.logic';
+import { PERM, canOpen, canOpenPurchases, type FinanceView } from './finance-views.logic';
 import { FinanceNav } from './finance.nav';
 import { FinanceService } from './finance.service';
 import { FinanceStore } from './finance.store';
@@ -169,7 +169,7 @@ export class FinanceOverviewComponent {
   readonly tiles = computed(() =>
     TILES.filter((tile) => tile.view !== 'payment-methods' || this.store.can(PERM.paymentMethods)).map((tile) => ({
       ...tile,
-      open: tile.view === 'purchases' ? this.store.can(PERM.purchases) : canOpen(tile.view, this.store.can),
+      open: tile.view === 'purchases' ? canOpenPurchases(this.store.can) : canOpen(tile.view, this.store.can),
     })),
   );
 

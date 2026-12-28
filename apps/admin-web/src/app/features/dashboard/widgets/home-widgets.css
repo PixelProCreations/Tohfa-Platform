@@ -1,0 +1,149 @@
+/* Shared look of the dashboard Home widgets. Only theme.css / tokens.generated.css custom properties. */
+
+:host {
+  display: block;
+  height: 100%;
+  min-width: 0;
+  font-family: var(--font);
+  color: var(--tohfa-ink);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.hw-card {
+  height: 100%;
+  background: var(--tohfa-surface);
+  border: var(--border-card);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-card);
+  padding: var(--space-16) var(--space-18);
+}
+
+.hw-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  margin-bottom: var(--space-10);
+}
+
+.hw-title {
+  margin: 0;
+  font-size: var(--fs-card);
+  font-weight: var(--fw-bold);
+}
+
+.hw-link {
+  margin-left: auto;
+  font-size: var(--fs-cap);
+  font-weight: var(--fw-semi);
+  color: var(--tohfa-brown);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.hw-link:hover {
+  color: var(--tohfa-brown-deep);
+  text-decoration: underline;
+}
+
+a:focus-visible,
+button:focus-visible {
+  outline: none;
+  box-shadow: var(--tohfa-focus-ring);
+}
+
+.hw-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-6);
+  min-height: var(--tohfa-min-touch-target);
+  padding: 0 var(--space-16);
+  border: var(--border-card);
+  border-radius: var(--tohfa-radius-button);
+  background: var(--tohfa-surface);
+  color: var(--tohfa-brown);
+  font-family: inherit;
+  font-size: var(--fs-cell);
+  font-weight: var(--fw-semi);
+  cursor: pointer;
+}
+
+.hw-btn:hover:not(:disabled) {
+  background: var(--tohfa-amber-tint);
+}
+
+.hw-btn:disabled {
+  background: var(--tohfa-disabled-bg);
+  color: var(--tohfa-disabled-fg);
+  cursor: default;
+}
+
+.hw-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--tohfa-min-touch-target);
+  height: var(--tohfa-min-touch-target);
+  border-radius: var(--r-md);
+  background: var(--tohfa-amber-tint);
+  color: var(--tohfa-brown);
+}
+
+.hw-badge {
+  flex-shrink: 0;
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--tohfa-radius-pill);
+  background: var(--neutral-status-bg);
+  color: var(--neutral-status);
+  font-size: var(--fs-badge);
+  font-weight: var(--fw-semi);
+  white-space: nowrap;
+}
+
+.tone-success {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.tone-warning {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.tone-danger {
+  background: var(--err-bg);
+  color: var(--err);
+}
+
+.tone-info {
+  background: var(--info-bg);
+  color: var(--info);
+}
+
+.hw-note {
+  margin: 0;
+  font-size: var(--fs-body);
+  color: var(--tohfa-slate);
+}
+
+.hw-warn {
+  margin: 0 0 var(--space-10);
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--warn-bd);
+  border-radius: var(--r-md);
+  background: var(--warn-bg);
+  font-size: var(--fs-cap);
+}
+
+.hw-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-10);
+  font-size: var(--fs-body);
+  color: var(--err);
+}

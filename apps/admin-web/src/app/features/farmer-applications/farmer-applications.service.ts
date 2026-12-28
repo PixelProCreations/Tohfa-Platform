@@ -102,17 +102,8 @@ export interface ListApplicationsResponse {
   };
 }
 
-export interface StatusTimeline {
-  applicationId: string;
-  status: string;
-  submittedAt: string | null;
-  expectedDecisionBy: string;
-  steps: Array<{
-    status: string;
-    reachedAt: string;
-    note?: string | null;
-  }>;
-}
+/** docs/openapi.yaml `InfoRequestItem`; `items` is required by request-info (BR-217, minItems 1). */
+export type InfoRequestBodyItem = 'FMB_SKETCH' | 'AADHAAR' | 'PATTA_CHITTA' | 'BANK_DETAILS' | 'CERTIFICATE' | 'OTHER';
 
 @Injectable({ providedIn: 'root' })
 export class AdminFarmerApplicationsService {
@@ -137,10 +128,6 @@ export class AdminFarmerApplicationsService {
 
   getById(id: string): Observable<FarmerApplicationDetail> {
     return this.http.get<FarmerApplicationDetail>(`/v1/admin/farmer-applications/${id}`);
-  }
-
-  getStatusTimeline(id: string): Observable<StatusTimeline> {
-    return this.http.get<StatusTimeline>(`/v1/farmers/applications/${id}/status`);
   }
 
   approve(
@@ -171,7 +158,7 @@ export class AdminFarmerApplicationsService {
 
   requestInfo(
     id: string,
-    body: { message: string; requiredSteps?: number[] },
+    body: { items: InfoRequestBodyItem[]; message: string; requiredSteps?: number[] },
   ): Observable<FarmerApplicationDetail> {
     return this.http.post<FarmerApplicationDetail>(
       `/v1/admin/farmer-applications/${id}/request-info`,

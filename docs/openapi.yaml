@@ -16161,6 +16161,8 @@ paths:
       x-business-rules: [BR-30, BR-61]
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [PENDING, INSPECTED, APPROVED, REJECTED, REFUND_PENDING_BANK, REFUNDED] } }
+        - { name: q, in: query, description: 'Free-text search (1-100 chars) over the return queue (BR-154).', schema: { type: string, minLength: 1, maxLength: 100 } }
+        - { name: warehouseId, in: query, description: 'Restrict to returns against orders fulfilled from this warehouse (BR-154).', schema: { type: string, format: uuid } }
         - { $ref: '#/components/parameters/CursorParam' }
         - { $ref: '#/components/parameters/LimitParam' }
       responses:
@@ -16717,7 +16719,7 @@ paths:
       operationId: cancelAdminOrder
       summary: Cancel an order and release allocated stock
       description: |
-        Cancels an order if it is in a cancellable status (BR-99). Rejection with 409 ORDER_NOT_CANCELLABLE
+        Cancels an order if it is in a cancellable status (BR-99). Rejection with 409 INVALID_STATE_TRANSITION
         occurs if the order has already progressed beyond cancellable stages.
       x-permission: order.cancel
       x-business-rules: [BR-99]
@@ -16742,7 +16744,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: ORDER_NOT_CANCELLABLE
+          description: 'INVALID_STATE_TRANSITION: the order is not in a cancellable status.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -16797,7 +16799,11 @@ paths:
       tags: [Fulfilment]
       operationId: checkOrderStock
       summary: Check stock availability for an order
-      description: Computes ordered vs available stock across line items (BR-99).
+      description: |
+        Computes ordered vs available stock per order line (BR-99), in the order's warehouse, for
+        ACTIVE batches of the line's crop and grade. `availableKg` is shelf stock minus reserved
+        allocations, floored at 0; `shortageKg` is the ordered quantity not covered by it. The
+        top-level `status` is `INSUFFICIENT` if any line is `SHORTAGE`, else `AVAILABLE`.
       x-permission: order.list.view_all
       x-business-rules: [BR-99]
       parameters:
@@ -16809,14 +16815,27 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [orderedKg, availableStockKg, reservedKg, availableKg, shortageKg, status]
+                required: [orderId, orderNumber, status, lines]
                 properties:
-                  orderedKg: { type: string }
-                  availableStockKg: { type: string }
-                  reservedKg: { type: string }
-                  availableKg: { type: string }
-                  shortageKg: { type: string }
-                  status: { type: string }
+                  orderId: { type: string, format: uuid }
+                  orderNumber: { type: string }
+                  status: { type: string, enum: [AVAILABLE, INSUFFICIENT] }
+                  lines:
+                    type: array
+                    items:
+                      type: object
+                      required: [orderItemId, cropId, cropName, grade, orderedKg, availableStockKg, reservedKg, availableKg, shortageKg, status]
+                      properties:
+                        orderItemId: { type: string, format: uuid }
+                        cropId: { type: string, format: uuid }
+                        cropName: { type: string }
+                        grade: { type: string }
+                        orderedKg: { type: string, description: 'Decimal kg, 3 places.' }
+                        availableStockKg: { type: string }
+                        reservedKg: { type: string }
+                        availableKg: { type: string }
+                        shortageKg: { type: string }
+                        status: { type: string, enum: [IN_STOCK, SHORTAGE] }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -35859,7 +35878,14 @@ components:
       properties:
         id: { type: string, format: uuid }
         orderId: { type: string, format: uuid }
+        orderNumber: { type: [string, 'null'], description: 'Human-readable number of the linked order (BR-154).' }
         customerId: { type: string, format: uuid }
+        customerName: { type: [string, 'null'], description: 'Customer display name (BR-154); admin surface only.' }
+        projectedRefundAmount:
+          oneOf:
+            - { $ref: '#/components/schemas/Money' }
+            - { type: 'null' }
+          description: 'Refund amount projected for this return (BR-155); null when not yet computable.'
         warehouseId:
           type: string
           format: uuid

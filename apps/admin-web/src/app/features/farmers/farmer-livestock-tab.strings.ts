@@ -31,6 +31,8 @@ export const FARMER_LIVESTOCK_STRINGS = {
   BTN_LOG_PRODUCTION: 'Log Production',
   BTN_EDIT: 'Edit',
   BTN_END_RECORD: 'End Record',
+  LOADING: 'Loading livestock…',
+  LOAD_ERROR: 'Livestock could not be loaded. Please try again.',
   NO_ANIMALS: 'No livestock has been recorded for this farmer yet.',
   NO_MATCHES: 'No livestock matches your search.',
 

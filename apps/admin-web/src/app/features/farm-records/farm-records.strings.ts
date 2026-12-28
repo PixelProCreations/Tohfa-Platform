@@ -35,6 +35,8 @@ export const FARM_RECORDS_STRINGS = {
   ACTION_MORE: 'More actions',
 
   EMPTY: 'No farm records match the selected filters.',
+  LOADING: 'Loading farm records…',
+  LOAD_ERROR: 'Farm records could not be loaded. Please try again.',
   PREV: 'Previous',
   NEXT: 'Next',
   recordCount: (n: number): string => `${n} farm record${n === 1 ? '' : 's'}`,

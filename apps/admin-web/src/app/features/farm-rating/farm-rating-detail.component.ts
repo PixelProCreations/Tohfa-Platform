@@ -403,13 +403,13 @@ export class FarmRatingDetailComponent implements OnInit {
   readonly canView = computed(() => this.rbac.can('farmer.rating.view'));
   readonly canEdit = computed(() => this.rbac.canMutate('farmer.rating.edit'));
 
-  /** Sum of the 5 module scores, doubled to a 0-100 scale (BR-06) — recomputed live as
-   *  the admin edits. This is the same fixed formula the API uses, not a tunable
-   *  business threshold, so mirroring it here for display is safe. */
+  /** Direct sum of the category scores, 0-100 (BR-06) — recomputed live as the admin
+   *  edits. This is the same fixed formula the API uses, not a tunable business
+   *  threshold, so mirroring it here for display is safe. */
   readonly liveOverall = computed(() => {
     const modules = this.editableModules();
     const sum = modules.reduce((total, m) => total + m.score, 0);
-    return sum * 2;
+    return sum;
   });
 
   /** Cosmetic-only mirror of the BR-04a tier boundaries confirmed for this task, used
@@ -457,7 +457,7 @@ export class FarmRatingDetailComponent implements OnInit {
         score: m.score ?? 0,
       })),
     );
-    this.notes = r.notes ?? '';
+    this.notes = '';
     this.loading.set(false);
   }
 
@@ -482,7 +482,7 @@ export class FarmRatingDetailComponent implements OnInit {
           categoryCode: m.categoryCode,
           score: m.score,
         })),
-        notes: this.notes.trim() ? this.notes.trim() : undefined,
+        reason: this.notes.trim() ? this.notes.trim() : undefined,
       })
       .subscribe({
         next: (r) => {

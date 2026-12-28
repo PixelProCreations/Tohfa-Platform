@@ -14,7 +14,7 @@ import { moneyText } from './finance-money.logic';
 import { FIN_PARTS, FIN_STYLES } from './finance-parts.component';
 import { approveBody, isReleased } from './finance-payouts.logic';
 import { businessKpis } from './finance-reports.logic';
-import { PERM, canOpen, type FinanceView } from './finance-views.logic';
+import { PERM, canOpen, canOpenPurchases, type FinanceView } from './finance-views.logic';
 import { FinanceNav } from './finance.nav';
 import { FinanceService } from './finance.service';
 import { FinanceStore } from './finance.store';
@@ -104,7 +104,7 @@ export class FinanceBusinessComponent {
 
   opens(view: (typeof this.quick)[number]['view']): boolean {
     if (view === 'reports-hub') return true;
-    return view === 'purchases' ? this.store.can(PERM.purchases) : canOpen(view, this.store.can);
+    return view === 'purchases' ? canOpenPurchases(this.store.can) : canOpen(view, this.store.can);
   }
 
   go(view: FinanceView | 'purchases' | 'reports-hub'): void {

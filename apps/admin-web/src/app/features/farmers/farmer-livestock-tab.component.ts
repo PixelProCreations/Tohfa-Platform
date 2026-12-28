@@ -13,8 +13,11 @@
  * `requirePermission` code in docs/rbac.json and an audit_log row.
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, Input, LOCALE_ID, Output, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, EventEmitter, Input, LOCALE_ID, Output, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { blankDraft } from '../farm-records/farm-records.logic';
+import { FarmRecordsService } from '../farm-records/farm-records.service';
 import { DialogFocusDirective } from './dialog-focus.directive';
 import { FarmerLivestockEditComponent } from './farmer-livestock-edit.component';
 import { FarmerLivestockEndDialogComponent } from './farmer-livestock-end-dialog.component';
@@ -22,7 +25,6 @@ import { FarmerLivestockLogDialogComponent, type LivestockLogEvent } from './far
 import { FarmerLivestockSavedDialogComponent } from './farmer-livestock-saved-dialog.component';
 import {
   BREED_OPTIONS_BY_TYPE,
-  FARMER_LIVESTOCK_MOCK,
   GENDER_OPTIONS,
   LIVESTOCK_TYPE_OPTIONS,
   ORGANIC_STATUS_OPTIONS,
@@ -572,7 +574,7 @@ let nextLivestockId = 0;
         </ul>
 
         <ng-template #noAnimals>
-          <p class="tohfa-card empty">{{ animals().length === 0 ? S.NO_ANIMALS : S.NO_MATCHES }}</p>
+          <p class="tohfa-card empty">{{ loading() ? S.LOADING : loadError() ? S.LOAD_ERROR : animals().length === 0 ? S.NO_ANIMALS : S.NO_MATCHES }}</p>
         </ng-template>
       </div>
     </ng-container>
@@ -686,11 +688,38 @@ let nextLivestockId = 0;
 export class FarmerLivestockTabComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly locale = inject(LOCALE_ID);
+  private readonly records = inject(FarmRecordsService);
+  private readonly destroyRef = inject(DestroyRef);
 
   /** Shown in the End record modal's "Editing for …" banner. */
   @Input() farmerName = '';
   /** Farmer code, e.g. "FMR-00124", shown beside the name in the same banner. */
   @Input() farmerCode = '';
+  /** The farmer's UUID: the herd is `GET /admin/farmers/{id}/livestock/animals`. Nothing is fetched without it. */
+  @Input() set farmerId(value: string | null | undefined) {
+    if (value) this.load(value);
+  }
+  readonly loading = signal(false);
+  readonly loadError = signal(false);
+
+  private load(farmerId: string): void {
+    this.loading.set(true);
+    this.loadError.set(false);
+    this.records
+      .listAnimals(farmerId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (list) => {
+          this.animals.set(list);
+          this.loading.set(false);
+        },
+        error: () => {
+          this.loadError.set(true);
+          this.loading.set(false);
+        },
+      });
+  }
+
   @Output() readonly fullPageEditChange = new EventEmitter<boolean>();
 
   readonly S = S;
@@ -709,7 +738,7 @@ export class FarmerLivestockTabComponent {
   readonly statusFilter = signal<'ALL' | 'ACTIVE' | 'ENDED'>('ALL');
   readonly typeFilter = signal<string>('ALL');
   readonly registerOpen = signal(false);
-  readonly animals = signal<readonly LivestockAnimal[]>(FARMER_LIVESTOCK_MOCK);
+  readonly animals = signal<readonly LivestockAnimal[]>([]);
   readonly editing = signal<LivestockAnimal | null>(null);
   readonly savedAnimal = signal<LivestockAnimal | null>(null);
   readonly endTarget = signal<LivestockAnimal | null>(null);
@@ -754,7 +783,7 @@ export class FarmerLivestockTabComponent {
   submitRegister(): void {
     const tag = this.registerDraft.tag.trim();
     if (!tag || !this.registerDraft.acquiredOn) return;
-    const base = this.animals()[0]!;
+    const base = this.animals()[0];
     const seq = this.animals().length + 1;
     const prefixMap: Record<string, string> = {
       CATTLE: 'COW',
@@ -774,7 +803,7 @@ export class FarmerLivestockTabComponent {
       addedByFarmer: false,
       ended: null,
       record: {
-        ...base.record,
+        ...(base?.record ?? blankDraft()),
         livestockType: this.registerDraft.livestockType,
         livestockId,
         breed: this.registerDraft.breed,

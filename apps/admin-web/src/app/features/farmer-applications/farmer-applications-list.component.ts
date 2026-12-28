@@ -1,51 +1,49 @@
 /**
  * Farmers Management → Farmer Applications (design SA-M3-S016). Also served at `/approvals`.
  *
- * UI-ONLY, by explicit request: this screen makes NO API calls. Every number and row comes from
- * `farmer-applications-list.mock.ts` and search, filters and paging all run client-side on it.
- * Replace the mock with listFarmerApplications (GET /v1/admin/farmer-applications) when integrating;
- * until then the client-side filtering here is demo behaviour and must not be mistaken for the
- * scope enforcement the API does.
+ * Wired to listFarmerApplications (GET /v1/admin/farmer-applications, `farmer.application.list_pending`)
+ * through AdminFarmerApplicationsService.listQuery, following the final Super Admin mobile flow
+ * (Dev: screens/registration/AdminPendingApplicationsScreen.tsx + applications/applicationLogic.ts).
+ * Pure mapping lives in farmer-applications.logic.ts.
  *
- * Review links go to /farmer-applications/<application code>. The detail screen is API-backed, so
- * until it is integrated these mock ids show its not-found / error state.
+ *   - Status / zone / search filter on the server (`status`, `zoneId`, `q`); paging is the API's
+ *     cursor, so the footer offers "Load more" instead of numbered pages (there is no total).
+ *   - Document status has no API parameter: it narrows only the rows already loaded, and says so.
+ *   - Drafts are never listed (mobile pendingRows). AUDIT is not a filter: audit is a separate flow
+ *     (owner decision 2026-11-25).
+ *   - The design's KPI cards are not drawn: the API has no count/summary for applications, and a
+ *     count of the loaded page would be a wrong number presented as a total.
  *
- * Differences from the shared data-table: it pages with prev / current / next only and cannot show
- * "1 2 3 … 36", so the footer and pager are drawn here (same classes and look) and the shared
- * table is used for the rows only, with its own footer suppressed.
+ * The client-side filtering here is for convenience only; scope is enforced by the API.
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal, type OnInit } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { Subject, debounceTime } from 'rxjs';
+import { RbacService } from '../../core/rbac.service';
 import { DataTableCellDirective, DataTableComponent, type Column, type Row } from '../../shared/data-table/data-table.component';
+import { FarmersService } from '../farmers/farmers.service';
 import { FARMER_APPLICATIONS_LIST_STRINGS as S } from './farmer-applications-list.strings';
 import {
-  MOCK_APPLICATIONS,
-  MOCK_KPIS,
-  MOCK_TOTAL_APPLICATIONS,
-  MOCK_ZONES,
-  type MockApplication,
-  type MockApplicationStatus,
-  type MockDocumentStatus,
-  type MockKpi,
-} from './farmer-applications-list.mock';
-
-/** Badge tones; each maps to a `.tohfa-badge-*` class in theme.css. */
-type Tone = 'success' | 'warning' | 'danger' | 'info' | 'purple' | 'neutral';
-
-interface StatusBadge {
-  label: string;
-  tone: Tone;
-  icon: string;
-}
-
-interface Kpi {
-  label: string;
-  value: number;
-  icon: string;
-  tone: Tone;
-}
+  APPLICATION_PERMISSIONS,
+  LIST_STATUS_FILTERS,
+  appendApplications,
+  applicationsCsv,
+  applicationErrorMessage,
+  listQuery,
+  statusBadge,
+  toApplicationRow,
+  visibleApplications,
+  type ApplicationListDto,
+  type ApplicationRowVm,
+  type DocumentStatus,
+  type StatusBadge,
+  type Tone,
+} from './farmer-applications.logic';
+import { AdminFarmerApplicationsService } from './farmer-applications.service';
+import type { ApplicationStatus } from '@tohfa/shared-types';
 
 interface WorkflowStep {
   label: string;
@@ -54,44 +52,8 @@ interface WorkflowStep {
   tone: Tone;
 }
 
-/** A pager slot: a page number, or `null` for the "…" gap. */
-type PagerItem = number | null;
-
-const PAGE_SIZE = 9;
-
-const STATUS_BADGE: Record<MockApplicationStatus, StatusBadge> = {
-  PENDING_REVIEW: { label: S.STATUS_PENDING_REVIEW, tone: 'warning', icon: 'hourglass_empty' },
-  REQUEST_DOCUMENT: { label: S.STATUS_REQUEST_DOCUMENT, tone: 'info', icon: 'description' },
-  APPROVED: { label: S.STATUS_APPROVED, tone: 'success', icon: 'check' },
-  AUDIT_SCHEDULED: { label: S.STATUS_AUDIT_SCHEDULED, tone: 'purple', icon: 'calendar_month' },
-  AUDIT_IN_PROGRESS: { label: S.STATUS_AUDIT_IN_PROGRESS, tone: 'purple', icon: 'search' },
-  AUDIT_COMPLETED: { label: S.STATUS_AUDIT_COMPLETED, tone: 'neutral', icon: 'task_alt' },
-  FINAL_APPROVED: { label: S.STATUS_FINAL_APPROVED, tone: 'success', icon: 'task_alt' },
-  REJECTED: { label: S.STATUS_REJECTED, tone: 'danger', icon: 'cancel' },
-  ON_HOLD: { label: S.STATUS_ON_HOLD, tone: 'neutral', icon: 'pause_circle' },
-};
-
-const KPI_PRESENTATION: Record<MockKpi['key'], { label: string; icon: string; tone: Tone }> = {
-  TOTAL: { label: S.KPI_TOTAL, icon: 'description', tone: 'warning' },
-  PENDING_REVIEW: { label: S.KPI_PENDING_REVIEW, icon: 'hourglass_empty', tone: 'warning' },
-  REQUEST_DOCUMENT: { label: S.KPI_REQUEST_DOCUMENT, icon: 'upload_file', tone: 'warning' },
-  APPROVED: { label: S.KPI_APPROVED, icon: 'check_circle', tone: 'success' },
-  AUDIT_SCHEDULED: { label: S.KPI_AUDIT_SCHEDULED, icon: 'calendar_month', tone: 'purple' },
-  REJECTED: { label: S.KPI_REJECTED, icon: 'cancel', tone: 'danger' },
-};
-
-/** First, last, the current page and its neighbours (plus 1-2-3 near the start), with gaps as null. */
-function buildPager(page: number, last: number): PagerItem[] {
-  const wanted = new Set<number>([1, last, page - 1, page, page + 1]);
-  if (page <= 3) [2, 3].forEach((n) => wanted.add(n));
-  const pages = [...wanted].filter((n) => n >= 1 && n <= last).sort((a, b) => a - b);
-  const items: PagerItem[] = [];
-  pages.forEach((n, i) => {
-    if (i > 0 && n - (pages[i - 1] as number) > 1) items.push(null);
-    items.push(n);
-  });
-  return items;
-}
+/** Search waits for the admin to stop typing before asking the server. */
+const SEARCH_DEBOUNCE_MS = 300;
 
 @Component({
   selector: 'tohfa-farmer-applications-list',
@@ -100,6 +62,34 @@ function buildPager(page: number, last: number): PagerItem[] {
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
+      .state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-8);
+        padding: var(--space-18);
+        text-align: center;
+        color: var(--tohfa-slate);
+      }
+      .state.error {
+        color: var(--err);
+      }
+      .state-title {
+        margin: 0;
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
+      }
+      .doc-note {
+        flex-basis: 100%;
+        margin: 0;
+        font-size: var(--fs-dense);
+        color: var(--tohfa-slate);
+      }
+      .inline-error {
+        margin: 0;
+        color: var(--err);
+        font-size: var(--fs-dense);
+      }
       :host {
         display: flex;
         flex-direction: column;
@@ -475,136 +465,131 @@ function buildPager(page: number, last: number): PagerItem[] {
     <header class="page-header">
       <div>
         <a class="back-link" routerLink="/farmers">
-          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ S.BACK }}
         </a>
         <h1 class="page-title">{{ S.TITLE }}</h1>
       </div>
-      <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="exportCsv()">
+      <button type="button" class="tohfa-btn tohfa-btn-secondary" [disabled]="rows().length === 0" (click)="exportCsv()">
         <span class="material-symbols-outlined icon" aria-hidden="true">download</span>{{ S.BTN_EXPORT }}
       </button>
     </header>
 
-    <!-- KPI cards (mock values) -->
-    <section class="kpis">
-      <div class="tohfa-kpi-card kpi-card" *ngFor="let kpi of kpis">
-        <div class="kpi-top">
-          <span class="material-symbols-outlined kpi-icon fg-{{ kpi.tone }}" aria-hidden="true">{{ kpi.icon }}</span>
-          <span class="tohfa-kpi-label">{{ kpi.label }}</span>
-        </div>
-        <div class="tohfa-kpi-val">{{ kpi.value }}</div>
+    <section class="tohfa-card state error" role="alert" *ngIf="!canList">
+      <p class="state-title">{{ S.DENIED }}</p>
+    </section>
+
+    <ng-container *ngIf="canList">
+      <!-- Filters -->
+      <section class="tohfa-card filters">
+        <label class="search">
+          <span class="material-symbols-outlined icon" aria-hidden="true">search</span>
+          <input
+            class="tohfa-input"
+            type="search"
+            maxlength="100"
+            [placeholder]="S.SEARCH_PLACEHOLDER"
+            [attr.aria-label]="S.SEARCH_PLACEHOLDER"
+            [ngModel]="search()"
+            (ngModelChange)="onSearch($event)"
+          />
+        </label>
+
+        <label class="filter-pill">
+          <span>{{ S.FILTER_APPLICATION_STATUS }}</span>
+          <select [ngModel]="status()" (ngModelChange)="setStatus($event)">
+            <option value="">{{ S.FILTER_ALL }}</option>
+            <option *ngFor="let s of statusOptions" [value]="s.value">{{ s.label }}</option>
+          </select>
+          <span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
+        </label>
+
+        <label class="filter-pill">
+          <span>{{ S.FILTER_DOCUMENT_STATUS }}</span>
+          <select [ngModel]="docStatus()" (ngModelChange)="setDocStatus($event)">
+            <option value="">{{ S.FILTER_ALL }}</option>
+            <option value="COMPLETE">{{ S.DOC_COMPLETE }}</option>
+            <option value="INCOMPLETE">{{ S.DOC_INCOMPLETE }}</option>
+          </select>
+          <span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
+        </label>
+
+        <label class="filter-pill">
+          <span>{{ S.FILTER_ZONE }}</span>
+          <select [ngModel]="zoneId()" (ngModelChange)="setZone($event)">
+            <option value="">{{ S.FILTER_ALL }}</option>
+            <option *ngFor="let z of zones()" [value]="z.id">{{ z.name }}</option>
+          </select>
+          <span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
+        </label>
+
+        <button type="button" class="tohfa-btn tohfa-btn-secondary reset" (click)="resetFilters()">
+          <span class="material-symbols-outlined icon" aria-hidden="true">refresh</span>{{ S.BTN_RESET }}
+        </button>
+        <p class="doc-note" *ngIf="docStatus() !== ''">{{ S.DOC_FILTER_NOTE }}</p>
+      </section>
+
+      <div class="tohfa-card state" role="status" *ngIf="loading()">{{ S.LOADING }}</div>
+
+      <div class="tohfa-card state error" role="alert" *ngIf="!loading() && error() !== null">
+        <p class="state-title">{{ S.ERROR_TITLE }}</p>
+        <p>{{ error() }}</p>
+        <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="reload()">{{ S.RETRY }}</button>
       </div>
-    </section>
 
-    <!-- Filters -->
-    <section class="tohfa-card filters">
-      <label class="search">
-        <span class="material-symbols-outlined icon" aria-hidden="true">search</span>
-        <input
-          class="tohfa-input"
-          type="search"
-          maxlength="100"
-          [placeholder]="S.SEARCH_PLACEHOLDER"
-          [attr.aria-label]="S.SEARCH_PLACEHOLDER"
-          [ngModel]="search()"
-          (ngModelChange)="onSearch($event)"
-        />
-      </label>
-
-      <label class="filter-pill">
-        <span>{{ S.FILTER_APPLICATION_STATUS }}</span>
-        <select [ngModel]="status()" (ngModelChange)="setStatus($event)">
-          <option value="">{{ S.FILTER_ALL }}</option>
-          <option *ngFor="let s of statusOptions" [value]="s.value">{{ s.label }}</option>
-        </select>
-        <span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
-      </label>
-
-      <label class="filter-pill">
-        <span>{{ S.FILTER_DOCUMENT_STATUS }}</span>
-        <select [ngModel]="docStatus()" (ngModelChange)="setDocStatus($event)">
-          <option value="">{{ S.FILTER_ALL }}</option>
-          <option value="COMPLETE">{{ S.DOC_COMPLETE }}</option>
-          <option value="INCOMPLETE">{{ S.DOC_INCOMPLETE }}</option>
-        </select>
-        <span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
-      </label>
-
-      <label class="filter-pill">
-        <span>{{ S.FILTER_ZONE }}</span>
-        <select [ngModel]="zone()" (ngModelChange)="setZone($event)">
-          <option value="">{{ S.FILTER_ALL }}</option>
-          <option *ngFor="let z of zones" [value]="z">{{ z }}</option>
-        </select>
-        <span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
-      </label>
-
-      <button type="button" class="tohfa-btn tohfa-btn-secondary reset" (click)="resetFilters()">
-        <span class="material-symbols-outlined icon" aria-hidden="true">refresh</span>{{ S.BTN_RESET }}
-      </button>
-    </section>
-
-    <!-- Applications table. The shared table renders rows only (its footer stays hidden because
-         total <= pageSize and no footerLabel is passed); the footer below has the ellipsis pager. -->
-    <div class="table-wrap">
-      <tohfa-data-table
-        [columns]="columns"
-        [rows]="rows()"
-        [total]="rows().length"
-        [page]="1"
-        [pageSize]="pageSize"
-        [emptyMessage]="emptyMessage()"
-      >
-        <ng-template tohfaCell="applicationCode" let-row>
-          <span class="strong">{{ row.applicationCode }}</span>
-        </ng-template>
-        <ng-template tohfaCell="submittedAt" let-row>{{ row.submittedAt | date: 'dd MMM yyyy' : 'UTC' }}</ng-template>
-        <ng-template tohfaCell="documentStatus" let-row>
-          <span
-            class="tohfa-badge pill"
-            [class.tohfa-badge-success]="row.documentStatus === 'COMPLETE'"
-            [class.tohfa-badge-danger]="row.documentStatus !== 'COMPLETE'"
-          >
-            <span class="material-symbols-outlined icon" aria-hidden="true">{{
-              row.documentStatus === 'COMPLETE' ? 'check_circle' : 'cancel'
-            }}</span
-            >{{ row.documentStatus === 'COMPLETE' ? S.DOC_COMPLETE : S.DOC_INCOMPLETE }}
-          </span>
-        </ng-template>
-        <ng-template tohfaCell="status" let-row>
-          <span class="tohfa-badge tohfa-badge-{{ statusBadge(row).tone }} pill">
-            <span class="material-symbols-outlined icon" aria-hidden="true">{{ statusBadge(row).icon }}</span
-            >{{ statusBadge(row).label }}
-          </span>
-        </ng-template>
-        <ng-template tohfaCell="actions" let-row>
-          <a class="review" [routerLink]="['/farmer-applications', row.applicationCode]">
-            <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>{{ S.ACTION_REVIEW }}
-          </a>
-        </ng-template>
-      </tohfa-data-table>
-
-      <div class="footer" *ngIf="footerLabel() !== '' || pagerItems().length > 0">
-        <span class="range">{{ footerLabel() }}</span>
-        <div class="pager" *ngIf="pagerItems().length > 0">
-          <button type="button" [disabled]="page() <= 1" (click)="goToPage(page() - 1)">{{ S.PREV }}</button>
-          <ng-container *ngFor="let item of pagerItems()">
-            <span class="gap" *ngIf="item === null" aria-hidden="true">…</span>
-            <button
-              type="button"
-              *ngIf="item !== null"
-              [class.active]="item === page()"
-              [attr.aria-current]="item === page() ? 'page' : null"
-              (click)="goToPage(item)"
+      <!-- Applications table. The shared table renders the loaded rows; the footer below pages by cursor. -->
+      <div class="table-wrap" *ngIf="!loading() && error() === null">
+        <tohfa-data-table
+          [columns]="columns"
+          [rows]="rows()"
+          [total]="rows().length"
+          [page]="1"
+          [pageSize]="rows().length || 1"
+          [emptyMessage]="emptyMessage()"
+        >
+          <ng-template tohfaCell="applicationCode" let-row>
+            <span class="strong">{{ row.applicationCode }}</span>
+          </ng-template>
+          <ng-template tohfaCell="submittedAt" let-row>{{ row.submittedAt ? (row.submittedAt | date: 'dd MMM yyyy' : 'UTC') : S.DASH }}</ng-template>
+          <ng-template tohfaCell="documentStatus" let-row>
+            <span *ngIf="row.documentStatus === null">{{ S.DASH }}</span>
+            <span
+              *ngIf="row.documentStatus !== null"
+              class="tohfa-badge pill"
+              [class.tohfa-badge-success]="row.documentStatus === 'COMPLETE'"
+              [class.tohfa-badge-danger]="row.documentStatus !== 'COMPLETE'"
             >
-              {{ item }}
+              <span class="material-symbols-outlined icon" aria-hidden="true">{{
+                row.documentStatus === 'COMPLETE' ? 'check_circle' : 'cancel'
+              }}</span
+              >{{ row.documentStatus === 'COMPLETE' ? S.DOC_COMPLETE : S.DOC_INCOMPLETE }}
+            </span>
+          </ng-template>
+          <ng-template tohfaCell="status" let-row>
+            <span class="tohfa-badge tohfa-badge-{{ badge(row).tone }} pill">
+              <span class="material-symbols-outlined icon" aria-hidden="true">{{ badge(row).icon }}</span
+              >{{ badge(row).label }}
+            </span>
+          </ng-template>
+          <ng-template tohfaCell="actions" let-row>
+            <a class="review" *ngIf="canView" [routerLink]="['/farmer-applications', row.id]">
+              <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>{{ S.ACTION_REVIEW }}
+            </a>
+          </ng-template>
+        </tohfa-data-table>
+
+        <div class="footer" *ngIf="rows().length > 0 || hasMore()">
+          <span class="range">{{ S.showingLoaded(rows().length, hasMore()) }}</span>
+          <div class="pager">
+            <p class="inline-error" role="alert" *ngIf="loadMoreError() !== null">{{ loadMoreError() }}</p>
+            <button type="button" *ngIf="hasMore()" [disabled]="loadingMore()" (click)="loadMore()">
+              {{ loadingMore() ? S.LOADING_MORE : S.LOAD_MORE }}
             </button>
-          </ng-container>
-          <button type="button" [disabled]="page() >= lastPage()" (click)="goToPage(page() + 1)">{{ S.NEXT }}</button>
+          </div>
         </div>
       </div>
-    </div>
+    </ng-container>
 
-    <!-- Workflow (static, informational) -->
+    <!-- Workflow (static, informational): the BR-214 timeline. -->
     <section class="tohfa-card">
       <h2 class="wf-title">
         {{ S.WORKFLOW_TITLE }}
@@ -627,20 +612,23 @@ function buildPager(page: number, last: number): PagerItem[] {
     </section>
   `,
 })
-export class FarmerApplicationsListComponent {
+export class FarmerApplicationsListComponent implements OnInit {
   readonly S = S;
-  readonly pageSize = PAGE_SIZE;
 
-  readonly kpis: readonly Kpi[] = MOCK_KPIS.map((k) => ({ ...KPI_PRESENTATION[k.key], value: k.value }));
+  private readonly api = inject(AdminFarmerApplicationsService);
+  private readonly farmers = inject(FarmersService);
+  private readonly rbac = inject(RbacService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly canList = this.rbac.can(APPLICATION_PERMISSIONS.listPending);
+  readonly canView = this.rbac.can(APPLICATION_PERMISSIONS.view);
 
   readonly workflow: readonly WorkflowStep[] = [
-    { label: S.WF_PENDING_REVIEW, description: S.WF_PENDING_REVIEW_DESC, icon: 'hourglass_empty', tone: 'warning' },
-    { label: S.WF_REQUEST_DOCUMENT, description: S.WF_REQUEST_DOCUMENT_DESC, icon: 'upload_file', tone: 'info' },
+    { label: S.WF_SUBMITTED, description: S.WF_SUBMITTED_DESC, icon: 'hourglass_empty', tone: 'warning' },
+    { label: S.WF_DOCS_REVIEW, description: S.WF_DOCS_REVIEW_DESC, icon: 'description', tone: 'warning' },
+    { label: S.WF_INFO_REQUESTED, description: S.WF_INFO_REQUESTED_DESC, icon: 'upload_file', tone: 'info' },
+    { label: S.WF_FARM_VERIFICATION, description: S.WF_FARM_VERIFICATION_DESC, icon: 'travel_explore', tone: 'warning' },
     { label: S.WF_APPROVED, description: S.WF_APPROVED_DESC, icon: 'check', tone: 'success' },
-    { label: S.WF_AUDIT_SCHEDULED, description: S.WF_AUDIT_SCHEDULED_DESC, icon: 'calendar_month', tone: 'purple' },
-    { label: S.WF_AUDIT_IN_PROGRESS, description: S.WF_AUDIT_IN_PROGRESS_DESC, icon: 'search', tone: 'purple' },
-    { label: S.WF_AUDIT_COMPLETED, description: S.WF_AUDIT_COMPLETED_DESC, icon: 'task_alt', tone: 'neutral' },
-    { label: S.WF_FINAL_APPROVED, description: S.WF_FINAL_APPROVED_DESC, icon: 'task_alt', tone: 'success' },
     { label: S.WF_REJECTED, description: S.WF_REJECTED_DESC, icon: 'cancel', tone: 'danger' },
   ];
 
@@ -656,124 +644,149 @@ export class FarmerApplicationsListComponent {
     { key: 'actions', header: S.COL_ACTIONS },
   ];
 
-  readonly statusOptions = (Object.keys(STATUS_BADGE) as MockApplicationStatus[]).map((value) => ({
-    value,
-    label: STATUS_BADGE[value].label,
-  }));
-  readonly zones = MOCK_ZONES;
+  readonly statusOptions = LIST_STATUS_FILTERS.map((value) => ({ value, label: statusBadge(value).label }));
 
   readonly search = signal('');
-  readonly status = signal<MockApplicationStatus | ''>('');
-  readonly docStatus = signal<MockDocumentStatus | ''>('');
-  readonly zone = signal('');
-  readonly page = signal(1);
+  readonly status = signal<ApplicationStatus | ''>('');
+  readonly docStatus = signal<DocumentStatus | ''>('');
+  readonly zoneId = signal('');
 
-  readonly filterActive = computed(
-    () => this.search().trim() !== '' || this.status() !== '' || this.docStatus() !== '' || this.zone() !== '',
+  readonly zones = signal<ReadonlyArray<{ id: string; name: string }>>([]);
+  private readonly loaded = signal<ApplicationListDto[]>([]);
+  private readonly cursor = signal<string | null>(null);
+  readonly hasMore = signal(false);
+  readonly loading = signal(true);
+  readonly loadingMore = signal(false);
+  readonly error = signal<string | null>(null);
+  readonly loadMoreError = signal<string | null>(null);
+
+  private readonly search$ = new Subject<string>();
+  /** Bumped per request so a slow, superseded response never overwrites a newer one. */
+  private requestSeq = 0;
+
+  private readonly zoneNames = computed(() => new Map(this.zones().map((z) => [z.id, z.name])));
+
+  readonly rows = computed<ApplicationRowVm[]>(() =>
+    visibleApplications(this.loaded(), this.docStatus()).map((dto) => toApplicationRow(dto, this.zoneNames())),
   );
 
-  /** Mock rows matching the filters; with none active, the whole mock set (the 2 demo pages). */
-  private readonly matching = computed<readonly MockApplication[]>(() => {
-    const q = this.search().trim().toLowerCase();
-    const qDigits = q.replace(/\D/g, '');
-    const status = this.status();
-    const doc = this.docStatus();
-    const zone = this.zone();
-    return MOCK_APPLICATIONS.filter((a) => {
-      if (status !== '' && a.status !== status) return false;
-      if (doc !== '' && a.documentStatus !== doc) return false;
-      if (zone !== '' && a.zone !== zone) return false;
-      if (q === '') return true;
-      return (
-        a.name.toLowerCase().includes(q) ||
-        a.applicationCode.toLowerCase().includes(q) ||
-        (qDigits !== '' && a.mobile.replace(/\s/g, '').includes(qDigits))
-      );
-    });
-  });
+  readonly emptyMessage = computed(() =>
+    this.search().trim() !== '' || this.status() !== '' || this.docStatus() !== '' || this.zoneId() !== '' ? S.EMPTY : S.EMPTY_ALL,
+  );
 
-  /** Unfiltered the pager covers the design's 324 applications; filtered, only the matching mock rows. */
-  private readonly totalCount = computed(() => (this.filterActive() ? this.matching().length : MOCK_TOTAL_APPLICATIONS));
-  readonly lastPage = computed(() => Math.max(1, Math.ceil(this.totalCount() / PAGE_SIZE)));
-
-  readonly rows = computed<Array<MockApplication & { actions: null }>>(() => {
-    const start = (this.page() - 1) * PAGE_SIZE;
-    return this.matching()
-      .slice(start, start + PAGE_SIZE)
-      .map((a) => ({ ...a, actions: null }));
-  });
-
-  readonly pagerItems = computed<PagerItem[]>(() => (this.lastPage() > 1 ? buildPager(this.page(), this.lastPage()) : []));
-
-  readonly footerLabel = computed(() => {
-    if (this.filterActive()) {
-      const count = this.matching().length;
-      return count === 0 ? '' : S.showingMatching(this.rows().length, count);
+  ngOnInit(): void {
+    if (!this.canList) {
+      this.loading.set(false);
+      return;
     }
-    const first = (this.page() - 1) * PAGE_SIZE + 1;
-    return S.showing(first, Math.min(this.page() * PAGE_SIZE, MOCK_TOTAL_APPLICATIONS), MOCK_TOTAL_APPLICATIONS);
-  });
+    // Zone names for the column and the filter. A failure leaves the zone as the dash; it never
+    // blocks the list.
+    this.farmers
+      .zones()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (zones) => this.zones.set(zones.map((z) => ({ id: z.id, name: z.name }))),
+        error: () => this.zones.set([]),
+      });
+    this.search$
+      .pipe(debounceTime(SEARCH_DEBOUNCE_MS), takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.reload());
+    this.reload();
+  }
 
-  readonly emptyMessage = computed(() => (this.filterActive() ? S.EMPTY : S.EMPTY_DEMO_PAGE));
+  reload(): void {
+    const seq = ++this.requestSeq;
+    this.loading.set(true);
+    this.error.set(null);
+    this.loadMoreError.set(null);
+    this.api
+      .listQueue(listQuery(this.filters()))
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (res) => {
+          if (seq !== this.requestSeq) return;
+          this.loaded.set(res.items as ApplicationListDto[]);
+          this.cursor.set(res.page?.nextCursor ?? null);
+          this.hasMore.set(res.page?.hasMore === true && !!res.page?.nextCursor);
+          this.loading.set(false);
+        },
+        error: (err: unknown) => {
+          if (seq !== this.requestSeq) return;
+          this.loaded.set([]);
+          this.hasMore.set(false);
+          this.error.set(applicationErrorMessage(err));
+          this.loading.set(false);
+        },
+      });
+  }
+
+  loadMore(): void {
+    const cursor = this.cursor();
+    if (cursor === null || this.loadingMore()) return;
+    const seq = this.requestSeq;
+    this.loadingMore.set(true);
+    this.loadMoreError.set(null);
+    this.api
+      .listQueue(listQuery(this.filters(), cursor))
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (res) => {
+          this.loadingMore.set(false);
+          if (seq !== this.requestSeq) return;
+          this.loaded.update((rows) => appendApplications(rows, res.items as ApplicationListDto[]));
+          this.cursor.set(res.page?.nextCursor ?? null);
+          this.hasMore.set(res.page?.hasMore === true && !!res.page?.nextCursor);
+        },
+        error: (err: unknown) => {
+          this.loadingMore.set(false);
+          this.loadMoreError.set(applicationErrorMessage(err));
+        },
+      });
+  }
 
   onSearch(value: string): void {
     this.search.set(value);
-    this.page.set(1);
+    this.search$.next(value);
   }
 
-  setStatus(value: MockApplicationStatus | ''): void {
+  setStatus(value: ApplicationStatus | ''): void {
     this.status.set(value);
-    this.page.set(1);
+    this.reload();
   }
 
-  setDocStatus(value: MockDocumentStatus | ''): void {
+  /** Client-side only (no API parameter): no request. */
+  setDocStatus(value: DocumentStatus | ''): void {
     this.docStatus.set(value);
-    this.page.set(1);
   }
 
   setZone(value: string): void {
-    this.zone.set(value);
-    this.page.set(1);
+    this.zoneId.set(value);
+    this.reload();
   }
 
   resetFilters(): void {
     this.search.set('');
     this.status.set('');
     this.docStatus.set('');
-    this.zone.set('');
-    this.page.set(1);
-  }
-
-  goToPage(page: number): void {
-    if (page < 1 || page > this.lastPage() || page === this.page()) return;
-    this.page.set(page);
+    this.zoneId.set('');
+    this.reload();
   }
 
   exportCsv(): void {
-    const header = ['Application ID', 'Applicant Name', 'Mobile Number', 'Zone', 'Farming Method', 'Submitted Date', 'Document Status', 'Application Status'];
-    const lines = this.matching().map((r) => [
-      r.applicationCode,
-      r.name,
-      r.mobile,
-      r.zone,
-      r.farmingMethod,
-      r.submittedAt,
-      r.documentStatus,
-      r.status,
-    ]);
-    const csv = [header, ...lines]
-      .map((cols) => cols.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
-      .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([applicationsCsv(this.rows())], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'farmer-applications.csv';
+    a.download = S.CSV_FILE;
     a.click();
     URL.revokeObjectURL(url);
   }
 
-  statusBadge(row: Row): StatusBadge {
-    return STATUS_BADGE[(row as MockApplication).status];
+  badge(row: Row): StatusBadge {
+    return statusBadge((row as unknown as ApplicationRowVm).status);
+  }
+
+  private filters(): { status: ApplicationStatus | ''; zoneId: string; search: string } {
+    return { status: this.status(), zoneId: this.zoneId(), search: this.search() };
   }
 }

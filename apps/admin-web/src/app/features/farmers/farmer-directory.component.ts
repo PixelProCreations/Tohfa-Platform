@@ -1,119 +1,69 @@
 /**
- * Farmers Management → Farmer Directory (design SA-M3-S01).
+ * Farmers Management → Farmer Directory (design SA-M3-S01), showing what the Super Admin mobile
+ * Farmers list shows (Dev: roles/admin/screens/farmers/AdminAllFarmersScreen.tsx) as a table.
  *
- * Data comes from GET /v1/admin/farmers (cursor paged) and GET /v1/admin/farmers/summary,
- * both `farmer.profile.view_all`. Scope is enforced by the API: a Farmer Admin simply
- * receives fewer rows, so this screen never filters for security.
+ * Data: GET /v1/admin/farmers (cursor paged; search, zone, status and rating tier are all server
+ * filters) and GET /v1/admin/farmers/summary, both `farmer.profile.view_all`. Scope is enforced by
+ * the API: a scoped admin simply receives fewer rows, so this screen never filters for security.
  *
- * Spec gaps (design shows them, docs/openapi.yaml does not provide them):
- * - `AdminFarmerListItem` has no farming method and no certification status, so those
- *   columns render "—" and their filters are disabled.
- * - `listAdminFarmers` has no `kycStatus` filter, so the KYC filter is disabled rather than
- *   filtering one page client-side (which would misreport the page counts).
- * - The list is cursor paged without a total, so "of N" is shown only when no filter is
- *   active, using the summary's `totalFarmers`.
- * - No export endpoint exists yet; that control is rendered but inert. The "Farm Records" quick
- *   action opens the UI-only Farm Records list (`/farmers/farm-records`). The farmer name and the eye icon open the Farmer
- *   Details screen (`/farmers/:id`).
+ * As on mobile, an admin who sees every farmer gets eight KPI cards, the zone breakdown and Quick
+ * Access; a scoped admin gets four cards. That is read from the permission's scope, not a role name.
+ *
+ * Spec gap: `AdminFarmerListItem` carries no certification status and, on this branch, no farming
+ * type, so "Certification expired" never shows and Farming is a dash until the API sends them.
  */
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal, type OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { Subject, debounceTime, distinctUntilChanged } from 'rxjs';
+import { Subject, debounceTime, distinctUntilChanged, type Subscription } from 'rxjs';
 import { RbacService } from '../../core/rbac.service';
-import { DataTableCellDirective, DataTableComponent, type Column, type Row } from '../../shared/data-table/data-table.component';
+import { DataTableCellDirective, DataTableComponent, type Column } from '../../shared/data-table/data-table.component';
+import {
+  ACCOUNT_STATUSES,
+  RATING_TIER_CODES,
+  directoryKpis,
+  directoryQuery,
+  directoryTitle,
+  hasActiveFilters,
+  kycDisplay,
+  ratingDisplay,
+  statusDisplay,
+  tierDisplay,
+  zoneBarPercent,
+  type DirectoryFilters,
+} from './farmer-directory.logic';
 import {
   FarmersService,
   type AdminFarmerAccountStatus,
-  type AdminFarmerCertificationBadgeStatus,
-  type AdminFarmerFarmingMethod,
-  type AdminFarmerKycStatus,
   type AdminFarmerListItem,
-  type AdminFarmerListQuery,
+  type AdminFarmerRatingTierCode,
   type AdminFarmerSummary,
 } from './farmers.service';
 import { FARMERS_STRINGS as S } from './farmers.strings';
 
-type BadgeTone = 'success' | 'warning' | 'danger' | 'neutral';
-
-type FarmerRow = {
-  id: string;
-  farmerId: string;
-  name: string;
-  mobile: string;
-  zone: string | null;
-  farmingMethod: AdminFarmerFarmingMethod | null;
-  kyc: AdminFarmerKycStatus;
-  certification: AdminFarmerCertificationBadgeStatus | null;
-  rating: number | null;
-  status: AdminFarmerAccountStatus;
-  isMarketBlocked: boolean;
-  actions: null;
-};
-
-interface RowConfirmDialog {
-  row: FarmerRow;
-  kind: 'block' | 'unblock' | 'deactivate' | 'activate' | 'delete';
-  title: string;
-  body: string;
-  confirmLabel: string;
-  danger: boolean;
-}
-
-type KpiTone = 'amber' | 'success' | 'warning' | 'neutral' | 'danger';
-
-interface Kpi {
-  label: string;
-  icon: string;
-  tone: KpiTone;
-  value: (s: AdminFarmerSummary) => number;
-}
-
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 20;
 const SEARCH_DEBOUNCE_MS = 300;
 
-const STATUS_BADGE: Record<AdminFarmerAccountStatus, { label: string; tone: BadgeTone }> = {
-  ACTIVE: { label: S.STATUS_ACTIVE, tone: 'success' },
-  PENDING: { label: S.STATUS_PENDING, tone: 'warning' },
-  DISABLED: { label: S.STATUS_DISABLED, tone: 'neutral' },
-};
+type LoadState = 'loading' | 'ready' | 'error' | 'denied';
 
-const KYC_BADGE: Record<AdminFarmerKycStatus, { label: string; tone: BadgeTone }> = {
-  VERIFIED: { label: S.KYC_VERIFIED, tone: 'success' },
-  PENDING: { label: S.KYC_PENDING, tone: 'warning' },
-  REJECTED: { label: S.KYC_REJECTED, tone: 'danger' },
-};
-
-const CERT_BADGE: Record<AdminFarmerCertificationBadgeStatus, BadgeTone> = {
-  Valid: 'success',
-  'Expiring Soon': 'warning',
-  Expired: 'danger',
-};
-
-/** "+919876543210" → "98765 43210"; anything else is shown as received. */
-function formatMobile(e164: string): string {
-  const m = /^\+91(\d{5})(\d{5})$/.exec(e164);
-  return m ? `${m[1]} ${m[2]}` : e164;
-}
-
-function toRow(item: AdminFarmerListItem): FarmerRow {
+function toRow(item: AdminFarmerListItem) {
   return {
     id: item.id,
     farmerId: item.tohfaFarmerId,
     name: item.fullName,
-    mobile: formatMobile(item.mobile),
     zone: item.zone?.name ?? null,
-    farmingMethod: item.farmingMethod ?? null,
-    kyc: item.kycStatus,
-    certification: item.certificationStatus ?? null,
-    rating: item.overallRating,
-    status: item.accountStatus,
-    isMarketBlocked: item.isMarketBlocked,
+    farming: item.farmingMethod ?? null,
+    kyc: kycDisplay(item.kycStatus),
+    certExpired: item.certificationStatus === 'Expired',
+    rating: ratingDisplay(item.overallRating, item.ratingTier),
+    status: statusDisplay(item.accountStatus),
     actions: null,
   };
 }
+
+type FarmerRow = ReturnType<typeof toRow>;
 
 @Component({
   selector: 'tohfa-farmer-directory',
@@ -146,18 +96,10 @@ function toRow(item: AdminFarmerListItem): FarmerRow {
         font-weight: var(--fw-xbold);
         line-height: 1.2;
       }
-      .breadcrumb {
-        display: flex;
-        gap: var(--space-4);
+      .page-subtitle {
+        margin: var(--space-4) 0 0;
         font-size: var(--fs-cell);
         color: var(--tohfa-slate);
-      }
-      .breadcrumb a {
-        color: inherit;
-        text-decoration: none;
-      }
-      .breadcrumb a:hover {
-        color: var(--tohfa-amber);
       }
       .header-actions {
         display: flex;
@@ -170,7 +112,7 @@ function toRow(item: AdminFarmerListItem): FarmerRow {
       /* ---------- KPI row ---------- */
       .kpis {
         display: grid;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: var(--space-14);
       }
       .kpi-top {
@@ -210,15 +152,33 @@ function toRow(item: AdminFarmerListItem): FarmerRow {
         color: var(--err);
       }
 
-      /* ---------- Quick actions ---------- */
+      /* ---------- Zones + quick access ---------- */
       .section-title {
         margin: 0 0 var(--space-14);
         font-size: var(--fs-card);
         font-weight: var(--fw-xbold);
       }
+      .zone-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 4fr) auto;
+        align-items: center;
+        gap: var(--space-14);
+        padding: var(--space-6) 0;
+        font-size: var(--fs-cell);
+      }
+      .zone-track {
+        height: var(--space-8);
+        overflow: hidden;
+        background: var(--neutral-status-bg);
+        border-radius: var(--r-xs);
+      }
+      .zone-fill {
+        height: 100%;
+        background: var(--tohfa-brown);
+      }
       .quick-actions {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: var(--space-10);
       }
       .qa-tile {
@@ -252,10 +212,6 @@ function toRow(item: AdminFarmerListItem): FarmerRow {
         color: var(--tohfa-amber);
         font-size: var(--icon-nav);
       }
-      [aria-disabled='true'] {
-        cursor: default;
-      }
-
       /* ---------- Filters ---------- */
       .filters {
         display: flex;
@@ -313,9 +269,6 @@ function toRow(item: AdminFarmerListItem): FarmerRow {
         font-size: var(--icon-chevron);
         color: var(--tohfa-slate);
       }
-      .filter-pill.locked {
-        cursor: not-allowed;
-      }
       .clear-filters {
         border: none;
         background: none;
@@ -338,79 +291,6 @@ function toRow(item: AdminFarmerListItem): FarmerRow {
         display: inline-flex;
         align-items: center;
         gap: var(--space-12);
-      }
-      .row-actions button {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: 0;
-        border: none;
-        background: none;
-        color: var(--tohfa-slate);
-        cursor: pointer;
-      }
-      .row-actions button:hover {
-        color: var(--tohfa-amber);
-      }
-      .row-action-menu-wrap {
-        position: relative;
-        display: inline-flex;
-      }
-      .row-action-menu {
-        position: absolute;
-        top: calc(100% + 6px);
-        right: 0;
-        min-width: 196px;
-        background: var(--tohfa-surface);
-        border: var(--border-card);
-        border-radius: var(--r-md);
-        box-shadow: 0 12px 28px rgba(29, 36, 32, 0.14);
-        padding: 6px;
-        z-index: 30;
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-      }
-      .row-action-menu a,
-      .row-action-menu button.menu-btn {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        width: 100%;
-        padding: 8px 10px;
-        border: none;
-        background: transparent;
-        border-radius: var(--r-sm);
-        font-family: inherit;
-        font-size: var(--fs-dense);
-        font-weight: var(--fw-semi);
-        color: var(--tohfa-ink);
-        text-decoration: none;
-        white-space: nowrap;
-        justify-content: flex-start;
-        cursor: pointer;
-      }
-      .row-action-menu a .icon,
-      .row-action-menu button.menu-btn .icon {
-        font-size: 16px;
-      }
-      .row-action-menu a:hover,
-      .row-action-menu button.menu-btn:hover {
-        background: var(--tohfa-amber-tint);
-        color: var(--tohfa-brown);
-      }
-      .row-action-menu button.menu-btn.danger {
-        color: var(--err);
-      }
-      .row-action-menu button.menu-btn.danger:hover {
-        background: var(--err-bg);
-        color: var(--err);
-      }
-      .dialog-actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 10px;
-        margin-top: 18px;
       }
       .row-actions a {
         display: inline-flex;
@@ -435,242 +315,196 @@ function toRow(item: AdminFarmerListItem): FarmerRow {
         text-decoration: none;
         border-radius: var(--r-xs);
       }
-      .error {
+      .rating {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-8);
+      }
+      .cert-expired {
+        margin-left: var(--space-8);
+      }
+      .state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-14);
+        text-align: center;
+        font-size: var(--fs-cell);
+        color: var(--tohfa-slate);
+      }
+      .state .section-title,
+      .state p {
+        margin: 0;
+        color: var(--tohfa-ink);
+      }
+      .banner-error {
         margin: 0;
       }
     `,
   ],
   template: `
-    <!-- Page header -->
     <header class="page-header">
       <div>
-        <h1 class="page-title">{{ S.TITLE }}</h1>
+        <h1 class="page-title">{{ title() }}</h1>
+        <p class="page-subtitle">{{ S.SUBTITLE }}</p>
       </div>
-      <div class="header-actions">
-        <a *ngIf="fromDashboard()" routerLink="/dashboard" class="tohfa-btn tohfa-btn-secondary">
-          <span class="material-symbols-outlined icon">arrow_back</span>Back to Dashboard
+      <div class="header-actions" *ngIf="fromDashboard()">
+        <a routerLink="/dashboard" class="tohfa-btn tohfa-btn-secondary">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ S.BACK_TO_DASHBOARD }}
         </a>
-        <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="exportCsv()">
-          <span class="material-symbols-outlined icon">download</span>{{ S.BTN_EXPORT }}
-        </button>
       </div>
     </header>
 
-    <!-- KPI cards -->
-    <section class="kpis">
-      <div class="tohfa-kpi-card kpi-card" *ngFor="let kpi of kpis">
-        <div class="kpi-top">
-          <span class="tohfa-kpi-label">{{ kpi.label }}</span>
-          <span class="tohfa-kpi-chip tone-{{ kpi.tone }}">
-            <span class="material-symbols-outlined icon">{{ kpi.icon }}</span>
-          </span>
+    <section class="tohfa-card state" *ngIf="state() === 'denied'; else directory">
+      <h2 class="section-title">{{ S.NOT_AVAILABLE_TITLE }}</h2>
+      <span>{{ S.NOT_AVAILABLE_SUBTITLE }}</span>
+    </section>
+
+    <ng-template #directory>
+      <section class="kpis">
+        <div class="tohfa-kpi-card kpi-card" *ngFor="let kpi of kpis()">
+          <div class="kpi-top">
+            <span class="tohfa-kpi-label">{{ kpi.label }}</span>
+            <span class="tohfa-kpi-chip tone-{{ kpi.tone }}">
+              <span class="material-symbols-outlined icon" aria-hidden="true">{{ kpi.icon }}</span>
+            </span>
+          </div>
+          <div class="tohfa-kpi-val">{{ summary() ? kpi.value(summary()!) : S.NO_VALUE }}</div>
         </div>
-        <div class="tohfa-kpi-val">{{ summary() ? kpi.value(summary()!) : '—' }}</div>
-      </div>
-    </section>
+      </section>
 
-    <!-- Quick actions -->
-    <section class="tohfa-card">
-      <h2 class="section-title">{{ S.QUICK_ACTIONS }}</h2>
-      <div class="quick-actions">
-        <a class="qa-tile" routerLink="/farmers/farm-records">
-          <span class="material-symbols-outlined icon" aria-hidden="true">description</span>{{ S.QA_FARM_RECORDS }}
-        </a>
-        <a class="qa-tile" routerLink="/farmers/verification-compliance">
-          <span class="material-symbols-outlined icon" aria-hidden="true">verified_user</span>Verification &amp; Compliance
-        </a>
-        <a class="qa-tile" routerLink="/farmer-applications">
-          <span class="material-symbols-outlined icon">person</span>{{ S.QA_FARMERS_APPLICATIONS }}
-        </a>
-        <a *ngIf="canCreate()" class="qa-tile" routerLink="/farmers/new">
-          <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.QA_ADD_FARMER }}
-        </a>
-      </div>
-    </section>
+      <ng-container *ngIf="fullView()">
+        <section class="tohfa-card" *ngIf="zones().length > 0">
+          <h2 class="section-title">{{ S.ZONES_TITLE }}</h2>
+          <div class="zone-row" *ngFor="let z of zones()">
+            <span>{{ z.name }}</span>
+            <div class="zone-track"><div class="zone-fill" [style.width.%]="zoneBarPercent(z.ratio)"></div></div>
+            <span class="strong">{{ z.count }}</span>
+          </div>
+        </section>
 
-    <!-- Filters -->
-    <section class="tohfa-card filters">
-      <label class="search">
-        <span class="material-symbols-outlined icon">search</span>
-        <input
-          class="tohfa-input"
-          type="search"
-          maxlength="100"
-          [placeholder]="S.SEARCH_PLACEHOLDER"
-          [ngModel]="search()"
-          (ngModelChange)="onSearch($event)"
-        />
-      </label>
+        <section class="tohfa-card">
+          <h2 class="section-title">{{ S.QUICK_ACCESS }}</h2>
+          <div class="quick-actions">
+            <a class="qa-tile" routerLink="/farmers/farm-records">
+              <span class="material-symbols-outlined icon" aria-hidden="true">description</span>{{ S.QA_FARM_RECORDS }}
+            </a>
+            <a class="qa-tile" routerLink="/farmers/verification-compliance">
+              <span class="material-symbols-outlined icon" aria-hidden="true">verified_user</span>{{ S.QA_COMPLIANCE }}
+            </a>
+          </div>
+        </section>
+      </ng-container>
 
-      <label class="filter-pill">
-        <span>{{ S.FILTER_ZONE }}</span>
-        <select [ngModel]="zoneId()" (ngModelChange)="setZone($event)">
-          <option value="">{{ S.FILTER_ALL }}</option>
-          <option *ngFor="let z of summary()?.zones ?? []" [value]="z.id">{{ z.name }}</option>
-        </select>
-        <span class="material-symbols-outlined icon">expand_more</span>
-      </label>
+      <section class="tohfa-card filters">
+        <label class="search">
+          <span class="material-symbols-outlined icon" aria-hidden="true">search</span>
+          <input
+            class="tohfa-input"
+            type="search"
+            maxlength="100"
+            [placeholder]="S.SEARCH_PLACEHOLDER"
+            [attr.aria-label]="S.SEARCH_PLACEHOLDER"
+            [ngModel]="search()"
+            (ngModelChange)="onSearch($event)"
+          />
+        </label>
 
-      <label class="filter-pill">
-        <span>{{ S.FILTER_STATUS }}</span>
-        <select [ngModel]="status()" (ngModelChange)="setStatus($event)">
-          <option value="">{{ S.FILTER_ALL }}</option>
-          <option *ngFor="let s of statusOptions" [value]="s.value">{{ s.label }}</option>
-        </select>
-        <span class="material-symbols-outlined icon">expand_more</span>
-      </label>
+        <label class="filter-pill">
+          <span>{{ S.FILTER_ZONE }}</span>
+          <select [ngModel]="zoneId()" (ngModelChange)="setZone($event)">
+            <option value="">{{ S.FILTER_ALL }}</option>
+            <option *ngFor="let z of zones()" [value]="z.id">{{ z.name }}</option>
+          </select>
+          <span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
+        </label>
 
-      <label class="filter-pill">
-        <span>{{ S.FILTER_FARMING_METHOD }}</span>
-        <select [ngModel]="farmingMethod()" (ngModelChange)="setFarmingMethod($event)">
-          <option value="">{{ S.FILTER_ALL }}</option>
-          <option *ngFor="let m of farmingMethodOptions" [value]="m">{{ m }}</option>
-        </select>
-        <span class="material-symbols-outlined icon">expand_more</span>
-      </label>
+        <label class="filter-pill">
+          <span>{{ S.FILTER_STATUS }}</span>
+          <select [ngModel]="status()" (ngModelChange)="setStatus($event)">
+            <option value="">{{ S.FILTER_ALL }}</option>
+            <option *ngFor="let o of statusOptions" [value]="o.value">{{ o.label }}</option>
+          </select>
+          <span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
+        </label>
 
-      <label class="filter-pill">
-        <span>{{ S.FILTER_KYC }}</span>
-        <select [ngModel]="kycStatus()" (ngModelChange)="setKycStatus($event)">
-          <option value="">{{ S.FILTER_ALL }}</option>
-          <option *ngFor="let k of kycOptions" [value]="k.value">{{ k.label }}</option>
-        </select>
-        <span class="material-symbols-outlined icon">expand_more</span>
-      </label>
+        <label class="filter-pill">
+          <span>{{ S.FILTER_TIER }}</span>
+          <select [ngModel]="ratingTier()" (ngModelChange)="setRatingTier($event)">
+            <option value="">{{ S.FILTER_ALL }}</option>
+            <option *ngFor="let o of tierOptions" [value]="o.value">{{ o.label }}</option>
+          </select>
+          <span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
+        </label>
 
-      <label class="filter-pill">
-        <span>{{ S.FILTER_CERTIFICATION }}</span>
-        <select [ngModel]="certificationStatus()" (ngModelChange)="setCertificationStatus($event)">
-          <option value="">{{ S.FILTER_ALL }}</option>
-          <option *ngFor="let c of certificationOptions" [value]="c">{{ c }}</option>
-        </select>
-        <span class="material-symbols-outlined icon">expand_more</span>
-      </label>
+        <button *ngIf="filtered()" type="button" class="clear-filters" (click)="clearFilters()">{{ S.CLEAR_FILTERS }}</button>
+      </section>
 
-      <button type="button" class="clear-filters" (click)="clearFilters()">{{ S.CLEAR_FILTERS }}</button>
-    </section>
+      <section class="tohfa-card state" *ngIf="state() === 'loading'" role="status">{{ S.LOADING }}</section>
 
-    <p class="tohfa-banner tohfa-banner-danger error" *ngIf="loadError()" role="alert">{{ S.LOAD_ERROR }}</p>
+      <section class="tohfa-card state" *ngIf="state() === 'error'" role="alert">
+        <p>{{ S.ERROR_TITLE }}</p>
+        <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="reload()">{{ S.RETRY }}</button>
+      </section>
 
-    <!-- Directory table -->
-    <tohfa-data-table
-      [columns]="columns"
-      [rows]="rows()"
-      [total]="null"
-      [hasMore]="hasMore()"
-      [page]="page()"
-      [pageSize]="pageSize"
-      [emptyMessage]="S.EMPTY"
-      [footerLabel]="footerLabel()"
-      [prevLabel]="S.PREV"
-      [nextLabel]="S.NEXT"
-      (pageChange)="goToPage($event)"
-    >
-      <ng-template tohfaCell="farmerId" let-row>
-        <span class="strong">{{ row.farmerId }}</span>
-      </ng-template>
-      <ng-template tohfaCell="name" let-row>
-        <a class="name-link" [routerLink]="['/farmers', row.id]">{{ row.name }}</a>
-      </ng-template>
-      <ng-template tohfaCell="farmingMethod" let-row>
-        <span>{{ row.farmingMethod ?? '—' }}</span>
-      </ng-template>
-      <ng-template tohfaCell="kyc" let-row>
-        <span class="tohfa-badge tohfa-badge-{{ kycBadge(row).tone }}">{{ kycBadge(row).label }}</span>
-      </ng-template>
-      <ng-template tohfaCell="certification" let-row>
-        <span *ngIf="row.certification; else noCert" class="tohfa-badge tohfa-badge-{{ certBadgeTone(row) }}">
-          {{ row.certification }}
-        </span>
-        <ng-template #noCert>—</ng-template>
-      </ng-template>
-      <ng-template tohfaCell="rating" let-row>
-        <span class="strong" *ngIf="ratingOutOfFive(row.rating) as r; else noRating">
-          {{ r | number: '1.1-1' }}{{ S.RATING_SUFFIX }}
-        </span>
-        <ng-template #noRating>—</ng-template>
-      </ng-template>
-      <ng-template tohfaCell="status" let-row>
-        <span class="tohfa-badge tohfa-badge-{{ statusBadge(row).tone }}">{{ statusBadge(row).label }}</span>
-      </ng-template>
-      <ng-template tohfaCell="actions" let-row>
-        <span class="row-actions">
-          <a [routerLink]="['/farmers', row.id]" [title]="S.ACTION_VIEW" [attr.aria-label]="S.ACTION_VIEW">
-            <span class="material-symbols-outlined icon">visibility</span>
-          </a>
-          <a
-            *ngIf="canEdit(); else editDisabled"
-            [routerLink]="['/farmers', row.id, 'edit']"
-            [title]="S.ACTION_EDIT"
-            [attr.aria-label]="S.ACTION_EDIT"
-          >
-            <span class="material-symbols-outlined icon">edit</span>
-          </a>
-          <ng-template #editDisabled>
-            <button type="button" aria-disabled="true" [title]="S.ACTION_EDIT_NOT_PERMITTED" [attr.aria-label]="S.ACTION_EDIT">
-              <span class="material-symbols-outlined icon">edit</span>
-            </button>
+      <ng-container *ngIf="state() === 'ready'">
+        <!-- hasMore stays false: this screen appends with "Load more" instead of the table's pager. -->
+        <tohfa-data-table
+          [columns]="columns"
+          [rows]="rows()"
+          [total]="null"
+          [emptyMessage]="filtered() ? S.EMPTY_FILTERED : S.EMPTY"
+          [footerLabel]="rows().length > 0 ? S.count(rows().length) : ''"
+        >
+          <ng-template tohfaCell="farmerId" let-row>
+            <span class="strong">{{ row.farmerId }}</span>
           </ng-template>
-          <span class="row-action-menu-wrap">
-            <button
-              type="button"
-              (click)="toggleRowMenu(row.id, $event)"
-              [title]="S.ACTION_MORE"
-              [attr.aria-label]="S.ACTION_MORE"
-            >
-              <span class="material-symbols-outlined icon">more_vert</span>
-            </button>
-            <div class="row-action-menu" *ngIf="openMenuId() === row.id" (click)="$event.stopPropagation()">
-              <a [routerLink]="['/farmers', row.id]" (click)="openMenuId.set(null)">
-                <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>View Details
+          <ng-template tohfaCell="name" let-row>
+            <a class="name-link" [routerLink]="['/farmers', row.id]">{{ row.name }}</a>
+          </ng-template>
+          <ng-template tohfaCell="kyc" let-row>
+            <span class="tohfa-badge tohfa-badge-{{ row.kyc.tone }}">{{ row.kyc.label }}</span>
+            <span *ngIf="row.certExpired" class="tohfa-badge tohfa-badge-danger cert-expired">{{ S.CERT_EXPIRED }}</span>
+          </ng-template>
+          <ng-template tohfaCell="rating" let-row>
+            <span class="rating" *ngIf="row.rating; else noRating">
+              <span class="strong">{{ row.rating.score }}</span>
+              <span *ngIf="row.rating.tier" class="tohfa-badge tohfa-badge-{{ row.rating.tone }}">{{ row.rating.tier }}</span>
+            </span>
+            <ng-template #noRating>{{ S.NO_VALUE }}</ng-template>
+          </ng-template>
+          <ng-template tohfaCell="status" let-row>
+            <span class="tohfa-badge tohfa-badge-{{ row.status.tone }}">{{ row.status.label }}</span>
+          </ng-template>
+          <ng-template tohfaCell="actions" let-row>
+            <span class="row-actions">
+              <a [routerLink]="['/farmers', row.id]" [title]="S.ACTION_VIEW" [attr.aria-label]="S.ACTION_VIEW">
+                <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>
               </a>
-              <a *ngIf="canEdit()" [routerLink]="['/farmers', row.id, 'edit']" (click)="openMenuId.set(null)">
-                <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>Edit Farmer
+              <a
+                *ngIf="canEdit()"
+                [routerLink]="['/farmers', row.id, 'edit']"
+                [title]="S.ACTION_EDIT"
+                [attr.aria-label]="S.ACTION_EDIT"
+              >
+                <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>
               </a>
-              <button
-                *ngIf="canEdit()"
-                type="button"
-                class="menu-btn"
-                (click)="openRowConfirm(row, row.isMarketBlocked ? 'unblock' : 'block')"
-              >
-                <span class="material-symbols-outlined icon" aria-hidden="true">block</span>
-                {{ row.isMarketBlocked ? 'Unblock Produce List' : 'Block Produce List' }}
-              </button>
-              <button
-                *ngIf="canEdit()"
-                type="button"
-                class="menu-btn danger"
-                (click)="openRowConfirm(row, row.status === 'ACTIVE' ? 'deactivate' : 'activate')"
-              >
-                <span class="material-symbols-outlined icon" aria-hidden="true">do_not_disturb_on</span>
-                {{ row.status === 'ACTIVE' ? 'Deactivate Farmer' : 'Activate Farmer' }}
-              </button>
-              <button *ngIf="canEdit()" type="button" class="menu-btn danger" (click)="openRowConfirm(row, 'delete')">
-                <span class="material-symbols-outlined icon" aria-hidden="true">delete</span>Delete Farmer
-              </button>
-            </div>
-          </span>
-        </span>
-      </ng-template>
-    </tohfa-data-table>
-
-    <div class="tohfa-dialog-scrim" *ngIf="confirmDialog() as d" (click)="confirmDialog.set(null)">
-      <div class="tohfa-dialog" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
-        <h2 style="margin: 0 0 8px; font-size: var(--fs-title-dialog); font-weight: var(--fw-bold);">{{ d.title }}</h2>
-        <p style="margin: 0; color: var(--tohfa-slate); font-size: var(--fs-body); line-height: 1.5;">{{ d.body }}</p>
-        <div class="dialog-actions">
-          <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="confirmDialog.set(null)">Cancel</button>
+            </span>
+          </ng-template>
           <button
+            tohfaTableFooter
+            *ngIf="nextCursor() !== null"
             type="button"
-            class="tohfa-btn"
-            [ngClass]="d.danger ? 'tohfa-btn-danger-l' : 'tohfa-btn-primary-l'"
-            (click)="confirmRowAction(d)"
+            class="tohfa-btn tohfa-btn-secondary"
+            [disabled]="loadingMore()"
+            (click)="loadMore()"
           >
-            {{ d.confirmLabel }}
+            {{ loadingMore() ? S.LOADING : moreError() ? S.RETRY : S.LOAD_MORE }}
           </button>
-        </div>
-      </div>
-    </div>
+        </tohfa-data-table>
+        <p class="tohfa-banner tohfa-banner-danger banner-error" *ngIf="moreError()" role="alert">{{ S.ERROR_TITLE }}</p>
+      </ng-container>
+    </ng-template>
   `,
 })
 export class FarmerDirectoryComponent implements OnInit {
@@ -679,99 +513,68 @@ export class FarmerDirectoryComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
   private readonly searchInput = new Subject<string>();
-
-  readonly fromDashboard = signal(false);
+  /** The list request in flight; a new one replaces it so a slow old answer cannot overwrite it. */
+  private request: Subscription | undefined;
 
   readonly S = S;
-  readonly pageSize = PAGE_SIZE;
+  readonly zoneBarPercent = zoneBarPercent;
+  readonly fromDashboard = signal(false);
 
-  /** POST /admin/farmers (createAdminFarmer) is guarded by `farmer.profile.edit`; there is no separate create code. */
-  readonly canCreate = computed(() => this.rbac.can('farmer.profile.edit'));
-  /** PATCH /admin/farmers/{id} — the row pencil opens Edit Farmer Profile. */
+  /** Mobile `isFullAdmin`: the roles docs/rbac.json lets see every farmer. Layout only. */
+  readonly fullView = computed(() => this.rbac.scopeFor('farmer.profile.view_all') === 'all');
+  /** PATCH /admin/farmers/{id}: the row pencil opens Edit Farmer Profile. */
   readonly canEdit = computed(() => this.rbac.can('farmer.profile.edit'));
-
-  readonly kpis: readonly Kpi[] = [
-    { label: S.KPI_TOTAL, icon: 'groups', tone: 'amber', value: (s) => s.totalFarmers },
-    { label: S.KPI_ACTIVE, icon: 'verified', tone: 'success', value: (s) => s.activeFarmers },
-    { label: S.KPI_PENDING_APPLICATIONS, icon: 'pending_actions', tone: 'warning', value: (s) => s.pendingApplications },
-    { label: S.KPI_INACTIVE, icon: 'person_off', tone: 'neutral', value: (s) => s.inactiveFarmers },
-    { label: S.KPI_EXPIRED_CERTIFICATIONS, icon: 'error', tone: 'danger', value: (s) => s.expiredCertifications },
-  ];
+  readonly title = computed(() => directoryTitle(this.fullView()));
+  readonly kpis = computed(() => directoryKpis(this.fullView()));
 
   readonly columns: readonly Column[] = [
     { key: 'farmerId', header: S.COL_FARMER_ID },
     { key: 'name', header: S.COL_FARMER_NAME },
-    { key: 'mobile', header: S.COL_MOBILE },
     { key: 'zone', header: S.COL_ZONE },
-    { key: 'farmingMethod', header: S.COL_FARMING_METHOD },
+    { key: 'farming', header: S.COL_FARMING },
     { key: 'kyc', header: S.COL_KYC },
-    { key: 'certification', header: S.COL_CERTIFICATION },
     { key: 'rating', header: S.COL_RATING },
     { key: 'status', header: S.COL_STATUS },
     { key: 'actions', header: S.COL_ACTIONS },
   ];
 
-  readonly statusOptions = (Object.keys(STATUS_BADGE) as AdminFarmerAccountStatus[]).map((value) => ({
-    value,
-    label: STATUS_BADGE[value].label,
-  }));
-
-  readonly farmingMethodOptions: readonly AdminFarmerFarmingMethod[] = ['Natural', 'Organic', 'Biodynamic'];
-
-  readonly kycOptions = (Object.keys(KYC_BADGE) as AdminFarmerKycStatus[]).map((value) => ({
-    value,
-    label: KYC_BADGE[value].label,
-  }));
-
-  readonly certificationOptions: readonly AdminFarmerCertificationBadgeStatus[] = ['Valid', 'Expiring Soon', 'Expired'];
+  readonly statusOptions = ACCOUNT_STATUSES.map((value) => ({ value, label: statusDisplay(value).label }));
+  readonly tierOptions = RATING_TIER_CODES.map((value) => ({ value, label: tierDisplay({ code: value, label: value }).label }));
 
   readonly summary = signal<AdminFarmerSummary | null>(null);
+  readonly zones = computed(() => this.summary()?.zones ?? []);
   readonly rows = signal<FarmerRow[]>([]);
-  readonly hasMore = signal(false);
-  readonly page = signal(1);
-  readonly loadError = signal(false);
-  readonly openMenuId = signal<string | null>(null);
-  readonly confirmDialog = signal<RowConfirmDialog | null>(null);
+  readonly state = signal<LoadState>('loading');
+  readonly nextCursor = signal<string | null>(null);
+  readonly loadingMore = signal(false);
+  readonly moreError = signal(false);
 
   readonly search = signal('');
   readonly zoneId = signal('');
   readonly status = signal<AdminFarmerAccountStatus | ''>('');
-  readonly farmingMethod = signal<AdminFarmerFarmingMethod | ''>('');
-  readonly kycStatus = signal<AdminFarmerKycStatus | ''>('');
-  readonly certificationStatus = signal<AdminFarmerCertificationBadgeStatus | ''>('');
+  readonly ratingTier = signal<AdminFarmerRatingTierCode | ''>('');
 
-  /** cursors[i] fetches page i + 1; page 1 has no cursor. */
-  private cursors: Array<string | undefined> = [undefined];
-
-  readonly footerLabel = computed(() => {
-    const count = this.rows().length;
-    if (count === 0) return '';
-    const first = (this.page() - 1) * this.pageSize + 1;
-    const filtered =
-      this.search().trim() !== '' ||
-      this.zoneId() !== '' ||
-      this.status() !== '' ||
-      this.farmingMethod() !== '' ||
-      this.kycStatus() !== '' ||
-      this.certificationStatus() !== '';
-    // The list endpoint reports no total; the summary's total is only true of the unfiltered list.
-    const total = filtered ? null : (this.summary()?.totalFarmers ?? null);
-    return S.showing(first, first + count - 1, total);
-  });
+  private readonly filters = computed<DirectoryFilters>(() => ({
+    search: this.search(),
+    zoneId: this.zoneId(),
+    status: this.status(),
+    ratingTier: this.ratingTier(),
+  }));
+  readonly filtered = computed(() => hasActiveFilters(this.filters()));
 
   ngOnInit(): void {
     this.route.queryParamMap
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((params) => this.fromDashboard.set(params.get('from') === 'dashboard'));
 
-    this.service.summary().subscribe({
-      next: (s) => this.summary.set(s),
-      error: () => this.summary.set(null),
-    });
+    if (!this.rbac.can('farmer.profile.view_all')) {
+      this.state.set('denied');
+      return;
+    }
 
     this.searchInput
       .pipe(debounceTime(SEARCH_DEBOUNCE_MS), distinctUntilChanged(), takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => this.reload());
+      .subscribe(() => this.fetchFirst());
 
     this.reload();
   }
@@ -783,188 +586,71 @@ export class FarmerDirectoryComponent implements OnInit {
 
   setZone(value: string): void {
     this.zoneId.set(value);
-    this.reload();
+    this.fetchFirst();
   }
 
   setStatus(value: AdminFarmerAccountStatus | ''): void {
     this.status.set(value);
-    this.reload();
+    this.fetchFirst();
   }
 
-  setFarmingMethod(value: AdminFarmerFarmingMethod | ''): void {
-    this.farmingMethod.set(value);
-    this.reload();
-  }
-
-  setKycStatus(value: AdminFarmerKycStatus | ''): void {
-    this.kycStatus.set(value);
-    this.reload();
-  }
-
-  setCertificationStatus(value: AdminFarmerCertificationBadgeStatus | ''): void {
-    this.certificationStatus.set(value);
-    this.reload();
+  setRatingTier(value: AdminFarmerRatingTierCode | ''): void {
+    this.ratingTier.set(value);
+    this.fetchFirst();
   }
 
   clearFilters(): void {
-    this.search.set('');
-    this.searchInput.next('');
+    this.onSearch('');
     this.zoneId.set('');
     this.status.set('');
-    this.farmingMethod.set('');
-    this.kycStatus.set('');
-    this.certificationStatus.set('');
-    this.reload();
+    this.ratingTier.set('');
+    this.fetchFirst();
   }
 
-  toggleRowMenu(id: string, event: Event): void {
-    event.stopPropagation();
-    this.openMenuId.update((cur) => (cur === id ? null : id));
-  }
-
-  openRowConfirm(row: FarmerRow, kind: RowConfirmDialog['kind']): void {
-    this.openMenuId.set(null);
-    const cfg: Record<RowConfirmDialog['kind'], { title: string; body: string; confirmLabel: string; danger: boolean }> = {
-      block: {
-        title: 'Block Produce Listing?',
-        body: `Block produce listing privileges for ${row.name} (${row.farmerId})?`,
-        confirmLabel: 'Confirm Block',
-        danger: true,
-      },
-      unblock: {
-        title: 'Unblock Produce Listing?',
-        body: `Restore produce listing privileges for ${row.name} (${row.farmerId})?`,
-        confirmLabel: 'Confirm Unblock',
-        danger: false,
-      },
-      deactivate: {
-        title: 'Deactivate Farmer?',
-        body: `Deactivate account for ${row.name} (${row.farmerId})? They will no longer appear active.`,
-        confirmLabel: 'Confirm Deactivation',
-        danger: true,
-      },
-      activate: {
-        title: 'Activate Farmer?',
-        body: `Activate account for ${row.name} (${row.farmerId})?`,
-        confirmLabel: 'Confirm Activation',
-        danger: false,
-      },
-      delete: {
-        title: 'Delete Farmer?',
-        body: `Remove ${row.name} (${row.farmerId}) from the Farmers Directory?`,
-        confirmLabel: 'Delete Farmer',
-        danger: true,
-      },
-    };
-    this.confirmDialog.set({ row, kind, ...cfg[kind] });
-  }
-
-  confirmRowAction(d: RowConfirmDialog): void {
-    const after = (): void => {
-      this.confirmDialog.set(null);
-      this.service.summary().subscribe({
-        next: (s) => this.summary.set(s),
-        error: () => {},
-      });
-      this.fetch(this.page());
-    };
-    if (d.kind === 'block' || d.kind === 'unblock') {
-      this.service.toggleMarketBlock(d.row.id, d.kind === 'block').subscribe({ next: after, error: after });
-    } else if (d.kind === 'deactivate' || d.kind === 'activate') {
+  /** First load and Retry: the list, plus the summary when it is not there yet. */
+  reload(): void {
+    if (this.summary() === null) {
       this.service
-        .updateStatus(d.row.id, { action: d.kind === 'deactivate' ? 'DEACTIVATE' : 'ACTIVATE', reason: 'Updated from directory actions' })
-        .subscribe({ next: after, error: after });
-    } else {
-      this.service.remove(d.row.id).subscribe({ next: after, error: after });
+        .summary()
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({ next: (s) => this.summary.set(s), error: () => this.summary.set(null) });
     }
+    this.fetchFirst();
   }
 
-  ratingOutOfFive(raw: number | null): number | null {
-    if (raw === null) return null;
-    return raw > 5 ? raw / 20 : raw;
-  }
-
-  certBadgeTone(row: Row): BadgeTone {
-    const cert = (row as FarmerRow).certification;
-    return cert ? CERT_BADGE[cert] : 'neutral';
-  }
-
-  exportCsv(): void {
-    const header = ['Farmer ID', 'Farmer Name', 'Mobile', 'Zone', 'Farming Method', 'KYC', 'Certification', 'Rating', 'Status'];
-    const lines = this.rows().map((r) => [
-      r.farmerId,
-      r.name,
-      r.mobile,
-      r.zone ?? '',
-      r.farmingMethod ?? '',
-      KYC_BADGE[r.kyc].label,
-      r.certification ?? '',
-      r.rating !== null ? `${this.ratingOutOfFive(r.rating)?.toFixed(1)} / 5` : '—',
-      STATUS_BADGE[r.status].label,
-    ]);
-    const csv = [header, ...lines]
-      .map((cols) => cols.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
-      .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'farmers-directory.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  goToPage(page: number): void {
-    // Only pages whose cursor we hold are reachable; the table only offers those.
-    if (page < 1 || page > this.cursors.length) return;
-    this.fetch(page);
-  }
-
-  kycBadge(row: Row): { label: string; tone: BadgeTone } {
-    return KYC_BADGE[(row as FarmerRow).kyc];
-  }
-
-  statusBadge(row: Row): { label: string; tone: BadgeTone } {
-    return STATUS_BADGE[(row as FarmerRow).status];
-  }
-
-  private reload(): void {
-    this.openMenuId.set(null);
-    this.cursors = [undefined];
-    this.fetch(1);
-  }
-
-  private fetch(page: number): void {
-    const query: AdminFarmerListQuery = { limit: this.pageSize };
-    const q = this.search().trim();
-    const cursor = this.cursors[page - 1];
-    const zoneId = this.zoneId();
-    const status = this.status();
-    const farmingMethod = this.farmingMethod();
-    const kycStatus = this.kycStatus();
-    const certificationStatus = this.certificationStatus();
-    if (q !== '') query.q = q;
-    if (zoneId !== '') query.zoneId = zoneId;
-    if (status !== '') query.status = status;
-    if (farmingMethod !== '') query.farmingMethod = farmingMethod;
-    if (kycStatus !== '') query.kycStatus = kycStatus;
-    if (certificationStatus !== '') query.certificationStatus = certificationStatus;
-    if (cursor !== undefined) query.cursor = cursor;
-
-    this.service.list(query).subscribe({
-      next: (res) => {
-        this.loadError.set(false);
-        this.rows.set(res.items.map(toRow));
-        this.page.set(page);
-        this.hasMore.set(res.page.hasMore);
-        this.cursors = this.cursors.slice(0, page);
-        if (res.page.hasMore && res.page.nextCursor !== null) this.cursors.push(res.page.nextCursor);
-      },
-      error: () => {
-        this.loadError.set(true);
-        this.rows.set([]);
-        this.hasMore.set(false);
-      },
+  loadMore(): void {
+    const cursor = this.nextCursor();
+    if (cursor === null || this.loadingMore()) return;
+    this.loadingMore.set(true);
+    this.moreError.set(false);
+    this.fetch(cursor, () => {
+      this.loadingMore.set(false);
+      this.moreError.set(true);
     });
+  }
+
+  private fetchFirst(): void {
+    this.state.set('loading');
+    this.rows.set([]);
+    this.nextCursor.set(null);
+    this.loadingMore.set(false);
+    this.moreError.set(false);
+    this.fetch(undefined, (err) => this.state.set((err as { status?: number } | null)?.status === 403 ? 'denied' : 'error'));
+  }
+
+  private fetch(cursor: string | undefined, onError: (err: unknown) => void): void {
+    this.request?.unsubscribe();
+    this.request = this.service
+      .list(directoryQuery(this.filters(), PAGE_SIZE, cursor))
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (res) => {
+          this.rows.update((rows) => [...rows, ...res.items.map(toRow)]);
+          this.nextCursor.set(res.page.hasMore ? res.page.nextCursor : null);
+          this.loadingMore.set(false);
+          this.state.set('ready');
+        },
+        error: onError,
+      });
   }
 }

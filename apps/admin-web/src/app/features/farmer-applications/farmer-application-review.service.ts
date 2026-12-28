@@ -164,8 +164,9 @@ export class FarmerApplicationReviewService {
   /**
    * POST .../request-info with the BR-217 checklist (`farmer.application.request_info`). The spec
    * makes `items` required; the older `AdminFarmerApplicationsService.requestInfo` does not send it.
+   * `requiredSteps` re-opens those wizard steps, as the mobile Request More Info screen sends it.
    */
-  requestInfo(id: string, body: { items: InfoRequestItem[]; message: string }): Observable<unknown> {
+  requestInfo(id: string, body: { items: InfoRequestItem[]; message: string; requiredSteps?: number[] }): Observable<unknown> {
     return this.http.post(`${this.base(id)}/request-info`, body, this.idem());
   }
 

@@ -13,6 +13,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import type { RoleCode, ScopeLevel } from '@tohfa/shared-types';
+import { canAny, navPermissions, type NavAccess } from './nav-access.logic';
 
 export interface RbacPermission {
   code: string;
@@ -107,8 +108,13 @@ export class RbacService {
     );
   }
 
-  firstAllowedPath(routes: readonly { path: string; permission: string }[]): string {
-    const allowed = routes.find((r) => this.can(r.permission));
+  /** True when any one of the route's codes is granted. */
+  canOpen(route: NavAccess): boolean {
+    return canAny(navPermissions(route), (code) => this.can(code));
+  }
+
+  firstAllowedPath(routes: readonly ({ path: string } & NavAccess)[]): string {
+    const allowed = routes.find((r) => this.canOpen(r));
     return allowed ? `/${allowed.path}` : '/farmer-applications';
   }
 }

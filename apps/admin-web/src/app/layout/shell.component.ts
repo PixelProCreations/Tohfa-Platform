@@ -1,7 +1,7 @@
 /**
  * Application shell matching the TOHFA Admin Dashboard Desktop Design System:
  * - 244px fixed gradient sidebar (#5C3410 to #8A4E15)
- * - 72px fixed surface header with greeting, role pill, notifications, and profile menu
+ * - 72px fixed surface header with organisation name, role pill, notifications, and profile menu
  * - Scrolling content canvas on cream background (#F7F5EE)
  */
 import { CommonModule } from '@angular/common';
@@ -12,8 +12,10 @@ import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } fro
 import type { RoleCode } from '@tohfa/shared-types';
 import { NAV, type NavRoute } from '../app.routes';
 import { AuthService } from '../core/auth.service';
+import { canAny, navPermissions, WAREHOUSE_READ_ACCESS } from '../core/nav-access.logic';
 import { RbacService } from '../core/rbac.service';
 import { customersNavSection } from '../features/customers/customers.logic';
+import { DashboardHomeService } from '../features/dashboard/dashboard-home.service';
 import { unreadBadgeText } from '../features/notifications/notifications.logic';
 import { NotificationsStore } from '../features/notifications/notifications.store';
 import { reportsNavItem } from '../features/reports/reports-views.logic';
@@ -345,8 +347,8 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
         min-width: 0;
       }
 
-      .header-greeting-title,
-      .header-greeting-sub {
+      .header-org-title,
+      .header-org-sub {
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -356,7 +358,7 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
         flex-shrink: 0;
       }
 
-      .header-greeting-title {
+      .header-org-title {
         font-size: 18px;
         font-weight: 700;
         color: var(--tohfa-ink, #1D2420);
@@ -364,7 +366,7 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
         line-height: 1.2;
       }
 
-      .header-greeting-sub {
+      .header-org-sub {
         font-size: 12px;
         font-weight: 500;
         color: var(--tohfa-slate, #5C6B63);
@@ -838,18 +840,7 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
             </button>
 
             <div class="nav-sub-list" *ngIf="purchasesExpanded()">
-              <a [routerLink]="['/purchases']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
-              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'new_sale' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">New Sale</a>
-              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'select_products' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Select Products</a>
-              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'payment' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Payment</a>
-              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'sale_detail' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Sale Details</a>
-              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'horeca_b2b' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create HORECA & B2B Order</a>
               <a [routerLink]="['/purchases']" [queryParams]="{ view: 'orders' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Purchase & Sales Orders</a>
-              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'order_detail', id: 'ORD-1024' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Order Details (ORD-1024)</a>
-              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'po_detail' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Purchase Order Details</a>
-              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'gr_detail' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Goods Receipt Details</a>
-              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'market_day_sales' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Market Day Sales</a>
-              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'invoices' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Billing & Invoices</a>
             </div>
 </div>
           </ng-container>
@@ -875,13 +866,12 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
 
               <div class="nav-sub-list" *ngIf="inventoryExpanded()">
                 <a [routerLink]="['/inventory']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
-                <a *ngIf="can('inventory.batch.view')" [routerLink]="['/inventory/overview']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Stock Overview</a>
                 <a *ngIf="can('inventory.batch.view')" [routerLink]="['/inventory/stock']" [queryParams]="{ tab: 'stock' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Stock List &amp; Batches</a>
                 <a [routerLink]="['/inventory/stock']" [queryParams]="{ tab: 'ledger' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Stock Ledger</a>
                 <a *ngIf="can('inventory.stock_verification.perform')" [routerLink]="['/inventory/stock']" [queryParams]="{ tab: 'verify' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Stock Verification</a>
-                <a *ngIf="can('inventory.stock_verification.perform')" [routerLink]="['/inventory/stock/count']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Physical Count</a>
+                <a *ngIf="can('inventory.stock_adjustment.create')" [routerLink]="['/inventory/adjustments']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Stock Adjustments</a>
                 <a *ngIf="can('inventory.batch.view')" [routerLink]="['/inventory/storage-locations']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Storage Locations</a>
-                <a *ngIf="can('warehouse.all.view')" [routerLink]="['/inventory/capacity']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Warehouse Capacity</a>
+                <a *ngIf="canAnyOf(warehouseReadCodes)" [routerLink]="['/inventory/capacity']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Warehouse Capacity</a>
                 <a *ngIf="can('warehouse.all.view')" [routerLink]="['/warehouses']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Warehouses</a>
                 <a *ngIf="can('transfer.inter_warehouse.view')" [routerLink]="['/transfers']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Inter-Warehouse Transfers</a>
                 <a *ngIf="can('inventory.goods_receipt.record')" [routerLink]="['/goods-receipts']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Receive Goods</a>
@@ -1231,7 +1221,7 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
           </span>
 
           <span class="nav-link-text">{{ item.label }}</span>
-          <span *ngIf="item.badge" class="nav-badge">{{ item.badge }}</span>
+          <span *ngIf="navBadge(item) as badge" class="nav-badge">{{ badge }}</span>
         </a>
       </ng-container>
     </nav>
@@ -1246,8 +1236,9 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
     <!-- FIXED TOP HEADER -->
     <header class="top-header">
       <div class="header-left">
-        <h1 class="header-greeting-title">Good Morning, {{ activeRoleDisplay() }}</h1>
-        <p class="header-greeting-sub">Nilgiris Horticulture Organic Farmers Association · {{ headerScope() }}</p>
+        <!-- The greeting belongs to the dashboard hero, as on mobile. -->
+        <p class="header-org-title">Nilgiris Horticulture Organic Farmers Association</p>
+        <p class="header-org-sub">{{ headerScope() }}</p>
       </div>
 
       <div class="header-right">
@@ -1362,7 +1353,7 @@ export class ShellComponent {
   readonly logoutPrompt = inject(LogoutPromptService);
 
   /**
-   * The active route's `data.title`, shown after the org name in the header ("… · Zone
+   * The active route's `data.title`, shown under the org name in the header ("Zone
    * Management"). Routes without a title keep the platform-wide wording.
    */
   private readonly pageTitle = signal(this.activeTitle());
@@ -1499,7 +1490,7 @@ export class ShellComponent {
   /** Recomputes whenever active roles change */
   readonly visibleNav = computed<readonly NavRoute[]>(() => {
     this.rbac.activeRoles();
-    return NAV.filter((item) => this.rbac.can(item.permission));
+    return NAV.filter((item) => this.rbac.canOpen(item));
   });
 
   readonly profileInitials = computed(() => {
@@ -1513,6 +1504,12 @@ export class ShellComponent {
     }
     return role.slice(0, 2).toUpperCase();
   });
+
+  private readonly home = inject(DashboardHomeService);
+  /** The live count beside a nav item, or null for no badge (unknown, zero or not permitted). */
+  navBadge(item: NavRoute): string | null {
+    return item.badge === 'pendingApprovals' ? this.home.pendingApprovalsBadge() : null;
+  }
 
   private readonly notificationsStore = inject(NotificationsStore);
   /** The bell badge text, or null for no badge (zero, not loaded, failed or not allowed). */
@@ -1544,6 +1541,13 @@ export class ShellComponent {
   can(permission: string): boolean {
     this.rbac.activeRoles();
     return this.rbac.can(permission);
+  }
+
+  readonly warehouseReadCodes = navPermissions(WAREHOUSE_READ_ACCESS);
+
+  canAnyOf(codes: readonly string[]): boolean {
+    this.rbac.activeRoles();
+    return canAny(codes, (code) => this.rbac.can(code));
   }
 
   canMutate(permission: string): boolean {
@@ -1762,7 +1766,7 @@ export class ShellComponent {
     const matchedNav = NAV.find(
       (item) => currentPath === item.path || currentPath.startsWith(item.path + '/'),
     );
-    if (matchedNav && !this.rbac.can(matchedNav.permission)) {
+    if (matchedNav && !this.rbac.canOpen(matchedNav)) {
       void this.router.navigate([this.rbac.firstAllowedPath(NAV)]);
     }
   }
