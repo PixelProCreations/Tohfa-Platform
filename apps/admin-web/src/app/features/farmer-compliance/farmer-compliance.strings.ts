@@ -6,7 +6,10 @@ export const FARMER_COMPLIANCE_STRINGS = {
   CRUMB_FARMERS: 'Farmers Management',
   CRUMB_CURRENT: 'Verification & Compliance',
   BTN_EXPORT: 'Export',
-  NOT_AVAILABLE_YET: 'Not available yet',
+  LOADING: 'Loading certifications…',
+  RETRY: 'Retry',
+  PROMPT_UNVERIFY_REASON: 'Reason for marking this certificate unverified (5-500 characters):',
+  UNVERIFY_REASON_SHORT: 'A reason of at least 5 characters is required.',
 
   KPI_TOTAL: 'Total Certifications',
   KPI_VERIFIED: 'Verified',
@@ -25,9 +28,9 @@ export const FARMER_COMPLIANCE_STRINGS = {
   STATUS_EXPIRED: 'Expired',
   STATUS_VERIFIED: 'Verified',
   STATUS_PENDING: 'Pending',
-  STATUS_EXPIRING_SOON: 'Expiring Soon',
+  STATUS_REJECTED: 'Rejected',
 
-  ACTION_VERIFY_PORTAL: 'Verify on Portal',
+  ACTION_VIEW_DOCUMENT: 'View Document',
   ACTION_MARK_VERIFIED: 'Mark Verified',
   ACTION_MARK_UNVERIFIED: 'Mark Unverified',
   ACTION_BLOCK_LISTINGS: 'Block Listings',
@@ -36,6 +39,7 @@ export const FARMER_COMPLIANCE_STRINGS = {
   EMPTY: 'No certifications found.',
   PREV: 'Previous',
   NEXT: 'Next',
+  markedNotice: (farmer: string, certNo: string, status: string): string => `${farmer} (${certNo}) marked ${status}.`,
   showing: (first: number, last: number, total: number): string =>
     total === 0 ? 'Showing 0 of 0 certifications' : `Showing ${first}–${last} of ${total} certifications`,
 } as const;

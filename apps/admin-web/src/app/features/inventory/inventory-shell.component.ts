@@ -17,24 +17,26 @@
  * - Verify (design 27): `tohfa-stock-verify-tab` (`inventory.stock_verification.perform` — the spec
  *   has no separate view code).
  *
- * Ledger and Verify share the warehouse chip select drawn above the tab row.
- * Stock, Ledger and Verify currently run on MOCK data (StockTabsService); no API calls.
+ * Ledger and Verify share the warehouse chip select drawn above the tab row; it opens on every
+ * warehouse, or on a Sub Warehouse Admin's own. `?batchId=` narrows the Ledger tab to one batch, and
+ * `?verificationId=` shows that count's Variance Review (mobile M3S12) in the Verify tab.
  */
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, ViewChild, computed, inject, signal, type OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { forkJoin } from 'rxjs';
 import { RbacService } from '../../core/rbac.service';
 import { AllocationDashboardComponent } from './allocation-dashboard.component';
 import { ALLOCATION_STRINGS as A } from './allocation.strings';
 import { ALLOCATION_STYLES } from './allocation.styles';
+import { ReadableWarehousesService } from './readable-warehouses.service';
 import { StockLedgerTabComponent } from './stock-ledger-tab.component';
 import { StockListTabComponent } from './stock-list-tab.component';
-import { stockKpis, toStockRows, type StockItem, type StockWarehouse } from './stock-tabs.logic';
+import { parseWarehouseParam, resolveWarehouseParam, type StockKpis, type StockWarehouse } from './stock-tabs.logic';
 import { StockTabsService } from './stock-tabs.service';
 import { STOCK_TABS_STRINGS as S } from './stock-tabs.strings';
+import { StockVarianceReviewComponent } from './stock-variance-review.component';
 import { StockVerifyTabComponent } from './stock-verify-tab.component';
 
 export type InventoryTab = 'stock' | 'ledger' | 'allocation' | 'verify';
@@ -62,7 +64,7 @@ const isTab = (v: unknown): v is InventoryTab => TABS.some((t) => t.key === v);
 interface Kpi {
   icon: string;
   label: string;
-  value: number;
+  value: number | null;
   tone: 'amber' | 'ok' | 'warn' | 'err';
 }
 
@@ -76,6 +78,7 @@ interface Kpi {
     StockListTabComponent,
     StockLedgerTabComponent,
     StockVerifyTabComponent,
+    StockVarianceReviewComponent,
     AllocationDashboardComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -161,7 +164,7 @@ interface Kpi {
   template: `
     <div class="page">
       <header class="page-head">
-        <a routerLink="/inventory" class="back-tile" aria-label="Back to Inventory" title="Back to Inventory">
+        <a routerLink="/inventory" class="back-tile" [attr.aria-label]="S.BACK_TO_INVENTORY" [attr.title]="S.BACK_TO_INVENTORY">
           <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
         </a>
         <span class="head-chip"><span class="material-symbols-outlined" aria-hidden="true">{{ current().headIcon }}</span></span>
@@ -176,10 +179,11 @@ interface Kpi {
             <span class="material-symbols-outlined" aria-hidden="true">add</span>{{ S.ADD_STOCK }}
           </a>
         </div>
-        <label class="wh-chip head-actions" *ngIf="activeTab() === 'ledger' || activeTab() === 'verify'">
+        <label class="wh-chip head-actions" *ngIf="activeTab() === 'ledger' || (activeTab() === 'verify' && verificationId() === '')">
           <span class="material-symbols-outlined" aria-hidden="true">home</span>
           <span class="visually-hidden">{{ S.WAREHOUSE_SELECT }}</span>
           <select [ngModel]="warehouseId()" (ngModelChange)="warehouseId.set($event)">
+            <option *ngIf="selection.showAll" value="">{{ S.ALL_WAREHOUSES }}</option>
             <option *ngFor="let w of warehouses()" [value]="w.id">{{ w.name }}</option>
           </select>
         </label>
@@ -199,7 +203,7 @@ interface Kpi {
           <span class="kpi-chip" [ngClass]="k.tone" aria-hidden="true"><span class="material-symbols-outlined">{{ k.icon }}</span></span>
           <span>
             <span class="kpi-label">{{ k.label }}</span>
-            <span class="kpi-value">{{ k.value }}</span>
+            <span class="kpi-value">{{ k.value ?? S.NONE }}</span>
           </span>
         </li>
       </ul>
@@ -219,11 +223,16 @@ interface Kpi {
         </button>
       </nav>
 
-      <ng-container [ngSwitch]="activeTab()">
-        <tohfa-stock-list-tab *ngSwitchCase="'stock'"></tohfa-stock-list-tab>
-        <tohfa-stock-ledger-tab *ngSwitchCase="'ledger'" [warehouseId]="warehouseId()" [warehouseName]="warehouseName()"></tohfa-stock-ledger-tab>
+      <p *ngIf="visibleTabs.length === 0" class="tohfa-banner tohfa-banner-warning" role="alert">{{ S.NO_PERMISSION }}</p>
+      <ng-container *ngIf="visibleTabs.length > 0" [ngSwitch]="activeTab()">
+        <tohfa-stock-list-tab *ngSwitchCase="'stock'" [warehouses]="warehouses()" [warehouseId]="stockWarehouseId()" (kpisChange)="stockKpis.set($event)"></tohfa-stock-list-tab>
+        <tohfa-stock-ledger-tab *ngSwitchCase="'ledger'" [warehouseId]="warehouseId()" [batchId]="batchId()" [warehouses]="warehouses()"
+          (clearBatch)="select('ledger')"></tohfa-stock-ledger-tab>
         <tohfa-allocation-dashboard *ngSwitchCase="'allocation'"></tohfa-allocation-dashboard>
-        <tohfa-stock-verify-tab *ngSwitchCase="'verify'" [warehouseId]="warehouseId()"></tohfa-stock-verify-tab>
+        <ng-container *ngSwitchCase="'verify'">
+          <tohfa-stock-variance-review *ngIf="verificationId(); else counts" [verificationId]="verificationId()" [warehouses]="warehouses()"></tohfa-stock-variance-review>
+          <ng-template #counts><tohfa-stock-verify-tab [warehouseId]="warehouseId()"></tohfa-stock-verify-tab></ng-template>
+        </ng-container>
       </ng-container>
     </div>
   `,
@@ -248,19 +257,27 @@ export class InventoryShellComponent implements OnInit {
   readonly activeTab = signal<InventoryTab>(this.visibleTabs[0]?.key ?? 'stock');
   readonly current = computed(() => TABS.find((t) => t.key === this.activeTab()) ?? TABS[0]!);
 
+  /** Empty when they could not be read: the screens then show a dash for the name. */
   readonly warehouses = signal<readonly StockWarehouse[]>([]);
-  readonly warehouseId = signal('');
-  readonly warehouseName = computed(() => this.warehouses().find((w) => w.id === this.warehouseId())?.name ?? '');
+  /** The chip select on Ledger and Verify; empty means every warehouse. */
+  readonly selection = inject(ReadableWarehousesService).selection();
+  readonly warehouseId = signal(this.selection.initialId);
+  /** From `?warehouseId=` (the Warehouses list links here); null when absent or not a uuid. */
+  private readonly requestedWarehouse = signal<string | null>(null);
+  /** What the Stock tab's own warehouse filter opens on: '' leaves it at its default. */
+  readonly stockWarehouseId = signal('');
+  readonly batchId = signal('');
+  readonly verificationId = signal('');
 
-  private readonly stockItems = signal<readonly StockItem[]>([]);
-  private readonly lowThresholdKg = signal<string | null>(null);
+  /** Emitted by the Stock tab once its figures are known. */
+  readonly stockKpis = signal<StockKpis | null>(null);
   readonly kpis = computed<Kpi[]>(() => {
-    const k = stockKpis(toStockRows(this.stockItems(), this.lowThresholdKg()));
+    const k = this.stockKpis();
     return [
-      { icon: 'inventory_2', label: S.KPI_TOTAL, value: k.total, tone: 'amber' },
-      { icon: 'eco', label: S.KPI_HEALTHY, value: k.healthy, tone: 'ok' },
-      { icon: 'warning', label: S.KPI_LOW, value: k.low, tone: 'warn' },
-      { icon: 'cancel', label: S.KPI_OUT, value: k.out, tone: 'err' },
+      { icon: 'inventory_2', label: S.KPI_TOTAL, value: k?.total ?? null, tone: 'amber' },
+      { icon: 'eco', label: S.KPI_HEALTHY, value: k?.healthy ?? null, tone: 'ok' },
+      { icon: 'warning', label: S.KPI_LOW, value: k?.low ?? null, tone: 'warn' },
+      { icon: 'cancel', label: S.KPI_OUT, value: k?.out ?? null, tone: 'err' },
     ];
   });
 
@@ -269,27 +286,33 @@ export class InventoryShellComponent implements OnInit {
       const requested = q.get('tab') ?? this.route.snapshot.data['tab'];
       const tab = isTab(requested) && this.visibleTabs.some((t) => t.key === requested) ? requested : this.activeTab();
       this.activeTab.set(tab);
+      this.batchId.set(q.get('batchId') ?? '');
+      this.verificationId.set(q.get('verificationId') ?? '');
+      this.requestedWarehouse.set(parseWarehouseParam(q.get('warehouseId')));
+      this.applyRequestedWarehouse();
     });
 
-    forkJoin({
-      warehouses: this.stock.listWarehouses(),
-      defaultWarehouseId: this.stock.getDefaultWarehouseId(),
-      items: this.stock.listStock(),
-      threshold: this.stock.getLowStockThresholdKg(),
-    })
+    this.stock
+      .listWarehouses()
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((d) => {
-        this.warehouses.set(d.warehouses);
-        this.warehouseId.set(d.defaultWarehouseId);
-        this.stockItems.set(d.items);
-        this.lowThresholdKg.set(d.threshold);
+      .subscribe((list) => {
+        this.warehouses.set(list);
+        this.applyRequestedWarehouse();
       });
+  }
+
+  private applyRequestedWarehouse(): void {
+    const requested = this.requestedWarehouse();
+    if (requested === null) return;
+    const id = resolveWarehouseParam(requested, this.warehouseId(), this.selection, this.warehouses());
+    this.warehouseId.set(id);
+    this.stockWarehouseId.set(id);
   }
 
   select(tab: InventoryTab): void {
     void this.router.navigate([], {
       relativeTo: this.route,
-      queryParams: { tab },
+      queryParams: { tab, batchId: null, verificationId: null },
       queryParamsHandling: 'merge',
       replaceUrl: true,
     });

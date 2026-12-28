@@ -2,8 +2,8 @@
  * Inventory & Warehouse → Warehouse Capacity: storage utilization across all warehouses, storage
  * areas and locations (BR-66: capacity figures are derived from used / capacity, never stored).
  *
- * DATA IS MOCK for now, served by `WarehouseCapacityService` (see that file for the real
- * docs/openapi.yaml endpoints and the spec gaps). Percentages and sums are computed by
+ * Data is live, served by `WarehouseCapacityService` (see that file and
+ * warehouse-storage-data.service.ts for the endpoints and what the API cannot supply). Percentages and sums are computed by
  * warehouse-capacity.logic.ts; bars at or above the BR-131 threshold are drawn in the error tone.
  */
 import { CommonModule } from '@angular/common';
@@ -18,7 +18,6 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { forkJoin } from 'rxjs';
 import { RbacService } from '../../core/rbac.service';
 import {
   DataTableCellDirective,
@@ -37,8 +36,6 @@ import {
   type BreakdownRow,
   type CapacityArea,
   type ComparisonRow,
-  type SectionCell,
-  type StorageKind,
   type WarehouseCapacity,
 } from './warehouse-capacity.logic';
 import { WarehouseCapacityService } from './warehouse-capacity.service';
@@ -46,8 +43,8 @@ import { WAREHOUSE_CAPACITY_STRINGS as S } from './warehouse-capacity.strings';
 
 const LOCATIONS_ROUTE = '/inventory/storage-locations';
 
-/** Material Symbols drawn for each storage kind on the side cards. */
-const KIND_ICON: Readonly<Record<StorageKind, string>> = { COLD: 'ac_unit', DRY: 'inventory_2' };
+/** Material Symbol drawn on each side-card line. */
+const LINE_ICON = 'inventory_2';
 
 interface Kpi {
   icon: string;
@@ -342,7 +339,10 @@ interface Kpi {
       <h1 class="page-title">{{ S.TITLE }}</h1>
     </header>
 
-    <p class="tohfa-banner tohfa-banner-warning" *ngIf="loadError()" role="alert">{{ S.LOAD_ERROR }}</p>
+    <p class="tohfa-banner tohfa-banner-warning" *ngIf="loadError()" role="alert">
+      {{ S.LOAD_ERROR }}
+      <button type="button" class="tohfa-btn tohfa-btn-outline-amber" (click)="load()">{{ S.RETRY }}</button>
+    </p>
 
     <ul class="kpis" [attr.aria-label]="S.KPI_REGION">
       <li class="tohfa-kpi-card kpi" *ngFor="let k of kpis()">
@@ -413,7 +413,7 @@ interface Kpi {
         <ul class="lines">
           <li class="line" *ngFor="let a of asAreas(lines)">
             <span class="line-label">
-              <span class="material-symbols-outlined icon" aria-hidden="true">{{ kindIcon[a.kind] }}</span>{{ a.label }}
+              <span class="material-symbols-outlined icon" aria-hidden="true">{{ lineIcon }}</span>{{ a.label }}
             </span>
             <span class="line-pct">{{ pct(a.percent) }}</span>
             <span class="bar" aria-hidden="true">
@@ -448,12 +448,7 @@ interface Kpi {
             <span class="material-symbols-outlined icon" aria-hidden="true">location_on</span>{{ row.name }}
           </span>
         </ng-template>
-        <ng-template tohfaCell="cold" let-row>
-          <span class="tohfa-badge tohfa-badge-info">{{ section(brk(row).cold) }}</span>
-        </ng-template>
-        <ng-template tohfaCell="dry" let-row>
-          <span class="tohfa-badge tohfa-badge-warning">{{ section(brk(row).dry) }}</span>
-        </ng-template>
+        <ng-template tohfaCell="locationCount" let-row><span class="strong">{{ row.locationCount }}</span></ng-template>
         <ng-template tohfaCell="percent" let-row>
           <span class="tohfa-badge tohfa-badge-amber-tint">{{ pct(brk(row).percent) }}</span>
         </ng-template>
@@ -486,7 +481,7 @@ export class WarehouseCapacityComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
 
   readonly S = S;
-  readonly kindIcon = KIND_ICON;
+  readonly lineIcon = LINE_ICON;
   readonly locationsRoute = LOCATIONS_ROUTE;
   // UI gating only; the route guard and the API re-check (inventory.batch.view, BR-125).
   readonly canViewLocations = this.rbac.can('inventory.batch.view');
@@ -516,8 +511,7 @@ export class WarehouseCapacityComponent implements OnInit {
   readonly breakdownColumns: readonly Column[] = [
     { key: 'sno', header: S.COL_SNO },
     { key: 'name', header: S.COL_WAREHOUSE },
-    { key: 'cold', header: S.COL_COLD },
-    { key: 'dry', header: S.COL_DRY },
+    { key: 'locationCount', header: S.COL_LOCATIONS },
     { key: 'percent', header: S.COL_TOTAL_UTILIZATION },
     { key: 'availableGrams', header: S.COL_AVAILABLE },
     { key: 'status', header: S.COL_STATUS },
@@ -543,17 +537,20 @@ export class WarehouseCapacityComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    forkJoin({
-      warehouses: this.service.listWarehouses(),
-      threshold: this.service.getThresholdPercent(),
-      areas: this.service.listStorageAreas(),
-      locations: this.service.listLocations(),
-    })
+    this.load();
+  }
+
+  /** Loads (or retries) the capacity figures; the error banner offers a retry. */
+  load(): void {
+    this.loading.set(true);
+    this.loadError.set(false);
+    this.service
+      .load()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (d) => {
           this.warehouses.set(d.warehouses);
-          this.threshold.set(d.threshold);
+          this.threshold.set(d.thresholdPercent);
           this.areas.set(d.areas);
           this.locations.set(d.locations);
           this.loading.set(false);
@@ -590,15 +587,11 @@ export class WarehouseCapacityComponent implements OnInit {
     return barWidthPercent(p);
   }
 
-  fmt(grams: number): string {
-    return formatKg(grams);
+  fmt(grams: number | null): string {
+    return grams === null ? S.NOT_AVAILABLE : formatKg(grams);
   }
 
   kg(grams: unknown): string {
     return typeof grams === 'number' ? S.kg(formatKg(grams)) : S.NOT_AVAILABLE;
-  }
-
-  section(cell: SectionCell | null): string {
-    return cell === null ? S.NOT_AVAILABLE : S.section(formatKg(cell.capacityGrams), this.pct(cell.percent));
   }
 }

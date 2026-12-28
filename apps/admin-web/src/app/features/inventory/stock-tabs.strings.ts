@@ -1,11 +1,12 @@
 /**
- * UI string catalogue for the inventory shell's Stock, Ledger and Verify tabs and the Stock
- * Physical Count & Adjustment screen (designs 25-28). Per root CLAUDE.md §2.7 strings do not live
- * in components. Tab labels and the Allocation tab's strings stay in allocation.strings.ts.
+ * UI string catalogue for the inventory shell's Stock, Ledger and Verify tabs, the movement detail,
+ * the variance review and the Physical Count screen (designs 25-28). Per root CLAUDE.md §2.7
+ * strings do not live in components. Tab labels and the Allocation tab's strings stay in
+ * allocation.strings.ts. The count, review and low-stock wording is the mobile app's.
  */
 import { INVENTORY_DASHBOARD_STRINGS as D } from './inventory-dashboard.strings';
-import type { StockHealth, LedgerRefKind, MovementType, VerificationDisplay } from './stock-tabs.logic';
-import type { AdjustmentReason, CountChecklistItem, TimelineStep } from './stock-tabs.mock';
+import type { LedgerRefKind, StockHealth } from './stock-tabs.logic';
+import type { CountDraftError, VerificationDisplay } from './stock-verification.logic';
 
 const HEALTH: Readonly<Record<StockHealth, string>> = {
   HEALTHY: 'Healthy Stock',
@@ -13,18 +14,24 @@ const HEALTH: Readonly<Record<StockHealth, string>> = {
   OUT: 'Out of Stock',
 };
 
-const MOVEMENT_FILTER: Readonly<Record<MovementType, string>> = {
+const MOVEMENT: Readonly<Record<string, string>> = {
   RECEIPT: 'Receipt',
-  DISPATCH: 'Dispatch',
-  ALLOCATION_ONLINE: 'Allocation (Online)',
-  RESERVATION_HOLD: 'Reservation Hold',
+  SALE: 'Sale',
+  TRANSFER_OUT: 'Transfer out',
+  TRANSFER_IN: 'Transfer in',
+  ADJUSTMENT: 'Adjustment',
+  WASTAGE: 'Wastage',
+  RETURN_IN: 'Return',
+  RESERVATION: 'Reservation',
+  RELEASE: 'Release',
 };
 
-const REF_PREFIX: Readonly<Record<LedgerRefKind, string>> = {
-  BATCH: 'Batch',
-  GR: 'Ref',
+const REF: Readonly<Record<LedgerRefKind, string>> = {
+  GOODS_RECEIPT: 'Goods receipt',
   ORDER: 'Order',
-  ALLOC: 'Alloc',
+  STOCK_TRANSFER: 'Transfer',
+  STOCK_ADJUSTMENT: 'Stock adjustment',
+  RETURN_REQUEST: 'Return',
 };
 
 const VERIFICATION: Readonly<Record<VerificationDisplay, string>> = {
@@ -35,32 +42,16 @@ const VERIFICATION: Readonly<Record<VerificationDisplay, string>> = {
   DISPUTED: 'Disputed',
 };
 
-const CHECKLIST: Readonly<Record<CountChecklistItem['id'], string>> = {
-  LOCATION: 'Storage location checked',
-  BATCH: 'Batch checked',
-  QUANTITY: 'Quantity counted',
-  DAMAGE: 'Damaged quantity identified',
-  CONFIRMED: 'Count confirmed',
-};
-
-const REASONS: Readonly<Record<AdjustmentReason, string>> = {
-  COUNTING_ERROR: 'Physical Counting Error',
-  DAMAGED: 'Damaged Stock',
-  SPOILED: 'Spoilage / Expiry',
-  THEFT_LOSS: 'Theft / Loss',
-  DATA_ENTRY: 'Data Entry Error',
-};
-
-const TIMELINE: Readonly<Record<TimelineStep, string>> = {
-  CREATED: 'Adjustment Created',
-  SUBMITTED: 'Submitted for Approval',
-  AWAITING: 'Awaiting Approval',
-};
-
 const APPROVAL: Readonly<Record<'PENDING' | 'APPROVED' | 'REJECTED', string>> = {
   PENDING: 'Pending Approval',
   APPROVED: 'Approved',
   REJECTED: 'Rejected',
+};
+
+const COUNT_ERROR: Readonly<Record<CountDraftError, string>> = {
+  BATCH_REQUIRED: 'Choose the batch you counted.',
+  COUNT_INVALID: 'Enter the counted quantity in kg, with at most 3 decimals.',
+  NOTES_TOO_LONG: 'Notes can be at most 1000 characters.',
 };
 
 export const STOCK_TABS_STRINGS = {
@@ -68,12 +59,13 @@ export const STOCK_TABS_STRINGS = {
   STOCK_TITLE: 'Stock List',
   STOCK_SUBTITLE: 'Monitor available, reserved and allocated stock across warehouses.',
   LEDGER_TITLE: 'Stock Ledger',
-  LEDGER_SUBTITLE: 'Track all stock movements (receipts, dispatches, allocations and reservations) for a crop with running balance.',
+  LEDGER_SUBTITLE: 'Track every stock movement with the batch balance after it.',
   VERIFY_TITLE: 'Stock Verification',
   VERIFY_SUBTITLE: 'Verify system stock with physical stock count and track discrepancies.',
   EXPORT: 'Export',
   ADD_STOCK: 'Add Stock',
   WAREHOUSE_SELECT: 'Warehouse',
+  BACK_TO_INVENTORY: 'Back to Inventory',
 
   // ---- KPIs ----
   KPI_REGION: 'Stock summary',
@@ -88,6 +80,7 @@ export const STOCK_TABS_STRINGS = {
   SEARCH_STOCK_LABEL: 'Search stock',
   ALL_WAREHOUSES: 'All Warehouses',
   ALL_GRADES: 'All Grades',
+  ALL_LOCATIONS: 'All Locations',
   STATUS_FILTER_LABEL: 'Stock status',
   STATUS_ALL: 'Stock Status: All',
   statusOption: (s: StockHealth): string => `Stock Status: ${HEALTH[s]}`,
@@ -101,29 +94,37 @@ export const STOCK_TABS_STRINGS = {
   COL_RESERVED: 'Reserved',
   COL_ALLOCATED: 'Allocated',
   COL_STOCK_STATUS: 'Stock Status',
-  COL_LAST_UPDATED: 'Last Updated',
+  COL_LAST_RECEIVED: 'Last Received',
   COL_ACTIONS: 'Actions',
   NO_STOCK: 'No stock matches these filters.',
   PRODUCT_IMAGE: 'Product image',
-  VIEW: 'View',
-  ADJUST: 'Adjust stock (physical count)',
+  VIEW: 'View product and batches',
+  ADJUST: 'Physical count',
   MORE: 'More actions',
   VIEW_LEDGER: 'View ledger',
   VERIFY_STOCK: 'Verify stock',
   showingProducts: (first: number, last: number, total: number): string => `Showing ${first} – ${last} of ${total} products`,
   health: (h: StockHealth): string => HEALTH[h],
   CSV_FILENAME: 'stock-list.csv',
+  PARTIAL_TOTALS: 'Not every batch could be read, so these totals may be partial.',
+  NO_THRESHOLD: 'The low-stock threshold could not be read, so low stock is not marked.',
+
+  // ---- Low stock ----
+  LOW_STOCK_TITLE: 'Low Stock Alerts',
+  LOW_STOCK_NOTE: 'Thresholds come from the system configuration.',
+  LOW_STOCK_EMPTY: 'No products are below the low-stock threshold.',
+  COL_THRESHOLD: 'Threshold',
+  INITIATE_TRANSFER: 'Initiate Transfer',
 
   // ---- Ledger ----
   LEDGER_CARD_TITLE: 'All Crop Stock Ledger',
-  ledgerCardSubtitle: (warehouse: string): string =>
-    `Track receipts, dispatches, allocations and reservations across all crops for ${warehouse}.`,
-  SEARCH_LEDGER: 'Search crop, product or batch...',
+  ledgerCardSubtitle: (warehouse: string): string => `Every movement across all crops for ${warehouse}, newest first.`,
+  SEARCH_LEDGER: 'Search loaded rows by crop, batch or reference',
   SEARCH_LEDGER_LABEL: 'Search movements',
   MOVEMENT_TYPE_LABEL: 'Movement Type',
   MOVEMENT_TYPE_PREFIX: 'Movement Type:',
   ALL: 'All',
-  movementOption: (t: MovementType): string => MOVEMENT_FILTER[t],
+  movement: (t: string): string => MOVEMENT[t] ?? 'Stock movement',
   DATE_RANGE_LABEL: 'Date range',
   DATE_FROM: 'From',
   DATE_TO: 'To',
@@ -132,25 +133,48 @@ export const STOCK_TABS_STRINGS = {
   dateFromOnly: (from: string): string => `From ${from}`,
   dateToOnly: (to: string): string => `Until ${to}`,
   CLEAR_FILTER: 'Clear Filter',
+  ONE_BATCH: 'Showing the movements of one batch only.',
+  ALL_BATCHES: 'Show all batches',
   COL_CROP_PRODUCT: 'Crop / Product',
+  COL_BATCH: 'Batch',
   COL_MOVEMENT_TYPE: 'Movement Type',
-  COL_REFERENCE: 'Reference / Batch',
+  COL_REFERENCE: 'Reference',
   COL_DATE_TIME: 'Date & Time',
   COL_QUANTITY: 'Quantity',
-  COL_RUNNING_BALANCE: 'Running Balance',
+  COL_BATCH_BALANCE: 'Batch Balance',
   NO_MOVEMENTS: 'No movements match these filters.',
-  ref: (kind: LedgerRefKind, code: string): string => `${REF_PREFIX[kind]}: ${code}`,
-  showingMovements: (first: number, last: number, total: number): string => `Showing ${first} – ${last} of ${total} movements`,
+  ref: (ref: { kind: LedgerRefKind | null; short: string }): string =>
+    ref.kind === null ? ref.short : `${REF[ref.kind]} · ${ref.short}`,
+  showingMovements: (first: number, last: number, total: number): string => `Showing ${first} – ${last} of ${total} loaded movements`,
   LOAD_EARLIER: 'Load earlier movements',
   NO_EARLIER: 'No earlier movements',
+  OPEN_MOVEMENT: 'View movement detail',
+
+  // ---- Movement detail ----
+  MOVEMENT_TITLE: 'Stock Movement',
+  QUANTITY_MOVEMENT: 'Quantity Movement',
+  BEFORE: 'Before',
+  MOVEMENT: 'Movement',
+  AFTER: 'After',
+  MOVEMENT_ID: 'Movement ID',
+  RECORDED_BY: 'Recorded By',
+  APPROVED_BY: 'Approved By',
+  REMARKS: 'Remarks',
+  VIEW_BATCH: 'View Batch',
+  VIEW_ADJUSTMENT: 'View Adjustment',
+  VIEW_BATCH_LEDGER: 'View Batch Ledger',
+  CLOSE: 'Close',
 
   // ---- Verify ----
-  PRODUCT: 'Product',
-  PRODUCT_LABEL: (crop: string, grade: string): string => `${crop} · ${D.grade(grade)}`,
-  NO_PRODUCTS: 'No products to verify at this warehouse',
+  VERIFY_NOTE: 'A physical count never changes stock. A difference becomes a stock adjustment that another admin approves.',
+  BATCH_TO_COUNT: 'Batch to count',
+  batchOption: (crop: string, grade: string, code: string): string => `${crop} · ${D.grade(grade)} · ${code}`,
+  CHOOSE_BATCH: 'Choose a batch',
+  NO_BATCHES: 'No active batches to verify at this warehouse',
   SYSTEM_QUANTITY: 'System Quantity',
   SYSTEM_QUANTITY_CAPTION: 'SYSTEM QUANTITY',
   HISTORY_TITLE: 'Verification History',
+  ONLY_VARIANCE: 'Only counts with a variance',
   START_COUNT: 'Start Physical Count',
   COL_DATE: 'Date',
   COL_PRODUCT: 'Product',
@@ -158,57 +182,69 @@ export const STOCK_TABS_STRINGS = {
   COL_PHYSICAL_QTY: 'Physical Quantity',
   COL_VARIANCE: 'Variance',
   COL_STATUS: 'Status',
-  NO_VERIFICATIONS: 'No stock verifications recorded at this warehouse.',
+  NO_VERIFICATIONS: 'No stock counts recorded yet.',
+  NO_VARIANCES: 'No counts with a variance.',
   verification: (d: VerificationDisplay): string => VERIFICATION[d],
-  VIEW_COUNT: 'View count',
+  VIEW_COUNT: 'Review count',
+  showingCounts: (loaded: number, total: number): string => `Showing ${loaded} of ${total} counts`,
 
-  // ---- Physical count ----
-  COUNT_TITLE: 'Stock Physical Count & Adjustment',
-  COUNT_SUBTITLE: 'Verify physical stock, review variance and submit an adjustment for approval.',
-  DETAILS_TITLE: 'Product & Stock Details',
-  WAREHOUSE: 'Warehouse',
-  GRADE: 'Grade',
-  BATCH: 'Batch',
-  STORAGE_LOCATION: 'Storage location',
-  BROWSE_FILES: 'or browse files',
-  PHYSICAL_COUNT_TITLE: 'Physical Count',
-  PHYSICAL_COUNT_LABEL: 'Physical Count (Actual Quantity)',
-  KG_UNIT: 'KG',
-  varianceDetected: (system: string, physical: string): string =>
-    `Variance detected: System ${system} KG vs Physical ${physical} KG.`,
-  NO_VARIANCE: 'No variance: the physical count matches the system quantity.',
-  INVALID_COUNT: 'Enter the counted quantity in kg, with up to 3 decimals.',
-  CHECKLIST_TITLE: 'Verification Checklist',
-  checklist: (id: CountChecklistItem['id']): string => CHECKLIST[id],
-  VARIANCE_REVIEW: 'Variance Review',
+  // ---- Variance review ----
+  REVIEW_TITLE: 'Variance Review',
+  BACK_TO_COUNTS: 'Back to stock counts',
+  COUNTED_AT: 'Counted',
+  REFERENCE: 'Reference',
+  COUNT_RESULT: 'Count result',
   SYSTEM: 'SYSTEM',
   PHYSICAL: 'PHYSICAL',
   VARIANCE: 'VARIANCE',
-  REASON: 'Reason',
+  REVIEW_MATCHED: 'The count matches the stock ledger. Nothing to adjust.',
+  reviewRaised: (s: 'PENDING' | 'APPROVED' | 'REJECTED' | null): string =>
+    s === null
+      ? 'An adjustment for this variance has been raised.'
+      : `An adjustment for this variance has been raised. Adjustment status: ${APPROVAL[s]}.`,
+  REVIEW_LEDGER_NOTE:
+    'The count never overwrites the system quantity. Raising an adjustment sends the variance for approval; stock moves only when another admin approves it.',
+  RAISE: 'Raise Adjustment',
+  RAISING: 'Raising…',
+  RAISE_CONFIRM_TITLE: 'Raise an adjustment?',
+  raiseConfirmBody: (variance: string): string => `A count correction of ${variance} will be sent for approval.`,
+  KEEP: 'Keep as is',
+  COUNT_NOT_FOUND: 'This count could not be found.',
+
+  // ---- Physical count ----
+  COUNT_TITLE: 'Physical Count',
+  DETAILS_TITLE: 'Product & Stock Details',
+  WAREHOUSE: 'Warehouse',
+  PRODUCT: 'Product',
+  GRADE: 'Grade',
+  BATCH: 'Batch',
+  STORAGE_LOCATION: 'Storage location',
+  CHANGE_BATCH: 'Choose another batch',
+  MORE_BATCHES: 'Load more batches',
+  PHYSICAL_COUNT_TITLE: 'Physical Count',
+  PHYSICAL_COUNT_LABEL: 'Counted quantity (kg)',
+  KG_UNIT: 'KG',
+  COUNT_NOTE: 'The system quantity is taken from the stock ledger when you record the count, so the variance is worked out on the server.',
   NOTES: 'Notes',
-  evidenceCount: (n: number): string => `Evidence (${n})`,
-  ADD_MORE: 'Add More',
-  ADD_EVIDENCE_LABEL: 'Add evidence photos',
-  ADJUSTMENT_REQUEST: 'Adjustment Request',
-  REQUEST_ID: 'Request ID',
-  ADJUSTMENT_TYPE: 'Adjustment Type',
-  NO_ADJUSTMENT: 'No adjustment needed',
-  EVIDENCE: 'Evidence',
-  filesAttached: (n: number): string => `${n} ${n === 1 ? 'file' : 'files'} attached`,
-  VIEW_FILES: 'View Files',
-  HIDE_FILES: 'Hide Files',
-  reason: (r: AdjustmentReason): string => REASONS[r],
-  APPROVAL_STATUS: 'Approval Status',
-  approval: (s: 'PENDING' | 'APPROVED' | 'REJECTED'): string => APPROVAL[s],
-  timeline: (s: TimelineStep): string => TIMELINE[s],
-  PENDING: 'Pending',
-  APPROVAL_INFO: 'Approval Information',
-  APPROVED_BY: 'Approved By',
-  APPROVED_AT: 'Approved At',
-  COMMENTS: 'Comments',
-  NOT_ASSIGNED: 'Not assigned',
-  BACK_TO_STOCK: 'Back to Stock List',
-  VIEW_LEDGER_HISTORY: 'View Ledger History',
+  NOTES_LABEL: 'Notes (optional)',
+  NOTES_PLACEHOLDER: 'Anything the reviewer should know about this count',
+  RECORD_COUNT: 'Record Count',
+  RECORDING: 'Recording…',
+  CANCEL: 'Cancel',
+  countError: (e: CountDraftError): string => COUNT_ERROR[e],
+
+  // ---- States and errors ----
+  LOADING: 'Loading…',
+  RETRY: 'Try again',
+  LOAD_MORE: 'Load more',
+  NO_PERMISSION: 'You do not have permission to view this.',
+  ERROR_FORBIDDEN: 'You do not have permission to do this.',
+  ERROR_STOCK_UNAVAILABLE: 'Stock has left this batch since the count, so the adjustment cannot be raised. Count the batch again.',
+  ERROR_STATE: 'This count has changed since you opened it. Reload it and try again.',
+  ERROR_COUNT_UNKNOWN:
+    'No answer came back, so the count may or may not have been recorded. Press Record Count again without changing it: it is recorded only once.',
+  ERROR_RAISE_UNKNOWN:
+    'No answer came back, so the adjustment may or may not have been raised. Try again: it is raised only once.',
 
   // ---- Shared ----
   PREV_PAGE: 'Previous page',
@@ -216,7 +252,8 @@ export const STOCK_TABS_STRINGS = {
   PER_PAGE_LABEL: 'Rows per page',
   perPage: (n: number): string => `${n} per page`,
   NONE: '—',
-  grade: D.grade,
+  crop: (name: string | null): string => name ?? 'Unnamed crop',
+  grade: (g: string | null): string => (g === null ? '—' : D.grade(g)),
   /** `100 KG`, `-5 KG` (the designs print kg in capitals). */
   kg: (kg: string): string => `${kg} KG`,
   /** `+100 KG` / `−20 KG` / `30 KG`: `absKg` is unsigned, `sign` picks the glyph (typographic minus). */

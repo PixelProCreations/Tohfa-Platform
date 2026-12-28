@@ -2,8 +2,8 @@
  * Inventory & Warehouse → Storage Locations: every warehouse's storage locations (BR-125), grouped
  * by warehouse in collapsible cards, with stock status and capacity utilization (BR-66).
  *
- * DATA IS MOCK for now, served by `StorageLocationsService` (see that file for the real
- * docs/openapi.yaml endpoints and the spec gaps). Search and filters apply as they change and run
+ * Data is live, served by `StorageLocationsService` (see that file and
+ * warehouse-storage-data.service.ts for the endpoints and what the API cannot supply). Search and filters apply as they change and run
  * through storage-locations.logic.ts; they are convenience only — what a role may see is decided
  * server-side (BR-30). `?warehouse=<id>` (from Warehouse Capacity → View Details) presets the
  * warehouse filter.
@@ -21,7 +21,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { forkJoin } from 'rxjs';
+import { RbacService } from '../../core/rbac.service';
 import {
   DataTableCellDirective,
   DataTableComponent,
@@ -34,18 +34,19 @@ import {
   filterLocations,
   groupLocations,
   locationSummary,
+  locationTypes,
   type LocationFilter,
   type LocationRow,
   type LocationStatus,
   type StorageLocation,
   type StorageWarehouse,
 } from './storage-locations.logic';
+import { ReadableWarehousesService } from './readable-warehouses.service';
 import { StorageLocationsService } from './storage-locations.service';
 import { STORAGE_LOCATIONS_STRINGS as S } from './storage-locations.strings';
-import { barWidthPercent, type StorageKind } from './warehouse-capacity.logic';
+import { barWidthPercent } from './warehouse-capacity.logic';
 
-const TYPES: readonly StorageKind[] = ['COLD', 'DRY'];
-const STATUSES: readonly LocationStatus[] = ['OCCUPIED', 'EMPTY'];
+const STATUSES: readonly LocationStatus[] = ['OCCUPIED', 'EMPTY', 'INACTIVE'];
 
 interface Kpi {
   icon: string;
@@ -353,7 +354,11 @@ interface Kpi {
       <h1 class="page-title">{{ S.TITLE }}</h1>
     </header>
 
-    <p class="tohfa-banner tohfa-banner-warning" *ngIf="loadError()" role="alert">{{ S.LOAD_ERROR }}</p>
+    <p class="tohfa-banner tohfa-banner-warning" *ngIf="!canViewWarehouses" role="alert">{{ S.NO_PERMISSION }}</p>
+    <p class="tohfa-banner tohfa-banner-warning" *ngIf="loadError()" role="alert">
+      {{ S.LOAD_ERROR }}
+      <button type="button" class="tohfa-btn tohfa-btn-outline-amber" (click)="load()">{{ S.RETRY }}</button>
+    </p>
 
     <ul class="kpis" [attr.aria-label]="S.KPI_REGION">
       <li class="tohfa-kpi-card kpi" *ngFor="let k of kpis()">
@@ -390,7 +395,7 @@ interface Kpi {
           [ngModel]="filter().warehouseId"
           (ngModelChange)="patch({ warehouseId: $event })"
         >
-          <option value="">{{ S.ALL_WAREHOUSES }}</option>
+          <option *ngIf="selection.showAll" value="">{{ S.ALL_WAREHOUSES }}</option>
           <option *ngFor="let w of warehouses()" [value]="w.id">{{ w.name }}</option>
         </select>
       </div>
@@ -398,7 +403,7 @@ interface Kpi {
         <label class="field-label" for="sl-type">{{ S.FILTER_TYPE }}</label>
         <select id="sl-type" name="type" class="tohfa-input" [ngModel]="filter().type" (ngModelChange)="setType($event)">
           <option value="">{{ S.ALL_TYPES }}</option>
-          <option *ngFor="let t of types" [value]="t">{{ S.TYPE[t] }}</option>
+          <option *ngFor="let t of types()" [value]="t">{{ t }}</option>
         </select>
       </div>
       <div class="field">
@@ -442,17 +447,16 @@ interface Kpi {
             <ng-template tohfaCell="sno" let-row><span class="sno">{{ row.sno }}</span></ng-template>
             <ng-template tohfaCell="name" let-row><span class="name">{{ row.name }}</span></ng-template>
             <ng-template tohfaCell="type" let-row>
-              <span class="tohfa-badge tohfa-badge-sm" [class.tohfa-badge-info]="loc(row).type === 'COLD'" [class.tohfa-badge-warning]="loc(row).type === 'DRY'">{{
-                S.TYPE[loc(row).type]
-              }}</span>
+              <span class="tohfa-badge tohfa-badge-sm tohfa-badge-info" *ngIf="loc(row).type; else noType">{{ loc(row).type }}</span>
+              <ng-template #noType>{{ S.NOT_AVAILABLE }}</ng-template>
             </ng-template>
-            <ng-template tohfaCell="section" let-row><span class="strong">{{ row.section }}</span></ng-template>
             <ng-template tohfaCell="stockItems" let-row><span class="strong">{{ S.stockItems(loc(row).stockItems) }}</span></ng-template>
             <ng-template tohfaCell="status" let-row>
               <span
                 class="tohfa-badge tohfa-badge-sm"
                 [class.tohfa-badge-success]="loc(row).status === 'OCCUPIED'"
                 [class.tohfa-badge-danger]="loc(row).status === 'EMPTY'"
+                [class.tohfa-badge-warning]="loc(row).status === 'INACTIVE'"
                 >{{ S.STATUS[loc(row).status] }}</span
               >
             </ng-template>
@@ -479,10 +483,14 @@ interface Kpi {
 export class StorageLocationsComponent implements OnInit {
   private readonly service = inject(StorageLocationsService);
   private readonly route = inject(ActivatedRoute);
+  private readonly rbac = inject(RbacService);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly S = S;
-  readonly types = TYPES;
+  // UI gating only; the API re-checks (BR-30). GET /warehouses needs warehouse.all.view; a Sub
+  // Warehouse Admin holds warehouse.own.view and reads its own warehouse by id instead.
+  readonly canViewWarehouses = this.rbac.canOpen({ permission: 'warehouse.all.view', orPermissions: ['warehouse.own.view'] });
+  readonly types = computed(() => locationTypes(this.locations()));
   readonly statuses = STATUSES;
 
   readonly warehouses = signal<readonly StorageWarehouse[]>([]);
@@ -491,6 +499,7 @@ export class StorageLocationsComponent implements OnInit {
   readonly loading = signal(true);
   readonly loadError = signal(false);
 
+  readonly selection = inject(ReadableWarehousesService).selection();
   readonly filter = signal<LocationFilter>({ ...EMPTY_LOCATION_FILTER });
   readonly collapsed = signal<ReadonlySet<string>>(new Set());
 
@@ -515,24 +524,31 @@ export class StorageLocationsComponent implements OnInit {
     { key: 'sno', header: S.COL_SNO },
     { key: 'name', header: S.COL_LOCATION },
     { key: 'type', header: S.COL_TYPE },
-    { key: 'section', header: S.COL_SECTION },
     { key: 'stockItems', header: S.COL_ITEMS },
     { key: 'status', header: S.COL_STATUS },
     { key: 'percent', header: S.COL_UTILIZATION },
   ];
 
   ngOnInit(): void {
-    forkJoin({
-      warehouses: this.service.listWarehouses(),
-      locations: this.service.listLocations(),
-      threshold: this.service.getThresholdPercent(),
-    })
+    if (!this.canViewWarehouses) {
+      this.loading.set(false);
+      return;
+    }
+    this.load();
+  }
+
+  /** Loads (or retries) the locations; the error banner offers a retry. */
+  load(): void {
+    this.loading.set(true);
+    this.loadError.set(false);
+    this.service
+      .load()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (d) => {
           this.warehouses.set(d.warehouses);
           this.locations.set(d.locations);
-          this.threshold.set(d.threshold);
+          this.threshold.set(d.thresholdPercent);
           this.loading.set(false);
           this.presetWarehouse();
         },
@@ -548,8 +564,13 @@ export class StorageLocationsComponent implements OnInit {
     this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       const id = params.get('warehouse') ?? '';
       const known = this.warehouses().some((w) => w.id === id);
-      this.patch({ warehouseId: known ? id : '' });
+      this.patch({ warehouseId: known ? id : this.defaultWarehouseId() });
     });
+  }
+
+  /** '' (all warehouses), or the first one read when the picker has no "All" option. */
+  private defaultWarehouseId(): string {
+    return this.selection.showAll ? '' : (this.warehouses()[0]?.id ?? '');
   }
 
   patch(p: Partial<Pick<LocationFilter, 'query' | 'warehouseId'>>): void {
@@ -557,7 +578,7 @@ export class StorageLocationsComponent implements OnInit {
   }
 
   setType(value: string): void {
-    const type = TYPES.find((t) => t === value) ?? '';
+    const type = this.types().find((t) => t === value) ?? '';
     this.filter.update((f) => ({ ...f, type }));
   }
 
@@ -567,7 +588,7 @@ export class StorageLocationsComponent implements OnInit {
   }
 
   clear(): void {
-    this.filter.set({ ...EMPTY_LOCATION_FILTER });
+    this.filter.set({ ...EMPTY_LOCATION_FILTER, warehouseId: this.defaultWarehouseId() });
   }
 
   isCollapsed(warehouseId: string): boolean {
@@ -597,6 +618,8 @@ export class StorageLocationsComponent implements OnInit {
 
   utilization(r: LocationRow): string {
     const pct = r.percent === null ? S.NOT_AVAILABLE : S.percent(r.percent);
-    return S.utilization(pct, formatKg(r.usedGrams), formatKg(r.capacityGrams));
+    return r.capacityGrams === null
+      ? S.usedOnly(pct, formatKg(r.usedGrams))
+      : S.utilization(pct, formatKg(r.usedGrams), formatKg(r.capacityGrams));
   }
 }

@@ -14,21 +14,20 @@
  */
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, Input, Output, computed, inject, signal } from '@angular/core';
-import { FarmerAssetsTabComponent } from './farmer-assets-tab.component';
 import { FarmerCropsTabComponent } from './farmer-crops-tab.component';
 import { DIARY_CATEGORIES, DIARY_CROPS, DIARY_PLOTS } from './farmer-diary-edit.mock';
 import { FarmerDiaryEditComponent, type FarmerDiaryEditDraft } from './farmer-diary-edit.component';
 import { FarmerLivestockTabComponent } from './farmer-livestock-tab.component';
-import { FARMER_DIARY_MOCK, type FarmerDiaryEntry } from './farmer-records.mock';
+import type { FarmerDiaryEntry } from './farmer-records.mock';
 import { FARMER_RECORDS_STRINGS as S } from './farmer-records-tab.strings';
 
-type SubTab = 'diary' | 'crops' | 'livestock' | 'assets';
+// No Assets sub-tab: the Super Admin mobile app removed a farmer's assets from the admin Farm Records view (owner decision 2026-12-11).
+type SubTab = 'diary' | 'crops' | 'livestock';
 
 const SUB_TABS: readonly { readonly id: SubTab; readonly label: string }[] = [
   { id: 'diary', label: S.SUB_TAB_DIARY },
   { id: 'crops', label: S.SUB_TAB_CROPS },
   { id: 'livestock', label: S.SUB_TAB_LIVESTOCK },
-  { id: 'assets', label: S.SUB_TAB_ASSETS },
 ];
 
 let nextRecordsId = 0;
@@ -36,7 +35,7 @@ let nextRecordsId = 0;
 @Component({
   selector: 'tohfa-farmer-records-tab',
   standalone: true,
-  imports: [CommonModule, FarmerDiaryEditComponent, FarmerCropsTabComponent, FarmerLivestockTabComponent, FarmerAssetsTabComponent],
+  imports: [CommonModule, FarmerDiaryEditComponent, FarmerCropsTabComponent, FarmerLivestockTabComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -508,15 +507,16 @@ let nextRecordsId = 0;
             *ngSwitchCase="'crops'"
             [farmerName]="farmerName"
             [farmerCode]="farmerCode"
+            [farmerId]="farmerId"
             (fullPageEditChange)="onSubEditChange($event)"
           />
           <tohfa-farmer-livestock-tab
             *ngSwitchCase="'livestock'"
             [farmerName]="farmerName"
             [farmerCode]="farmerCode"
+            [farmerId]="farmerId"
             (fullPageEditChange)="onSubEditChange($event)"
           />
-          <tohfa-farmer-assets-tab *ngSwitchCase="'assets'" [farmerName]="farmerName" [farmerCode]="farmerCode" />
         </div>
       </ng-template>
     </div>
@@ -529,6 +529,8 @@ export class FarmerRecordsTabComponent {
   @Input() farmerName = '';
   /** The farmer's TOHFA Farmer ID (shown in the header chip); passed through to the self-contained sub-tabs. */
   @Input() farmerCode = '';
+  /** The farmer's UUID, passed to the Plant & Crops and Livestock tabs for their API reads. */
+  @Input() farmerId = '';
   @Output() readonly fullPageEditChange = new EventEmitter<boolean>();
 
   readonly S = S;
@@ -545,7 +547,7 @@ export class FarmerRecordsTabComponent {
   readonly filterOpen = signal(false);
   readonly sourceFilter = signal<'all' | 'behalf' | 'own'>('all');
   readonly plotFilter = signal<string>('all');
-  readonly entries = signal<readonly FarmerDiaryEntry[]>(FARMER_DIARY_MOCK);
+  readonly entries = signal<readonly FarmerDiaryEntry[]>([]);
   /** True while the Add / Edit editor replaces the Diary list. */
   readonly editing = signal(false);
   readonly subEditing = signal(false);

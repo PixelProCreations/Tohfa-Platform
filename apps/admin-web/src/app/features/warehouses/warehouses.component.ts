@@ -1,25 +1,26 @@
 /**
- * Warehouses list (route `/warehouses`, design "Warehouses").
+ * Warehouses list (route `/warehouses`): the web form of the Super Admin mobile Warehouse Overview
+ * (six KPIs, then the warehouse comparison). Selecting a warehouse opens its stock list
+ * (`/inventory/stock?warehouseId=<id>`).
  *
- * Reached from the sidebar's Inventory & Warehouse area and the Inventory dashboard's
- * "Warehouse Overview → View All" link; both, and this route's guard, use `warehouse.all.view`.
+ * The page needs `warehouse.all.view` (GET /warehouses; BR-23 fixes four warehouses, so one page of
+ * 100 holds them all). Every figure is its own request with its own permission and degrades alone:
+ * a failed one shows the dash and Retry, one the role cannot read shows the dash and a note.
+ * - Available stock, low stock, pending verification, discrepancies: `GET /admin/inventory/overview`
+ *   (`inventory.batch.view`, BR-116).
+ * - Batches, products: ACTIVE `GET /admin/batches` per warehouse (`inventory.batch.view`). The list
+ *   has no total, so beyond one page the count is a lower bound ("100+").
+ * - Pending transfer receipts, transfers: `GET /warehouse-transfers` totals
+ *   (`transfer.inter_warehouse.view`, BR-102).
+ * - Pending receipts: `GET /admin/goods-receipts?status=AWAITING_QC` (`inventory.goods_receipt.record`).
+ * - Open discrepancies: `GET /admin/stock-verifications` (`inventory.stock_verification.perform`, BR-107).
+ * - Capacity / utilization: `GET /warehouses/{id}/capacity` (`warehouse.own.view`, BR-66). The bar turns
+ *   to the near-full colour at the configured `thresholdPercent` (BR-131), never at a constant.
  *
- * Every figure comes from docs/openapi.yaml endpoints:
- * - Rows, Warehouse ID, Location, Staff, Status: `GET /warehouses` (`warehouse.all.view`; BR-23
- *   fixes four warehouses, so one page of 100 holds them all). Staff is `staffCount` (BR-132).
- * - Inventory and Capacity Utilization: `GET /warehouses/{id}/capacity` (`warehouse.own.view`,
- *   BR-66) per warehouse — `usedKg` and `utilizationPercent`. The bar turns to the near-full colour
- *   at the configured `thresholdPercent` (BR-131), never at a constant.
- * - KPI tiles are derived from the rows shown.
+ * KPIs are network-wide and ignore the filters, as on mobile. Scoping is server-side (BR-30).
  *
- * Filters are a convenience only; scoping is server-side (BR-30).
- *
- * SPEC GAPS (shown honestly, not mocked):
- * - The row name and View open the Warehouse Profile (`/warehouses/:id`, `warehouse.own.view`);
- *   Edit opens `/warehouses/:id/edit` (`warehouse.profile.edit`). The kebab has no actions defined
- *   by the design, so it stays disabled.
- * - Location: `Warehouse` carries `city` only (no district), so "Ooty" is shown, not "Ooty, Nilgiris".
- * - Row subtitle: shows the warehouse type (Main / Sub); the design's "<name> Warehouse" is not a field.
+ * SPEC GAP: mobile's card also prints "Updated", always as a dash: no endpoint returns a
+ * per-warehouse update time, so the column is left out here.
  */
 import { CommonModule } from '@angular/common';
 import {
@@ -34,8 +35,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { forkJoin, of } from 'rxjs';
-import { catchError, map, switchMap } from 'rxjs/operators';
+import { Subject, takeUntil, type Observable } from 'rxjs';
 import { RbacService } from '../../core/rbac.service';
 import {
   DataTableCellDirective,
@@ -45,17 +45,25 @@ import {
 import {
   barWidth,
   filterRows,
-  formatKg,
   formatPercent,
   locationOptions,
   pageRange,
   paginate,
-  summarize,
+  sortWarehouses,
   toRows,
-  type CapacityLike,
+  LOADING_FIGURES,
   type StatusFilter,
   type WarehouseListRow,
 } from './warehouses-list.logic';
+import {
+  kpiFigures,
+  sourceStatus,
+  sumBatches,
+  type Fetched,
+  type KpiFigures,
+  type OverviewLike,
+  type WarehouseFigures,
+} from './warehouse-overview.logic';
 import { WAREHOUSES_STRINGS as S } from './warehouses.strings';
 import { WarehousesService, type WarehouseItem } from './warehouses.service';
 
@@ -64,12 +72,26 @@ const PAGE_SIZE = 10;
 /** `GET /warehouses` maximum page size. */
 const LIST_LIMIT = 100;
 
-interface Kpi {
-  key: 'total' | 'inventory' | 'utilization' | 'staff';
-  icon: string;
-  label: string;
-  value: string;
-}
+/** The KPI tiles in mobile's order. */
+const KPI_TILES: readonly { key: keyof KpiFigures; icon: string }[] = [
+  { key: 'totalAvailable', icon: 'inventory_2' },
+  { key: 'batches', icon: 'package_2' },
+  { key: 'lowStock', icon: 'trending_down' },
+  { key: 'pendingVerification', icon: 'fact_check' },
+  { key: 'inTransit', icon: 'local_shipping' },
+  { key: 'discrepancies', icon: 'warning' },
+];
+
+/** The rbac code of each per-warehouse figure's endpoint (docs/rbac.json). */
+const FIGURE_CODES: Readonly<Record<keyof WarehouseFigures, string>> = {
+  capacity: 'warehouse.own.view',
+  batches: 'inventory.batch.view',
+  pendingReceipts: 'inventory.goods_receipt.record',
+  transfers: 'transfer.inter_warehouse.view',
+  discrepancies: 'inventory.stock_verification.perform',
+};
+
+const FIGURE_KEYS = Object.keys(FIGURE_CODES) as (keyof WarehouseFigures)[];
 
 @Component({
   selector: 'tohfa-warehouses',
@@ -154,19 +176,11 @@ interface Kpi {
         min-height: var(--tohfa-min-touch-target);
         border-radius: var(--tohfa-radius-button);
       }
-      .head-actions {
-        display: flex;
-        align-items: center;
-        gap: var(--space-10);
-      }
-      .head-actions .tohfa-btn-secondary {
-        color: var(--tohfa-ink);
-      }
 
       /* ---------- KPI tiles (tinted, as the design draws them) ---------- */
       .kpis {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(6, minmax(0, 1fr));
         gap: var(--space-12);
         margin: 0;
         padding: 0;
@@ -201,37 +215,63 @@ interface Kpi {
         font-weight: var(--fw-xbold);
         line-height: 1.1;
       }
-      .kpi-total {
+      .kpi-hint {
+        display: block;
+        margin-top: var(--space-4);
+        font-size: var(--fs-badge);
+        color: var(--tohfa-slate);
+      }
+      .kpi-totalAvailable {
         background: var(--ok-bg);
         border-color: var(--ok-bd);
       }
-      .kpi-total .tohfa-kpi-chip,
-      .kpi-total .kpi-value {
+      .kpi-totalAvailable .tohfa-kpi-chip,
+      .kpi-totalAvailable .kpi-value {
         color: var(--ok);
       }
-      .kpi-inventory {
+      .kpi-batches,
+      .kpi-inTransit {
         background: var(--info-bg);
         border-color: var(--info-bd);
       }
-      .kpi-inventory .tohfa-kpi-chip,
-      .kpi-inventory .kpi-value {
+      .kpi-batches .tohfa-kpi-chip,
+      .kpi-batches .kpi-value,
+      .kpi-inTransit .tohfa-kpi-chip,
+      .kpi-inTransit .kpi-value {
         color: var(--info);
       }
-      .kpi-utilization {
-        background: var(--warn-bg);
-        border-color: var(--warn-bd);
-      }
-      .kpi-utilization .tohfa-kpi-chip,
-      .kpi-utilization .kpi-value {
-        color: var(--tohfa-amber-active);
-      }
-      .kpi-staff {
+      .kpi-pendingVerification {
         background: var(--purple-bg);
         border-color: var(--purple-bd);
       }
-      .kpi-staff .tohfa-kpi-chip,
-      .kpi-staff .kpi-value {
+      .kpi-pendingVerification .tohfa-kpi-chip,
+      .kpi-pendingVerification .kpi-value {
         color: var(--purple);
+      }
+      .kpi-lowStock {
+        background: var(--err-bg);
+        border-color: var(--err-bd);
+      }
+      .kpi-lowStock .tohfa-kpi-chip,
+      .kpi-lowStock .kpi-value {
+        color: var(--err);
+      }
+      .kpi-discrepancies {
+        background: var(--warn-bg);
+        border-color: var(--warn-bd);
+      }
+      .kpi-discrepancies .tohfa-kpi-chip,
+      .kpi-discrepancies .kpi-value {
+        color: var(--warn);
+      }
+
+      .banner-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-12);
+        margin: 0;
       }
 
       /* ---------- Filters ---------- */
@@ -323,24 +363,6 @@ interface Kpi {
         font-size: var(--fs-badge);
         color: var(--tohfa-slate);
       }
-      .sno,
-      .inventory,
-      .staff-count {
-        font-weight: var(--fw-bold);
-      }
-      .location,
-      .staff {
-        display: inline-flex;
-        align-items: center;
-        gap: var(--space-4);
-        color: var(--tohfa-brown);
-        font-weight: var(--fw-semi);
-      }
-      .location .icon,
-      .staff .icon {
-        font-size: var(--icon-row-action);
-        color: var(--tohfa-slate);
-      }
       .util {
         display: flex;
         flex-direction: column;
@@ -372,6 +394,9 @@ interface Kpi {
       .tone-near .util-value {
         color: var(--warn);
       }
+      .failed-text {
+        color: var(--err);
+      }
       .muted-text {
         color: var(--tohfa-muted);
       }
@@ -395,24 +420,9 @@ interface Kpi {
       .row-actions .tohfa-btn .icon {
         font-size: var(--icon-row-action);
       }
-      .kebab {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: var(--space-4);
-        border: none;
-        border-radius: var(--r-xs);
-        background: transparent;
-        color: var(--tohfa-muted);
-        cursor: not-allowed;
-      }
-      .kebab .icon {
-        font-size: var(--icon-btn);
-      }
-
       @media (max-width: 1200px) {
         .kpis {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
+          grid-template-columns: repeat(3, minmax(0, 1fr));
         }
         .filters {
           grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -436,16 +446,20 @@ interface Kpi {
         </span>
         <h1 class="page-title">{{ S.TITLE }}</h1>
       </div>
-      <div class="head-actions">
-        <a *ngIf="canAddWarehouse" routerLink="/warehouses/new" class="tohfa-btn tohfa-btn-primary">
-          <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.ADD_WAREHOUSE }}
-        </a>
-      </div>
     </header>
 
-    <p class="tohfa-banner tohfa-banner-warning" *ngIf="loadError()" role="alert">{{ S.LOAD_ERROR }}</p>
-    <p class="tohfa-banner tohfa-banner-info" *ngIf="capacityPartial()" role="status">{{ S.CAPACITY_PARTIAL }}</p>
+    <p class="tohfa-banner tohfa-banner-info" *ngIf="!allowed" role="status">{{ S.NO_ACCESS }}</p>
+    <div class="tohfa-banner tohfa-banner-warning banner-row" *ngIf="loadError()" role="alert">
+      <span>{{ S.LOAD_ERROR }}</span>
+      <button type="button" class="tohfa-btn tohfa-btn-outline-amber" (click)="load()">{{ S.RETRY }}</button>
+    </div>
+    <div class="tohfa-banner tohfa-banner-warning banner-row" *ngIf="sources().failed" role="alert">
+      <span>{{ S.FIGURES_FAILED }}</span>
+      <button type="button" class="tohfa-btn tohfa-btn-outline-amber" (click)="retryFigures()">{{ S.RETRY }}</button>
+    </div>
+    <p class="tohfa-banner tohfa-banner-info" *ngIf="sources().off" role="status">{{ S.FIGURES_NO_ACCESS }}</p>
 
+    <ng-container *ngIf="allowed">
     <ul class="kpis" [attr.aria-label]="S.KPI_REGION">
       <li *ngFor="let k of kpis()" class="kpi" [ngClass]="'kpi-' + k.key">
         <span class="tohfa-kpi-chip" aria-hidden="true">
@@ -454,6 +468,7 @@ interface Kpi {
         <span>
           <span class="kpi-label">{{ k.label }}</span>
           <span class="kpi-value">{{ k.value }}</span>
+          <span class="kpi-hint">{{ k.hint }}</span>
         </span>
       </li>
     </ul>
@@ -503,51 +518,33 @@ interface Kpi {
       [footerLabel]="footer()"
       [prevLabel]="S.PREV_PAGE"
       [nextLabel]="S.NEXT_PAGE"
-      [emptyMessage]="loading() ? S.LOADING : S.EMPTY"
+      [emptyMessage]="emptyMessage()"
       (pageChange)="page.set($event)"
     >
-      <ng-template tohfaCell="sno" let-row><span class="sno">{{ row.sno }}</span></ng-template>
       <ng-template tohfaCell="name" let-row>
         <span class="wh">
           <span class="tohfa-kpi-chip" aria-hidden="true">
             <span class="material-symbols-outlined icon">warehouse</span>
           </span>
           <span>
-            <a *ngIf="canView; else plainName" class="wh-name" [routerLink]="['/warehouses', row.id]">{{ row.name }}</a>
-            <ng-template #plainName><span class="wh-name">{{ row.name }}</span></ng-template>
-            <span class="wh-sub">{{ typeLabel(row.type) }}</span>
+            <a class="wh-name" routerLink="/inventory/stock" [queryParams]="{ warehouseId: row.id }">{{ row.name }}</a>
+            <span class="wh-sub">{{ subtitle(row.type, row.city) }}</span>
           </span>
         </span>
       </ng-template>
       <ng-template tohfaCell="code" let-row>
         <span class="tohfa-badge tohfa-badge-sm tohfa-badge-amber-tint">{{ row.code }}</span>
       </ng-template>
-      <ng-template tohfaCell="city" let-row>
-        <span class="location" *ngIf="row.city; else noCity">
-          <span class="material-symbols-outlined icon" aria-hidden="true">location_on</span>{{ row.city }}
-        </span>
-        <ng-template #noCity><span class="muted-text">{{ S.DASH }}</span></ng-template>
-      </ng-template>
-      <ng-template tohfaCell="inventoryGrams" let-row>
-        <span [ngClass]="row.inventoryGrams === null ? 'muted-text' : 'inventory'">{{ kg(row.inventoryGrams) }}</span>
-      </ng-template>
-      <ng-template tohfaCell="utilization" let-row>
-        <span
-          *ngIf="row.utilization !== null; else notSet"
-          class="util"
-          [ngClass]="'tone-' + row.tone"
-          [attr.title]="row.tone === 'near' ? S.NEAR_FULL : null"
-        >
-          <span class="util-value">{{ pct(row.utilization) }}</span>
-          <span class="bar" aria-hidden="true"><span class="bar-fill" [style.width.%]="bar(row.utilization)"></span></span>
-        </span>
-        <ng-template #notSet><span class="muted-text">{{ S.NOT_SET }}</span></ng-template>
-      </ng-template>
-      <ng-template tohfaCell="staffCount" let-row>
-        <span class="staff" [attr.aria-label]="staffLabel(row.staffCount)">
-          <span class="material-symbols-outlined icon" aria-hidden="true">groups</span>
-          <span class="staff-count">{{ row.staffCount }}</span>
-        </span>
+      <ng-template tohfaCell="capacity" let-row>
+        <span *ngIf="row.capacityFailed; else capacityOk" class="failed-text">{{ S.CAPACITY_FAILED }}</span>
+        <ng-template #capacityOk>
+          <span class="util" [ngClass]="'tone-' + row.tone" [attr.title]="row.tone === 'near' ? S.NEAR_FULL : null">
+            <span>{{ row.capacity }} · <span class="util-value">{{ pct(row.utilization) }}</span></span>
+            <span *ngIf="row.utilization !== null" class="bar" aria-hidden="true">
+              <span class="bar-fill" [style.width.%]="bar(row.utilization)"></span>
+            </span>
+          </span>
+        </ng-template>
       </ng-template>
       <ng-template tohfaCell="isActive" let-row>
         <span class="tohfa-badge tohfa-badge-sm status" [ngClass]="row.isActive ? 'tohfa-badge-success' : 'tohfa-badge-neutral'">
@@ -557,33 +554,17 @@ interface Kpi {
       <ng-template tohfaCell="id" let-row>
         <span class="row-actions">
           <a
-            *ngIf="canView"
             class="tohfa-btn tohfa-btn-outline-amber"
-            [routerLink]="['/warehouses', row.id]"
+            routerLink="/inventory/stock"
+            [queryParams]="{ warehouseId: row.id }"
             [attr.aria-label]="S.viewWarehouse(asText(row.name))"
           >
-            <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>{{ S.VIEW }}
+            <span class="material-symbols-outlined icon" aria-hidden="true">inventory_2</span>{{ S.VIEW }}
           </a>
-          <a
-            *ngIf="canEdit"
-            class="tohfa-btn tohfa-btn-outline-amber"
-            [routerLink]="['/warehouses', row.id, 'edit']"
-            [attr.aria-label]="S.editWarehouse(asText(row.name))"
-          >
-            <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>{{ S.EDIT }}
-          </a>
-          <button
-            type="button"
-            class="kebab"
-            aria-disabled="true"
-            [title]="S.MORE_UNAVAILABLE"
-            [attr.aria-label]="S.moreActions(asText(row.name))"
-          >
-            <span class="material-symbols-outlined icon" aria-hidden="true">more_vert</span>
-          </button>
         </span>
       </ng-template>
     </tohfa-data-table>
+    </ng-container>
   `,
 })
 export class WarehousesComponent implements OnInit {
@@ -598,39 +579,35 @@ export class WarehousesComponent implements OnInit {
   readonly pageSize = PAGE_SIZE;
 
   // UI gating only; every call is re-checked by the API's requirePermission.
-  /** Same code as the `/warehouses/new` route guard (no create-warehouse code exists, BR-23). */
-  readonly canAddWarehouse = this.rbac.canMutate('warehouse.capacity.set');
-  /** GET /warehouses/{id}'s code, the Warehouse Profile route's guard (row name and View). */
-  readonly canView = this.rbac.can('warehouse.own.view');
-  /** PATCH /warehouses/{id}'s code; the Edit button shows only to roles that could edit. */
-  readonly canEdit = this.rbac.canMutate('warehouse.profile.edit');
-  /** GET /warehouses/{id}/capacity's code (inventory and utilization). */
-  private readonly canViewCapacity = this.rbac.can('warehouse.own.view');
+  readonly allowed = this.rbac.can('warehouse.all.view');
 
   readonly columns: readonly Column[] = [
-    { key: 'sno', header: S.COL_NO },
     { key: 'name', header: S.COL_NAME },
     { key: 'code', header: S.COL_CODE },
-    { key: 'city', header: S.COL_LOCATION },
-    { key: 'inventoryGrams', header: S.COL_INVENTORY },
-    { key: 'utilization', header: S.COL_UTILIZATION },
-    { key: 'staffCount', header: S.COL_STAFF },
+    { key: 'capacity', header: S.COL_CAPACITY },
+    { key: 'products', header: S.COL_PRODUCTS, align: 'right' },
+    { key: 'batches', header: S.COL_BATCHES, align: 'right' },
+    { key: 'available', header: S.COL_AVAILABLE, align: 'right' },
+    { key: 'pendingReceipts', header: S.COL_PENDING_RECEIPTS, align: 'right' },
+    { key: 'transfers', header: S.COL_TRANSFERS, align: 'right' },
+    { key: 'discrepancies', header: S.COL_DISCREPANCIES, align: 'right' },
     { key: 'isActive', header: S.COL_STATUS },
     { key: 'id', header: S.COL_ACTIONS },
   ];
 
   readonly warehouses = signal<WarehouseItem[]>([]);
-  readonly capacities = signal<ReadonlyMap<string, CapacityLike>>(new Map());
+  readonly overview = signal<Fetched<OverviewLike>>({ status: 'loading' });
+  readonly inTransit = signal<Fetched<number>>({ status: 'loading' });
+  readonly figures = signal<Readonly<Record<string, WarehouseFigures>>>({});
   readonly loading = signal(false);
   readonly loadError = signal(false);
-  readonly capacityPartial = signal(false);
 
   readonly query = signal('');
   readonly status = signal<StatusFilter>('');
   readonly location = signal('');
   readonly page = signal(1);
 
-  readonly rows = computed(() => toRows(this.warehouses(), this.capacities()));
+  readonly rows = computed(() => toRows(this.warehouses(), this.overview(), this.figures()));
   readonly locations = computed(() => locationOptions(this.warehouses()));
   readonly filtered = computed(() =>
     filterRows(this.rows(), { query: this.query(), status: this.status(), location: this.location() }),
@@ -643,77 +620,125 @@ export class WarehousesComponent implements OnInit {
     return S.footer(first, last, total);
   });
 
-  readonly kpis = computed((): Kpi[] => {
-    const s = summarize(this.filtered());
-    return [
-      { key: 'total', icon: 'warehouse', label: S.KPI_TOTAL, value: String(s.total) },
-      {
-        key: 'inventory',
-        icon: 'inventory_2',
-        label: S.KPI_INVENTORY,
-        value: s.inventoryGrams === null ? S.DASH : S.kg(formatKg(s.inventoryGrams)),
-      },
-      {
-        key: 'utilization',
-        icon: 'stacks',
-        label: S.KPI_UTILIZATION,
-        value: s.avgUtilization === null ? S.DASH : S.percent(formatPercent(s.avgUtilization)),
-      },
-      { key: 'staff', icon: 'groups', label: S.KPI_STAFF, value: String(s.staff) },
-    ];
+  /** Network-wide: the filters narrow the table only. */
+  readonly kpis = computed(() => {
+    // Before the list answers there is nothing to sum, which must read as loading rather than 0.
+    const batches: ReturnType<typeof sumBatches> = this.loadError()
+      ? { status: 'failed' }
+      : this.loading()
+        ? { status: 'loading' }
+        : sumBatches(this.warehouses().map((w) => (this.figures()[w.id] ?? LOADING_FIGURES).batches));
+    const values = kpiFigures(this.overview(), this.inTransit(), batches);
+    return KPI_TILES.map((t) => ({ ...t, ...S.KPI[t.key], value: values[t.key] }));
   });
+
+  readonly sources = computed(() =>
+    sourceStatus([
+      this.overview(),
+      this.inTransit(),
+      ...Object.values(this.figures()).flatMap((f) => FIGURE_KEYS.map((k) => f[k])),
+    ]),
+  );
+
+  readonly emptyMessage = computed(() => {
+    if (this.loading()) return S.LOADING;
+    if (this.loadError()) return S.LOAD_ERROR;
+    return this.warehouses().length === 0 ? S.EMPTY : S.NO_MATCH;
+  });
+
+  /** Cancels the previous load's requests, so a slow old answer never overwrites a newer one. */
+  private readonly reload$ = new Subject<void>();
 
   ngOnInit(): void {
     this.route.queryParamMap
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((params) => this.fromDashboard.set(params.get('from') === 'dashboard'));
-    this.load();
+    if (this.allowed) this.load();
   }
 
   load(): void {
+    this.reload$.next();
     this.loading.set(true);
     this.loadError.set(false);
-    this.capacityPartial.set(false);
+    this.figures.set({});
+    this.loadOverview();
+    this.loadInTransit();
     this.warehousesService
       .list({ pageSize: LIST_LIMIT })
-      .pipe(
-        switchMap((res) => {
-          const ids = res.items.map((w) => w.id);
-          if (!this.canViewCapacity || ids.length === 0) {
-            return of({ items: res.items, capacities: [] as (CapacityLike | null)[] });
-          }
-          // Four fixed warehouses (BR-23), so at most four calls. One failure blanks only its row.
-          return forkJoin(
-            ids.map((id) => this.warehousesService.capacity(id).pipe(catchError(() => of(null)))),
-          ).pipe(map((capacities) => ({ items: res.items, capacities })));
-        }),
-        takeUntilDestroyed(this.destroyRef),
-      )
+      .pipe(takeUntil(this.reload$), takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: ({ items, capacities }) => {
-          const byId = new Map<string, CapacityLike>();
-          for (const c of capacities) if (c !== null) byId.set(c.warehouseId, c);
-          this.warehouses.set(items);
-          this.capacities.set(byId);
-          this.capacityPartial.set(capacities.some((c) => c === null));
+        next: ({ items }) => {
+          this.figures.set(Object.fromEntries(items.map((w) => [w.id, LOADING_FIGURES])));
+          this.warehouses.set(sortWarehouses(items));
           this.page.set(1);
           this.loading.set(false);
+          for (const w of items) for (const key of FIGURE_KEYS) this.loadFigure(w.id, key);
         },
         error: () => {
+          this.warehouses.set([]);
           this.loadError.set(true);
           this.loading.set(false);
         },
       });
   }
 
-  // The shared table hands templates `Row` (values typed `unknown`); these narrow them back.
-
-  typeLabel(type: unknown): string {
-    return type === 'MAIN' || type === 'SUB' ? S.TYPE[type as WarehouseListRow['type']] : '';
+  /** Re-reads only the figures that failed. */
+  retryFigures(): void {
+    if (this.overview().status === 'failed') this.loadOverview();
+    if (this.inTransit().status === 'failed') this.loadInTransit();
+    for (const [id, f] of Object.entries(this.figures())) {
+      for (const key of FIGURE_KEYS) if (f[key].status === 'failed') this.loadFigure(id, key);
+    }
   }
 
-  kg(grams: unknown): string {
-    return typeof grams === 'number' ? S.kg(formatKg(grams)) : S.DASH;
+  private loadOverview(): void {
+    this.track('inventory.batch.view', () => this.warehousesService.overview(), (f) => this.overview.set(f));
+  }
+
+  private loadInTransit(): void {
+    this.track('transfer.inter_warehouse.view', () => this.warehousesService.inTransitTotal(), (f) => this.inTransit.set(f));
+  }
+
+  private loadFigure(id: string, key: keyof WarehouseFigures): void {
+    const api = this.warehousesService;
+    switch (key) {
+      case 'capacity':
+        return this.track(FIGURE_CODES[key], () => api.capacity(id), (capacity) => this.patch(id, { capacity }));
+      case 'batches':
+        return this.track(FIGURE_CODES[key], () => api.batchFigures(id), (batches) => this.patch(id, { batches }));
+      case 'pendingReceipts':
+        return this.track(FIGURE_CODES[key], () => api.pendingReceipts(id), (pendingReceipts) => this.patch(id, { pendingReceipts }));
+      case 'transfers':
+        return this.track(FIGURE_CODES[key], () => api.openTransfers(id), (transfers) => this.patch(id, { transfers }));
+      case 'discrepancies':
+        return this.track(FIGURE_CODES[key], () => api.openDiscrepancies(id), (discrepancies) => this.patch(id, { discrepancies }));
+    }
+  }
+
+  private patch(id: string, change: Partial<WarehouseFigures>): void {
+    this.figures.update((all) => ({ ...all, [id]: { ...(all[id] ?? LOADING_FIGURES), ...change } }));
+  }
+
+  /** Runs one read and reports its state; without the permission nothing is requested. */
+  private track<T>(code: string, read: () => Observable<T>, set: (state: Fetched<T>) => void): void {
+    if (!this.rbac.can(code)) {
+      set({ status: 'off' });
+      return;
+    }
+    set({ status: 'loading' });
+    read()
+      .pipe(takeUntil(this.reload$), takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (data) => set({ status: 'ok', data }),
+        error: () => set({ status: 'failed' }),
+      });
+  }
+
+  // The shared table hands templates `Row` (values typed `unknown`); these narrow them back.
+
+  subtitle(type: unknown, city: unknown): string {
+    const label = type === 'MAIN' || type === 'SUB' ? S.TYPE[type as WarehouseListRow['type']] : '';
+    return S.subtitle(label, typeof city === 'string' && city ? city : null);
   }
 
   pct(value: unknown): string {
@@ -722,10 +747,6 @@ export class WarehousesComponent implements OnInit {
 
   bar(value: unknown): number {
     return barWidth(typeof value === 'number' ? value : null);
-  }
-
-  staffLabel(count: unknown): string {
-    return S.staffLabel(typeof count === 'number' ? count : 0);
   }
 
   /** Template rows are `unknown`-typed by the shared table; strings for aria labels. */

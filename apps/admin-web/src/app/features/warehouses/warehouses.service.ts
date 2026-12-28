@@ -1,6 +1,16 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import type { Observable } from 'rxjs';
+import { forkJoin, map, type Observable } from 'rxjs';
+import { batchFigures, pageCount, type BatchFigures, type OverviewLike, type PageCount } from './warehouse-overview.logic';
+
+/** Maximum `limit` of the cursor-paged lists (openapi LimitParam). */
+const CURSOR_PAGE_MAX = 100;
+
+/** A cursor page: it carries `hasMore` but no total. */
+interface CursorPage<T> {
+  items: T[];
+  page: { nextCursor: string | null; hasMore: boolean };
+}
 
 /** `Warehouse` as docs/openapi.yaml defines it (the fields the admin screens read). */
 export interface WarehouseItem {
@@ -66,5 +76,53 @@ export class WarehousesService {
   /** GET /warehouses/{id}/capacity — `warehouse.own.view`. */
   capacity(id: string): Observable<WarehouseCapacityItem> {
     return this.http.get<WarehouseCapacityItem>(`/v1/warehouses/${id}/capacity`);
+  }
+
+  /** GET /admin/inventory/overview — `inventory.batch.view` (BR-116). */
+  overview(): Observable<OverviewLike> {
+    return this.http.get<OverviewLike>('/v1/admin/inventory/overview');
+  }
+
+  /** ACTIVE batches of one warehouse — `inventory.batch.view`. One page, so a full page is a lower bound. */
+  batchFigures(warehouseId: string): Observable<BatchFigures> {
+    const params = new HttpParams({ fromObject: { warehouseId, status: 'ACTIVE', limit: CURSOR_PAGE_MAX } });
+    return this.http
+      .get<CursorPage<{ cropId: string }>>('/v1/admin/batches', { params })
+      .pipe(map((r) => batchFigures(r.items, r.page.hasMore)));
+  }
+
+  /** Goods receipts awaiting quality check — `inventory.goods_receipt.record`. One page, as above. */
+  pendingReceipts(warehouseId: string): Observable<PageCount> {
+    const params = new HttpParams({ fromObject: { warehouseId, status: 'AWAITING_QC', limit: CURSOR_PAGE_MAX } });
+    return this.http
+      .get<CursorPage<unknown>>('/v1/admin/goods-receipts', { params })
+      .pipe(map((r) => pageCount(r.items.length, r.page.hasMore)));
+  }
+
+  /** Transfers dispatched and not yet received, network-wide — `transfer.inter_warehouse.view` (BR-102). */
+  inTransitTotal(): Observable<number> {
+    return this.total('/v1/warehouse-transfers', { status: 'IN_TRANSIT' });
+  }
+
+  /** Open transfers (pending approval + in transit) on either side of a warehouse — `transfer.inter_warehouse.view`. */
+  openTransfers(warehouseId: string): Observable<number> {
+    return forkJoin([
+      this.total('/v1/warehouse-transfers', { status: 'PENDING_APPROVAL', warehouseId }),
+      this.total('/v1/warehouse-transfers', { status: 'IN_TRANSIT', warehouseId }),
+    ]).pipe(map(([pending, inTransit]) => pending + inTransit));
+  }
+
+  /**
+   * Unreconciled counts with a variance — `inventory.stock_verification.perform` (BR-107): the same
+   * definition as the overview's `varianceUnreconciledVerificationCount`, for one warehouse.
+   */
+  openDiscrepancies(warehouseId: string): Observable<number> {
+    return this.total('/v1/admin/stock-verifications', { status: 'RECORDED', hasVariance: 'true', warehouseId });
+  }
+
+  /** The exact `total` of an offset-paged list, read from a one-row page. */
+  private total(url: string, filters: Record<string, string>): Observable<number> {
+    const params = new HttpParams({ fromObject: { ...filters, page: 1, pageSize: 1 } });
+    return this.http.get<{ total: number }>(url, { params }).pipe(map((r) => r.total));
   }
 }

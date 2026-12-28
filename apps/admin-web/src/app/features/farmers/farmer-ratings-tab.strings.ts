@@ -12,6 +12,14 @@ export const FARMER_RATINGS_STRINGS = {
   OUT_OF_10: '/10',
   OUT_OF_10_SPACED: ' /10',
   DEFAULT_FARMER_NAME: 'the farmer',
+  LOADING: 'Loading rating…',
+  LOAD_ERROR: 'The rating could not be loaded.',
+  NO_ACCESS: "You do not have permission to view this farmer's rating.",
+  RETRY: 'Retry',
+  SAVE_ERROR: 'The rating could not be saved. Check the scores and try again.',
+  SAVING: 'Saving…',
+  /** Labels for the Source select of the update form (the API records the source itself, BR-06). */
+  SOURCE_OPTIONS: ['Audit assessment', 'Field inspection', 'Periodic review', 'Buyer feedback', 'Certification renewal'] as readonly string[],
 
   // ---------- Ratings view ----------
   VIEW_TITLE: 'Farmer Ratings',

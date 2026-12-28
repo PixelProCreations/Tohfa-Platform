@@ -1,21 +1,39 @@
 /**
- * INTENTIONALLY STATIC (demo data, no API) per product request.
+ * Farmers Management API, wired exactly as the Super Admin mobile module does (Dev:
+ * apps/mobile/src/roles/admin/api/farmers.ts, farmerStatus.ts, zones.ts, auditLog.ts):
  *
- * FarmersService keeps its public methods and exported types, but every method now answers from
- * the sample data in ./farmers.static-data.ts via RxJS `of(...)`: no HTTP client, no network.
- * Mutations (create, update, updateStatus) change an in-memory copy for the session only.
- * Errors mirror the API's status codes as plain `{ status }` objects (404 unknown id, 409 mobile
- * already registered), which the components' `statusOf()` helpers already read.
+ *   GET   /v1/admin/farmers                  q, status, zoneId, ratingTier, cursor, limit   farmer.profile.view_all
+ *   GET   /v1/admin/farmers/summary                                            farmer.profile.view_all
+ *   GET   /v1/admin/farmers/{id}                                               farmer.profile.view_all
+ *   PATCH /v1/admin/farmers/{id}                                               farmer.profile.edit (+ edit_locked_field)
+ *   POST  /v1/admin/farmers                                                    createAdminFarmer
+ *   POST  /v1/admin/farmers/{id}/status      {action, reason, note?}           farmer status change
+ *   GET   /v1/admin/farmers/{id}/documents                                     farmer.document.view
+ *   GET   /v1/admin/zones?status=ACTIVE                                        zone.view
+ *   GET   /v1/admin/audit-log?entityType=farmer&entityId=                      auditlog.view
  *
- * To restore the real API: revert this file and farmer-kyc-tab.service.ts from git and delete
- * farmers.static-data.ts. The doc comment on each method still names the real endpoint.
+ * None moves money, so none carries an Idempotency-Key. `toggleMarketBlock` and `remove` have no
+ * mobile or openapi endpoint; they fail with status 501 instead of faking success. Auth headers
+ * and problem+json errors come from core/auth.interceptor. Mapping lives in farmers.logic.ts.
  */
-import { Injectable } from '@angular/core';
-import { of, throwError, type Observable } from 'rxjs';
-import { STATIC_STORE, STATIC_ZONES, zoneRef } from './farmers.static-data';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { map, throwError, type Observable } from 'rxjs';
+import {
+  listQueryParams,
+  matchesClientFilters,
+  toDetail,
+  toListItem,
+  toSummary,
+  type AdminFarmerDetailDto,
+  type AdminFarmerListItemDto,
+} from './farmers.logic';
 
 /** Mirrors docs/openapi.yaml `AdminFarmerAccountStatus` (`users.status`). */
 export type AdminFarmerAccountStatus = 'PENDING' | 'ACTIVE' | 'DISABLED';
+
+/** Mirrors docs/openapi.yaml `AdminFarmerRatingTierCode` (BR-04). */
+export type AdminFarmerRatingTierCode = 'POOR' | 'MODERATE' | 'GOOD' | 'EXCELLENT';
 
 export type AdminFarmerKycStatus = 'PENDING' | 'VERIFIED' | 'REJECTED';
 
@@ -82,6 +100,8 @@ export interface AdminFarmerListQuery {
   q?: string;
   status?: AdminFarmerAccountStatus;
   zoneId?: string;
+  /** Tier of the overall rating, resolved by the server (BR-04a). */
+  ratingTier?: AdminFarmerRatingTierCode;
   farmingMethod?: AdminFarmerFarmingMethod | undefined;
   kycStatus?: AdminFarmerKycStatus | undefined;
   certificationStatus?: AdminFarmerCertificationBadgeStatus | undefined;
@@ -263,252 +283,85 @@ export interface AuditLogEntry {
   at: string;
 }
 
-/** A plain error carrying the HTTP status the real API would have answered with. */
-function staticError(status: number): Observable<never> {
-  return throwError(() => ({ status }));
+const BASE = '/v1/admin/farmers';
+
+function farmerPath(id: string): string {
+  return `${BASE}/${encodeURIComponent(id)}`;
 }
 
-/** Deep copy so a component can never mutate the session store through a returned object. */
-function clone<T>(value: T): T {
-  return structuredClone(value);
-}
-
-function toListItem(f: AdminFarmerDetail): AdminFarmerListItem {
-  return {
-    id: f.id,
-    tohfaFarmerId: f.tohfaFarmerId,
-    fullName: f.fullName,
-    mobile: f.mobile,
-    accountStatus: f.accountStatus,
-    applicationStatus: f.applicationStatus,
-    kycStatus: f.kycStatus,
-    farmingMethod: f.farmingMethod,
-    certificationStatus: f.certificationStatus,
-    zone: f.zone,
-    overallRating: f.rating.overallRating,
-    ratingTier: f.rating.ratingTier,
-    landLocationCount: f.landLocations.length,
-    isMarketBlocked: f.isMarketBlocked,
-    createdAt: f.createdAt,
-  };
-}
-
-const AUDIT_ACTION: Record<AdminFarmerStatusAction, string> = {
-  DEACTIVATE: 'farmer.account.deactivate',
-  DISABLE: 'farmer.account.disable',
-  ACTIVATE: 'farmer.account.reactivate',
-};
-
-/** Maps AdminFarmerUpdateRequest keys onto the detail record (address keys are flattened there). */
-function applyUpdate(f: AdminFarmerDetail, body: AdminFarmerUpdateRequest): string[] {
-  const changed: string[] = [];
-  const set = <K extends keyof AdminFarmerUpdateRequest>(key: K, current: unknown, apply: () => void): void => {
-    if (body[key] === undefined || body[key] === current) return;
-    apply();
-    changed.push(key);
-  };
-  set('fullName', f.fullName, () => (f.fullName = body.fullName!));
-  set('email', f.email, () => (f.email = body.email ?? null));
-  set('dob', f.dob, () => (f.dob = body.dob ?? null));
-  set('gender', f.gender, () => (f.gender = body.gender ?? null));
-  set('farmingExperienceYears', f.farmingExperienceYears, () => (f.farmingExperienceYears = body.farmingExperienceYears ?? null));
-  set('addressLine1', f.address.line1, () => (f.address.line1 = body.addressLine1 ?? null));
-  set('addressLine2', f.address.line2, () => (f.address.line2 = body.addressLine2 ?? null));
-  set('village', f.address.village, () => (f.address.village = body.village ?? null));
-  set('taluk', f.address.taluk, () => (f.address.taluk = body.taluk ?? null));
-  set('district', f.address.district, () => (f.address.district = body.district!));
-  set('pincode', f.address.pincode, () => (f.address.pincode = body.pincode ?? null));
-  set('farmingMethod', f.farmingMethod, () => (f.farmingMethod = body.farmingMethod));
-  set('mobile', f.mobile, () => (f.mobile = body.mobile!));
-  return changed;
+/** No such endpoint exists (mobile or openapi); surfaces as the status the components read. */
+function unsupported(): Observable<never> {
+  return throwError(() => ({ status: 501 }));
 }
 
 @Injectable({ providedIn: 'root' })
 export class FarmersService {
-  private readonly store = STATIC_STORE;
+  private readonly http = inject(HttpClient);
 
-  /** GET /v1/admin/farmers — static: filters, searches and offset-pages the sample farmers. */
+  /** GET /v1/admin/farmers — kyc/method/certification filters apply to the returned page (see logic). */
   list(query: AdminFarmerListQuery): Observable<AdminFarmerListResponse> {
-    const q = (query.q ?? '').trim().toLowerCase();
-    const qDigits = q.replace(/\D/g, '');
-    const matches = this.store.farmers
-      .filter((f) => (query.status ? f.accountStatus === query.status : true))
-      .filter((f) => (query.zoneId ? f.zone?.id === query.zoneId : true))
-      .filter((f) => (query.farmingMethod ? f.farmingMethod === query.farmingMethod : true))
-      .filter((f) => (query.kycStatus ? f.kycStatus === query.kycStatus : true))
-      .filter((f) => (query.certificationStatus ? f.certificationStatus === query.certificationStatus : true))
-      .filter(
-        (f) =>
-          q === '' ||
-          f.fullName.toLowerCase().includes(q) ||
-          f.tohfaFarmerId.toLowerCase().includes(q) ||
-          (qDigits !== '' && f.mobile.includes(qDigits)),
-      )
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    // The cursor is an opaque string to callers; here it is simply the next offset.
-    const offset = Math.max(0, Number(query.cursor ?? '0') || 0);
-    const limit = query.limit && query.limit > 0 ? query.limit : 20;
-    const items = matches.slice(offset, offset + limit).map(toListItem);
-    const hasMore = offset + limit < matches.length;
-    return of({ items: clone(items), page: { nextCursor: hasMore ? String(offset + limit) : null, hasMore } });
-  }
-
-  /** GET /v1/admin/farmers/summary — static: counts derived from the session's sample farmers. */
-  summary(): Observable<AdminFarmerSummary> {
-    const farmers = this.store.farmers;
-    const total = farmers.length;
-    const count = (pred: (f: AdminFarmerDetail) => boolean): number => farmers.filter(pred).length;
-    const zones = STATIC_ZONES.map((z) => {
-      const n = count((f) => f.zone?.id === z.id);
-      return { id: z.id, code: z.code, name: z.name, count: n, ratio: total === 0 ? 0 : Math.round((n / total) * 100) / 100 };
-    });
-    const activeCount = count((f) => f.accountStatus === 'ACTIVE');
-    const pendingCount = count((f) => f.accountStatus === 'PENDING');
-    const disabledCount = count((f) => f.accountStatus === 'DISABLED');
-    const expiredCount = count((f) => f.certificationStatus === 'Expired');
-    return of({
-      totalFarmers: Math.max(0, 260 + (total - 12)),
-      pendingApplications: Math.max(0, 12 + (pendingCount - 1)),
-      activeFarmers: Math.max(0, 248 + (activeCount - 9)),
-      deactivatedFarmers: Math.max(0, 12 + (disabledCount - 2)),
-      inactiveFarmers: Math.max(0, 12 + (disabledCount - 2)),
-      expiredCertifications: Math.max(0, 9 + (expiredCount - 2)),
-      activeSubscriptions: count((f) => f.accountStatus === 'ACTIVE' && f.kycStatus === 'VERIFIED'),
-      approvalInbox: Math.max(0, 12 + (pendingCount - 1)),
-      zones,
-    });
-  }
-
-  /** GET /v1/admin/farmers/{id} — static; matches internal id or TOHFA FMR code. */
-  get(id: string): Observable<AdminFarmerDetail> {
-    const normalized = id.trim().toUpperCase();
-    const farmer = this.store.farmers.find(
-      (f) => f.id === id || f.tohfaFarmerId.toUpperCase() === normalized,
+    const params = new HttpParams({ fromObject: listQueryParams(query) });
+    return this.http.get<{ items: AdminFarmerListItemDto[]; page: PageMeta }>(BASE, { params }).pipe(
+      map((res) => ({
+        items: res.items.map(toListItem).filter((i) => matchesClientFilters(i, query)),
+        page: res.page,
+      })),
     );
-    return farmer ? of(clone(farmer)) : staticError(404);
   }
 
-  /** PATCH /v1/admin/farmers/{id} — static: applies the patch to the session copy. */
+  /** GET /v1/admin/farmers/summary. */
+  summary(): Observable<AdminFarmerSummary> {
+    return this.http.get<Partial<AdminFarmerSummary>>(`${BASE}/summary`).pipe(map(toSummary));
+  }
+
+  /** GET /v1/admin/farmers/{id}; 404 outside the caller's scope. */
+  get(id: string): Observable<AdminFarmerDetail> {
+    return this.http.get<AdminFarmerDetailDto>(farmerPath(id)).pipe(map(toDetail));
+  }
+
+  /** PATCH /v1/admin/farmers/{id}; 403 FIELD_LOCKED for mobile/aadhaarLast4 without the locked-field permission. */
   update(id: string, body: AdminFarmerUpdateRequest): Observable<AdminFarmerDetail> {
-    const farmer = this.store.farmers.find((f) => f.id === id);
-    if (!farmer) return staticError(404);
-    if (body.mobile !== undefined && this.store.farmers.some((f) => f.id !== id && f.mobile === body.mobile)) {
-      return staticError(409);
-    }
-    const changed = applyUpdate(farmer, body);
-    if (changed.length > 0) this.log(id, 'farmer.profile.edit', changed);
-    return of(clone(farmer));
+    return this.http.patch<AdminFarmerDetailDto>(farmerPath(id), body).pipe(map(toDetail));
   }
 
-  /** POST /v1/admin/farmers — static: adds an ACTIVE, approved farmer to the session copy. */
+  /** POST /v1/admin/farmers; 409 when the mobile is already registered. */
   create(body: AdminFarmerCreateRequest): Observable<AdminFarmerDetail> {
-    if (this.store.farmers.some((f) => f.mobile === body.mobile)) return staticError(409);
-    const next = this.store.farmers.reduce((max, f) => Math.max(max, Number(f.id.replace(/\D/g, '')) || 0), 0) + 1;
-    const now = new Date().toISOString();
-    const farmer: AdminFarmerDetail = {
-      id: `farmer-${String(next).padStart(3, '0')}`,
-      tohfaFarmerId: `TF-NLG-${String(next).padStart(4, '0')}`,
-      fullName: body.fullName,
-      mobile: body.mobile,
-      email: body.email ?? null,
-      accountStatus: 'ACTIVE',
-      applicationStatus: 'APPROVED',
-      kycStatus: 'PENDING',
-      zone: zoneRef(body.zoneId),
-      aadhaarLast4: body.aadhaarLast4 ?? null,
-      dob: null,
-      gender: null,
-      farmingExperienceYears: body.farmingExperienceYears ?? null,
-      address: {
-        line1: body.addressLine1 ?? null,
-        line2: null,
-        village: body.village,
-        taluk: body.taluk ?? null,
-        district: body.district ?? 'The Nilgiris',
-        pincode: body.pincode ?? null,
-      },
-      isMarketBlocked: false,
-      marketBlockReason: null,
-      landLocations: [],
-      certificationSummary: {
-        total: 0,
-        verified: 0,
-        verifiedCurrent: 0,
-        verifiedExpired: 0,
-        unverified: 0,
-        rejected: 0,
-        expired: 0,
-        qualifying: 0,
-        nextQualifyingExpiry: null,
-      },
-      rating: { overallRating: null, ratingTier: null },
-      approvedAt: now,
-      createdAt: now,
-    };
-    this.store.farmers.push(farmer);
-    this.store.documents[farmer.id] = [];
-    this.log(farmer.id, 'farmer.profile.create', null);
-    return of(clone(farmer));
+    return this.http.post<AdminFarmerDetailDto>(BASE, body).pipe(map(toDetail));
   }
 
-  /** GET /v1/admin/zones?status=ACTIVE — static zone list. */
+  /** GET /v1/admin/zones?status=ACTIVE. */
   zones(): Observable<AdminZoneListItem[]> {
-    return of(clone(STATIC_ZONES.filter((z) => z.isActive)));
+    return this.http.get<AdminZoneListItem[]>('/v1/admin/zones', { params: new HttpParams().set('status', 'ACTIVE') });
   }
 
-  /** POST /v1/admin/farmers/{id}/status — static: DEACTIVATE/DISABLE → DISABLED, ACTIVATE → ACTIVE. */
+  /** POST /v1/admin/farmers/{id}/status; answers the refreshed detail. */
   updateStatus(id: string, body: AdminFarmerStatusRequest): Observable<AdminFarmerDetail> {
-    const farmer = this.store.farmers.find((f) => f.id === id);
-    if (!farmer) return staticError(404);
-    farmer.accountStatus = body.action === 'ACTIVATE' ? 'ACTIVE' : 'DISABLED';
-    this.log(id, AUDIT_ACTION[body.action], ['accountStatus']);
-    return of(clone(farmer));
+    return this.http.post<AdminFarmerDetailDto>(`${farmerPath(id)}/status`, body).pipe(map(toDetail));
   }
 
-  /** Session-only toggle for blocking / unblocking produce listings from directory actions. */
-  toggleMarketBlock(id: string, blocked: boolean, reason?: string): Observable<AdminFarmerDetail> {
-    const farmer = this.store.farmers.find((f) => f.id === id);
-    if (!farmer) return staticError(404);
-    farmer.isMarketBlocked = blocked;
-    farmer.marketBlockReason = blocked ? (reason ?? 'Blocked from Farmers Directory') : null;
-    this.log(id, blocked ? 'certification.block_listings' : 'certification.unblock_listings', ['isMarketBlocked']);
-    return of(clone(farmer));
+  /** No endpoint in the mobile app or docs/openapi.yaml for block/unblock from the directory. */
+  toggleMarketBlock(_id: string, _blocked: boolean, _reason?: string): Observable<AdminFarmerDetail> {
+    return unsupported();
   }
 
-  /** Session-only remove for Delete Farmer in the Farmers Directory row menu. */
-  remove(id: string): Observable<void> {
-    const idx = this.store.farmers.findIndex((f) => f.id === id);
-    if (idx === -1) return staticError(404);
-    this.store.farmers.splice(idx, 1);
-    return of(undefined);
+  /** No farmer delete endpoint exists in the mobile app or docs/openapi.yaml. */
+  remove(_id: string): Observable<void> {
+    return unsupported();
   }
 
-  /** GET /v1/admin/farmers/{id}/documents — static; readUrl values are inline placeholders. */
+  /** GET /v1/admin/farmers/{id}/documents (signed readUrl, 15 minutes). */
   documents(id: string): Observable<{ items: AdminFarmerDocument[] }> {
-    if (!this.store.farmers.some((f) => f.id === id)) return staticError(404);
-    return of({ items: clone(this.store.documents[id] ?? []) });
+    return this.http.get<{ items: AdminFarmerDocument[] }>(`${farmerPath(id)}/documents`);
   }
 
-  /** GET /v1/admin/audit-log filtered to one farmer — static, newest first. */
+  /** POST /v1/admin/farmers/{id}/documents/{docId}/verify (no-op on replay, BR-108e). */
+  verifyDocument(id: string, docId: string): Observable<AdminFarmerDocument> {
+    return this.http.post<AdminFarmerDocument>(`${farmerPath(id)}/documents/${encodeURIComponent(docId)}/verify`, {});
+  }
+
+  /** GET /v1/admin/audit-log filtered to one farmer, newest first. */
   activity(id: string, limit: number): Observable<{ items: AuditLogEntry[]; page: PageMeta }> {
-    const all = this.store.activity[id] ?? [];
-    const items = all.slice(0, limit);
-    const hasMore = all.length > limit;
-    return of({ items: clone(items), page: { nextCursor: hasMore ? String(limit) : null, hasMore } });
-  }
-
-  /** Records a session-only activity entry so the detail screen's timeline reacts to mutations. */
-  private log(entityId: string, action: string, changedFields: string[] | null): void {
-    const entries = (this.store.activity[entityId] ??= []);
-    entries.unshift({
-      id: `audit-static-${Date.now()}-${entries.length}`,
-      actorRole: 'SUPER_ADMIN',
-      action,
-      entityType: 'farmer',
-      entityId,
-      outcome: 'ALLOWED',
-      changedFields,
-      at: new Date().toISOString(),
-    });
+    const params = new HttpParams().set('entityType', 'farmer').set('entityId', id).set('limit', String(limit));
+    return this.http.get<{ items: AuditLogEntry[]; page: PageMeta }>('/v1/admin/audit-log', { params });
   }
 }

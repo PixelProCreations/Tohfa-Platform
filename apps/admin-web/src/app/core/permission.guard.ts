@@ -10,7 +10,8 @@ import { NAV } from '../app.routes';
 import { AuthService } from './auth.service';
 import { RbacService } from './rbac.service';
 
-export function permissionGuard(permissionCode: string): CanActivateFn {
+/** `orPermissions` open the route on their own, for a screen whose halves have separate codes. */
+export function permissionGuard(permissionCode: string, ...orPermissions: readonly string[]): CanActivateFn {
   return (route) => {
     const auth = inject(AuthService);
     const rbac = inject(RbacService);
@@ -20,7 +21,7 @@ export function permissionGuard(permissionCode: string): CanActivateFn {
       return router.createUrlTree(['/login']);
     }
 
-    if (rbac.can(permissionCode)) return true;
+    if (rbac.canOpen({ permission: permissionCode, orPermissions })) return true;
 
     // If attempting to access default route but lack permission, forward to first accessible route
     if (route.routeConfig?.path === 'dashboard' || route.routeConfig?.path === 'farmer-applications') {

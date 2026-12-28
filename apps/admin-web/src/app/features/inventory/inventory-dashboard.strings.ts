@@ -15,7 +15,6 @@ export const INVENTORY_DASHBOARD_STRINGS = {
   TITLE: 'Inventory & Warehouse',
   SUBTITLE: 'Monitor stock levels, warehouse capacity and daily operations',
   INCOMING_SHIPMENTS: 'Incoming Shipments',
-  ADD_WAREHOUSE: 'Add Warehouse',
 
   LOAD_ERROR: 'Some inventory figures could not be loaded. Showing what is available.',
   NO_ACCESS: 'Your role cannot view inventory batches, so stock figures are not shown.',
@@ -103,5 +102,4 @@ export const INVENTORY_DASHBOARD_STRINGS = {
   QL_CASH_TOPUP: 'Cash Top-Up',
   QL_DAILY_SUMMARY: 'Daily Summary',
   QL_TOPUP_HISTORY: 'Top-Up History',
-  QL_STOCK_OVERVIEW: 'Stock Overview',
 } as const;

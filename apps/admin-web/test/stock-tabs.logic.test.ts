@@ -1,22 +1,21 @@
 /**
- * Pure logic behind the inventory shell's Stock, Ledger and Verify tabs and the Stock Physical
- * Count & Adjustment screen, plus the mock they currently run on (stock-tabs.mock.ts), pinned to
- * the approved designs 25-28. Run with `node --import tsx --test "test/**\/*.test.ts"`.
+ * Pure logic behind the inventory shell's Stock and Ledger tabs: the real API rows
+ * (docs/openapi.yaml Batch, Allocation, AlertItem, StockLedgerEntry) mapped as the Super Admin
+ * mobile app maps them. Run with `node --import tsx --test "test/**\/*.test.ts"`.
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import {
-  MOCK_LEDGER_MOVEMENTS,
-  MOCK_STOCK_ITEMS,
-  MOCK_STOCK_THRESHOLDS,
-  MOCK_VERIFICATIONS,
-  MOCK_VERIFY_PRODUCTS,
-} from '../src/app/features/inventory/stock-tabs.mock';
+import { firstValueFrom, of, throwError } from 'rxjs';
 import {
   EMPTY_LEDGER_FILTER,
   EMPTY_STOCK_FILTER,
-  adjustmentDirection,
-  countStatus,
+  MOVEMENT_TYPES,
+  aggregateStock,
+  parseWarehouseParam,
+  resolveWarehouseParam,
+  allocatedByGroup,
+  collectPages,
+  cropNamesOf,
   filterLedgerRows,
   filterStockRows,
   formatCountInput,
@@ -24,34 +23,60 @@ import {
   formatDay,
   formatDayMonth,
   istDate,
+  ledgerQueryParams,
   pageCount,
   pageRange,
   pageRows,
   parseCountInput,
-  signedQuantityGrams,
+  shortRef,
   stockHealth,
   stockKpis,
   toCsv,
-  toLedgerRows,
-  toStockRows,
-  toVerificationRows,
-  toggleChecklist,
-  varianceGrams,
-  verificationDisplay,
-  type LedgerFilter,
+  toLedgerRow,
+  toLowStockRow,
+  type AllocationDto,
+  type BatchDto,
+  type LedgerEntryDto,
   type StockFilter,
-  type VerificationRecord,
 } from '../src/app/features/inventory/stock-tabs.logic';
 
 const LOW = 50_000;
+const OOTY = 'wh-ooty';
+const COONOOR = 'wh-coonoor';
+const NAMES = new Map([
+  [OOTY, 'Main Warehouse, Ooty'],
+  [COONOOR, 'Coonoor Warehouse'],
+]);
+
+const batch = (p: Partial<BatchDto>): BatchDto => ({
+  id: 'b1',
+  batchCode: 'BATCH-2026-000001',
+  warehouseId: OOTY,
+  cropId: 'tomato',
+  cropName: 'Tomato',
+  grade: 'GRADE_1',
+  qtyAvailableKg: '100.000',
+  receivedOn: '2026-09-20',
+  storageLocation: 'Cold A',
+  status: 'ACTIVE',
+  ...p,
+});
+
+const BATCHES: BatchDto[] = [
+  batch({}),
+  batch({ id: 'b2', batchCode: 'BATCH-2026-000002', qtyAvailableKg: '145.125', receivedOn: '2026-09-24', storageLocation: 'Cold B' }),
+  batch({ id: 'b3', batchCode: 'BATCH-2026-000003', warehouseId: COONOOR, cropId: 'carrot', cropName: 'Carrot', qtyAvailableKg: '12.000' }),
+  batch({ id: 'b4', batchCode: 'BATCH-2026-000004', warehouseId: COONOOR, cropId: 'spinach', cropName: 'Spinach', grade: 'GRADE_2', qtyAvailableKg: '0.000' }),
+  batch({ id: 'b5', status: 'EXPIRED', qtyAvailableKg: '900.000' }),
+];
+const rowsOf = (batches = BATCHES, allocated: ReadonlyMap<string, number> | null = null) =>
+  aggregateStock(batches, { warehouseNames: NAMES, lowThresholdKg: '50.000', allocated });
 
 describe('Stock tab', () => {
   it('BR-165: a zero balance is out of stock, below the configured low threshold is low, otherwise healthy', () => {
     assert.equal(stockHealth(0, LOW), 'OUT');
-    assert.equal(stockHealth(12_000, LOW), 'LOW');
     assert.equal(stockHealth(49_999, LOW), 'LOW');
     assert.equal(stockHealth(50_000, LOW), 'HEALTHY');
-    assert.equal(stockHealth(245_000, LOW), 'HEALTHY');
   });
 
   it('BR-165: with no threshold configured a stocked row is never flagged low (no stand-in constant)', () => {
@@ -59,205 +84,218 @@ describe('Stock tab', () => {
     assert.equal(stockHealth(0, null), 'OUT');
   });
 
-  it('converts kg strings to integer grams and classifies each row', () => {
-    const rows = toStockRows(MOCK_STOCK_ITEMS, MOCK_STOCK_THRESHOLDS.lowStockThresholdKg);
-    const tomato = rows.find((r) => r.cropName === 'Tomato');
-    assert.ok(tomato);
-    assert.equal(tomato.availableGrams, 245_000);
-    assert.equal(tomato.reservedGrams, 50_000);
-    assert.equal(tomato.allocatedGrams, 120_000);
-    assert.equal(tomato.health, 'HEALTHY');
-  });
-
-  it('the mock matches design 25: 4 products, 2 healthy, 1 low, 1 out', () => {
-    const rows = toStockRows(MOCK_STOCK_ITEMS, MOCK_STOCK_THRESHOLDS.lowStockThresholdKg);
+  it('BR-24: groups ACTIVE batches per warehouse, crop and grade in exact integer grams, most available first', () => {
+    const rows = rowsOf();
     assert.deepEqual(
-      rows.map((r) => [r.cropName, r.health]),
+      rows.map((r) => [r.cropName, r.warehouseName, r.availableGrams, r.health]),
       [
-        ['Tomato', 'HEALTHY'],
-        ['Carrot', 'LOW'],
-        ['Beetroot', 'HEALTHY'],
-        ['Spinach', 'OUT'],
+        ['Tomato', 'Main Warehouse, Ooty', 245_125, 'HEALTHY'],
+        ['Carrot', 'Coonoor Warehouse', 12_000, 'LOW'],
+        ['Spinach', 'Coonoor Warehouse', 0, 'OUT'],
       ],
     );
-    assert.deepEqual(stockKpis(rows), { total: 4, healthy: 2, low: 1, out: 1 });
+    assert.deepEqual(rows[0]!.batches.map((b) => b.id), ['b1', 'b2']);
+    assert.deepEqual(rows[0]!.storageLocations, ['Cold A', 'Cold B']);
+    assert.equal(rows[0]!.lastReceivedOn, '2026-09-24');
+    assert.deepEqual(stockKpis(rows), { total: 3, healthy: 1, low: 1, out: 1 });
   });
 
-  it('every mock stock row carries a cropId for the crop detail route', () => {
-    for (const item of MOCK_STOCK_ITEMS) assert.match(item.cropId, /\S/);
+  it('a figure the API did not send stays unknown, never zero', () => {
+    const [row] = rowsOf([batch({})]);
+    assert.equal(row!.reservedGrams, null);
+    assert.equal(row!.allocatedGrams, null);
+    const [withReserved] = rowsOf([batch({ qtyReservedKg: '3.000' }), batch({ id: 'x', qtyReservedKg: '2.500' })]);
+    assert.equal(withReserved!.reservedGrams, 5_500);
+    const [partial] = rowsOf([batch({ qtyReservedKg: '3.000' }), batch({ id: 'x' })]);
+    assert.equal(partial!.reservedGrams, null);
+    const [unreadable] = rowsOf([batch({ qtyAvailableKg: 'n/a' })]);
+    assert.equal(unreadable!.complete, false);
+    const [unnamed] = rowsOf([batch({ cropName: undefined, warehouseId: 'gone' })]);
+    assert.equal(unnamed!.cropName, null);
+    assert.equal(unnamed!.warehouseName, null);
   });
 
-  it('search matches crop name and batch code, case-insensitively', () => {
-    const rows = toStockRows(MOCK_STOCK_ITEMS, MOCK_STOCK_THRESHOLDS.lowStockThresholdKg);
-    const f = (patch: Partial<StockFilter>): string[] =>
-      filterStockRows(rows, { ...EMPTY_STOCK_FILTER, ...patch }).map((r) => r.cropName);
+  it('BR-12: allocated is the sum over every channel row of the same warehouse, crop and grade', () => {
+    const rows: AllocationDto[] = [
+      { warehouseId: OOTY, cropId: 'tomato', grade: 'GRADE_1', allocatedQtyKg: '70.000' },
+      { warehouseId: OOTY, cropId: 'tomato', grade: 'GRADE_1', allocatedQtyKg: '10.500' },
+      { warehouseId: COONOOR, cropId: 'tomato', grade: 'GRADE_1', allocatedQtyKg: '5.000' },
+    ];
+    const stock = rowsOf(BATCHES, allocatedByGroup(rows));
+    assert.equal(stock[0]!.allocatedGrams, 80_500);
+    assert.equal(stock[1]!.allocatedGrams, 0, 'known allocations with no row for the product is a real zero');
+  });
+
+  it('search matches crop name and batch code; filters by warehouse, grade, status and storage location', () => {
+    const rows = rowsOf();
+    const f = (patch: Partial<StockFilter>) => filterStockRows(rows, { ...EMPTY_STOCK_FILTER, ...patch }).map((r) => r.cropName);
+    assert.equal(f({}).length, 3);
     assert.deepEqual(f({ query: 'carr' }), ['Carrot']);
-    assert.deepEqual(f({ query: rows[0]!.batchCodes[0]!.toLowerCase() }), ['Tomato']);
-    assert.deepEqual(f({ query: 'nothing-matches' }), []);
-  });
-
-  it('filters by warehouse, grade and stock status, and the empty filter keeps everything', () => {
-    const rows = toStockRows(MOCK_STOCK_ITEMS, MOCK_STOCK_THRESHOLDS.lowStockThresholdKg);
-    const f = (patch: Partial<StockFilter>): string[] =>
-      filterStockRows(rows, { ...EMPTY_STOCK_FILTER, ...patch }).map((r) => r.cropName);
-    assert.equal(f({}).length, 4);
-    assert.deepEqual(f({ warehouseId: rows[1]!.warehouseId }), ['Carrot']);
+    assert.deepEqual(f({ query: 'batch-2026-000002' }), ['Tomato']);
+    assert.deepEqual(f({ warehouseId: COONOOR }), ['Carrot', 'Spinach']);
     assert.deepEqual(f({ grade: 'GRADE_2' }), ['Spinach']);
-    assert.deepEqual(f({ health: 'HEALTHY' }), ['Tomato', 'Beetroot']);
     assert.deepEqual(f({ health: 'OUT' }), ['Spinach']);
-    assert.deepEqual(f({ health: 'LOW', grade: 'GRADE_2' }), []);
+    assert.deepEqual(f({ storageLocation: 'Cold B' }), ['Tomato']);
   });
 
-  it('CSV export quotes commas, quotes and newlines', () => {
+  it('CSV export quotes commas, quotes and newlines, and never lets a cell start a spreadsheet formula', () => {
     assert.equal(
       toCsv([
-        ['Product', 'Warehouse'],
         ['Tomato', 'Main Warehouse, Ooty'],
         ['Say "hi"', 'a\nb'],
       ]),
-      'Product,Warehouse\r\nTomato,"Main Warehouse, Ooty"\r\n"Say ""hi""","a\nb"',
+      'Tomato,"Main Warehouse, Ooty"\r\n"Say ""hi""","a\nb"',
     );
+    assert.equal(toCsv([['=1+1', '-5 KG']]), "'=1+1,-5 KG");
+  });
+
+  it('BR-77: a LOW_STOCK alert becomes a row with the server figures; other alert types are ignored', () => {
+    const alert = {
+      itemKey: 'LOW_STOCK:w:c:g',
+      type: 'LOW_STOCK',
+      warehouseId: COONOOR,
+      params: { cropId: 'carrot', grade: 'GRADE_1', totalQtyKg: '12.000', thresholdKg: '50.000' },
+    };
+    const names = cropNamesOf(BATCHES);
+    assert.deepEqual(toLowStockRow(alert, names), {
+      id: 'LOW_STOCK:w:c:g',
+      cropId: 'carrot',
+      cropName: 'Carrot',
+      grade: 'GRADE_1',
+      warehouseId: COONOOR,
+      availableGrams: 12_000,
+      thresholdGrams: 50_000,
+    });
+    assert.equal(toLowStockRow({ ...alert, type: 'CAPACITY_NEAR_FULL' }, names), null);
+    assert.equal(toLowStockRow({ ...alert, params: {} }, names), null);
   });
 });
+
+describe('collectPages', () => {
+  it('follows the cursor to the end and reports a complete walk', async () => {
+    const asked: (string | undefined)[] = [];
+    const walked = await firstValueFrom(
+      collectPages((cursor) => {
+        asked.push(cursor);
+        return of(
+          cursor === undefined
+            ? { items: [1, 2], page: { nextCursor: 'c2', hasMore: true } }
+            : { items: [3], page: { nextCursor: null, hasMore: false } },
+        );
+      }, 5),
+    );
+    assert.deepEqual(asked, [undefined, 'c2']);
+    assert.deepEqual(walked, { items: [1, 2, 3], complete: true });
+  });
+
+  it('stops at the page cap and says the walk is partial', async () => {
+    const walked = await firstValueFrom(collectPages(() => of({ items: ['x'], page: { nextCursor: 'again', hasMore: true } }), 3));
+    assert.deepEqual(walked, { items: ['x', 'x', 'x'], complete: false });
+  });
+
+  it('a failed page fails the walk instead of returning a short total', async () => {
+    await assert.rejects(firstValueFrom(collectPages(() => throwError(() => new Error('boom')), 3)), /boom/);
+  });
+});
+
+const entry = (p: Partial<LedgerEntryDto>): LedgerEntryDto => ({
+  id: '3f2a9c1b-0000-4000-8000-000000000000',
+  batchId: 'b1',
+  warehouseId: OOTY,
+  txnType: 'RECEIPT',
+  qtyDeltaKg: '100.000',
+  balanceAfterKg: '100.000',
+  refType: null,
+  refId: null,
+  performedAt: '2026-09-24T10:54:00Z',
+  remarks: null,
+  createdByName: null,
+  approvedByName: null,
+  ...p,
+});
+const BY_ID = new Map(BATCHES.map((b) => [b.id, b]));
 
 describe('Ledger tab', () => {
-  it('BR-37: inflows are signed +, outflows -, and holds do not change the sign of on-hand stock', () => {
-    assert.equal(signedQuantityGrams('RECEIPT', 100_000), 100_000);
-    assert.equal(signedQuantityGrams('DISPATCH', 20_000), -20_000);
-    assert.equal(signedQuantityGrams('ALLOCATION_ONLINE', 30_000), 30_000);
-    assert.equal(signedQuantityGrams('RESERVATION_HOLD', 10_000), 10_000);
-  });
-
-  it('the mock matches design 26: 8 movements with the drawn quantities and balances', () => {
-    const rows = toLedgerRows(MOCK_LEDGER_MOVEMENTS);
-    assert.equal(rows.length, 8);
+  it('offers exactly the StockTxnType values of docs/openapi.yaml', () => {
     assert.deepEqual(
-      rows.map((r) => [r.cropName, r.movementType, r.signedGrams, r.balanceGrams]),
-      [
-        ['Tomato', 'RECEIPT', 100_000, 100_000],
-        ['Carrot', 'DISPATCH', -20_000, 80_000],
-        ['Beetroot', 'ALLOCATION_ONLINE', 30_000, 110_000],
-        ['Beans', 'RESERVATION_HOLD', 10_000, 100_000],
-        ['Potato', 'RECEIPT', 200_000, 300_000],
-        ['Cabbage', 'DISPATCH', -50_000, 250_000],
-        ['Spinach', 'ALLOCATION_ONLINE', 25_000, 225_000],
-        ['Onion', 'RECEIPT', 150_000, 375_000],
-      ],
+      [...MOVEMENT_TYPES],
+      ['RECEIPT', 'SALE', 'TRANSFER_OUT', 'TRANSFER_IN', 'ADJUSTMENT', 'WASTAGE', 'RETURN_IN', 'RESERVATION', 'RELEASE'],
     );
   });
 
-  const rows = toLedgerRows(MOCK_LEDGER_MOVEMENTS);
-  const coonoor = MOCK_LEDGER_MOVEMENTS[0]!.warehouseId;
-  const f = (patch: Partial<LedgerFilter>, warehouseId = coonoor): string[] =>
-    filterLedgerRows(rows, warehouseId, { ...EMPTY_LEDGER_FILTER, ...patch }).map((r) => r.cropName);
-
-  it('keeps only the selected warehouse; another warehouse is an empty list, not an error', () => {
-    assert.equal(f({}).length, 8);
-    assert.deepEqual(f({}, 'some-other-warehouse'), []);
+  it('BR-37: the direction comes from the sign the ledger recorded, not from the movement type', () => {
+    assert.equal(toLedgerRow(entry({}), BY_ID).direction, 'IN');
+    const down = toLedgerRow(entry({ txnType: 'ADJUSTMENT', qtyDeltaKg: '-2.500', balanceAfterKg: '97.500' }), BY_ID);
+    assert.equal(down.direction, 'OUT');
+    assert.equal(down.deltaGrams, -2_500);
+    assert.equal(down.balanceGrams, 97_500);
+    assert.equal(down.beforeGrams, 100_000);
+    assert.equal(toLedgerRow(entry({ txnType: 'ADJUSTMENT', qtyDeltaKg: '2.500' }), BY_ID).direction, 'IN');
   });
 
-  it('search matches crop, grade-free product name and any reference code', () => {
-    assert.deepEqual(f({ query: 'onion' }), ['Onion']);
-    assert.deepEqual(f({ query: 'ORD-10242' }), ['Carrot']);
-    assert.deepEqual(f({ query: 'bat-2026-00131' }), ['Potato']);
-    assert.deepEqual(f({ query: 'ALO-' }), ['Beetroot', 'Spinach']);
+  it('names the batch when it is loaded and shows none otherwise', () => {
+    const known = toLedgerRow(entry({}), BY_ID);
+    assert.deepEqual([known.cropName, known.batchCode, known.grade], ['Tomato', 'BATCH-2026-000001', 'GRADE_1']);
+    const unknown = toLedgerRow(entry({ batchId: 'nope' }), BY_ID);
+    assert.deepEqual([unknown.cropName, unknown.batchCode, unknown.grade], [null, null, null]);
   });
 
-  it('filters by movement type', () => {
-    assert.deepEqual(f({ movementType: 'RECEIPT' }), ['Tomato', 'Potato', 'Onion']);
-    assert.deepEqual(f({ movementType: 'RESERVATION_HOLD' }), ['Beans']);
+  it('reads the reference in either case the server writes; only an adjustment can be opened', () => {
+    const id = 'abcdef01-0000-4000-8000-000000000000';
+    const adj = toLedgerRow(entry({ refType: 'stock_adjustment', refId: id }), BY_ID);
+    assert.deepEqual(adj.ref, { kind: 'STOCK_ADJUSTMENT', short: 'ABCDEF01' });
+    assert.equal(adj.adjustmentId, id);
+    const order = toLedgerRow(entry({ refType: 'ORDER', refId: id }), BY_ID);
+    assert.deepEqual(order.ref, { kind: 'ORDER', short: 'ABCDEF01' });
+    assert.equal(order.adjustmentId, null);
+    assert.equal(toLedgerRow(entry({}), BY_ID).ref, null);
+    assert.equal(shortRef(id), 'ABCDEF01');
   });
 
-  it('filters by an inclusive Asia/Kolkata date range; either bound may be open', () => {
-    assert.deepEqual(f({ from: '2026-09-25', to: '2026-09-25' }), ['Potato', 'Cabbage', 'Spinach', 'Onion']);
-    assert.deepEqual(f({ from: '', to: '2026-09-24' }), ['Tomato', 'Carrot', 'Beetroot', 'Beans']);
-    assert.deepEqual(f({ from: '2026-10-01', to: '' }), []);
-    assert.equal(f({ from: '2026-09-01', to: '2026-09-30' }).length, 8);
+  it('sends only the parameters the strict query accepts, with IST day bounds as UTC instants', () => {
+    assert.deepEqual(ledgerQueryParams(EMPTY_LEDGER_FILTER, {}), {});
+    assert.deepEqual(
+      ledgerQueryParams(
+        { query: 'tom', grade: 'GRADE_1', movementType: 'SALE', from: '2026-09-01', to: '2026-09-30' },
+        { warehouseId: OOTY, batchId: 'b1', cursor: 'c', limit: 50 },
+      ),
+      {
+        warehouseId: OOTY,
+        batchId: 'b1',
+        txnType: 'SALE',
+        from: '2026-08-31T18:30:00.000Z',
+        to: '2026-09-30T18:29:59.999Z',
+        cursor: 'c',
+        limit: '50',
+      },
+    );
+  });
+
+  it('search and grade narrow the loaded rows by crop, batch code or reference', () => {
+    const rows = [
+      toLedgerRow(entry({}), BY_ID),
+      toLedgerRow(entry({ id: 'r2', batchId: 'b4', refType: 'ORDER', refId: 'abcdef01-0' }), BY_ID),
+    ];
+    const f = (p: object) => filterLedgerRows(rows, { ...EMPTY_LEDGER_FILTER, ...p }).map((r) => r.cropName);
+    assert.deepEqual(f({}), ['Tomato', 'Spinach']);
+    assert.deepEqual(f({ query: 'spin' }), ['Spinach']);
+    assert.deepEqual(f({ query: '000001' }), ['Tomato']);
+    assert.deepEqual(f({ query: 'abcdef' }), ['Spinach']);
+    assert.deepEqual(f({ grade: 'GRADE_2' }), ['Spinach']);
   });
 });
 
-describe('Verify tab and physical count', () => {
-  it('BR-107: variance is counted minus system, in integer grams', () => {
-    assert.equal(varianceGrams(95_000, 100_000), -5_000);
-    assert.equal(varianceGrams(80_000, 80_000), 0);
-    assert.equal(varianceGrams(100_500, 100_000), 500);
-  });
-
-  it('BR-107b: a count equal to the system figure is RECONCILED, any other count RECORDED', () => {
-    assert.equal(countStatus(80_000, 80_000), 'RECONCILED');
-    assert.equal(countStatus(95_000, 100_000), 'RECORDED');
-    assert.equal(countStatus(100_001, 100_000), 'RECORDED');
-  });
-
-  it('BR-107d: a negative variance raises an adjustment down, positive up, zero raises none', () => {
-    assert.equal(adjustmentDirection(-5_000), 'ADJUSTMENT_DOWN');
-    assert.equal(adjustmentDirection(2_000), 'ADJUSTMENT_UP');
-    assert.equal(adjustmentDirection(0), null);
-  });
-
+describe('Counts, dates and paging', () => {
   it('BR-107a: a count is a non-negative decimal kg string with at most three decimals', () => {
     assert.equal(parseCountInput('95.000'), 95_000);
     assert.equal(parseCountInput(' 95 '), 95_000);
     assert.equal(parseCountInput('0.125'), 125);
     assert.equal(parseCountInput('0'), 0);
-    assert.equal(parseCountInput('-1'), null);
-    assert.equal(parseCountInput('1.2345'), null);
-    assert.equal(parseCountInput('abc'), null);
-    assert.equal(parseCountInput(''), null);
+    for (const bad of ['-1', '1.2345', 'abc', '']) assert.equal(parseCountInput(bad), null);
     assert.equal(formatCountInput(95_000), '95.000');
     assert.equal(formatCountInput(125), '0.125');
   });
 
-  it('BR-37: a variance still awaiting adjustment approval is Pending Review; an approved one is Completed', () => {
-    const base: VerificationRecord = {
-      id: 'v',
-      warehouseId: 'w',
-      productId: 'p',
-      cropName: 'Tomato',
-      grade: 'GRADE_1',
-      countedAt: '2026-09-24T10:00:00+05:30',
-      systemQtyKg: '100.000',
-      countedQtyKg: '95.000',
-      status: 'RECONCILED',
-      adjustmentStatus: 'PENDING',
-    };
-    assert.equal(verificationDisplay(base), 'PENDING_REVIEW');
-    assert.equal(verificationDisplay({ ...base, status: 'RECORDED', adjustmentStatus: null }), 'PENDING_REVIEW');
-    assert.equal(verificationDisplay({ ...base, adjustmentStatus: 'APPROVED' }), 'COMPLETED');
-    assert.equal(verificationDisplay({ ...base, adjustmentStatus: 'REJECTED' }), 'REJECTED');
-    assert.equal(verificationDisplay({ ...base, countedQtyKg: '100.000', adjustmentStatus: null }), 'MATCHED');
-    assert.equal(verificationDisplay({ ...base, status: 'DISPUTED' }), 'DISPUTED');
-  });
-
-  it('the mock matches design 27: three counts with the drawn variances and statuses', () => {
-    const rows = toVerificationRows(MOCK_VERIFICATIONS);
-    assert.deepEqual(
-      rows.map((r) => [r.cropName, r.systemGrams, r.countedGrams, r.varianceGrams, r.display]),
-      [
-        ['Tomato', 100_000, 95_000, -5_000, 'PENDING_REVIEW'],
-        ['Carrot', 80_000, 80_000, 0, 'MATCHED'],
-        ['Beans', 50_000, 48_000, -2_000, 'COMPLETED'],
-      ],
-    );
-    const tomato = MOCK_VERIFY_PRODUCTS.find((p) => p.cropName === 'Tomato');
-    assert.equal(tomato?.systemQtyKg, '100.000');
-  });
-
-  it('toggles one checklist item and leaves the others', () => {
-    const items = [
-      { id: 'a', checked: true },
-      { id: 'b', checked: false },
-    ];
-    assert.deepEqual(toggleChecklist(items, 'b'), [
-      { id: 'a', checked: true },
-      { id: 'b', checked: true },
-    ]);
-    assert.deepEqual(toggleChecklist(items, 'a')[0], { id: 'a', checked: false });
-    assert.equal(items[1]!.checked, false, 'the input list is not mutated');
-  });
-});
-
-describe('Dates and paging', () => {
   it('formats instants in Asia/Kolkata as the designs draw them', () => {
     assert.equal(formatDateTime('2026-09-24T10:54:00+05:30'), '24 Sep 2026, 10:54 AM');
     assert.equal(formatDateTime('2026-09-24T09:00:00Z'), '24 Sep 2026, 02:30 PM');
@@ -272,8 +310,32 @@ describe('Dates and paging', () => {
     assert.equal(pageCount(0, 10), 1);
     assert.deepEqual(pageRows(items, 3, 10), [21, 22, 23]);
     assert.deepEqual(pageRange(3, 10, 23), { first: 21, last: 23 });
-    assert.deepEqual(pageRange(1, 10, 4), { first: 1, last: 4 });
     assert.deepEqual(pageRange(1, 10, 0), { first: 0, last: 0 });
     assert.deepEqual(pageRange(9, 10, 4), { first: 1, last: 4 }, 'clamped into range');
+  });
+});
+
+describe('warehouseId query param', () => {
+  const A = '3f2a9c1b-0000-4000-8000-000000000001';
+  const B = '3f2a9c1b-0000-4000-8000-000000000002';
+  const list = [{ id: A, name: 'A', isMain: false }];
+  it('accepts only a uuid', () => {
+    assert.equal(parseWarehouseParam(A.toUpperCase()), A);
+    assert.equal(parseWarehouseParam('abc'), null);
+    assert.equal(parseWarehouseParam(''), null);
+    assert.equal(parseWarehouseParam(null), null);
+    assert.equal(parseWarehouseParam(`${A}x`), null);
+  });
+  it('keeps the current choice when nothing valid was requested', () => {
+    assert.equal(resolveWarehouseParam(null, 'cur', { initialId: '', showAll: true }, list), 'cur');
+  });
+  it('honours a requested warehouse that is listed, or unverifiable for an all-scope user', () => {
+    assert.equal(resolveWarehouseParam(A, '', { initialId: '', showAll: true }, list), A);
+    assert.equal(resolveWarehouseParam(B, '', { initialId: '', showAll: true }, []), B);
+  });
+  it('falls back to the own default for a warehouse the user cannot read', () => {
+    assert.equal(resolveWarehouseParam(B, A, { initialId: A, showAll: false }, list), A);
+    assert.equal(resolveWarehouseParam(B, A, { initialId: A, showAll: false }, []), A);
+    assert.equal(resolveWarehouseParam(B, '', { initialId: '', showAll: true }, list), '');
   });
 });

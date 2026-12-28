@@ -4,6 +4,8 @@
  *
  * The codes are docs/rbac.json's and only hide what the server would refuse (root CLAUDE.md 2.1).
  */
+import { canAny, navPermissions, PURCHASES_ACCESS } from '../../core/nav-access.logic';
+
 export const PERM = {
   /** Gates the whole module and GET /admin/payout-dues. */
   dues: 'payout.dues.view',
@@ -24,7 +26,6 @@ export const PERM = {
   paymentMethods: 'payment.method.configure',
   exportFile: 'report.export.file',
   warehouses: 'warehouse.all.view',
-  purchases: 'inventory.goods_receipt.record',
 } as const;
 
 export type Can = (code: string) => boolean;
@@ -183,4 +184,9 @@ export function viewPermissions(view: FinanceView): readonly string[] {
 
 export function canOpen(view: FinanceView, can: Can): boolean {
   return viewPermissions(view).every(can);
+}
+
+/** The Purchase & Sales tile leaves the module, so it opens for whoever the /purchases route lets in. */
+export function canOpenPurchases(can: Can): boolean {
+  return canAny(navPermissions(PURCHASES_ACCESS), can);
 }

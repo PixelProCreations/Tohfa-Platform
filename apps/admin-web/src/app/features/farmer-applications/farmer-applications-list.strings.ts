@@ -3,25 +3,21 @@
  *
  * Per root CLAUDE.md §2.7 user-facing strings do not live in components. The admin console
  * has no i18n framework yet, so — like the other modules — this catalogue is the single
- * source of truth until one exists.
+ * source of truth until one exists. Status and farming-type wording is the Super Admin mobile
+ * app's (Dev: apps/mobile/src/roles/admin/i18n/farmerApps.en.json `farmerApps.status.*`).
  */
 export const FARMER_APPLICATIONS_LIST_STRINGS = {
   TITLE: 'Farmer Applications',
   BREADCRUMB_DASHBOARD: 'Dashboard',
   BREADCRUMB_MODULE: 'Farmers Management',
   BREADCRUMB_CURRENT: 'Farmer Applications',
+  BACK: 'Back',
 
   BTN_EXPORT: 'Export',
   NOT_AVAILABLE_YET: 'Not available yet',
+  DASH: '—',
 
-  KPI_TOTAL: 'Total Applications',
-  KPI_PENDING_REVIEW: 'Pending Review',
-  KPI_REQUEST_DOCUMENT: 'Request Document',
-  KPI_APPROVED: 'Approved',
-  KPI_AUDIT_SCHEDULED: 'Audit Scheduled',
-  KPI_REJECTED: 'Rejected',
-
-  SEARCH_PLACEHOLDER: 'Search by name, Application ID or mobile number',
+  SEARCH_PLACEHOLDER: 'Search by name or mobile number',
   FILTER_APPLICATION_STATUS: 'Application Status:',
   FILTER_DOCUMENT_STATUS: 'Document Status:',
   FILTER_ZONE: 'Zone:',
@@ -41,41 +37,61 @@ export const FARMER_APPLICATIONS_LIST_STRINGS = {
   DOC_COMPLETE: 'Complete',
   DOC_INCOMPLETE: 'Incomplete',
 
-  STATUS_PENDING_REVIEW: 'Pending Review',
-  STATUS_REQUEST_DOCUMENT: 'Request Document',
+  // docs/openapi.yaml ApplicationStatus, worded as the mobile app words them.
+  STATUS_DRAFT: 'Draft',
+  STATUS_SUBMITTED: 'Submitted',
+  STATUS_DOCS_REVIEW: 'Docs review',
+  STATUS_FARM_VERIFICATION: 'Farm verification',
+  STATUS_AUDIT: 'Audit',
+  STATUS_INFO_REQUESTED: 'Info requested',
   STATUS_APPROVED: 'Approved',
-  STATUS_AUDIT_SCHEDULED: 'Audit Scheduled',
-  STATUS_AUDIT_IN_PROGRESS: 'Audit In Progress',
-  STATUS_AUDIT_COMPLETED: 'Audit Completed',
-  STATUS_FINAL_APPROVED: 'Final Approved',
   STATUS_REJECTED: 'Rejected',
-  STATUS_ON_HOLD: 'On Hold',
+
+  FARMING_NATURAL: 'Natural',
+  FARMING_ORGANIC: 'Organic',
+  FARMING_BIODYNAMIC: 'Bio-dynamic',
+  FARMING_OTHERS: 'Others',
 
   ACTION_REVIEW: 'Review',
 
+  // The BR-214 review timeline. Audit is not part of it (owner decision 2026-11-25).
   WORKFLOW_TITLE: 'Application Status – Workflow',
   WORKFLOW_INFO: 'How an application moves from submission to a decision',
-  WF_PENDING_REVIEW: 'Pending Review',
-  WF_PENDING_REVIEW_DESC: 'New application',
-  WF_REQUEST_DOCUMENT: 'Request Document',
-  WF_REQUEST_DOCUMENT_DESC: 'Farmer to upload/clarify',
+  WF_SUBMITTED: 'Submitted',
+  WF_SUBMITTED_DESC: 'New application',
+  WF_DOCS_REVIEW: 'Docs review',
+  WF_DOCS_REVIEW_DESC: 'Documents being verified',
+  WF_INFO_REQUESTED: 'Info requested',
+  WF_INFO_REQUESTED_DESC: 'Farmer to upload/clarify',
+  WF_FARM_VERIFICATION: 'Farm verification',
+  WF_FARM_VERIFICATION_DESC: 'FMB boundaries verified',
   WF_APPROVED: 'Approved',
-  WF_APPROVED_DESC: 'Approved, schedule audit',
-  WF_AUDIT_SCHEDULED: 'Audit Scheduled',
-  WF_AUDIT_SCHEDULED_DESC: 'Audit date & auditor assigned',
-  WF_AUDIT_IN_PROGRESS: 'Audit In Progress',
-  WF_AUDIT_IN_PROGRESS_DESC: 'Audit being conducted',
-  WF_AUDIT_COMPLETED: 'Audit Completed',
-  WF_AUDIT_COMPLETED_DESC: 'Audit finished',
-  WF_FINAL_APPROVED: 'Final Approved',
-  WF_FINAL_APPROVED_DESC: 'Fully verified & active',
+  WF_APPROVED_DESC: 'TOHFA Farmer ID allocated',
   WF_REJECTED: 'Rejected',
   WF_REJECTED_DESC: 'Application not approved',
 
+  LOADING: 'Loading applications…',
+  ERROR_TITLE: 'Applications could not be loaded',
+  RETRY: 'Retry',
+  DENIED: 'You do not have permission to see farmer applications.',
   EMPTY: 'No farmer applications match the selected filters.',
-  EMPTY_DEMO_PAGE: 'No applications on this page in the demo data',
-  PREV: 'Prev',
-  NEXT: 'Next',
-  showing: (first: number, last: number, total: number): string => `Showing ${first}–${last} of ${total} applications`,
-  showingMatching: (shown: number, matching: number): string => `Showing ${shown} of ${matching} matching applications`,
+  EMPTY_ALL: 'No farmer applications yet.',
+  LOAD_MORE: 'Load more applications',
+  LOADING_MORE: 'Loading…',
+  /** Document status has no API filter, so it narrows only the rows already loaded. */
+  DOC_FILTER_NOTE: 'Document status filters the applications loaded so far.',
+  showingLoaded: (shown: number, hasMore: boolean): string =>
+    hasMore ? `Showing ${shown} applications · more available` : `Showing ${shown} applications`,
+
+  CSV_HEADER: [
+    'Application ID',
+    'Applicant Name',
+    'Mobile Number',
+    'Zone',
+    'Farming Method',
+    'Submitted Date',
+    'Document Status',
+    'Application Status',
+  ] as readonly string[],
+  CSV_FILE: 'farmer-applications.csv',
 } as const;

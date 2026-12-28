@@ -15,17 +15,19 @@ export const FARMER_SUBSCRIPTION_STRINGS = {
   PLAN: 'Plan',
   STATUS: 'Status',
   PERIOD: 'Period',
-  AMOUNT: 'Amount',
-  STATUS_LABEL: { ACTIVE: 'Active', EXPIRED: 'Expired', SUSPENDED: 'Suspended' } as const,
+  STATUS_LABEL: { ACTIVE: 'Active', EXPIRED: 'Expired', CANCELLED: 'Cancelled', WAIVED: 'Waived' } as const,
+  TIER_LABEL: { FREE: 'Free plan', PAID: 'Paid plan' } as const,
+  NO_SUBSCRIPTION: 'No subscription',
+  EMPTY_VALUE: '—',
   period: (start: string, end: string): string => `${start} to ${end}`,
-  amountPer: (amount: string, cycle: 'YEAR' | 'MONTH'): string => `${amount} per ${cycle === 'YEAR' ? 'year' : 'month'}`,
 
   // ---------- Free-tier Limits ----------
   FREE_TIER_TITLE: 'Free-tier Limits',
-  FREE_LISTINGS: 'Free listings per month',
-  FREE_STORAGE: 'Free storage days',
-  RESETS: 'Resets',
-  usedOf: (used: number, limit: number): string => `${used} of ${limit} used`,
+  FREE_LISTINGS: 'Free listing limit',
+  LIMITS_ENFORCED: 'Limits enforced',
+  YES: 'Yes',
+  NO: 'No',
+  NOT_CONFIGURED: 'Not configured',
 
   // ---------- Extend Subscription ----------
   EXTEND_TITLE: 'Extend Subscription',
@@ -41,10 +43,15 @@ export const FARMER_SUBSCRIPTION_STRINGS = {
 
   // ---------- Waive Fee ----------
   WAIVE_TITLE: 'Waive Fee',
-  WAIVE: 'Waive',
-  waiveCurrentRenewal: (amount: string): string => `Current renewal (${amount})`,
-  WAIVE_FULL_PLAN: 'Full plan',
   BTN_WAIVE: 'Waive Fee',
+
+  // ---------- Load / errors ----------
+  NO_ACCESS: "You do not have permission to view this farmer's subscription.",
+  LOADING: 'Loading subscription…',
+  LOAD_ERROR: 'The subscription could not be loaded.',
+  RETRY: 'Retry',
+  EXTEND_ERROR: 'The subscription could not be extended. Try again.',
+  WAIVE_ERROR: 'The fee could not be waived. Try again.',
 
   // ---------- Success dialogs ----------
   BTN_OKAY: 'Okay',

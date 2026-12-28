@@ -11,7 +11,8 @@
  * kebab (more actions) icon.
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import {
@@ -21,12 +22,12 @@ import {
   type Row,
 } from '../../shared/data-table/data-table.component';
 import {
-  FARM_RECORDS_MOCK,
   FARM_RECORDS_PAGE_SIZE,
-  FARM_RECORD_ZONES,
   type FarmRecordRow,
   type FarmRecordStatus,
 } from './farm-records.mock';
+import { farmingTypeOptions, zoneOptions } from './farm-records.logic';
+import { FarmRecordsService } from './farm-records.service';
 import { FARM_RECORDS_STRINGS as S } from './farm-records.strings';
 
 type BadgeTone = 'success' | 'neutral';
@@ -448,7 +449,7 @@ function initials(name: string): string {
         <span>{{ S.FILTER_ZONE }}</span>
         <select [ngModel]="zone()" (ngModelChange)="setZone($event)">
           <option value="">{{ S.FILTER_ALL }}</option>
-          <option *ngFor="let z of zones" [value]="z">{{ z }}</option>
+          <option *ngFor="let z of zones()" [value]="z">{{ z }}</option>
         </select>
         <span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
       </label>
@@ -469,12 +470,14 @@ function initials(name: string): string {
       <div class="filter-chips">
         <span class="filter-label">Farming Type:</span>
         <button type="button" class="filter-chip" [class.active]="farmingType() === 'ALL'" (click)="setFarmingType('ALL')">All</button>
-        <button type="button" class="filter-chip" [class.active]="farmingType() === 'Natural Farming'" (click)="setFarmingType('Natural Farming')">
-          Natural Farming
-        </button>
-        <button type="button" class="filter-chip" [class.active]="farmingType() === 'Organic'" (click)="setFarmingType('Organic')">Organic</button>
-        <button type="button" class="filter-chip" [class.active]="farmingType() === 'Biodynamic'" (click)="setFarmingType('Biodynamic')">
-          Biodynamic
+        <button
+          *ngFor="let ft of farmingTypes()"
+          type="button"
+          class="filter-chip"
+          [class.active]="farmingType() === ft"
+          (click)="setFarmingType(ft)"
+        >
+          {{ ft }}
         </button>
       </div>
       <button *ngIf="farmingType() !== 'ALL' || status() !== '' || zone() !== '' || search() !== ''" type="button" class="filter-clear" (click)="clearFilters()">
@@ -493,7 +496,7 @@ function initials(name: string): string {
         [total]="pageRows().length"
         [page]="1"
         [pageSize]="pageSize"
-        [emptyMessage]="S.EMPTY"
+        [emptyMessage]="emptyMessage()"
       >
         <ng-template tohfaCell="farmName" let-row>
           <a class="farm-link" [routerLink]="['/farmers', farmerRouteId(row)]" [queryParams]="{ tab: 'records' }">
@@ -530,9 +533,6 @@ function initials(name: string): string {
             <div class="row-menu" *ngIf="openMenuId() === rowId(row)">
               <button type="button" (click)="viewFarmerRecords(row)">View Farmer Records</button>
               <button type="button" (click)="addRecordForRow()">Add Farm Record</button>
-              <button type="button" (click)="toggleStatus(row)">
-                {{ rowStatus(row) === 'ACTIVE' ? 'Mark Inactive' : 'Mark Active' }}
-              </button>
             </div>
           </span>
         </ng-template>
@@ -558,7 +558,6 @@ export class FarmRecordsListComponent {
 
   readonly S = S;
   readonly pageSize = FARM_RECORDS_PAGE_SIZE;
-  readonly zones = FARM_RECORD_ZONES;
 
   readonly statusOptions = (Object.keys(STATUS_BADGE) as FarmRecordStatus[]).map((value) => ({
     value,
@@ -577,7 +576,16 @@ export class FarmRecordsListComponent {
     { key: 'actions', header: S.COL_ACTIONS },
   ];
 
-  readonly rowsData = signal<readonly FarmRecordRow[]>(FARM_RECORDS_MOCK);
+  private readonly service = inject(FarmRecordsService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly rowsData = signal<readonly FarmRecordRow[]>([]);
+  readonly loading = signal(true);
+  readonly loadError = signal(false);
+  /** Only the zones / farming types of the farmers actually loaded (mobile does the same). */
+  readonly zones = computed(() => zoneOptions(this.rowsData()));
+  readonly farmingTypes = computed(() => farmingTypeOptions(this.rowsData()));
+  readonly emptyMessage = computed(() => (this.loading() ? S.LOADING : this.loadError() ? S.LOAD_ERROR : S.EMPTY));
   readonly search = signal('');
   readonly status = signal<FarmRecordStatus | ''>('');
   readonly zone = signal('');
@@ -585,6 +593,22 @@ export class FarmRecordsListComponent {
   readonly filterOpen = signal(false);
   readonly openMenuId = signal<string | null>(null);
   readonly page = signal(1);
+
+  constructor() {
+    this.service
+      .listFarmRecordRows()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (rows) => {
+          this.rowsData.set(rows);
+          this.loading.set(false);
+        },
+        error: () => {
+          this.loadError.set(true);
+          this.loading.set(false);
+        },
+      });
+  }
 
   readonly filtered = computed<readonly FarmRecordRow[]>(() => {
     const q = this.search().trim().toLowerCase();
@@ -615,11 +639,7 @@ export class FarmRecordsListComponent {
   }
 
   farmerRouteId(row: Row): string {
-    const code = (row as unknown as FarmRecordRow).farmerCode;
-    if (code === 'FMR-00124') return 'farmer-001';
-    const num = Number(code.replace(/\D/g, '')) - 123;
-    if (num >= 1 && num <= 12) return `farmer-${String(num).padStart(3, '0')}`;
-    return 'farmer-001';
+    return this.rowId(row);
   }
 
   setFarmingType(ft: string): void {
@@ -648,14 +668,6 @@ export class FarmRecordsListComponent {
   addRecordForRow(): void {
     this.openMenuId.set(null);
     void this.router.navigate(['/farmers/farm-records/new']);
-  }
-
-  toggleStatus(row: Row): void {
-    const id = this.rowId(row);
-    this.openMenuId.set(null);
-    this.rowsData.update((list) =>
-      list.map((r) => (r.id === id ? { ...r, status: r.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' } : r)),
-    );
   }
 
   readonly lastPage = computed(() =>

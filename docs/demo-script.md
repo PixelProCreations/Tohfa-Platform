@@ -136,9 +136,9 @@ pnpm db:reset && SEED_DEV_USERS=true SEED_DEMO=true pnpm db:seed
 > *"For security and fraud prevention, handover at the warehouse requires a cryptographic 4-digit OTP. Once delivered, farmers are owed settlement dues. Any payout exceeding ₹10,000 mandates dual approval by two distinct administrators (BR-31)."*
 
 ### Click-Path & Demo Action
-1. Navigate to **Order Fulfilment** (`/fulfilment`).
+1. Navigate to **Purchase & Sales Orders** (`/purchases?view=orders&tab=Sales`).
 2. Select order `ORD-DEMO-0003` in `READY_FOR_PICKUP` state.
-3. Demonstrate handover verification by entering the OTP `1234`. Status immediately updates to `PICKED_UP` and timestamp is recorded.
+3. Choose **Verify Pickup**, confirm the customer is identified, and enter the OTP `1234`. Status immediately updates to `PICKED_UP` and timestamp is recorded.
 4. Navigate to **Farmer Payouts** (`/payouts`).
 5. Show **Payout 1** (`₹4,500.00`): Status is `APPROVED` (single admin approval).
 6. Show **Payout 2** (`₹35,000.00`): Status is `PENDING_APPROVAL` with `requires_dual_approval = true`.

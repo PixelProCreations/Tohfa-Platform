@@ -1,7 +1,10 @@
 import { CommonModule } from '@angular/common';
 import { Component, inject, signal, type OnInit } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { RbacService } from '../../core/rbac.service';
 import { AdminInventoryService, type BatchSummary } from './inventory.service';
+import { ADJUSTMENT_CODES } from './stock-adjustments.logic';
+import { STOCK_ADJUSTMENTS_STRINGS as S } from './stock-adjustments.strings';
 
 @Component({
   selector: 'tohfa-batch-detail',
@@ -37,6 +40,12 @@ import { AdminInventoryService, type BatchSummary } from './inventory.service';
         border-bottom: 1px solid var(--tohfa-neutral-300);
         padding-bottom: var(--tohfa-space-lg);
         margin-bottom: var(--tohfa-space-lg);
+        flex-wrap: wrap;
+        gap: var(--tohfa-space-md);
+      }
+      .header-actions {
+        display: flex;
+        align-items: center;
         flex-wrap: wrap;
         gap: var(--tohfa-space-md);
       }
@@ -133,17 +142,20 @@ import { AdminInventoryService, type BatchSummary } from './inventory.service';
             <h1 class="batch-code">Batch: {{ b.batchCode }}</h1>
             <p class="meta-label">ID: {{ b.id }}</p>
           </div>
-          <span
-            class="badge"
-            [ngClass]="{
-              'badge-active': b.status === 'ACTIVE',
-              'badge-depleted': b.status === 'DEPLETED',
-              'badge-expired': b.status === 'EXPIRED',
-              'badge-written-off': b.status === 'WRITTEN_OFF'
-            }"
-          >
-            {{ b.status }}
-          </span>
+          <div class="header-actions">
+            <span
+              class="badge"
+              [ngClass]="{
+                'badge-active': b.status === 'ACTIVE',
+                'badge-depleted': b.status === 'DEPLETED',
+                'badge-expired': b.status === 'EXPIRED',
+                'badge-written-off': b.status === 'WRITTEN_OFF'
+              }"
+            >
+              {{ b.status }}
+            </span>
+            <a *ngIf="canAdjust" class="tohfa-btn tohfa-btn-outline-amber" routerLink="/inventory/adjustments/new" [queryParams]="{ batchId: b.id }">{{ S.ADJUST_STOCK }}</a>
+          </div>
         </div>
 
         <div class="grid">
@@ -221,6 +233,10 @@ export class BatchDetailComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly inventoryService = inject(AdminInventoryService);
+
+  readonly S = S;
+  // UI gating only; the target route and the API check the same code.
+  readonly canAdjust = inject(RbacService).canMutate(ADJUSTMENT_CODES.create);
 
   readonly batch = signal<BatchSummary | null>(null);
 

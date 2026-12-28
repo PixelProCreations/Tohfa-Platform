@@ -22,7 +22,7 @@
  *   (BR-37). Edit opens the crop detail page; delete is shown disabled with the reason.
  * - Item thumbnails: no crop image URL exists on `Batch` or `CropMaster`, so a placeholder shows.
  * - Quick links (INVENTORY_QUICK_LINKS) with no admin-web screen yet render disabled with an
- *   explanation. Stock Overview opens /inventory/overview; Inter-Warehouse Transfers opens /transfers.
+ *   explanation. Inter-Warehouse Transfers opens /transfers.
  */
 import { CommonModule } from '@angular/common';
 import {
@@ -480,9 +480,6 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
         <a *ngIf="canReceive" routerLink="/goods-receipts" class="tohfa-btn tohfa-btn-primary">
           <span class="material-symbols-outlined icon" aria-hidden="true">local_shipping</span>{{ S.INCOMING_SHIPMENTS }}
         </a>
-        <a *ngIf="canAddWarehouse" routerLink="/warehouses/new" [queryParams]="{ from: 'inventory' }" class="tohfa-btn tohfa-btn-outline-amber">
-          <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.ADD_WAREHOUSE }}
-        </a>
       </div>
     </header>
 
@@ -524,7 +521,8 @@ const PERCENT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
             <ng-template tohfaCell="warehouseId" let-row>
               <a
                 *ngIf="canViewCapacity || canViewAllWarehouses"
-                [routerLink]="['/warehouses', asText(row.warehouseId)]"
+                routerLink="/inventory/stock"
+                [queryParams]="{ warehouseId: asText(row.warehouseId) }"
                 class="row-icon more"
                 [attr.aria-label]="S.warehouseActions(asText(row.name))"
               >
@@ -696,8 +694,6 @@ export class InventoryDashboardComponent implements OnInit {
   readonly canReceive = this.rbac.can('inventory.goods_receipt.record');
   /** Crop categories come from the crop taxonomy, readable only with this code. */
   readonly canReadTaxonomy = this.rbac.can('admin.crop_taxonomy.manage');
-  /** No create-warehouse code exists (BR-23); the wizard is gated on the warehouse-management code. */
-  readonly canAddWarehouse = this.rbac.canMutate('warehouse.capacity.set');
 
   readonly overview = signal<InventoryOverview | null>(null);
   readonly capacities = signal<ReadonlyMap<string, WarehouseCapacity>>(new Map());

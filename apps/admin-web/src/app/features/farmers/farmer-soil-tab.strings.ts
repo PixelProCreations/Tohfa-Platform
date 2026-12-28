@@ -52,6 +52,9 @@ export const FARMER_SOIL_TAB_STRINGS = {
   // Test history
   HISTORY_TITLE: 'Soil Test History',
   COL_TEST_ID: 'Test ID',
+  COL_PLOT: 'Plot',
+  COL_REPORT: 'Lab report',
+  REPORT_VIEW: 'View',
   COL_DATE: 'Date',
   COL_PH: 'pH',
   COL_EC: 'EC',

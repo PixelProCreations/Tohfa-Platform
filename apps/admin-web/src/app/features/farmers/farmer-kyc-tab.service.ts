@@ -1,16 +1,12 @@
 /**
- * INTENTIONALLY STATIC (demo data, no API) per product request.
- *
- * Data access and pure helpers for the Farmer Details → KYC tab. FarmerKycService keeps its public
- * methods and types but answers from ./farmers.static-data.ts via RxJS `of(...)`: no HTTP client,
- * no network. To restore the real API, revert this file and farmers.service.ts from git and delete
- * farmers.static-data.ts.
- *
+ * Data access and pure helpers for the Farmer Details KYC tab, wired as the Super Admin mobile app:
+ *   GET /v1/admin/farmers/{id}/bank-accounts   farmer.bank_account.view (BR-53a: last 4 digits only)
+ *   GET /v1/admin/payouts?farmerId=&limit=     payout.view
  * Documents come through FarmersService.documents() so the farmer feature keeps one source for them.
  */
-import { Injectable } from '@angular/core';
-import { of, type Observable } from 'rxjs';
-import { STATIC_STORE, staticPayoutDestinations, staticPayouts } from './farmers.static-data';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import type { Observable } from 'rxjs';
 import type { PageMeta } from './farmers.service';
 
 /** Mirrors docs/openapi.yaml `AdminFarmerPayoutDestination`. Account number is last 4 only (BR-53a). */
@@ -45,16 +41,19 @@ export interface PayoutSummary {
 
 @Injectable({ providedIn: 'root' })
 export class FarmerKycService {
-  /** GET /v1/admin/farmers/{id}/bank-accounts — static sample bank accounts and UPI ids. */
+  private readonly http = inject(HttpClient);
+
+  /** GET /v1/admin/farmers/{id}/bank-accounts. */
   payoutDestinations(farmerId: string): Observable<{ items: AdminFarmerPayoutDestination[] }> {
-    return of({ items: staticPayoutDestinations(farmerId, STATIC_STORE.farmers) });
+    return this.http.get<{ items: AdminFarmerPayoutDestination[] }>(
+      `/v1/admin/farmers/${encodeURIComponent(farmerId)}/bank-accounts`,
+    );
   }
 
-  /** GET /v1/admin/payouts?farmerId= — static sample payouts, newest first. */
+  /** GET /v1/admin/payouts?farmerId= — newest first. */
   payouts(farmerId: string, limit: number): Observable<{ items: PayoutSummary[]; page: PageMeta }> {
-    const all = staticPayouts(farmerId, STATIC_STORE.farmers);
-    const hasMore = all.length > limit;
-    return of({ items: all.slice(0, limit), page: { nextCursor: hasMore ? String(limit) : null, hasMore } });
+    const params = new HttpParams().set('farmerId', farmerId).set('limit', String(limit));
+    return this.http.get<{ items: PayoutSummary[]; page: PageMeta }>('/v1/admin/payouts', { params });
   }
 }
 

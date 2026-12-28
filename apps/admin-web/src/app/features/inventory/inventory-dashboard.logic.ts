@@ -228,13 +228,12 @@ export const INVENTORY_QUICK_LINKS: readonly QuickLink[] = [
   { icon: 'receipt_long', label: S.QL_STOCK_LEDGER, route: '/inventory/stock', permission: 'inventory.stock_ledger.view_own' },
   { icon: 'swap_horiz', label: S.QL_TRANSFERS, route: '/transfers', permission: 'transfer.inter_warehouse.view' },
   { icon: 'warehouse', label: S.QL_STORAGE_LOCATIONS, route: '/inventory/storage-locations', permission: 'inventory.batch.view' },
-  { icon: 'autorenew', label: S.QL_CAPACITY, route: '/inventory/capacity', permission: 'warehouse.all.view' },
+  { icon: 'autorenew', label: S.QL_CAPACITY, route: '/inventory/capacity', permission: 'warehouse.own.view' },
   { icon: 'error', label: S.QL_ISSUES, route: null, permission: 'warehouse.issue.view' },
   { icon: 'download', label: S.QL_RECEIVE, route: '/goods-receipts', permission: 'inventory.goods_receipt.record' },
   { icon: 'add', label: S.QL_CASH_TOPUP, route: '/customers', permission: 'wallet.cash_topup.process' },
   { icon: 'balance', label: S.QL_DAILY_SUMMARY, route: null, permission: 'finance.cash_close.manage' },
   { icon: 'history', label: S.QL_TOPUP_HISTORY, route: null, permission: 'wallet.cash_topup.process' },
-  { icon: 'inventory_2', label: S.QL_STOCK_OVERVIEW, route: '/inventory/overview', permission: 'inventory.batch.view' },
 ];
 
 /** One page (1-based); a page past the end clamps to the last page. */

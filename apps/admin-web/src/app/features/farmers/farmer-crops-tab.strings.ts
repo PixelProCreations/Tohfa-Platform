@@ -46,6 +46,8 @@ export const FARMER_CROPS_STRINGS = {
   BTN_UPDATE_STAGE: 'Update Stage',
   BTN_RECORD_HARVEST: 'Record Harvest',
   HARVESTED_CLOSED: 'Harvested records are closed and cannot be edited.',
+  LOADING: 'Loading crops…',
+  LOAD_ERROR: 'Crops could not be loaded. Please try again.',
   NO_CROPS: 'No crops have been recorded for this farmer yet.',
   NO_MATCHES: 'No crops match your search.',
   CROP_DETAILS_LABEL: 'Crop details',

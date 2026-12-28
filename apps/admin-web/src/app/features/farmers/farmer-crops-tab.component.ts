@@ -14,14 +14,17 @@
  * `requirePermission` code in docs/rbac.json, and this component swaps the mock for service calls.
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, Input, LOCALE_ID, Output, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, EventEmitter, Input, LOCALE_ID, Output, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { blankCropMaster } from '../farm-records/farm-records.logic';
+import { FarmRecordsService } from '../farm-records/farm-records.service';
 import { DialogFocusDirective } from './dialog-focus.directive';
 import { FarmerCropsEditComponent, type EditCropResult } from './farmer-crops-edit.component';
 import { FarmerCropsHarvestDialogComponent, type HarvestResult } from './farmer-crops-harvest-dialog.component';
 import { CROP_STATUS_META, addDays, formatCropDay, stageSegments, type StageSegmentState } from './farmer-crops-shared';
 import { FarmerCropsStageDialogComponent, type StageUpdateResult } from './farmer-crops-stage-dialog.component';
-import { CROP_GRADE_OPTIONS, CROP_STAGES, CROPS_MOCK_TODAY, FARMER_CROPS_MOCK, type CropGradeMock, type FarmCropStatusMock, type FarmerCropRecordMock } from './farmer-crops.mock';
+import { CROP_GRADE_OPTIONS, CROP_STAGES, CROPS_MOCK_TODAY, type CropGradeMock, type FarmCropStatusMock, type FarmerCropRecordMock } from './farmer-crops.mock';
 import { FARMER_CROPS_STRINGS as S } from './farmer-crops-tab.strings';
 
 type DialogState = { kind: 'harvest' | 'stage'; cropId: string } | { kind: 'plant' } | null;
@@ -682,7 +685,7 @@ let nextCropsId = 0;
         </ul>
 
         <ng-template #noCrops>
-          <p class="tohfa-card empty">{{ crops().length === 0 ? S.NO_CROPS : S.NO_MATCHES }}</p>
+          <p class="tohfa-card empty">{{ loading() ? S.LOADING : loadError() ? S.LOAD_ERROR : crops().length === 0 ? S.NO_CROPS : S.NO_MATCHES }}</p>
         </ng-template>
       </div>
     </ng-template>
@@ -765,12 +768,40 @@ let nextCropsId = 0;
 export class FarmerCropsTabComponent {
   private readonly locale = inject(LOCALE_ID);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly records = inject(FarmRecordsService);
+  private readonly destroyRef = inject(DestroyRef);
 
   /** Shown in the Record Harvest dialog's "Editing for …" banner. */
   @Input() farmerName = '';
   /** Farmer code (e.g. FMR-00124), shown next to the name in the same banner. */
   @Input() farmerCode = '';
+  /** The farmer's UUID: the plantings are `GET /admin/produce/records?farmerId=`. Nothing is fetched without it. */
+  @Input() set farmerId(value: string | null | undefined) {
+    if (value) this.load(value);
+  }
   @Output() readonly fullPageEditChange = new EventEmitter<boolean>();
+
+  readonly loading = signal(false);
+  readonly loadError = signal(false);
+
+  private load(farmerId: string): void {
+    this.loading.set(true);
+    this.loadError.set(false);
+    this.records
+      .listCrops(farmerId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (list) => {
+          this.crops.set(list);
+          this.expandedId.set(null);
+          this.loading.set(false);
+        },
+        error: () => {
+          this.loadError.set(true);
+          this.loading.set(false);
+        },
+      });
+  }
 
   readonly S = S;
   readonly stages = CROP_STAGES;
@@ -782,12 +813,12 @@ export class FarmerCropsTabComponent {
     return { detail: `${p}-detail-`, edit: `${p}-edit-` };
   })();
 
-  readonly crops = signal<readonly FarmerCropRecordMock[]>(FARMER_CROPS_MOCK);
+  readonly crops = signal<readonly FarmerCropRecordMock[]>([]);
   readonly query = signal('');
   readonly filterOpen = signal(false);
   readonly statusFilter = signal<FarmCropStatusMock | 'ALL'>('ALL');
   /** One card open at a time, as in the design (which opens Carrot - Nantes). */
-  readonly expandedId = signal<string | null>('crop-2');
+  readonly expandedId = signal<string | null>(null);
   readonly editingId = signal<string | null>(null);
   readonly dialog = signal<DialogState>(null);
 
@@ -839,7 +870,7 @@ export class FarmerCropsTabComponent {
   submitPlant(): void {
     const name = this.plantDraft.name.trim();
     if (!name || !this.plantDraft.plantedOn) return;
-    const base = this.crops()[0]!;
+    const base = this.crops()[0];
     const idx = this.crops().length + 1;
     const newCrop: FarmerCropRecordMock = {
       id: `crop-new-${Date.now()}`,
@@ -860,7 +891,7 @@ export class FarmerCropsTabComponent {
       harvestSource: null,
       harvestNotes: '',
       addedBy: 'Added by Demo Super Admin',
-      master: { ...base.master, code: `CRP-${String(idx).padStart(3, '0')}`, localName: name },
+      master: { ...(base?.master ?? blankCropMaster()), code: `CRP-${String(idx).padStart(3, '0')}`, localName: name },
     };
     this.crops.update((list) => [newCrop, ...list]);
     this.expandedId.set(newCrop.id);

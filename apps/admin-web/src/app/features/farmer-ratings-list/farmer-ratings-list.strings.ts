@@ -17,6 +17,11 @@ export const FARMER_RATINGS_LIST_STRINGS = {
   TIER_NONE: 'Unrated',
   ACTION_VIEW: 'View',
   EMPTY: 'No farmers found.',
-  rating: (value: number): string => `${value.toFixed(1)}/5`,
+  /** The API's overall rating is 0-100 (BR-06). */
+  rating: (value: number): string => `${value}/100`,
+  LOADING: 'Loading farmers…',
+  LOAD_ERROR: 'The farmer ratings could not be loaded.',
+  NO_ACCESS: 'You do not have permission to view farmer ratings.',
+  RETRY: 'Retry',
   viewLabel: (name: string): string => `View rating for ${name}`,
 } as const;

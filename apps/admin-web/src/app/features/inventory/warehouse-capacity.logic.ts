@@ -5,40 +5,80 @@
  * Weights are integer grams (see inventory-dashboard.logic.ts `parseKgToGrams`), so every sum is
  * exact and the only rounding is the final whole percent.
  */
-import { utilizationPercent } from './inventory-dashboard.logic';
+import { parseKgToGrams, utilizationPercent } from './inventory-dashboard.logic';
 
-export type StorageKind = 'COLD' | 'DRY';
+/** `warehouses.isActive` mapped to the operating state drawn on the screen. */
+export type WarehouseOperatingStatus = 'OPERATIONAL' | 'CLOSED';
 
-/** `warehouses.status`-like operating state; only OPERATIONAL is drawn in the design. */
-export type WarehouseOperatingStatus = 'OPERATIONAL' | 'MAINTENANCE' | 'CLOSED';
-
-/** Something with a capacity and a used figure. */
+/** Something with a capacity and a used figure. A null capacity means none is set (BR-66). */
 export interface CapacityFigure {
-  capacityGrams: number;
+  capacityGrams: number | null;
   usedGrams: number;
-  /**
-   * MOCK ONLY: the percent the approved design prints where it disagrees with its own grams
-   * (see warehouse-capacity.mock.ts). The live API derives the figure (BR-66) and never sends this.
-   */
-  designPercent?: number;
-}
-
-export interface CapacitySection extends CapacityFigure {
-  type: StorageKind;
 }
 
 export interface WarehouseCapacity extends CapacityFigure {
   id: string;
   name: string;
   status: WarehouseOperatingStatus;
-  sections: readonly CapacitySection[];
+  /** Number of storage locations the warehouse has (BR-125). */
+  locationCount: number;
+  /** A warehouse with no capacity set reads as 0 (utilization is then null). */
+  capacityGrams: number;
+}
+
+/** The slice of a storage location the capacity cards roll up. */
+export interface LocationFigure extends CapacityFigure {
+  id: string;
+  name: string;
+  /** Free text (BR-125), not an enum. */
+  locationType: string | null;
+  isActive: boolean;
 }
 
 /** A storage-area or storage-location line on the two side cards. */
 export interface CapacityArea extends CapacityFigure {
   id: string;
   label: string;
-  kind: StorageKind;
+}
+
+/** The fields of `GET /warehouses` the capacity screens read. */
+export interface WarehouseHead {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
+/** The fields of `GET /warehouses/{id}/capacity` the capacity screens read. */
+export interface CapacityRead {
+  capacityKg: string | null;
+  usedKg: string;
+}
+
+/** Joins a warehouse with its capacity read; a failed or missing read counts as 0 used (BR-66). */
+export function toWarehouseCapacity(
+  w: WarehouseHead,
+  cap: CapacityRead | null,
+  locationCount: number,
+): WarehouseCapacity {
+  return {
+    id: w.id,
+    name: w.name,
+    capacityGrams: parseKgToGrams(cap?.capacityKg) ?? 0,
+    usedGrams: parseKgToGrams(cap?.usedKg) ?? 0,
+    status: w.isActive ? 'OPERATIONAL' : 'CLOSED',
+    locationCount,
+  };
+}
+
+/**
+ * BR-131: the near-full threshold is `thresholdPercent` as the capacity read returns it (system_config
+ * `alert_capacity_utilization_percent`); it is the same for every warehouse, so the first usable one wins.
+ */
+export function thresholdFromCapacities(reads: readonly { thresholdPercent?: number | null }[]): number | null {
+  for (const r of reads) {
+    if (typeof r.thresholdPercent === 'number') return r.thresholdPercent;
+  }
+  return null;
 }
 
 /** BR-66 utilization as a whole percent (half up), never clamped; null without a capacity. */
@@ -47,9 +87,9 @@ export function wholePercent(usedGrams: number, capacityGrams: number | null): n
   return p === null ? null : Math.round(p);
 }
 
-/** The percent to print: the design's stated figure where the mock carries one, else derived. */
+/** The percent to print, always derived (BR-66). */
 export function displayPercent(f: CapacityFigure): number | null {
-  return f.designPercent ?? wholePercent(f.usedGrams, f.capacityGrams);
+  return wholePercent(f.usedGrams, f.capacityGrams);
 }
 
 /** Width of a progress bar fill. Clamped for drawing only; the printed figure is never clamped. */
@@ -124,29 +164,11 @@ export function toComparisonRows(
   });
 }
 
-export interface SectionCell {
-  capacityGrams: number;
-  percent: number | null;
-}
-
-/** A warehouse's cold or dry storage as `capacity | utilization`; null when it has none. */
-export function sectionCell(w: WarehouseCapacity, type: StorageKind): SectionCell | null {
-  const sections = w.sections.filter((s) => s.type === type);
-  if (sections.length === 0) return null;
-  if (sections.length === 1 && sections[0] !== undefined) {
-    return { capacityGrams: sections[0].capacityGrams, percent: displayPercent(sections[0]) };
-  }
-  const capacityGrams = sections.reduce((acc, s) => acc + s.capacityGrams, 0);
-  const usedGrams = sections.reduce((acc, s) => acc + s.usedGrams, 0);
-  return { capacityGrams, percent: wholePercent(usedGrams, capacityGrams) };
-}
-
 export interface BreakdownRow {
   sno: number;
   id: string;
   name: string;
-  cold: SectionCell | null;
-  dry: SectionCell | null;
+  locationCount: number;
   percent: number | null;
   availableGrams: number;
   status: WarehouseOperatingStatus;
@@ -158,8 +180,7 @@ export function toBreakdownRows(warehouses: readonly WarehouseCapacity[]): Break
     sno: i + 1,
     id: w.id,
     name: w.name,
-    cold: sectionCell(w, 'COLD'),
-    dry: sectionCell(w, 'DRY'),
+    locationCount: w.locationCount,
     percent: displayPercent(w),
     availableGrams: w.capacityGrams - w.usedGrams,
     status: w.status,
@@ -169,8 +190,7 @@ export function toBreakdownRows(warehouses: readonly WarehouseCapacity[]): Break
 export interface AreaRow {
   id: string;
   label: string;
-  kind: StorageKind;
-  capacityGrams: number;
+  capacityGrams: number | null;
   usedGrams: number;
   percent: number | null;
   nearFull: boolean;
@@ -183,11 +203,46 @@ export function toAreaRows(areas: readonly CapacityArea[], thresholdPercent: num
     return {
       id: a.id,
       label: a.label,
-      kind: a.kind,
       capacityGrams: a.capacityGrams,
       usedGrams: a.usedGrams,
       percent,
       nearFull: isNearFull(percent, thresholdPercent),
     };
   });
+}
+
+/** Lines drawn on the "Location Capacity" card. A display limit, not a business threshold. */
+export const LOCATION_CARD_LINES = 5;
+
+/** Active locations that have a capacity: the only ones a utilization can be derived for. */
+function withCapacity(locations: readonly LocationFigure[]): (LocationFigure & { capacityGrams: number })[] {
+  return locations.filter(
+    (l): l is LocationFigure & { capacityGrams: number } => l.isActive && l.capacityGrams !== null && l.capacityGrams > 0,
+  );
+}
+
+/**
+ * "Storage Area Capacity": active locations rolled up by their free-text type (BR-125), grouped
+ * case-insensitively and labelled with the first spelling seen. Untyped locations are left out.
+ */
+export function capacityAreasByType(locations: readonly LocationFigure[]): CapacityArea[] {
+  const groups = new Map<string, CapacityArea & { capacityGrams: number }>();
+  for (const l of withCapacity(locations)) {
+    const label = l.locationType?.trim() ?? '';
+    if (label === '') continue;
+    const key = label.toLowerCase();
+    const g = groups.get(key) ?? { id: `type-${key}`, label, capacityGrams: 0, usedGrams: 0 };
+    g.capacityGrams += l.capacityGrams;
+    g.usedGrams += l.usedGrams;
+    groups.set(key, g);
+  }
+  return [...groups.values()];
+}
+
+/** "Location Capacity": the fullest active locations that have a capacity. */
+export function capacityAreasByLocation(locations: readonly LocationFigure[], limit = Number.POSITIVE_INFINITY): CapacityArea[] {
+  return withCapacity(locations)
+    .map((l) => ({ id: l.id, label: l.name, capacityGrams: l.capacityGrams, usedGrams: l.usedGrams }))
+    .sort((a, b) => b.usedGrams / b.capacityGrams - a.usedGrams / a.capacityGrams)
+    .slice(0, limit);
 }

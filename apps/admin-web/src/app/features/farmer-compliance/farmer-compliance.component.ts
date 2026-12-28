@@ -1,9 +1,12 @@
 /**
- * Farmers Management → Verification & Compliance (list). UI ONLY: placeholder rows
- * (farmer-compliance.mock.ts); every action button and Export is inert until the API exists.
+ * Farmers Management → Verification & Compliance (list). Live: GET /admin/certifications (all
+ * pages), verify / unverify and the signed document URL (farmer-compliance.service.ts). KPIs and the
+ * status filter are computed from the loaded records.
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal, type OnInit } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { expand, reduce, EMPTY } from 'rxjs';
 import { Router, RouterLink } from '@angular/router';
 import {
   DataTableCellDirective,
@@ -11,22 +14,31 @@ import {
   type Column,
   type Row,
 } from '../../shared/data-table/data-table.component';
+import { errorMessage } from '../customers/customers.logic';
 import {
-  COMPLIANCE_KPIS,
-  COMPLIANCE_MOCK,
-  COMPLIANCE_TOTAL,
+  appendCertifications,
+  complianceKpis,
+  csvCell,
+  toCertificationRow,
+  type CertificationDto,
   type CertificationRow,
   type CertificationStatus,
-} from './farmer-compliance.mock';
+} from './farmer-compliance.logic';
+import { FarmerComplianceService } from './farmer-compliance.service';
 import { FARMER_COMPLIANCE_STRINGS as S } from './farmer-compliance.strings';
 
 type BadgeTone = 'success' | 'warning' | 'danger' | 'info';
+
+/** API page size ceiling (docs/openapi.yaml LimitParam), a transport limit, not a business threshold. */
+const COMPLIANCE_PAGE_LIMIT = 100;
+/** docs/openapi.yaml unverify `reason` minLength. */
+const UNVERIFY_REASON_MIN = 5;
 
 const STATUS_BADGE: Record<CertificationStatus, { label: string; tone: BadgeTone }> = {
   EXPIRED: { label: S.STATUS_EXPIRED, tone: 'danger' },
   VERIFIED: { label: S.STATUS_VERIFIED, tone: 'success' },
   PENDING: { label: S.STATUS_PENDING, tone: 'info' },
-  EXPIRING_SOON: { label: S.STATUS_EXPIRING_SOON, tone: 'warning' },
+  REJECTED: { label: S.STATUS_REJECTED, tone: 'danger' },
 };
 
 /** The one contextual action per status (design: Mark Verified / Mark Unverified / Block Listings). */
@@ -34,7 +46,7 @@ const PRIMARY_ACTION: Record<CertificationStatus, string> = {
   EXPIRED: S.ACTION_BLOCK_LISTINGS,
   VERIFIED: S.ACTION_MARK_UNVERIFIED,
   PENDING: S.ACTION_MARK_VERIFIED,
-  EXPIRING_SOON: S.ACTION_MARK_VERIFIED,
+  REJECTED: S.ACTION_MARK_VERIFIED,
 };
 
 @Component({
@@ -202,6 +214,11 @@ const PRIMARY_ACTION: Record<CertificationStatus, string> = {
         color: var(--tohfa-amber);
         cursor: pointer;
       }
+      .notice-banner.error {
+        border-color: var(--err-bd);
+        background: var(--err-bg);
+        color: var(--err);
+      }
       .row-actions button.danger {
         color: var(--err);
       }
@@ -350,34 +367,39 @@ const PRIMARY_ACTION: Record<CertificationStatus, string> = {
       </button>
     </div>
 
+    <div class="notice-banner error" *ngIf="loadError() as e" role="alert">
+      <span>{{ e }}</span>
+      <button type="button" class="notice-close" (click)="load()">{{ S.RETRY }}</button>
+    </div>
+
     <section class="kpis">
       <button type="button" class="tohfa-card kpi" [class.active]="statusFilter() === 'ALL'" (click)="statusFilter.set('ALL')">
         <div class="kpi-top">
           <span class="kpi-label">{{ S.KPI_TOTAL }}</span>
           <span class="kpi-chip" aria-hidden="true"><span class="material-symbols-outlined icon">workspace_premium</span></span>
         </div>
-        <span class="kpi-value">{{ kpis.total }}</span>
+        <span class="kpi-value">{{ kpis().total }}</span>
       </button>
       <button type="button" class="tohfa-card kpi" [class.active]="statusFilter() === 'VERIFIED'" (click)="statusFilter.set('VERIFIED')">
         <div class="kpi-top">
           <span class="kpi-label">{{ S.KPI_VERIFIED }}</span>
           <span class="kpi-chip success" aria-hidden="true"><span class="material-symbols-outlined icon">verified</span></span>
         </div>
-        <span class="kpi-value success">{{ kpis.verified }}</span>
+        <span class="kpi-value success">{{ kpis().verified }}</span>
       </button>
       <button type="button" class="tohfa-card kpi" [class.active]="statusFilter() === 'PENDING'" (click)="statusFilter.set('PENDING')">
         <div class="kpi-top">
           <span class="kpi-label">{{ S.KPI_PENDING }}</span>
           <span class="kpi-chip warning" aria-hidden="true"><span class="material-symbols-outlined icon">pending_actions</span></span>
         </div>
-        <span class="kpi-value warning">{{ kpis.pending }}</span>
+        <span class="kpi-value warning">{{ kpis().pending }}</span>
       </button>
       <button type="button" class="tohfa-card kpi" [class.active]="statusFilter() === 'EXPIRED'" (click)="statusFilter.set('EXPIRED')">
         <div class="kpi-top">
           <span class="kpi-label">{{ S.KPI_EXPIRED }}</span>
           <span class="kpi-chip danger" aria-hidden="true"><span class="material-symbols-outlined icon">error</span></span>
         </div>
-        <span class="kpi-value danger">{{ kpis.expired }}</span>
+        <span class="kpi-value danger">{{ kpis().expired }}</span>
       </button>
     </section>
 
@@ -388,7 +410,7 @@ const PRIMARY_ACTION: Record<CertificationStatus, string> = {
         [total]="visibleRows().length"
         [page]="1"
         [pageSize]="visibleRows().length || 1"
-        [emptyMessage]="S.EMPTY"
+        [emptyMessage]="loading() ? S.LOADING : S.EMPTY"
       >
         <ng-template tohfaCell="farmerName" let-row>
           <a class="farmer-link" [routerLink]="['/farmers', farmerRouteId(row)]" [queryParams]="{ tab: 'verification' }">
@@ -402,11 +424,12 @@ const PRIMARY_ACTION: Record<CertificationStatus, string> = {
         </ng-template>
         <ng-template tohfaCell="actions" let-row>
           <span class="row-actions">
-            <a class="portal-link" [href]="portalUrl(row)" target="_blank" rel="noopener noreferrer">
-              {{ S.ACTION_VERIFY_PORTAL }}
-            </a>
+            <button type="button" *ngIf="hasDocument(row)" (click)="viewDocument(row)">
+              {{ S.ACTION_VIEW_DOCUMENT }}
+            </button>
             <button
               type="button"
+              [disabled]="busyId() === rowId(row)"
               [class.danger]="certStatus(row) === 'EXPIRED'"
               (click)="runPrimaryAction(row)"
             >
@@ -430,7 +453,7 @@ const PRIMARY_ACTION: Record<CertificationStatus, string> = {
       </tohfa-data-table>
 
       <div class="footer">
-        <span class="range">{{ S.showing(visibleRows().length ? 1 : 0, visibleRows().length, total) }}</span>
+        <span class="range">{{ S.showing(visibleRows().length ? 1 : 0, visibleRows().length, visibleRows().length) }}</span>
         <div class="pager">
           <button type="button" disabled>{{ S.PREV }}</button>
           <button type="button" class="active" aria-current="page">1</button>
@@ -440,14 +463,22 @@ const PRIMARY_ACTION: Record<CertificationStatus, string> = {
     </div>
   `,
 })
-export class FarmerComplianceComponent {
+export class FarmerComplianceComponent implements OnInit {
   private readonly router = inject(Router);
+  private readonly service = inject(FarmerComplianceService);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly S = S;
-  readonly kpis = COMPLIANCE_KPIS;
-  readonly total = COMPLIANCE_TOTAL;
   readonly statusFilter = signal<'ALL' | CertificationStatus>('ALL');
-  readonly records = signal<readonly CertificationRow[]>(COMPLIANCE_MOCK);
+  private readonly dtos = signal<readonly CertificationDto[]>([]);
+  readonly records = computed<readonly CertificationRow[]>(() => {
+    const now = new Date();
+    return this.dtos().map((d) => toCertificationRow(d, now));
+  });
+  readonly kpis = computed(() => complianceKpis(this.records()));
+  readonly loading = signal(true);
+  readonly loadError = signal<string | null>(null);
+  readonly busyId = signal<string | null>(null);
   readonly openMenuId = signal<string | null>(null);
   readonly notice = signal('');
 
@@ -469,12 +500,48 @@ export class FarmerComplianceComponent {
       .map((r) => ({ ...r, actions: null }));
   });
 
+  ngOnInit(): void {
+    this.load();
+  }
+
+  /** Reads every cursor page (mobile loadMore until exhausted) so KPIs cover the whole record set. */
+  load(): void {
+    this.loading.set(true);
+    this.loadError.set(null);
+    this.service
+      .list({ limit: COMPLIANCE_PAGE_LIMIT })
+      .pipe(
+        expand((page) =>
+          page.page.hasMore && page.page.nextCursor !== null
+            ? this.service.list({ limit: COMPLIANCE_PAGE_LIMIT, cursor: page.page.nextCursor })
+            : EMPTY,
+        ),
+        reduce((all: CertificationDto[], page) => appendCertifications(all, page.items), [] as CertificationDto[]),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe({
+        next: (all) => {
+          this.dtos.set(all);
+          this.loading.set(false);
+        },
+        error: (err: unknown) => {
+          this.dtos.set([]);
+          this.loadError.set(errorMessage(err));
+          this.loading.set(false);
+        },
+      });
+  }
+
   rowId(row: Row): string {
     return (row as unknown as CertificationRow).id;
   }
 
   certStatus(row: Row): CertificationStatus {
     return (row as unknown as CertificationRow).status;
+  }
+
+  hasDocument(row: Row): boolean {
+    return (row as unknown as CertificationRow).hasDocument;
   }
 
   badge(row: Row): { label: string; tone: BadgeTone } {
@@ -486,20 +553,7 @@ export class FarmerComplianceComponent {
   }
 
   farmerRouteId(row: Row): string {
-    const id = this.rowId(row);
-    if (id === 'c1') return 'farmer-001';
-    if (id === 'c2') return 'farmer-002';
-    if (id === 'c3') return 'farmer-003';
-    if (id === 'c4') return 'farmer-004';
-    return 'farmer-001';
-  }
-
-  portalUrl(row: Row): string {
-    const auth = (row as unknown as CertificationRow).authority.toLowerCase();
-    if (auth.includes('indocert')) return 'https://www.indocert.org';
-    if (auth.includes('demeter')) return 'https://demeter.net';
-    if (auth.includes('iccoa')) return 'https://www.iccoa.org';
-    return 'https://pgsindia-ncof.gov.in';
+    return (row as unknown as CertificationRow).farmerId;
   }
 
   toggleMenu(row: Row): void {
@@ -512,6 +566,15 @@ export class FarmerComplianceComponent {
     void this.router.navigate(['/farmers', this.farmerRouteId(row)], { queryParams: { tab: 'verification' } });
   }
 
+  /** GET .../document: a signed URL valid for a short time, opened in a new tab. */
+  viewDocument(row: Row): void {
+    this.openMenuId.set(null);
+    this.service.documentUrl(this.rowId(row)).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (res) => window.open(res.readUrl, '_blank', 'noopener,noreferrer'),
+      error: (err: unknown) => this.notice.set(errorMessage(err)),
+    });
+  }
+
   runPrimaryAction(row: Row): void {
     const r = row as unknown as CertificationRow;
     this.openMenuId.set(null);
@@ -519,17 +582,35 @@ export class FarmerComplianceComponent {
       this.openFarmerVerification(row);
       return;
     }
-    const nextStatus: CertificationStatus = r.status === 'VERIFIED' ? 'PENDING' : 'VERIFIED';
-    this.records.update((list) => list.map((item) => (item.id === r.id ? { ...item, status: nextStatus } : item)));
-    this.notice.set(`${r.farmerName} (${r.certNumber}) marked ${STATUS_BADGE[nextStatus].label}.`);
+    let call;
+    if (r.status === 'VERIFIED') {
+      const reason = window.prompt(S.PROMPT_UNVERIFY_REASON)?.trim() ?? '';
+      if (reason.length < UNVERIFY_REASON_MIN) {
+        if (reason !== '') this.notice.set(S.UNVERIFY_REASON_SHORT);
+        return;
+      }
+      call = this.service.unverify(r.id, reason);
+    } else {
+      call = this.service.verify(r.id);
+    }
+    this.busyId.set(r.id);
+    call.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (updated) => {
+        this.dtos.update((list) => list.map((d) => (d.id === updated.id ? { ...d, ...updated } : d)));
+        this.busyId.set(null);
+        this.notice.set(S.markedNotice(r.farmerName, r.certNumber, r.status === 'VERIFIED' ? S.STATUS_PENDING : S.STATUS_VERIFIED));
+      },
+      error: (err: unknown) => {
+        this.busyId.set(null);
+        this.notice.set(errorMessage(err));
+      },
+    });
   }
 
   exportCsv(): void {
-    const header = ['Farmer Name', 'Certification Type', 'Certificate No.', 'Issuing Authority', 'Issued Date', 'Expiry Date', 'Status'];
+    const header = [S.COL_FARMER, S.COL_TYPE, S.COL_NUMBER, S.COL_AUTHORITY, S.COL_ISSUED, S.COL_EXPIRY, S.COL_STATUS];
     const rows = this.records().map((r) => [r.farmerName, r.certType, r.certNumber, r.authority, r.issuedDate, r.expiryDate, STATUS_BADGE[r.status].label]);
-    const csv = [header, ...rows]
-      .map((cols) => cols.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
-      .join('\n');
+    const csv = [header, ...rows].map((cols) => cols.map(csvCell).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

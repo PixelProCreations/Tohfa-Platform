@@ -1,7 +1,8 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import type { Observable } from 'rxjs';
+import { map, type Observable } from 'rxjs';
 import type { AllocationConfigLike, AllocationConfigUpdateBody } from './allocation-split.logic';
+import { ReadableWarehousesService } from './readable-warehouses.service';
 
 export type StockMovementType =
   | 'RECEIPT'
@@ -33,8 +34,9 @@ export interface StockLedgerEntry {
   createdAt: string;
 }
 
+/** `GET /admin/stock-ledger` (docs/openapi.yaml): rows use the spec's field names, see `LedgerRow`. */
 export interface ListStockLedgerResponse {
-  items: StockLedgerEntry[];
+  items: LedgerRow[];
   page: {
     nextCursor: string | null;
     hasMore: boolean;
@@ -143,8 +145,7 @@ export type TransferStatus = 'PENDING_APPROVAL' | 'IN_TRANSIT' | 'RECEIVED' | 'C
 
 /**
  * `StockLedgerEntry` exactly as docs/openapi.yaml names it (`txnType`, `qtyDeltaKg`, `performedAt`,
- * `createdByName`). The older `StockLedgerEntry` interface above keeps the legacy field names the
- * stock-ledger list still reads.
+ * `createdByName`). The older `StockLedgerEntry` interface above keeps legacy names (BatchSummary.movements only).
  */
 export interface LedgerRow {
   id: string;
@@ -208,9 +209,12 @@ export interface StockVerificationList {
 export interface StockLedgerFilters {
   warehouseId?: string | undefined;
   batchId?: string | undefined;
-  movementType?: string | undefined;
-  fromDate?: string | undefined;
-  toDate?: string | undefined;
+  /** `txnType` in the spec. */
+  txnType?: string | undefined;
+  /** UTC (`Z`) instant: the API's strict query refuses anything else. */
+  from?: string | undefined;
+  /** UTC (`Z`) instant. */
+  to?: string | undefined;
   cursor?: string | undefined;
   limit?: number | undefined;
 }
@@ -237,14 +241,15 @@ export interface AllocationFilters {
 })
 export class AdminInventoryService {
   private readonly http = inject(HttpClient);
+  private readonly readable = inject(ReadableWarehousesService);
 
   listStockLedger(filters: StockLedgerFilters = {}): Observable<ListStockLedgerResponse> {
     let params = new HttpParams();
     if (filters.warehouseId) params = params.set('warehouseId', filters.warehouseId);
     if (filters.batchId) params = params.set('batchId', filters.batchId);
-    if (filters.movementType) params = params.set('movementType', filters.movementType);
-    if (filters.fromDate) params = params.set('fromDate', filters.fromDate);
-    if (filters.toDate) params = params.set('toDate', filters.toDate);
+    if (filters.txnType) params = params.set('txnType', filters.txnType);
+    if (filters.from) params = params.set('from', filters.from);
+    if (filters.to) params = params.set('to', filters.to);
     if (filters.cursor) params = params.set('cursor', filters.cursor);
     if (filters.limit) params = params.set('limit', String(filters.limit));
 
@@ -278,8 +283,11 @@ export class AdminInventoryService {
     return this.http.get<ListAllocationsResponse>('/v1/admin/allocations', { params });
   }
 
+  /** `GET /warehouses`, or a Sub Warehouse Admin's own warehouse by id (readable-warehouses.logic.ts). */
   listWarehouses(): Observable<{ items: Warehouse[] }> {
-    return this.http.get<{ items: Warehouse[] }>('/v1/warehouses');
+    return this.readable
+      .read(() => this.http.get<{ items: Warehouse[] }>('/v1/warehouses').pipe(map((r) => r.items)))
+      .pipe(map((items) => ({ items })));
   }
 
   /** `inventory.batch.view`; figures are confined to the caller's warehouse scope server-side. */

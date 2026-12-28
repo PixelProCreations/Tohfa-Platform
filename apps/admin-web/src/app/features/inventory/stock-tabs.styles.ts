@@ -122,6 +122,13 @@ export const STOCK_TABS_STYLES = `
   }
   .menu a:hover { background: var(--tohfa-amber-tint); }
 
+  /* Loading, error and empty states */
+  .state {
+    display: flex; flex-direction: column; align-items: center; gap: var(--space-12);
+    padding: var(--space-24); text-align: center; color: var(--tohfa-slate); font-size: var(--fs-cell);
+  }
+  .tohfa-banner .grow { flex: 1; min-width: 0; }
+
   /* Footer controls */
   .per-page {
     min-height: var(--space-28); padding: 0 var(--space-10);

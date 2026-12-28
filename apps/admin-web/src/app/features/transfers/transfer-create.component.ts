@@ -1,11 +1,14 @@
 /**
- * Inventory & Warehouse → Create Inter-Warehouse Transfer (design 23.png).
+ * Inventory & Warehouse -> Create Inter-Warehouse Transfer.
  *
- * The form mirrors BR-102 §1 client-side (transfers.logic.ts `validateDraft`): distinct warehouses, a
- * positive quantity of at most three decimals that does not exceed the stock at the source (integer
- * grams), and a reason. The API repeats every check under a row lock; this only keeps the button
- * honest. Data is MOCK today (transfers.service.ts names the real endpoint and the spec gaps — the
- * API takes batch lines and free-text `notes`, so the reason is sent as `notes`).
+ * Wired to POST /warehouse-transfers (BR-102) through TransfersService. The API takes batch lines, so
+ * the design's "Product" select is a source-batch select (ACTIVE batches with stock at the source),
+ * and one batch per transfer. The mock's "Transfer Reason" select is gone: the API has only the
+ * optional free-text `notes` and `vehicleNumber`, which replace it.
+ *
+ * The form mirrors BR-102 client-side (transfers.logic.ts `buildCreateBody`); the API repeats every
+ * check under a row lock and answers 409 STOCK_UNAVAILABLE on the free shelf (BR-100). One
+ * Idempotency-Key per user attempt: a retry of the same body reuses it (replay, not a second move).
  *
  * The route is guarded by `transfer.inter_warehouse.initiate` (BR-26: Super Admin and Main Warehouse
  * Admin only); the guard is a courtesy, the API refuses everyone else independently.
@@ -24,17 +27,19 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { formatKg, parseKgToGrams } from '../inventory/inventory-dashboard.logic';
-import { canSubmit, validateDraft, type DraftError, type TransferDraft } from './transfers.logic';
-import type { MockProduct, MockWarehouse } from './transfers.mock';
-import { TransfersService } from './transfers.service';
-import { TRANSFERS_STRINGS as S, type ReasonId } from './transfers.strings';
+import {
+  buildCreateBody,
+  nextAttemptKey,
+  problemCode,
+  type Attempt,
+  type BatchOption,
+  type CreateDraft,
+} from './transfers.logic';
+import { TransfersService, type WarehouseOption } from './transfers.service';
+import { TRANSFERS_STRINGS as S } from './transfers.strings';
 
 /** Errors shown under the quantity input once something has been typed. */
-const QUANTITY_ERRORS: readonly DraftError[] = [
-  'QUANTITY_INVALID',
-  'QUANTITY_NOT_POSITIVE',
-  'QUANTITY_EXCEEDS_AVAILABLE',
-];
+const QUANTITY_ERRORS = ['QTY_INVALID', 'QTY_ABOVE_AVAILABLE'] as const;
 
 @Component({
   selector: 'tohfa-transfer-create',
@@ -351,7 +356,8 @@ const QUANTITY_ERRORS: readonly DraftError[] = [
       <h1 class="page-title">{{ S.CREATE_TITLE }}</h1>
     </header>
 
-    <p class="tohfa-banner tohfa-banner-danger" *ngIf="failed()" role="alert">{{ S.CREATE_FAILED }}</p>
+    <p class="tohfa-banner tohfa-banner-danger" *ngIf="failure() as f" role="alert">{{ f }}</p>
+    <p class="tohfa-banner tohfa-banner-warning" *ngIf="loadError() as e" role="alert">{{ e }}</p>
 
     <div class="grid">
       <section class="tohfa-card panel" aria-labelledby="trf-src-title">
@@ -361,9 +367,9 @@ const QUANTITY_ERRORS: readonly DraftError[] = [
         <fieldset class="panel-body">
           <legend class="hint">{{ S.SOURCE_HINT }}</legend>
           <div class="radios">
-            <label class="radio-card" *ngFor="let w of activeWarehouses()" [class.selected]="draft().sourceId === w.id">
-              <input type="radio" name="trf-source" [value]="w.id" [checked]="draft().sourceId === w.id" (change)="setSource(w.id)" />
-              <span class="dot" aria-hidden="true"></span>{{ w.shortName }}
+            <label class="radio-card" *ngFor="let w of activeWarehouses()" [class.selected]="draft().fromWarehouseId === w.id">
+              <input type="radio" name="trf-source" [value]="w.id" [checked]="draft().fromWarehouseId === w.id" (change)="setSource(w.id)" />
+              <span class="dot" aria-hidden="true"></span>{{ w.name }}
             </label>
           </div>
         </fieldset>
@@ -379,21 +385,21 @@ const QUANTITY_ERRORS: readonly DraftError[] = [
             <label
               class="radio-card"
               *ngFor="let w of activeWarehouses()"
-              [class.selected]="draft().destinationId === w.id"
-              [class.disabled]="draft().sourceId === w.id && draft().destinationId !== w.id"
+              [class.selected]="draft().toWarehouseId === w.id"
+              [class.disabled]="draft().fromWarehouseId === w.id && draft().toWarehouseId !== w.id"
             >
               <input
                 type="radio"
                 name="trf-destination"
                 [value]="w.id"
-                [checked]="draft().destinationId === w.id"
-                [disabled]="draft().sourceId === w.id && draft().destinationId !== w.id"
-                (change)="patch({ destinationId: w.id })"
+                [checked]="draft().toWarehouseId === w.id"
+                [disabled]="draft().fromWarehouseId === w.id && draft().toWarehouseId !== w.id"
+                (change)="patch({ toWarehouseId: w.id })"
               />
-              <span class="dot" aria-hidden="true"></span>{{ w.shortName }}
+              <span class="dot" aria-hidden="true"></span>{{ w.name }}
             </label>
           </div>
-          <p class="note" [class.error]="has('SAME_WAREHOUSE')" [attr.role]="has('SAME_WAREHOUSE') ? 'alert' : null">
+          <p class="note" [class.error]="sameWarehouse()" [attr.role]="sameWarehouse() ? 'alert' : null">
             <span class="material-symbols-outlined icon" aria-hidden="true">info</span>{{ S.DESTINATION_NOTE }}
           </p>
         </fieldset>
@@ -405,11 +411,12 @@ const QUANTITY_ERRORS: readonly DraftError[] = [
         </h2>
         <div class="panel-body">
           <div>
-            <label class="tohfa-label" for="trf-product">{{ S.SELECT_PRODUCT }} <span class="req" [attr.aria-label]="S.REQUIRED">*</span></label>
-            <select id="trf-product" class="tohfa-input" [ngModel]="draft().productId" (ngModelChange)="setProduct($event)">
+            <label class="tohfa-label" for="trf-batch">{{ S.SELECT_PRODUCT }} <span class="req" [attr.aria-label]="S.REQUIRED">*</span></label>
+            <select id="trf-batch" class="tohfa-input" [ngModel]="draft().batchId" (ngModelChange)="setBatch($event)">
               <option value="">{{ S.PRODUCT_PLACEHOLDER }}</option>
-              <option *ngFor="let p of products()" [value]="p.id">{{ p.label }}</option>
+              <option *ngFor="let b of batches()" [value]="b.batchId">{{ batchLabel(b) }}</option>
             </select>
+            <p class="field-error" *ngIf="draft().fromWarehouseId !== '' && !batchesLoading() && batches().length === 0">{{ S.NO_BATCHES }}</p>
           </div>
           <div class="stock-box">
             <span class="tohfa-kpi-chip" aria-hidden="true"><span class="material-symbols-outlined icon">inventory_2</span></span>
@@ -434,8 +441,8 @@ const QUANTITY_ERRORS: readonly DraftError[] = [
                 class="tohfa-input"
                 inputmode="decimal"
                 autocomplete="off"
-                [ngModel]="draft().quantity"
-                (ngModelChange)="patch({ quantity: $event ?? '' })"
+                [ngModel]="draft().qtyText"
+                (ngModelChange)="patch({ qtyText: $event ?? '' })"
                 [attr.aria-invalid]="quantityError() !== null"
                 [attr.aria-describedby]="quantityError() !== null ? 'trf-qty-error' : null"
               />
@@ -453,17 +460,18 @@ const QUANTITY_ERRORS: readonly DraftError[] = [
         </div>
       </section>
 
-      <section class="tohfa-card panel" aria-labelledby="trf-reason-title">
-        <h2 class="panel-head" id="trf-reason-title">
-          <span class="material-symbols-outlined icon" aria-hidden="true">sell</span>{{ S.REASON_TITLE }}
+      <section class="tohfa-card panel" aria-labelledby="trf-notes-title">
+        <h2 class="panel-head" id="trf-notes-title">
+          <span class="material-symbols-outlined icon" aria-hidden="true">sell</span>{{ S.DETAILS_FORM_TITLE }}
         </h2>
         <div class="panel-body">
           <div>
-            <label class="tohfa-label" for="trf-reason">{{ S.TRANSFER_REASON }} <span class="req" [attr.aria-label]="S.REQUIRED">*</span></label>
-            <select id="trf-reason" class="tohfa-input" [class.filled]="draft().reason !== ''" [ngModel]="draft().reason" (ngModelChange)="patch({ reason: $event })">
-              <option value="">{{ S.REASON_PLACEHOLDER }}</option>
-              <option *ngFor="let r of reasons" [value]="r">{{ S.REASONS[r] }}</option>
-            </select>
+            <label class="tohfa-label" for="trf-vehicle">{{ S.VEHICLE_NUMBER }}</label>
+            <input id="trf-vehicle" class="tohfa-input" autocomplete="off" [ngModel]="draft().vehicleNumber" (ngModelChange)="patch({ vehicleNumber: $event ?? '' })" />
+          </div>
+          <div>
+            <label class="tohfa-label" for="trf-notes">{{ S.NOTES }}</label>
+            <textarea id="trf-notes" class="tohfa-input" rows="3" [ngModel]="draft().notes" (ngModelChange)="patch({ notes: $event ?? '' })"></textarea>
           </div>
         </div>
       </section>
@@ -476,9 +484,8 @@ const QUANTITY_ERRORS: readonly DraftError[] = [
           <dl class="review" aria-live="polite">
             <div><dt>{{ S.REVIEW_SOURCE }}</dt><dd>{{ review().source }}</dd></div>
             <div><dt>{{ S.REVIEW_DESTINATION }}</dt><dd>{{ review().destination }}</dd></div>
-            <div><dt>{{ S.REVIEW_PRODUCT }}</dt><dd>{{ review().product }}</dd></div>
+            <div><dt>{{ S.REVIEW_PRODUCT }}</dt><dd>{{ review().batch }}</dd></div>
             <div><dt>{{ S.REVIEW_QUANTITY }}</dt><dd>{{ review().quantity }}</dd></div>
-            <div><dt>{{ S.REVIEW_REASON }}</dt><dd>{{ review().reason }}</dd></div>
           </dl>
         </div>
       </section>
@@ -504,53 +511,63 @@ export class TransferCreateComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
 
   readonly S = S;
-  readonly reasons = Object.keys(S.REASONS) as ReasonId[];
-  /** One key per form, so a double click or a retry creates the transfer once (BR-102 §1). */
-  private readonly idempotencyKey = crypto.randomUUID();
+  /** The key of the current attempt: a retry of the same body reuses it, an edited body gets a new one. */
+  private attempt: Attempt | null = null;
 
-  readonly warehouses = signal<readonly MockWarehouse[]>([]);
-  readonly products = signal<readonly MockProduct[]>([]);
-  readonly draft = signal<TransferDraft>({ sourceId: '', destinationId: '', productId: '', quantity: '', reason: '' });
-  /** Stock free to transfer at the source for the chosen product, a `Quantity` string; null until known. */
-  readonly availableKg = signal<string | null>(null);
+  readonly warehouses = signal<readonly WarehouseOption[]>([]);
+  readonly batches = signal<readonly BatchOption[]>([]);
+  readonly batchesLoading = signal(false);
+  readonly draft = signal<CreateDraft>({
+    fromWarehouseId: '',
+    toWarehouseId: '',
+    batchId: '',
+    qtyText: '',
+    availableGrams: 0,
+    vehicleNumber: '',
+    notes: '',
+  });
   readonly confirmed = signal(false);
   readonly saving = signal(false);
-  readonly failed = signal(false);
+  readonly failure = signal<string | null>(null);
+  readonly loadError = signal<string | null>(null);
 
   /** BR-102: only active warehouses can send or receive. */
   readonly activeWarehouses = computed(() => this.warehouses().filter((w) => w.active));
-  readonly availableGrams = computed(() => parseKgToGrams(this.availableKg()));
-  readonly errors = computed(() => validateDraft(this.draft(), this.availableGrams()));
-  readonly ready = computed(() => canSubmit(this.draft(), this.availableGrams(), this.confirmed()));
+  readonly result = computed(() => buildCreateBody(this.draft()));
+  readonly ready = computed(() => this.confirmed() && this.result().ok);
+  readonly sameWarehouse = computed(() => {
+    const d = this.draft();
+    return d.fromWarehouseId !== '' && d.fromWarehouseId === d.toWarehouseId;
+  });
 
   readonly availableLabel = computed(() => {
-    const grams = this.availableGrams();
-    return grams === null ? S.NOT_AVAILABLE : S.kgUpper(formatKg(grams));
+    const d = this.draft();
+    return d.batchId === '' ? S.NOT_AVAILABLE : S.kgUpper(formatKg(d.availableGrams));
   });
 
   readonly quantityError = computed(() => {
-    if (this.draft().quantity.trim() === '') return null;
-    const e = this.errors().find((x) => QUANTITY_ERRORS.includes(x));
-    return e === undefined ? null : S.ERRORS[e];
+    if (this.draft().qtyText.trim() === '') return null;
+    const r = this.result();
+    return !r.ok && (QUANTITY_ERRORS as readonly string[]).includes(r.error) ? S.ERRORS[r.error] : null;
   });
 
   /** Why Create Transfer is disabled (its tooltip). */
   readonly blocker = computed(() => {
-    const first = this.errors()[0];
-    if (first !== undefined) return S.ERRORS[first];
+    const r = this.result();
+    if (!r.ok) return S.ERRORS[r.error];
     return this.confirmed() ? null : S.CONFIRM;
   });
 
   readonly review = computed(() => {
     const d = this.draft();
     const dash = S.NOT_AVAILABLE;
-    const grams = parseKgToGrams(d.quantity.trim());
+    const batch = this.batches().find((b) => b.batchId === d.batchId);
+    const r = this.result();
     return {
-      source: this.shortName(d.sourceId) ?? dash,
-      destination: this.shortName(d.destinationId) ?? dash,
-      product: this.products().find((p) => p.id === d.productId)?.shortLabel ?? dash,
-      quantity: grams !== null && grams > 0 ? S.kgUpper(formatKg(grams)) : dash,
-      reason: d.reason === '' ? dash : S.REASONS[d.reason as ReasonId],
+      source: this.warehouseName(d.fromWarehouseId) ?? dash,
+      destination: this.warehouseName(d.toWarehouseId) ?? dash,
+      batch: batch === undefined ? dash : `${batch.cropName ?? batch.batchCode} · ${S.grade(batch.grade)}`,
+      quantity: r.ok ? S.kgUpper(formatKg(parseKgToGrams(r.body.lines[0]?.qtyKg) ?? 0)) : dash,
     };
   });
 
@@ -558,82 +575,83 @@ export class TransferCreateComponent implements OnInit {
     this.transfers
       .warehouses()
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((w) => {
-        this.warehouses.set(w);
-        // Start on the first two active warehouses, as the design does (Ooty → Coonoor).
-        const [first, second] = w.filter((x) => x.active);
-        this.patch({ sourceId: first?.id ?? '', destinationId: second?.id ?? '' });
-      });
-    this.transfers
-      .products()
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((p) => {
-        this.products.set(p);
-        this.patch({ productId: p[0]?.id ?? '' });
-        this.refreshAvailable();
+      .subscribe({
+        next: (w) => {
+          this.warehouses.set(w);
+          const [first, second] = w.filter((x) => x.active);
+          this.patch({ fromWarehouseId: first?.id ?? '', toWarehouseId: second?.id ?? '' });
+          this.loadBatches();
+        },
+        error: () => this.loadError.set(S.WAREHOUSES_FAILED),
       });
   }
 
-  has(error: DraftError): boolean {
-    return this.errors().includes(error);
-  }
-
-  patch(change: Partial<TransferDraft>): void {
+  patch(change: Partial<CreateDraft>): void {
     this.draft.update((d) => ({ ...d, ...change }));
   }
 
   setSource(id: string): void {
-    this.patch({ sourceId: id });
-    this.refreshAvailable();
+    this.patch({ fromWarehouseId: id, batchId: '', availableGrams: 0 });
+    this.loadBatches();
   }
 
-  setProduct(id: string): void {
-    this.patch({ productId: id });
-    this.refreshAvailable();
+  setBatch(batchId: string): void {
+    const batch = this.batches().find((b) => b.batchId === batchId);
+    this.patch({ batchId, availableGrams: batch?.availableGrams ?? 0 });
+  }
+
+  batchLabel(b: BatchOption): string {
+    return S.batchOption(b.cropName, S.grade(b.grade), b.batchCode, formatKg(b.availableGrams));
   }
 
   submit(): void {
-    if (!this.ready() || this.saving()) return;
-    const d = this.draft();
+    const result = this.result();
+    if (!this.confirmed() || !result.ok || this.saving()) return;
+    this.attempt = nextAttemptKey(this.attempt, JSON.stringify(result.body), () => crypto.randomUUID());
     this.saving.set(true);
-    this.failed.set(false);
+    this.failure.set(null);
     this.transfers
-      .create(
-        {
-          fromWarehouseId: d.sourceId,
-          toWarehouseId: d.destinationId,
-          productId: d.productId,
-          qtyKg: d.quantity.trim(),
-          notes: S.REASONS[d.reason as ReasonId],
-        },
-        this.idempotencyKey,
-      )
+      .create(result.body, this.attempt.key)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (created) => {
           this.saving.set(false);
-          void this.router.navigate(['/transfers'], { queryParams: { created: created.transferNumber } });
+          this.attempt = null;
+          void this.router.navigate(['/transfers'], {
+            queryParams: { created: created.transferNumber, dispatched: created.status === 'PENDING_APPROVAL' ? '0' : '1' },
+          });
         },
-        error: () => {
+        error: (err: unknown) => {
           this.saving.set(false);
-          this.failed.set(true);
+          this.failure.set(S.problem(problemCode(err), S.CREATE_FAILED));
         },
       });
   }
 
-  private shortName(id: string): string | undefined {
-    return this.warehouses().find((w) => w.id === id)?.shortName;
+  private warehouseName(id: string): string | undefined {
+    return this.warehouses().find((w) => w.id === id)?.name;
   }
 
-  private refreshAvailable(): void {
-    const { sourceId, productId } = this.draft();
-    if (sourceId === '' || productId === '') {
-      this.availableKg.set(null);
-      return;
-    }
+  private loadBatches(): void {
+    const { fromWarehouseId } = this.draft();
+    this.batches.set([]);
+    if (fromWarehouseId === '') return;
+    this.batchesLoading.set(true);
     this.transfers
-      .availableKg(sourceId, productId)
+      .sourceBatches(fromWarehouseId)
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((kg) => this.availableKg.set(kg));
+      .subscribe({
+        next: (b) => {
+          this.batchesLoading.set(false);
+          // Ignore a late answer for a warehouse the user has since left.
+          if (this.draft().fromWarehouseId !== fromWarehouseId) return;
+          this.loadError.set(null);
+          this.batches.set(b);
+        },
+        error: () => {
+          this.batchesLoading.set(false);
+          this.loadError.set(S.BATCHES_FAILED);
+        },
+      });
   }
 }

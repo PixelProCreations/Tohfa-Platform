@@ -10,6 +10,8 @@ export const STORAGE_LOCATIONS_STRINGS = {
   TITLE: 'Storage Locations',
   SUBTITLE: 'View and manage storage areas across all warehouses.',
   LOAD_ERROR: 'Storage locations could not be loaded.',
+  RETRY: 'Retry',
+  NO_PERMISSION: 'You do not have permission to view warehouses, so storage locations cannot be listed.',
   LOADING: 'Loading storage locations…',
   EMPTY: 'No storage locations match these filters.',
   NOT_AVAILABLE: '—',
@@ -23,7 +25,7 @@ export const STORAGE_LOCATIONS_STRINGS = {
 
   FILTERS_REGION: 'Filter storage locations',
   SEARCH_LABEL: 'Search storage locations',
-  SEARCH_PLACEHOLDER: 'Search location name, ID, rack, shelf, bin...',
+  SEARCH_PLACEHOLDER: 'Search location name, ID, code, type...',
   FILTER_WAREHOUSE: 'Warehouse',
   ALL_WAREHOUSES: 'All Warehouses',
   FILTER_TYPE: 'Storage Type',
@@ -32,13 +34,10 @@ export const STORAGE_LOCATIONS_STRINGS = {
   ALL_STATUS: 'All Status',
   CLEAR: 'Clear Filters',
 
-  TYPE: {
-    COLD: 'Cold Storage',
-    DRY: 'Dry Storage',
-  } as const,
   STATUS: {
     OCCUPIED: 'Occupied',
     EMPTY: 'Empty',
+    INACTIVE: 'Inactive',
   } as const,
 
   locations: (n: number): string => `${COUNT.format(n)} ${n === 1 ? 'Location' : 'Locations'}`,
@@ -48,13 +47,14 @@ export const STORAGE_LOCATIONS_STRINGS = {
   COL_SNO: 'S.No',
   COL_LOCATION: 'Storage Location',
   COL_TYPE: 'Storage Type',
-  COL_SECTION: 'Section',
   COL_ITEMS: 'Stock Items',
   COL_STATUS: 'Status',
   COL_UTILIZATION: 'Capacity Utilization',
   stockItems: (n: number): string => `${COUNT.format(n)} Stock Items`,
   /** `75% (750 KG / 1,000 KG)` — the design writes the unit in capitals. */
   utilization: (percent: string, used: string, capacity: string): string => `${percent} (${used} KG / ${capacity} KG)`,
+  /** A location with no capacity set: `— (750 KG)`. */
+  usedOnly: (percent: string, used: string): string => `${percent} (${used} KG)`,
   percent: (p: number): string => `${p}%`,
   NEAR_FULL_HINT: 'At or above the near-full capacity threshold',
 } as const;
