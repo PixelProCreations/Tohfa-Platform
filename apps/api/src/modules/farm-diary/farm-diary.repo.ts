@@ -13,13 +13,15 @@
  *
  * Schema: db/migrations/0021_farm_diary.sql plus 0022_farm_diary_workforce.sql
  * (diary_entry_workers; diary_entries.labor_count dropped; is_active on both
- * taxonomy tables).
+ * taxonomy tables), 0224_diary_activity_crops.sql (BR-258 crop links) and
+ * 0234_diary_farm_scope.sql (BR-271: categories carry applies_to CROP|FARM).
  */
 import type { Executor } from '../../db/pool.js';
 import type {
-  AdminDiaryCategoriesListResponse,
+  AdminDiaryCategoriesSummaryResponse,
   CreateDiaryCategoryBody,
   CreateDiarySubActivityBody,
+  DiaryAppliesTo,
   DiaryCalendarResponse,
   DiaryCategoryResponse,
   DiaryEntryResponse,
@@ -110,6 +112,7 @@ export interface UpdateCategoryPatch {
   iconKey?: string | null | undefined;
   sortOrder?: number | undefined;
   isActive?: boolean | undefined;
+  appliesTo?: DiaryAppliesTo | undefined;
 }
 
 export interface UpdateSubActivityPatch {
@@ -132,6 +135,14 @@ export interface TaxonomyRows {
 export interface FarmDiaryRepo {
   /** Active categories and active sub-activities of active categories, sort_order ascending. */
   listActiveTaxonomy(db: Executor): Promise<TaxonomyRows>;
+
+  /**
+   * BR-256: EVERY category and sub-activity, inactive included, each ordered by
+   * sort_order then key — the SAME rule as listActiveTaxonomy and the BR-146 summary, so the
+   * admin list and the farmer's New Entry screen never disagree on a tie. Two queries, no
+   * per-category round trip.
+   */
+  listAllTaxonomy(db: Executor): Promise<TaxonomyRows>;
 
   /**
    * BR-42a / BR-45b: true only when the sub-activity exists, belongs to the
@@ -181,7 +192,7 @@ export interface FarmDiaryRepo {
   deletePhoto(db: Executor, farmerId: string, entryId: string, photoId: string): Promise<boolean>;
 
   // --- Admin taxonomy (BR-45, BR-146) ---
-  listCategoriesWithCounts(db: Executor): Promise<AdminDiaryCategoriesListResponse>;
+  listCategoriesWithCounts(db: Executor): Promise<AdminDiaryCategoriesSummaryResponse>;
   findCategory(db: Executor, key: string): Promise<DiaryCategoryResponse | null>;
   createCategory(db: Executor, data: CreateDiaryCategoryBody): Promise<DiaryCategoryResponse>;
   updateCategory(db: Executor, key: string, patch: UpdateCategoryPatch): Promise<DiaryCategoryResponse | null>;
@@ -196,6 +207,27 @@ export interface FarmDiaryRepo {
     key: string,
     patch: UpdateSubActivityPatch,
   ): Promise<DiarySubActivityResponse | null>;
+
+  // --- Activity crop links (BR-258) ---
+  /**
+   * The linked crop_master ids of each given sub-activity, ascending, in ONE query. A key with
+   * no links is absent from the map (= available for all crops).
+   */
+  cropIdsBySubActivity(db: Executor, subActivityKeys: string[]): Promise<Map<string, string[]>>;
+  /** Adds one diary_sub_activity_crops row per crop id (ids already validated and de-duplicated). */
+  insertSubActivityCrops(db: Executor, subActivityKey: string, cropIds: string[]): Promise<void>;
+  /**
+   * Makes the sub-activity's crop links exactly `cropIds` (already validated and de-duplicated):
+   * deletes the rows no longer wanted and inserts the new ones. `[]` removes every link.
+   */
+  replaceSubActivityCrops(db: Executor, subActivityKey: string, cropIds: string[]): Promise<void>;
+  /** The subset of `cropIds` that are live (not soft-deleted) crop_master rows. */
+  findLiveCropIds(db: Executor, cropIds: string[]): Promise<string[]>;
+  /**
+   * True when the sub-activity has no crop links, or the farm crop's crop type is one of them.
+   * One query; reads the live tables every time.
+   */
+  isSubActivityAllowedForFarmCrop(db: Executor, subActivityKey: string, farmCropId: string): Promise<boolean>;
 }
 
 // ---------------------------------------------------------------------------
@@ -209,6 +241,7 @@ interface CategoryRow {
   icon_key: string | null;
   sort_order: number;
   is_active: boolean;
+  applies_to: DiaryAppliesTo;
 }
 
 interface SubActivityRow {
@@ -266,6 +299,7 @@ function toCategory(row: CategoryRow): DiaryCategoryResponse {
     iconKey: row.icon_key,
     sortOrder: row.sort_order,
     isActive: row.is_active,
+    appliesTo: row.applies_to,
   };
 }
 
@@ -342,7 +376,7 @@ const ENTRY_SELECT = `
     FROM diary_entries e
 `;
 
-const CATEGORY_COLUMNS = 'key, name, name_ta, icon_key, sort_order, is_active';
+const CATEGORY_COLUMNS = 'key, name, name_ta, icon_key, sort_order, is_active, applies_to';
 const SUB_ACTIVITY_COLUMNS = 'key, category_key, name, name_ta, sort_order, is_active';
 
 /**
@@ -381,6 +415,7 @@ const CATEGORY_PATCH_COLUMNS: Record<string, { column: string; cast?: string }> 
   iconKey: { column: 'icon_key' },
   sortOrder: { column: 'sort_order' },
   isActive: { column: 'is_active' },
+  appliesTo: { column: 'applies_to' },
 };
 
 const SUB_ACTIVITY_PATCH_COLUMNS: Record<string, { column: string; cast?: string }> = {
@@ -408,6 +443,23 @@ export const farmDiaryRepo: FarmDiaryRepo = {
          JOIN diary_activity_categories c ON c.key = s.category_key
         WHERE s.is_active = true AND c.is_active = true
         ORDER BY s.sort_order, s.key`,
+    );
+    return {
+      categories: categories.rows.map(toCategory),
+      subActivities: subs.rows.map(toSubActivity),
+    };
+  },
+
+  async listAllTaxonomy(db) {
+    const categories = await db.query<CategoryRow>(
+      `SELECT ${CATEGORY_COLUMNS}
+         FROM diary_activity_categories
+        ORDER BY sort_order, key`,
+    );
+    const subs = await db.query<SubActivityRow>(
+      `SELECT ${SUB_ACTIVITY_COLUMNS}
+         FROM diary_sub_activities
+        ORDER BY sort_order, key`,
     );
     return {
       categories: categories.rows.map(toCategory),
@@ -670,10 +722,10 @@ export const farmDiaryRepo: FarmDiaryRepo = {
 
   async createCategory(db, data) {
     const result = await db.query<CategoryRow>(
-      `INSERT INTO diary_activity_categories (key, name, name_ta, icon_key, sort_order)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO diary_activity_categories (key, name, name_ta, icon_key, sort_order, applies_to)
+       VALUES ($1, $2, $3, $4, $5, COALESCE($6::text, 'CROP'))
        RETURNING ${CATEGORY_COLUMNS}`,
-      [data.key, data.name, data.nameTa ?? null, data.iconKey ?? null, data.sortOrder],
+      [data.key, data.name, data.nameTa ?? null, data.iconKey ?? null, data.sortOrder, data.appliesTo ?? null],
     );
     return toCategory(result.rows[0]!);
   },
@@ -721,11 +773,11 @@ export const farmDiaryRepo: FarmDiaryRepo = {
 
   async listCategoriesWithCounts(db) {
     const itemsResult = await db.query<CategoryRow & { subActivityCount: number }>(
-      `SELECT c.key, c.name, c.name_ta, c.icon_key, c.sort_order, c.is_active,
+      `SELECT c.key, c.name, c.name_ta, c.icon_key, c.sort_order, c.is_active, c.applies_to,
               COUNT(s.key)::int AS "subActivityCount"
          FROM diary_activity_categories c
          LEFT JOIN diary_sub_activities s ON s.category_key = c.key
-        GROUP BY c.key, c.name, c.name_ta, c.icon_key, c.sort_order, c.is_active
+        GROUP BY c.key, c.name, c.name_ta, c.icon_key, c.sort_order, c.is_active, c.applies_to
         ORDER BY c.sort_order ASC, c.key ASC`,
     );
 
@@ -757,6 +809,7 @@ export const farmDiaryRepo: FarmDiaryRepo = {
       iconKey: r.icon_key,
       sortOrder: Number(r.sort_order),
       isActive: Boolean(r.is_active),
+      appliesTo: r.applies_to,
       subActivityCount: Number(r.subActivityCount),
     }));
 
@@ -768,5 +821,67 @@ export const farmDiaryRepo: FarmDiaryRepo = {
       retiredActivities: counts.retiredActivities,
       counts,
     };
+  },
+
+  async cropIdsBySubActivity(db, subActivityKeys) {
+    const out = new Map<string, string[]>();
+    if (subActivityKeys.length === 0) return out;
+    const result = await db.query<{ sub_activity_key: string; crop_master_id: string }>(
+      `SELECT sub_activity_key, crop_master_id
+         FROM diary_sub_activity_crops
+        WHERE sub_activity_key = ANY($1::text[])
+        ORDER BY sub_activity_key, crop_master_id`,
+      [subActivityKeys],
+    );
+    for (const row of result.rows) {
+      const bucket = out.get(row.sub_activity_key);
+      if (bucket === undefined) out.set(row.sub_activity_key, [row.crop_master_id]);
+      else bucket.push(row.crop_master_id);
+    }
+    return out;
+  },
+
+  async insertSubActivityCrops(db, subActivityKey, cropIds) {
+    if (cropIds.length === 0) return;
+    await db.query(
+      `INSERT INTO diary_sub_activity_crops (sub_activity_key, crop_master_id)
+       SELECT $1, unnest($2::uuid[])`,
+      [subActivityKey, cropIds],
+    );
+  },
+
+  async replaceSubActivityCrops(db, subActivityKey, cropIds) {
+    await db.query(
+      `DELETE FROM diary_sub_activity_crops
+        WHERE sub_activity_key = $1 AND NOT (crop_master_id = ANY($2::uuid[]))`,
+      [subActivityKey, cropIds],
+    );
+    await db.query(
+      `INSERT INTO diary_sub_activity_crops (sub_activity_key, crop_master_id)
+       SELECT $1, unnest($2::uuid[])
+       ON CONFLICT DO NOTHING`,
+      [subActivityKey, cropIds],
+    );
+  },
+
+  async findLiveCropIds(db, cropIds) {
+    if (cropIds.length === 0) return [];
+    const result = await db.query<{ id: string }>(
+      `SELECT id FROM crop_master WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+      [cropIds],
+    );
+    return result.rows.map((row) => row.id);
+  },
+
+  async isSubActivityAllowedForFarmCrop(db, subActivityKey, farmCropId) {
+    const result = await db.query<{ ok: boolean }>(
+      `SELECT NOT EXISTS (SELECT 1 FROM diary_sub_activity_crops l WHERE l.sub_activity_key = $1)
+              OR EXISTS (SELECT 1
+                           FROM diary_sub_activity_crops l
+                           JOIN farm_crops fc ON fc.crop_id = l.crop_master_id
+                          WHERE l.sub_activity_key = $1 AND fc.id = $2) AS ok`,
+      [subActivityKey, farmCropId],
+    );
+    return result.rows[0]?.ok === true;
   },
 };

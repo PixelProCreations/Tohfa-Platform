@@ -1,135 +1,100 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
-import { inject, Injectable } from '@angular/core';
+/**
+ * Every Market & Pricing request, one method each (docs/openapi.yaml). Every write that moves a price or decides a
+ * listing takes the Idempotency-Key of the user's action; the server refuses one without it.
+ */
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
+import type { CatalogCategoryDto, CropMasterListDto } from '../produce/produce.types';
+import { fairPriceQuery, idempotencyHeaders, LIST_LIMIT, listingPath, type PriceListParams } from './pricing-api.logic';
+import {
+  QUEUE_STATUS,
+  type AdminListingPage,
+  type ApproveListingBody,
+  type CounterOfferBody,
+  type RejectListingBody,
+  type WarehouseLite,
+} from './pricing-listings.logic';
+import type {
+  BulkFairPriceResult,
+  BulkFairPriceUpsertPayload,
+  BulkPreviewRequest,
+  BulkPreviewResponseDto,
+  CreateRetailPriceBody,
+  FairPricePage,
+  RetailPriceDto,
+  RetailPricePage,
+} from './pricing.types';
 
-export interface FairPrice {
-  id: string;
-  cropId: string;
-  cropName: string;
-  grade: 'GRADE_1' | 'GRADE_2' | 'GRADE_3' | 'REJECT';
-  ceilingPrice: string;
-  frequency: 'DAILY' | 'WEEKLY';
-  effectiveFrom: string;
-  effectiveTo: string | null;
-  setBy?: string | null;
-  notes?: string | null;
-}
-
-export interface FairPriceCreate {
-  cropId: string;
-  grade: 'GRADE_1' | 'GRADE_2' | 'GRADE_3' | 'REJECT';
-  ceilingPrice: string;
-  frequency: 'DAILY' | 'WEEKLY';
-  effectiveFrom: string;
-  notes?: string | undefined;
-}
-
-export interface BulkFairPriceItem extends FairPriceCreate {
-  currentCeiling?: string | undefined;
-  status?: 'pending' | 'success' | 'error' | undefined;
-  errorMessage?: string | undefined;
-}
-
-export interface RetailPrice {
-  id: string;
-  cropId: string;
-  cropName: string;
-  grade: 'GRADE_1' | 'GRADE_2' | 'GRADE_3' | 'REJECT';
-  price: string;
-  ceilingPrice: string;
-  markupPct: number | null;
-  gstInclusive: boolean;
-  effectiveFrom: string;
-  effectiveTo: string | null;
-}
-
-export interface RetailPriceCreate {
-  cropId: string;
-  grade: 'GRADE_1' | 'GRADE_2' | 'GRADE_3' | 'REJECT';
-  price: string;
-  markupPct?: number | undefined;
-  gstInclusive: boolean;
-  effectiveFrom: string;
-}
-
-export interface ListFairPricesResponse {
-  items: FairPrice[];
-  page: { nextCursor: string | null; hasMore: boolean };
-}
-
-export interface ListRetailPricesResponse {
-  items: RetailPrice[];
-  page: { nextCursor: string | null; hasMore: boolean };
-}
-
-export interface PriceHistoryResponse {
-  items: FairPrice[];
-  page: { nextCursor: string | null; hasMore: boolean };
+export interface WarehousePage {
+  items: WarehouseLite[];
+  total: number;
 }
 
 @Injectable({ providedIn: 'root' })
 export class PricingService {
   private readonly http = inject(HttpClient);
 
-  listFairPrices(filters: {
-    cropId?: string;
-    grade?: string;
-    effectiveOn?: string;
-    cursor?: string;
-    limit?: number;
-  }): Observable<ListFairPricesResponse> {
-    let params = new HttpParams();
-    if (filters.cropId) params = params.set('cropId', filters.cropId);
-    if (filters.grade) params = params.set('grade', filters.grade);
-    if (filters.effectiveOn) params = params.set('effectiveOn', filters.effectiveOn);
-    if (filters.cursor) params = params.set('cursor', filters.cursor);
-    if (filters.limit) params = params.set('limit', filters.limit.toString());
-
-    return this.http.get<ListFairPricesResponse>('/v1/fair-prices', { params });
+  /** pricing.fair_price.view: the ceilings in force on `effectiveOn` (default today). */
+  fairPrices(params: PriceListParams): Observable<FairPricePage> {
+    return this.http.get<FairPricePage>('/v1/fair-prices', { params: fairPriceQuery({ limit: LIST_LIMIT, ...params }) });
   }
 
-  createFairPrice(payload: FairPriceCreate): Observable<FairPrice> {
-    return this.http.post<FairPrice>('/v1/fair-prices', payload);
+  /** pricing.fair_price.view: every ceiling window of one crop, newest first. */
+  fairPriceHistory(params: PriceListParams & { cropId: string }): Observable<FairPricePage> {
+    return this.http.get<FairPricePage>('/v1/fair-prices/history', { params: fairPriceQuery({ limit: LIST_LIMIT, ...params }) });
   }
 
-  bulkUpsertFairPrices(items: FairPriceCreate[]): Observable<{ applied: number; items: FairPrice[] }> {
-    return this.http.post<{ applied: number; items: FairPrice[] }>('/v1/fair-prices/bulk', { items });
+  /** pricing.retail_price.view */
+  retailPrices(params: PriceListParams): Observable<RetailPricePage> {
+    return this.http.get<RetailPricePage>('/v1/retail-prices', { params: fairPriceQuery({ limit: LIST_LIMIT, ...params }) });
   }
 
-  getFairPriceHistory(filters: {
-    cropId: string;
-    grade?: string;
-    from?: string;
-    to?: string;
-    cursor?: string;
-    limit?: number;
-  }): Observable<PriceHistoryResponse> {
-    let params = new HttpParams().set('cropId', filters.cropId);
-    if (filters.grade) params = params.set('grade', filters.grade);
-    if (filters.from) params = params.set('from', filters.from);
-    if (filters.to) params = params.set('to', filters.to);
-    if (filters.cursor) params = params.set('cursor', filters.cursor);
-    if (filters.limit) params = params.set('limit', filters.limit.toString());
-
-    return this.http.get<PriceHistoryResponse>('/v1/fair-prices/history', { params });
+  /** pricing.fair_price.bulk_update: a calculation, nothing is stored, so there is no Idempotency-Key. */
+  previewCeilings(body: BulkPreviewRequest): Observable<BulkPreviewResponseDto> {
+    return this.http.post<BulkPreviewResponseDto>('/v1/fair-prices/bulk/preview', body);
   }
 
-  listRetailPrices(filters: {
-    cropId?: string;
-    grade?: string;
-    cursor?: string;
-    limit?: number;
-  }): Observable<ListRetailPricesResponse> {
-    let params = new HttpParams();
-    if (filters.cropId) params = params.set('cropId', filters.cropId);
-    if (filters.grade) params = params.set('grade', filters.grade);
-    if (filters.cursor) params = params.set('cursor', filters.cursor);
-    if (filters.limit) params = params.set('limit', filters.limit.toString());
-
-    return this.http.get<ListRetailPricesResponse>('/v1/retail-prices', { params });
+  /** pricing.fair_price.bulk_update (BR-281): all-or-nothing. */
+  saveCeilings(body: BulkFairPriceUpsertPayload, key: string): Observable<BulkFairPriceResult> {
+    return this.http.post<BulkFairPriceResult>('/v1/fair-prices/bulk', body, { headers: idempotencyHeaders(key) });
   }
 
-  createRetailPrice(payload: RetailPriceCreate): Observable<RetailPrice> {
-    return this.http.post<RetailPrice>('/v1/retail-prices', payload);
+  /** pricing.retail_price.set (BR-09): one crop and grade. */
+  saveRetailPrice(body: CreateRetailPriceBody, key: string): Observable<RetailPriceDto> {
+    return this.http.post<RetailPriceDto>('/v1/retail-prices', body, { headers: idempotencyHeaders(key) });
+  }
+
+  /** listing.queue.view_pending: the listings awaiting a decision, newest first. */
+  pendingListings(cursor?: string, limit = LIST_LIMIT): Observable<AdminListingPage> {
+    return this.http.get<AdminListingPage>('/v1/admin/listings', { params: { status: QUEUE_STATUS, ...fairPriceQuery({ cursor, limit }) } });
+  }
+
+  approveListing(id: string, body: ApproveListingBody, key: string): Observable<unknown> {
+    return this.http.post<unknown>(listingPath(id, 'approve'), body, { headers: idempotencyHeaders(key) });
+  }
+
+  rejectListing(id: string, body: RejectListingBody, key: string): Observable<unknown> {
+    return this.http.post<unknown>(listingPath(id, 'reject'), body, { headers: idempotencyHeaders(key) });
+  }
+
+  sendCounterOffer(id: string, body: CounterOfferBody, key: string): Observable<unknown> {
+    return this.http.post<unknown>(listingPath(id, 'counter-offers'), body, { headers: idempotencyHeaders(key) });
+  }
+
+  // ── Pickers ─────────────────────────────────────────────────────────────
+
+  categories(): Observable<{ items: CatalogCategoryDto[] }> {
+    return this.http.get<{ items: CatalogCategoryDto[] }>('/v1/catalog/categories');
+  }
+
+  /** admin.crop_taxonomy.manage */
+  crops(): Observable<CropMasterListDto> {
+    return this.http.get<CropMasterListDto>('/v1/admin/crop-master');
+  }
+
+  /** warehouse.all.view */
+  warehouses(page: number): Observable<WarehousePage> {
+    return this.http.get<WarehousePage>('/v1/warehouses', { params: { page, pageSize: LIST_LIMIT } });
   }
 }

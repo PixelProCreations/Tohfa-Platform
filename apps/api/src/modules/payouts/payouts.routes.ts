@@ -8,6 +8,8 @@ import {
   payoutDuesQuerySchema,
   createPayoutSchema,
   approvePayoutSchema,
+  rejectPayoutSchema,
+  intimatePayoutSchema,
   exportPayoutsQuerySchema,
   listPayoutsQuerySchema,
   payoutIdParamSchema,
@@ -141,6 +143,56 @@ payoutsRouter.post(
       params.id,
       body,
       idempotencyKey,
+    );
+    res.status(200).json(result);
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// POST /admin/payouts/{id}/reject  (BR-234)
+// ---------------------------------------------------------------------------
+
+payoutsRouter.post(
+  '/:id/reject',
+  requireAuth,
+  requirePermission('payout.reject'),
+  validate({ params: idParamSchema, body: rejectPayoutSchema }),
+  asyncHandler(async (req, res) => {
+    const actor = requireActor(req.actor);
+    const params = getValidated(req, 'params', idParamSchema);
+    const body = getValidated(req, 'body', rejectPayoutSchema);
+    const idempotencyKey = req.header('idempotency-key');
+
+    const result = await payoutsService.rejectPayout(
+      actor,
+      req.scope!,
+      params.id,
+      body,
+      idempotencyKey,
+    );
+    res.status(200).json(result);
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// POST /admin/payouts/{id}/intimate  (BR-234)
+// ---------------------------------------------------------------------------
+
+payoutsRouter.post(
+  '/:id/intimate',
+  requireAuth,
+  requirePermission('payout.farmer.initiate'),
+  validate({ params: payoutIdParamSchema, body: intimatePayoutSchema }),
+  asyncHandler(async (req, res) => {
+    const actor = requireActor(req.actor);
+    const params = getValidated(req, 'params', payoutIdParamSchema);
+    const body = getValidated(req, 'body', intimatePayoutSchema);
+
+    const result = await payoutsService.intimatePayout(
+      actor,
+      req.scope!,
+      params.id,
+      body,
     );
     res.status(200).json(result);
   }),

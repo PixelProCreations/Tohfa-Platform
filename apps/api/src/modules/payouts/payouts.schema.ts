@@ -16,6 +16,7 @@ export const payoutStatuses = [
   'PAID',
   'FAILED',
   'REVERSED',
+  'REJECTED',
 ] as const;
 export type PayoutStatus = (typeof payoutStatuses)[number];
 
@@ -88,6 +89,31 @@ export const approvePayoutSchema = z.object({
 });
 export type ApprovePayoutInput = z.infer<typeof approvePayoutSchema>;
 
+/** BR-234: the reason reaches the farmer, so it is mandatory. */
+export const rejectPayoutSchema = z
+  .object({
+    reason: z.string().trim().min(5, 'Reason must be at least 5 characters.').max(500),
+  })
+  .strict();
+export type RejectPayoutInput = z.infer<typeof rejectPayoutSchema>;
+
+export const intimatePayoutSchema = z
+  .object({
+    note: z.string().trim().max(500).optional(),
+  })
+  .strict();
+export type IntimatePayoutInput = z.infer<typeof intimatePayoutSchema>;
+
+export interface IntimatePayoutResponse {
+  payoutId: string;
+  payoutNumber: string;
+  farmerId: string;
+  status: PayoutStatus;
+  intimatedAt: string;
+  intimatedBy: string;
+  note: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // Response shape
 // ---------------------------------------------------------------------------
@@ -106,7 +132,15 @@ export interface PayoutResponse {
   approvedAt: string | null;
   gatewayPayoutId: string | null;
   failureReason: string | null;
+  rejectedBy?: string | null;
+  rejectedAt?: string | null;
+  rejectionReason?: string | null;
+  intimatedAt?: string | null;
   paidAt: string | null;
+  /** Bank transfer reference (UTR), when one was recorded (migration 0218). */
+  bankReference?: string | null;
+  /** The admin who recorded the bank transfer; null otherwise. */
+  paidBy?: string | null;
   remarks: string | null;
   createdAt: string;
   updatedAt: string | null;
@@ -141,8 +175,21 @@ export interface PayoutListItem {
   requestedBy: string;
 }
 
+export interface PayoutListSummary {
+  total: number;
+  requested: number;
+  pendingApproval: number;
+  approved: number;
+  processing: number;
+  paid: number;
+  failed: number;
+  reversed: number;
+  rejected: number;
+}
+
 export interface ListPayoutsResponse {
   items: PayoutListItem[];
+  summary: PayoutListSummary;
   page: {
     nextCursor: string | null;
     hasMore: boolean;

@@ -2,7 +2,7 @@
  * UI string catalogue for the Farmer Details → Produce Listing tab.
  *
  * Per root CLAUDE.md §2.7 user-facing strings do not live in components. The admin console has
- * no i18n framework yet (see listings-queue.strings.ts), so this catalogue is the single source
+ * no i18n framework yet, so this catalogue is the single source
  * of truth until one exists.
  */
 export const FARMER_LISTINGS_STRINGS = {

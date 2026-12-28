@@ -23,10 +23,13 @@ export const UploadPurpose = {
   /** Photo or PDF document shared in a learning group post (farmer or admin). */
   GROUP_POST_MEDIA: 'GROUP_POST_MEDIA',
   /**
-   * BR-263: the one image of a crop type. Known here only so `uploadPurposeOfStorageKey` reads
-   * the prefix (crops/cropImage.ts is shared with BR-269); it is NOT signable on this branch yet.
+   * BR-263: the one image of a crop type (crop_master.image_key), uploaded by an admin.
    */
   CROP_IMAGE: 'CROP_IMAGE',
+  /** A warehouse staff member's photo, attached at create or by PATCH (BR-299). Always private. */
+  STAFF_PHOTO: 'STAFF_PHOTO',
+  /** A file for a warehouse staff record (ID, address, bank proof ...), attached at create (BR-299). Always private. */
+  STAFF_DOCUMENT: 'STAFF_DOCUMENT',
   /** BR-269: a photo (cover or extra) of a learning article, uploaded by an admin. */
   ARTICLE_IMAGE: 'ARTICLE_IMAGE',
 } as const;
@@ -68,7 +71,8 @@ export const IMAGE_ONLY_PURPOSES: ReadonlySet<UploadPurpose> = new Set([
 /**
  * BR-263 / BR-269: purposes whose signing needs a permission BEYOND `upload.signed_url.create`
  * (the route's gate, granted to every role). The extra code guards what the upload will be
- * attached to and is read from docs/rbac.json (resolveScope), never a role test: an ARTICLE_IMAGE
+ * attached to and is read from docs/rbac.json (resolveScope), never a role test: a CROP_IMAGE can
+ * only become a crop type's image, which only `admin.crop_taxonomy.manage` may set; an ARTICLE_IMAGE
  * can only become a learning article's photo, which only `learning.admin.manage` may set.
  */
 export const PURPOSE_SIGN_PERMISSION: Readonly<Partial<Record<UploadPurpose, string>>> = {
@@ -95,6 +99,9 @@ export const signUploadBody = z.object({
     UploadPurpose.AUDIT_REPORT,
     UploadPurpose.WAREHOUSE_DOCUMENT,
     UploadPurpose.GROUP_POST_MEDIA,
+    UploadPurpose.CROP_IMAGE,
+    UploadPurpose.STAFF_PHOTO,
+    UploadPurpose.STAFF_DOCUMENT,
     UploadPurpose.ARTICLE_IMAGE,
   ]),
   contentType: z.enum(ALLOWED_MIME_TYPES, {

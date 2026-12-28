@@ -26,6 +26,8 @@ export const EVENT_TEMPLATE_MAP: Record<DomainEventName, string> = {
   'counter_offer.expiring': 'COUNTER_OFFER_EXPIRING',
   'goods.received': 'GOODS_RECEIVED',
   'payout.released': 'PAYOUT_RELEASED',
+  'payout.rejected': 'PAYOUT_REJECTED',
+  'payout.intimated': 'PAYOUT_INTIMATED',
   'order.confirmed': 'ORDER_CONFIRMED',
   'order.dispatched': 'ORDER_DISPATCHED',
   'order.delivered': 'ORDER_DELIVERED',
@@ -44,6 +46,8 @@ export const EVENT_CATEGORY_MAP: Partial<Record<DomainEventName, NotificationCat
   'counter_offer.received': 'MARKETING',
   'counter_offer.expiring': 'MARKETING',
   'payout.released': 'PAYROLL',
+  'payout.rejected': 'PAYROLL',
+  'payout.intimated': 'PAYROLL',
   'wallet.credited': 'PAYROLL',
   'wallet.debited': 'PAYROLL',
 };
@@ -62,6 +66,7 @@ export const EVENT_EMAIL_MAP: Partial<Record<DomainEventName, { transactional: b
   'counter_offer.received': { transactional: false },
   'counter_offer.expiring': { transactional: false },
   'payout.released': { transactional: false },
+  'payout.intimated': { transactional: false },
   'farmer.application.approved': { transactional: false },
   'farmer.application.rejected': { transactional: false },
   'farmer.application.info_requested': { transactional: false },
@@ -206,6 +211,7 @@ export function createNotificationsService(
 
       // Construct deduplication key for idempotent delivery
       const dedupeEntityId =
+        rawData['intimationId'] ??
         rawData['applicationId'] ??
         rawData['orderId'] ??
         rawData['listingId'] ??

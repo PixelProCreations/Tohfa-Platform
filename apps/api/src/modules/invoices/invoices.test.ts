@@ -166,11 +166,12 @@ describeIfDatabase('Invoices Module (S-38)', () => {
     }
   });
 
-  it('Signed download link expires in 5 minutes and invalid/tampered signatures return false', async () => {
+  it('BR-36: Signed download link expires in 5 minutes, includes application/pdf contentType, and invalid/tampered signatures return false', async () => {
     const invoiceId = '00000000-0000-0000-0000-000000000001';
     const signed = invoicesService.generateSignedDownloadUrl(invoiceId);
 
     expect(signed.url).toContain('/v1/invoices/00000000-0000-0000-0000-000000000001/download?token=');
+    expect(signed.contentType).toBe('application/pdf');
     expect(signed.expiresAt).toBeGreaterThan(Date.now());
 
     // Extract token & expires from generated URL

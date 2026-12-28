@@ -4,7 +4,7 @@ import type { InvoiceType, InvoiceStatus, Money } from '@tohfa/shared-types';
 export const listInvoicesQuery = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-  type: z.enum(['SALE_RETAIL', 'SALE_B2B', 'PURCHASE_FARMER', 'PAYOUT', 'SUBSCRIPTION']).optional(),
+  type: z.enum(['SALE_RETAIL', 'SALE_B2B', 'PURCHASE_FARMER', 'PAYOUT', 'SUBSCRIPTION', 'CREDIT_NOTE']).optional(),
   fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be YYYY-MM-DD').optional(),
   toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be YYYY-MM-DD').optional(),
 });
@@ -18,7 +18,7 @@ export const invoiceSummaryQuery = listInvoicesQuery.pick({ type: true, fromDate
 export type InvoiceSummaryQuery = z.infer<typeof invoiceSummaryQuery>;
 
 export const invoiceStatuses = ['DRAFT', 'ISSUED', 'CANCELLED', 'CREDIT_NOTED'] as const;
-export const invoiceTypes = ['SALE_RETAIL', 'SALE_B2B', 'PURCHASE_FARMER', 'PAYOUT', 'SUBSCRIPTION'] as const;
+export const invoiceTypes = ['SALE_RETAIL', 'SALE_B2B', 'PURCHASE_FARMER', 'PAYOUT', 'SUBSCRIPTION', 'CREDIT_NOTE'] as const;
 
 const summaryMoney = z.string().regex(/^[0-9]{1,14}\.[0-9]{2}$/);
 const summaryCount = z.number().int().min(0);
@@ -69,6 +69,16 @@ export interface InvoiceLineItem {
   total: Money;
 }
 
+/**
+ * One row of GET /invoices (openapi `InvoiceListItem`). `buyerName` and `orderNumber` (BR-325) come
+ * from the same query as the row (LEFT JOINs, no per-row read): the buyer by the BR-128 rule, and
+ * the number of the order the invoice names; both null on a farmer-side invoice.
+ */
+export interface InvoiceListItem extends InvoiceSummaryResponse {
+  buyerName: string | null;
+  orderNumber: string | null;
+}
+
 export interface InvoiceSummaryResponse {
   id: string;
   invoiceNumber: string;
@@ -106,3 +116,25 @@ export interface InvoiceDetailView extends InvoiceDetailResponse {
   /** BR-211: TOHFA as seller, from system_config (empty strings until the client supplies them). */
   seller: InvoiceSeller;
 }
+
+const responseMoney = z.string().regex(/^[0-9]{1,14}\.[0-9]{2}$/);
+
+/** One GET /invoices row (openapi `InvoiceListItem`), strict. */
+export const invoiceListItemSchema = z
+  .object({
+    id: z.string().uuid(),
+    invoiceNumber: z.string(),
+    invoiceType: z.enum(invoiceTypes),
+    orderId: z.string().uuid().nullable(),
+    purchaseOrderId: z.string().uuid().nullable(),
+    payoutId: z.string().uuid().nullable().optional(),
+    issueDate: z.string(),
+    taxableAmount: responseMoney,
+    totalAmount: responseMoney,
+    gstApplicable: z.boolean(),
+    status: z.enum(invoiceStatuses),
+    pdfUrl: z.string().nullable(),
+    buyerName: z.string().nullable(),
+    orderNumber: z.string().nullable(),
+  })
+  .strict();

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { parseMoney, type Money } from '@tohfa/shared-types';
 import type { Executor } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
+import { isWarehouseMarketOpen as isEffectiveMarketOpen } from '../warehouses/market-control.js';
 import type {
   DeliverySlot,
   FulfillmentType,
@@ -146,6 +147,8 @@ export interface OrdersRepo {
     slotDate: string,
     slot: DeliverySlot,
   ): Promise<void>;
+
+  isWarehouseMarketOpen?(db: Executor, warehouseId: string): Promise<boolean>;
 
   createOrder(
     db: Executor,
@@ -447,6 +450,12 @@ export const ordersRepo: OrdersRepo = {
       : null;
 
     return { orders, nextCursor, hasMore };
+  },
+
+  // BR-296: the same effective state (flag + due schedules) the customer
+  // market card shows, so the card and this gate cannot disagree.
+  async isWarehouseMarketOpen(db, warehouseId) {
+    return isEffectiveMarketOpen(db, warehouseId);
   },
 
   async checkAndBookDeliverySlot(db, warehouseId, slotDate, slot) {

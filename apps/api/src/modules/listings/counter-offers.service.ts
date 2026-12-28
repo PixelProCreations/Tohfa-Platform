@@ -39,6 +39,7 @@ import type {
   AdminApproveListingBody,
   AdminRejectListingBody,
   CounterOfferCreateBody,
+  ListAdminQueueQuery,
 } from './counter-offers.schema.js';
 
 export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
@@ -952,6 +953,20 @@ export class CounterOffersService {
     }
 
     return { scanned: expired.length, offersLapsed, listingsReverted };
+  }
+
+  /** D1: Zone-scoped admin queue listing read. */
+  async listAdminQueue(scope: ResolvedScope, query: ListAdminQueueQuery) {
+    return this.repo.listAdminQueue(this.dbPool, query, scope);
+  }
+
+  /** D1: Zone-scoped admin single listing detail (returns 404 when out of zone or missing). */
+  async getAdminListing(scope: ResolvedScope, id: string) {
+    const item = await this.repo.findAdminQueueItemById(this.dbPool, id, scope);
+    if (!item) {
+      throw new AppError('NOT_FOUND', { detail: `Listing ${id} was not found.` });
+    }
+    return item;
   }
 }
 

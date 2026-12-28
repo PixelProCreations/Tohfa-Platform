@@ -19,9 +19,9 @@ import {
   type DownloadInvoiceQuery,
   type InvoiceDetailResponse,
   type InvoiceDetailView,
+  type InvoiceListItem,
   type InvoiceSummary,
   type InvoiceSummaryQuery,
-  type InvoiceSummaryResponse,
   type ListInvoicesQuery,
 } from './invoices.schema.js';
 import { renderInvoicePdf } from './pdf/invoice-pdf.js';
@@ -61,7 +61,7 @@ export interface InvoicesService {
   listInvoices(
     actor: Actor,
     query: ListInvoicesQuery,
-  ): Promise<{ items: InvoiceSummaryResponse[]; page: { nextCursor: string | null; hasMore: boolean } }>;
+  ): Promise<{ items: InvoiceListItem[]; page: { nextCursor: string | null; hasMore: boolean } }>;
   getInvoice(actor: Actor, id: string): Promise<InvoiceDetailView>;
   /**
    * GET /invoices/summary (BR-30, BR-36): counts and totals by status and by type over exactly the
@@ -75,8 +75,8 @@ export interface InvoicesService {
   /** Signed-link download (no bearer token): the HMAC is the authorization. */
   getSignedPdf(id: string, query: Pick<DownloadInvoiceQuery, 'token' | 'expires'>): Promise<Buffer>;
   /** `redirect=true`: mints a signed link only for an invoice `actor` may see (404 otherwise). */
-  signedDownloadUrlFor(actor: Actor, id: string): Promise<{ url: string; expiresAt: number }>;
-  generateSignedDownloadUrl(id: string): { url: string; expiresAt: number };
+  signedDownloadUrlFor(actor: Actor, id: string): Promise<{ url: string; expiresAt: number; contentType: string }>;
+  generateSignedDownloadUrl(id: string): { url: string; expiresAt: number; contentType: string };
   verifyDownloadSignature(id: string, token: string, expires: number): boolean;
   issue(tx: Executor, input: IssueInvoiceInput): Promise<InvoiceDetailResponse>;
 }
@@ -204,6 +204,7 @@ export function createInvoicesService(repo: InvoicesRepo = invoicesRepo): Invoic
       return {
         url: `/v1/invoices/${id}/download?token=${token}&expires=${expiresAt}`,
         expiresAt,
+        contentType: 'application/pdf',
       };
     },
 

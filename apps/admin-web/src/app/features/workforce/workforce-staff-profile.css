@@ -1,0 +1,134 @@
+/*
+ * Staff Detail / Edit Staff Profile layout bits on top of settings-shared.css and
+ * workforce-shared.css. Tokens only (theme.css / tokens.generated.css).
+ */
+
+.sp-pairs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-12) var(--space-20);
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .sp-pairs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sp-pair {
+  min-width: 0;
+}
+
+.sp-pair dt {
+  font-size: var(--fs-dense);
+}
+
+.sp-pair-value {
+  margin: 2px 0 0;
+  font-weight: var(--fw-semi);
+  overflow-wrap: anywhere;
+}
+
+.sp-note {
+  margin: var(--space-12) 0 0;
+  font-size: var(--fs-dense);
+  color: var(--tohfa-slate);
+}
+
+.sp-hero-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-14);
+  min-width: 0;
+}
+
+.sp-photo {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--r-circle);
+  object-fit: cover;
+  background: var(--tohfa-amber-tint);
+  flex-shrink: 0;
+}
+
+.sp-name {
+  margin: 0;
+  font-size: var(--fs-section);
+  font-weight: var(--fw-bold);
+}
+
+.sp-meta {
+  margin: 2px 0 0;
+  font-size: var(--fs-dense);
+  color: var(--tohfa-slate);
+}
+
+.sp-badges {
+  margin-top: var(--space-6);
+}
+
+.sp-doc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-10) 0;
+}
+
+.sp-doc-row + .sp-doc-row {
+  border-top: 1px dashed var(--tohfa-border);
+}
+
+.sp-doc-title {
+  margin: 0;
+  font-weight: var(--fw-semi);
+}
+
+.sp-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  font-weight: var(--fw-bold);
+  color: var(--tohfa-primary);
+}
+
+.sp-kpi-button {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.sp-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-20);
+}
+
+@media (max-width: 720px) {
+  .sp-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sp-success {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-8);
+  text-align: center;
+  padding: var(--space-24) var(--space-16);
+}
+
+.sp-success-icon {
+  font-size: 48px;
+  color: var(--tohfa-color-success);
+}
+
+.sp-confirm-name {
+  margin: var(--space-8) 0 0;
+  color: var(--tohfa-slate);
+}

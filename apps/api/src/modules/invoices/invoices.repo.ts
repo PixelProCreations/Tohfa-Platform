@@ -1,6 +1,6 @@
 import type { Executor } from "../../db/pool.js";
 import { parseMoney, toPaise, type InvoiceType, type InvoiceStatus, type Money } from "@tohfa/shared-types";
-import type { InvoiceSeller, InvoiceDetailResponse, InvoiceDetailView, InvoiceSummaryQuery, InvoiceSummaryResponse, ListInvoicesQuery } from "./invoices.schema.js";
+import type { InvoiceSeller, InvoiceDetailResponse, InvoiceDetailView, InvoiceListItem, InvoiceSummaryQuery, ListInvoicesQuery } from "./invoices.schema.js";
 
 export interface InvoiceDbRow {
   id: string;
@@ -123,7 +123,7 @@ export interface InvoicesRepo {
     db: Executor,
     visibility: InvoiceVisibility,
     query: ListInvoicesQuery,
-  ): Promise<{ items: InvoiceSummaryResponse[]; page: { nextCursor: string | null; hasMore: boolean } }>;
+  ): Promise<{ items: InvoiceListItem[]; page: { nextCursor: string | null; hasMore: boolean } }>;
   /**
    * One row per (status, type) present among the invoices `visibility` covers, after the list's
    * filters. Same predicate as `listInvoices` (`visibilitySql` + `listFilterSql`), so the summary
@@ -145,15 +145,16 @@ function listFilterSql(query: InvoiceSummaryQuery, values: unknown[]): string[] 
   const conditions: string[] = [];
   if (query.type) {
     values.push(query.type);
-    conditions.push("invoice_type = $" + values.length);
+    conditions.push("invoices.invoice_type = $" + values.length);
   }
+  // Qualified: the list joins orders / customers / users (BR-325).
   if (query.fromDate) {
     values.push(query.fromDate);
-    conditions.push("issue_date >= $" + values.length);
+    conditions.push("invoices.issue_date >= $" + values.length);
   }
   if (query.toDate) {
     values.push(query.toDate);
-    conditions.push("issue_date <= $" + values.length);
+    conditions.push("invoices.issue_date <= $" + values.length);
   }
   return conditions;
 }
@@ -174,18 +175,22 @@ async function readSeller(db: Executor): Promise<InvoiceSeller> {
   };
 }
 
+/**
+ * The number series of each invoice type (migration 0062, CN added by 0221). A Record, so a new
+ * InvoiceType that has no series is a compile error instead of silently numbering as "SUB".
+ */
+const INVOICE_SERIES: Record<InvoiceType, string> = {
+  SALE_RETAIL: "R",
+  SALE_B2B: "B",
+  PURCHASE_FARMER: "PF",
+  PAYOUT: "PO",
+  SUBSCRIPTION: "SUB",
+  CREDIT_NOTE: "CN",
+};
+
 export const invoicesRepo: InvoicesRepo = {
   async generateInvoiceNumber(db: Executor, fiscalYear: string, type: InvoiceType): Promise<string> {
-    const typePrefix =
-      type === "SALE_RETAIL"
-        ? "R"
-        : type === "SALE_B2B"
-          ? "B"
-          : type === "PURCHASE_FARMER"
-            ? "PF"
-            : type === "PAYOUT"
-              ? "PO"
-              : "SUB";
+    const typePrefix = INVOICE_SERIES[type];
 
     // Gap-free, collision-free counter (migration 0062, BR-87h, BR-98g). next_invoice_number()
     // row-locks (fiscal_year, series) until THIS transaction ends, so `db` must be the client that
@@ -367,23 +372,33 @@ export const invoicesRepo: InvoicesRepo = {
     db: Executor,
     visibility: InvoiceVisibility,
     query: ListInvoicesQuery,
-  ): Promise<{ items: InvoiceSummaryResponse[]; page: { nextCursor: string | null; hasMore: boolean } }> {
+  ): Promise<{ items: InvoiceListItem[]; page: { nextCursor: string | null; hasMore: boolean } }> {
     const values: unknown[] = [];
     const conditions: string[] = [visibilitySql(visibility, values), ...listFilterSql(query, values)];
 
     if (query.cursor) {
       values.push(query.cursor);
-      conditions.push("created_at < $" + values.length);
+      conditions.push("invoices.created_at < $" + values.length);
     }
 
     const whereClause = "WHERE " + conditions.join(" AND ");
     const limitPlusOne = query.limit + 1;
     values.push(limitPlusOne);
 
-    const result = await db.query<InvoiceDbRow>(
-      "SELECT * FROM invoices " +
-      whereClause +
-      " ORDER BY created_at DESC LIMIT $" + values.length,
+    // BR-325: the row's buyer (the BR-128 rule, as findById) and its order's number, joined in this
+    // one query so a page is one statement. A farmer-side invoice gets neither. The visibility
+    // predicate is unchanged, so a row is still only ever one the caller may see.
+    const result = await db.query<InvoiceDbRow & { buyer_name: string | null; order_number: string | null }>(
+      "SELECT invoices.*, " +
+        "CASE WHEN invoices.customer_id IS NOT NULL THEN lu.full_name " +
+        "WHEN invoices.farmer_id IS NULL THEN lo.walk_in_name END AS buyer_name, " +
+        "CASE WHEN invoices.farmer_id IS NULL THEN lo.order_number END AS order_number " +
+        "FROM invoices " +
+        "LEFT JOIN customers lc ON lc.id = invoices.customer_id " +
+        "LEFT JOIN users lu ON lu.id = lc.user_id " +
+        "LEFT JOIN orders lo ON lo.id = invoices.order_id " +
+        whereClause +
+        " ORDER BY invoices.created_at DESC LIMIT $" + values.length,
       values,
     );
 
@@ -391,7 +406,7 @@ export const invoicesRepo: InvoicesRepo = {
     const rows = hasMore ? result.rows.slice(0, query.limit) : result.rows;
     const nextCursor = hasMore && rows.length > 0 ? rows[rows.length - 1]!.created_at.toISOString() : null;
 
-    const items: InvoiceSummaryResponse[] = rows.map((r) => ({
+    const items: InvoiceListItem[] = rows.map((r) => ({
       id: r.id,
       invoiceNumber: r.invoice_number,
       invoiceType: r.invoice_type,
@@ -404,6 +419,8 @@ export const invoicesRepo: InvoicesRepo = {
       gstApplicable: r.invoice_type === "SALE_B2B" || toPaise(parseMoney(r.taxable_amount)) > 0,
       status: r.status,
       pdfUrl: "/v1/invoices/" + r.id + "/download",
+      buyerName: r.buyer_name ?? null,
+      orderNumber: r.order_number ?? null,
     }));
 
     return {

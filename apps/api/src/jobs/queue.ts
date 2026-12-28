@@ -68,6 +68,10 @@ export interface JobPayloads {
     attempts: number;
     failedAt: string;
   };
+  /**
+   * BR-296: persists due warehouse market open/close schedules every minute.
+   */
+  'market-schedule-executor': { asOf?: string };
   // TODO(STORY-FIN-09): 'payout-settlement-poll': { }
 }
 
@@ -118,6 +122,13 @@ export const JOB_REGISTRY: { [N in JobName]: JobDefinition<N> } = {
     defaultPayload: { batchSize: 500 },
     // Every 5 minutes
     repeat: { pattern: '*/5 * * * *', tz: 'Asia/Kolkata' },
+  },
+  'market-schedule-executor': {
+    name: 'market-schedule-executor',
+    description:
+      'BR-296: evaluates due market_open_close_schedules in Asia/Kolkata and flips warehouses.is_market_open.',
+    defaultPayload: {},
+    repeat: { pattern: '* * * * *', tz: 'Asia/Kolkata' },
   },
   'notification-dispatch': {
     name: 'notification-dispatch',

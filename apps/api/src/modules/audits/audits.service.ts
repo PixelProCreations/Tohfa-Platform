@@ -97,7 +97,7 @@ export interface ReportFile {
   fileName: string;
   body: Buffer;
 }
-export type ReportResult = ReportFile | { kind: 'redirect'; url: string };
+export type ReportResult = ReportFile | { kind: 'redirect'; url: string; contentType: string };
 
 export interface AuditsServiceDeps {
   repo?: AuditsRepo;
@@ -665,7 +665,10 @@ export function createAuditsService(deps: AuditsServiceDeps = {}): AuditsService
     if (query.variant === 'agency' && row.reportUpload === null) {
       throw new AppError('NOT_FOUND', { detail: 'No agency report has been attached to this audit.' });
     }
-    if (query.redirect) return { kind: 'redirect', url: signedUrl(audience, row.id, query.variant) };
+    if (query.redirect) {
+      const contentType = query.variant === 'agency' ? row.reportUpload!.mimeType : 'application/pdf';
+      return { kind: 'redirect', url: signedUrl(audience, row.id, query.variant), contentType };
+    }
     return renderReportFile(row, query.variant);
   }
 

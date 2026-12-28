@@ -8,8 +8,8 @@
  *
  * Issue Detail: mobile draws it from the list row it was opened with, because the API has no
  * single-issue route. The web keeps the issue id in the URL so a reload works, and finds the row by
- * walking the same list's pages. Mobile's "View Return / RMA" button is not drawn: the web's return
- * detail (finance/returns/:id) is still mock data and shows a sample return for unknown ids.
+ * walking the same list's pages. Mobile's "View Return / RMA" button is not drawn here; the
+ * live return detail is Accounts & Finance's (/payouts?tab=return&id=).
  */
 import { CommonModule } from '@angular/common';
 import {

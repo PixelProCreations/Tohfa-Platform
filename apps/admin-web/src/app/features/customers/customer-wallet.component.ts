@@ -15,8 +15,7 @@
  * Mobile opens Transaction Detail from the list row it holds; the web keeps the transaction id in
  * the URL and reads the row from the single-transaction route, so a reload works.
  *
- * This is NOT features/customer-wallet (Accounts & Finance → Customer's Wallet), which is a separate
- * module still on mock data.
+ * Accounts & Finance > Customer Wallet finds the customer and opens this screen.
  */
 import { CommonModule } from '@angular/common';
 import {

@@ -1,0 +1,129 @@
+/*
+ * Staff hub and Staff Directory layout on top of ../settings/settings-shared.css and
+ * ./workforce-shared.css. Tokens only (theme.css / tokens.generated.css).
+ */
+:host {
+  display: block;
+}
+
+.sr-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  margin-bottom: var(--space-14);
+}
+
+.sr-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.sr-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+
+.sr-chip {
+  min-height: 34px;
+  padding: 0 var(--space-14);
+  border-radius: var(--r-pill);
+  border: var(--border-card);
+  background: var(--tohfa-surface);
+  color: var(--tohfa-ink);
+  font-family: var(--font);
+  font-size: var(--fs-dense);
+  font-weight: var(--fw-semi);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.sr-chip:hover {
+  background: var(--tohfa-page);
+  border-color: var(--tohfa-amber);
+}
+
+.sr-chip.active {
+  background: var(--tohfa-amber);
+  border-color: var(--tohfa-amber);
+  color: var(--tohfa-neutral-white);
+}
+
+.sr-filter-panel {
+  display: grid;
+  gap: var(--space-12);
+  margin-bottom: var(--space-16);
+}
+
+.sr-filter-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-16);
+}
+
+.sr-filter-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.8fr) repeat(3, minmax(150px, 1fr)) auto;
+  gap: var(--space-12);
+  align-items: end;
+}
+
+.sr-filter-row .field {
+  margin-bottom: 0;
+}
+
+@media (max-width: 1080px) {
+  .sr-filter-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .sr-filter-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sr-filter-group {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.sr-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  flex-wrap: wrap;
+}
+
+.sr-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-10) var(--space-14);
+  margin-bottom: var(--space-12);
+  border: 1px dashed var(--warn-bd);
+  border-radius: var(--r-md);
+  background: var(--warn-bg);
+  color: var(--tohfa-ink);
+  font-size: var(--fs-dense);
+}
+
+.sr-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-cap);
+  color: var(--tohfa-slate);
+}
+
+.sr-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}

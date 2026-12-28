@@ -1239,7 +1239,7 @@ function toRow(item: ApprovalItem): ApprovalRow {
                 </span>
               </td>
               <td style="text-align: right;">
-                <a class="review-link" [routerLink]="reviewRoute(row.item)">
+                <a class="review-link" [routerLink]="reviewRoute(row.item)" [queryParams]="reviewParams(row.item)">
                   <span>Review</span>
                   <span class="material-symbols-outlined" style="font-size: 15px;" aria-hidden="true">arrow_forward</span>
                 </a>
@@ -1334,7 +1334,7 @@ function toRow(item: ApprovalItem): ApprovalRow {
               </svg>
               {{ row.waiting }}
             </span>
-            <a class="review-link" [routerLink]="reviewRoute(row.item)">Review</a>
+            <a class="review-link" [routerLink]="reviewRoute(row.item)" [queryParams]="reviewParams(row.item)">Review</a>
           </div>
         </div>
       </li>
@@ -1396,7 +1396,7 @@ export class ApprovalsInboxComponent implements OnInit {
       case 'farmer_application':
         return ['/farmer-applications', item.id];
       case 'listing':
-        return ['/listings'];
+        return ['/pricing'];
       case 'transfer':
         return ['/transfers'];
       case 'stock':
@@ -1404,6 +1404,11 @@ export class ApprovalsInboxComponent implements OnInit {
       case 'promotion':
         return ['/workforce'];
     }
+  }
+
+  /** A produce listing is decided in the Market & Pricing listing queue. */
+  reviewParams(item: ApprovalItem): Record<string, string> | null {
+    return item.type === 'listing' ? { tab: 'listings' } : null;
   }
 
   readonly countLabel = computed(() => {
@@ -1434,6 +1439,8 @@ export class ApprovalsInboxComponent implements OnInit {
   ngOnInit(): void {
     this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       this.fromDashboard.set(params.get('from') === 'dashboard');
+      // The dashboard's "Produce list" opens the inbox on the pending produce listings.
+      if (params.get('type') === 'listing') this.selectFilter('listing');
     });
     this.reload();
   }

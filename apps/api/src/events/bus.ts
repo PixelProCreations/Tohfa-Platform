@@ -49,6 +49,22 @@ export interface DomainEvents {
     amount: string;
     reference: string;
   };
+  'payout.rejected': {
+    userId: string;
+    payoutId: string;
+    amount: string;
+    reference: string;
+    reason: string;
+  };
+  'payout.intimated': {
+    userId: string;
+    payoutId: string;
+    amount: string;
+    reference: string;
+    note: string;
+    /** One per notice, so a second intimation of the same payout is not de-duplicated away. */
+    intimationId?: string;
+  };
   'order.confirmed': {
     userId: string;
     orderId: string;

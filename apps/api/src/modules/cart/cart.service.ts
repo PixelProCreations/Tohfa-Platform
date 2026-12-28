@@ -20,6 +20,7 @@ import type {
 } from './cart.schema.js';
 import { gramsToKg } from '../sales/sales.math.js';
 import { cartLineTotal, qtyGrams } from './cart.pricing.js';
+import { marketClosedError } from '../warehouses/market-control.js';
 
 /** D-01: quantities compared as integer grams, never as floats. "0.000" and malformed are <= 0. */
 function requirePositiveGrams(qtyKg: string): number {
@@ -36,6 +37,35 @@ function requirePositiveGrams(qtyKg: string): number {
 /** Grams of a pg NUMERIC(…,3) stock figure; anything unparseable counts as 0 (fail closed). */
 function stockGrams(qtyKg: string): number {
   return qtyGrams(qtyKg) ?? 0;
+}
+
+/**
+ * BR-283: the price a cart line is added at. No crop → 404 as before. A crop+grade with neither a
+ * live retail price nor a live ceiling is not sold: 404 NOT_FOUND with meta.reason PRICE_NOT_SET,
+ * thrown before anything is reserved or written. 404 (not a new code) because, to the customer,
+ * it is the same as a delisted product: the catalog already leaves it out and its detail is 404,
+ * the customer app shows "no longer available" and refreshes on 404, and reorder (BR-162) reports
+ * NOT_FOUND as DELISTED.
+ */
+function requireCustomerPrice(
+  priceInfo: { price: string | null; cropName: string } | null,
+  productId: string,
+  grade: ProduceGrade,
+): { price: string; cropName: string } {
+  if (!priceInfo) {
+    throw new AppError('NOT_FOUND', {
+      status: 404,
+      detail: `Product ${productId} not found.`,
+    });
+  }
+  if (priceInfo.price === null) {
+    throw new AppError('NOT_FOUND', {
+      status: 404,
+      detail: `${priceInfo.cropName} ${grade} is not for sale right now: it has no price set.`,
+      meta: { reason: 'PRICE_NOT_SET', productId, grade },
+    });
+  }
+  return { price: priceInfo.price, cropName: priceInfo.cropName };
 }
 
 export interface CartService {
@@ -215,15 +245,21 @@ export function createCartService(opts: {
           cart = await repo.createActiveCart(tx, actor.customerId!);
         }
 
-        const priceInfo = await repo.findActiveRetailPrice(tx, input.productId, grade);
-        if (!priceInfo) {
-          throw new AppError('NOT_FOUND', {
-            status: 404,
-            detail: 'Product or retail price not found for the specified grade.',
-          });
-        }
+        const priceInfo = requireCustomerPrice(
+          await repo.findActiveRetailPrice(tx, input.productId, grade),
+          input.productId,
+          grade,
+        );
 
-        const targetWarehouseId = input.warehouseId ?? cart.warehouse_id;
+        // A cart is pinned to one warehouse only while it holds a line (BR-22). An emptied cart keeps
+        // its old warehouse_id, and honouring that would refuse stock that sits in another warehouse
+        // ("sold out") for a customer whose cart is empty.
+        const heldItems = input.warehouseId === undefined || input.warehouseId === null ? await repo.getCartItems(tx, cart.id) : [];
+        const targetWarehouseId = input.warehouseId ?? (heldItems.length > 0 ? cart.warehouse_id : null);
+        if (targetWarehouseId !== null && repo.isWarehouseMarketOpen) {
+          const open = await repo.isWarehouseMarketOpen(tx, targetWarehouseId);
+          if (!open) throw marketClosedError(targetWarehouseId);
+        }
 
         const allocation = await repo.findAndLockOnlineAllocation(tx, {
           cropId: input.productId,
@@ -318,18 +354,20 @@ export function createCartService(opts: {
 
         const lockHours = await repo.getCartLockHours(tx);
         const targetWarehouseId = input.warehouseId ?? cart.warehouse_id;
+        if (targetWarehouseId !== null && repo.isWarehouseMarketOpen) {
+          const open = await repo.isWarehouseMarketOpen(tx, targetWarehouseId);
+          if (!open) throw marketClosedError(targetWarehouseId);
+        }
 
         for (const itemInput of input.items) {
           const grams = requirePositiveGrams(itemInput.qtyKg);
 
           const grade: ProduceGrade = itemInput.grade ?? 'GRADE_1';
-          const priceInfo = await repo.findActiveRetailPrice(tx, itemInput.productId, grade);
-          if (!priceInfo) {
-            throw new AppError('NOT_FOUND', {
-              status: 404,
-              detail: `Product or retail price not found for ${itemInput.productId}.`,
-            });
-          }
+          const priceInfo = requireCustomerPrice(
+            await repo.findActiveRetailPrice(tx, itemInput.productId, grade),
+            itemInput.productId,
+            grade,
+          );
 
           const allocation = await repo.findAndLockOnlineAllocation(tx, {
             cropId: itemInput.productId,

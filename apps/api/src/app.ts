@@ -23,6 +23,11 @@ import { rejectNulBytes } from './http/rejectNulBytes.js';
 import { logger, newTraceId, runWithContext } from './logger.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { warehousesRouter } from './modules/warehouses/warehouses.routes.js';
+import {
+  adminWarehouseMarketRouter,
+  customerMarketRouter,
+  farmerMarketRouter,
+} from './modules/warehouses/market-control.js';
 import { subAdminsRouter, warehouseOpsRouter } from './modules/warehouse-ops/routes.js';
 import { warehouseTransfersRouter } from './modules/warehouse-transfers/warehouse-transfers.routes.js';
 import { stockAdjustmentsRouter } from './modules/stock-adjustments/stock-adjustments.routes.js';
@@ -66,6 +71,7 @@ import {
 } from './modules/serviceability/serviceability.routes.js';
 import { adminLegalContentRouter, legalContentRouter } from './modules/legal-content/legal-content.routes.js';
 import { walletsRouter } from './modules/wallet/wallet.routes.js';
+import { adminWalletsRouter } from './modules/wallet/wallet.admin.js';
 import { adminWalletTransfersRouter, walletTransfersRouter } from './modules/wallet-transfers/wallet-transfers.routes.js';
 import {
   adminTopupRouter,
@@ -85,6 +91,7 @@ import {
   payoutDuesRouter,
   payoutsRouter,
 } from './modules/payouts/payouts.routes.js';
+import { adminPayoutBatchesRouter } from './modules/payouts/payout-batches.js';
 import { invoicesRouter } from './modules/invoices/invoices.routes.js';
 import { adminFarmRatingsRouter, farmRatingsFarmerRouter } from './modules/farm-ratings/farm-ratings.routes.js';
 import { adminAuditsRouter, farmerAuditsRouter } from './modules/audits/audits.routes.js';
@@ -93,7 +100,12 @@ import { farmDiaryRouter } from './modules/farm-diary/farm-diary.routes.js';
 import { adminDiaryTaxonomyRouter } from './modules/farm-diary/farm-diary.admin.routes.js';
 import { farmsRouter } from './modules/farms/farms.routes.js';
 import { cropsRouter } from './modules/crops/crops.routes.js';
-import { adminCropMasterRouter } from './modules/crops/crops.admin.routes.js';
+import {
+  adminCropAttributeOptionsRouter,
+  adminCropGrowthPatternsRouter,
+  adminCropMasterRouter,
+} from './modules/crops/crops.admin.routes.js';
+import { adminCatalogOptionsRouter } from './modules/catalog-options/catalog-options.routes.js';
 import { adminProduceRouter } from './modules/admin-produce/admin-produce.routes.js';
 import { livestockRouter } from './modules/livestock/livestock.routes.js';
 import { livestockAdminRouter } from './modules/livestock/livestock.admin.routes.js';
@@ -101,7 +113,18 @@ import { farmAssetsRouter } from './modules/farm-assets/farm-assets.routes.js';
 import { adminFarmAssetsRouter } from './modules/farm-assets/farm-assets.admin.routes.js';
 import { farmerDocumentsRouter } from './modules/farmer-documents/farmer-documents.routes.js';
 import { soilRouter } from './modules/soil/soil.routes.js';
-import { pestLibraryRouter, pestRouter, weatherRiskNotesRouter } from './modules/pest/pest.routes.js';
+import {
+  adminPestIncidentsRouter,
+  pestLibraryRouter,
+  pestRouter,
+  weatherRiskNotesRouter,
+} from './modules/pest/pest.routes.js';
+import {
+  adminPestLibraryRouter,
+  adminTreatmentGuidesRouter,
+  adminWeatherRiskNotesRouter,
+} from './modules/pest/pest.admin-catalog.js';
+import { adminInputsRouter, inputsRouter } from './modules/inputs/inputs.routes.js';
 import { workforceRouter } from './modules/workforce/workforce.routes.js';
 import {
   farmerBankAccountsRouter,
@@ -189,6 +212,10 @@ export const API_MOUNTS: ReadonlyArray<{
   router: Router;
 }> = [
   { prefix: '/v1/warehouses', router: warehousesRouter },
+  // BR-296: market open/close and schedules; the customer and farmer cards are allow-listed reads.
+  { prefix: '/v1/admin/warehouses', router: adminWarehouseMarketRouter },
+  { prefix: '/v1/market', router: customerMarketRouter },
+  { prefix: '/v1/farmers/me/market-status', router: farmerMarketRouter },
   { prefix: '/v1/warehouses', router: warehouseOpsRouter },
   { prefix: '/v1/admin/sub-warehouse-admins', router: subAdminsRouter },
   { prefix: '/v1/warehouse-transfers', router: warehouseTransfersRouter },
@@ -218,6 +245,7 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/admin/inventory', router: inventoryOverviewRouter },
   { prefix: '/v1/admin/allocations', router: adminAllocationsRouter },
   { prefix: '/v1/admin/allocation-config', router: adminAllocationConfigRouter },
+  { prefix: '/v1/admin/wallets', router: adminWalletsRouter },
   { prefix: '/v1/admin', router: adminTopupRouter },
   { prefix: '/v1/admin/orders', router: adminFulfilmentRouter },
   { prefix: '/v1/admin/delivery-partners', router: adminDeliveryPartnersRouter },
@@ -259,6 +287,7 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/admin/audit-log', router: auditLogRouter },
   { prefix: '/v1/admin/payout-dues', router: payoutDuesRouter },
   { prefix: '/v1/admin/payouts', router: payoutsRouter },
+  { prefix: '/v1/admin/payout-batches', router: adminPayoutBatchesRouter },
   { prefix: '/v1/invoices', router: invoicesRouter },
   { prefix: '/v1/admin/invoices', router: invoicesRouter },
   { prefix: '/v1/farmers/me/documents', router: farmerDocumentsRouter },
@@ -285,6 +314,9 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/farms', router: farmsRouter },
   { prefix: '/v1/farmers/me', router: cropsRouter },
   { prefix: '/v1/admin/crop-master', router: adminCropMasterRouter },
+  { prefix: '/v1/admin/crop-growth-patterns', router: adminCropGrowthPatternsRouter },
+  { prefix: '/v1/admin/crop-attribute-options', router: adminCropAttributeOptionsRouter },
+  { prefix: '/v1/admin/catalog-options', router: adminCatalogOptionsRouter },
   { prefix: '/v1/admin/produce', router: adminProduceRouter },
   { prefix: '/v1/farmers/me', router: farmAssetsRouter },
   { prefix: '/v1/admin/farmers', router: adminFarmAssetsRouter },
@@ -295,6 +327,14 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/farms', router: workforceRouter },
   { prefix: '/v1/pest-library', router: pestLibraryRouter },
   { prefix: '/v1/weather-risk-notes', router: weatherRiskNotesRouter },
+  { prefix: '/v1/admin/pest-incidents', router: adminPestIncidentsRouter },
+  { prefix: '/v1/admin/pest-library', router: adminPestLibraryRouter },
+  { prefix: '/v1/admin/treatment-guides', router: adminTreatmentGuidesRouter },
+  // BR-310: admin-authored static weather risk notes (farmer read stays /v1/weather-risk-notes).
+  { prefix: '/v1/admin/weather-risk-notes', router: adminWeatherRiskNotesRouter },
+  // BR-304 / BR-305: the approved-input master, and the farmer's APPROVED-only read plus requests.
+  { prefix: '/v1/admin/inputs', router: adminInputsRouter },
+  { prefix: '/v1/inputs', router: inputsRouter },
   { prefix: '/v1/farmers/me', router: treePlantingsRouter },
   { prefix: '/v1/farmers/me', router: cropInputsRouter },
   { prefix: '/v1/farmers/me', router: cropMilestonesRouter },

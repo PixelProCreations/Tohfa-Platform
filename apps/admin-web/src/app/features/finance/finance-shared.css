@@ -1,0 +1,225 @@
+/*
+ * Accounts & Finance additions to community-shared.css and produce-shared.css. Only theme.css / tokens.generated.css
+ * custom properties: no literal colours, no inline style attributes.
+ */
+
+.fin-block {
+  display: flex;
+  margin-bottom: var(--space-14);
+}
+
+.fin-kpi {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fin-kpi .pc-stat-body {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.fin-kpi:hover:enabled {
+  border-color: var(--tohfa-amber);
+}
+
+.fin-kpi:focus-visible,
+.fin-record:focus-visible,
+.fin-tile:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--tohfa-focus-ring);
+}
+
+/* A figure or a card that opens nothing is not dimmed: it is still the content. */
+.fin-kpi-static,
+.fin-kpi-static:hover {
+  cursor: default;
+  opacity: 1;
+  color: var(--tohfa-ink);
+  transform: none;
+  border-color: var(--tohfa-border);
+  background: var(--tohfa-surface);
+}
+
+.fin-record .row-between {
+  align-items: flex-start;
+}
+
+.fin-amount {
+  font-weight: var(--fw-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.fin-total {
+  padding: var(--space-10);
+  border-radius: var(--r-md);
+  background: var(--tohfa-amber-tint);
+  font-weight: var(--fw-bold);
+}
+
+.fin-hero {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: var(--fw-xbold);
+  font-variant-numeric: tabular-nums;
+}
+
+.fin-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-10);
+}
+
+.fin-tile {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  padding: var(--space-14);
+  border: var(--border-card);
+  border-radius: var(--r-md);
+  background: var(--tohfa-surface);
+  color: var(--tohfa-ink);
+  font: inherit;
+  font-weight: var(--fw-semi);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fin-tile .material-symbols-outlined {
+  color: var(--tohfa-amber);
+}
+
+.fin-tile:hover:enabled,
+.fin-tile.selected {
+  border-color: var(--tohfa-amber);
+  background: var(--tohfa-amber-tint);
+}
+
+.fin-tile:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.fin-table-wrap {
+  overflow-x: auto;
+}
+
+.fin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-cell);
+}
+
+.fin-table th,
+.fin-table td {
+  padding: var(--space-10);
+  border-bottom: 1px solid var(--tohfa-divider);
+  text-align: left;
+  vertical-align: top;
+}
+
+.fin-table thead th {
+  font-size: var(--fs-cap);
+  color: var(--tohfa-slate);
+}
+
+.fin-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fin-short {
+  color: var(--err);
+}
+
+.fin-over {
+  color: var(--ok);
+}
+
+.fin-steps {
+  display: grid;
+  gap: var(--space-12);
+  margin: 0;
+  padding: 0 0 0 var(--space-18);
+}
+
+.fin-steps li::marker {
+  color: var(--tohfa-amber);
+}
+
+.fin-filters {
+  display: grid;
+  gap: var(--space-10);
+  margin-bottom: var(--space-14);
+}
+
+.fin-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-10);
+}
+
+.fin-photos img {
+  width: 140px;
+  height: 140px;
+  object-fit: cover;
+  border: var(--border-card);
+  border-radius: var(--r-md);
+}
+
+.fin-method {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-14);
+}
+
+.fin-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--fs-dense);
+  cursor: pointer;
+}
+
+.fin-switch input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--tohfa-amber);
+}
+
+/* The shared :host rule makes every component a full-width block; a badge is only as wide as its text. */
+.row-between > tohfa-fin-badge,
+.ck-row > tohfa-fin-badge {
+  flex: none;
+  width: auto;
+}
+
+/* Cards in a grid are spaced by its gap, not by the stacked-card margin. */
+.grid-2 > .card,
+.stack > .card {
+  margin-top: 0;
+}
+
+.card + .grid-2,
+.fin-tiles + .card,
+.grid-2 + .card,
+.grid-2 + .grid-2 {
+  margin-top: var(--space-16);
+}
+
+.fin-steps .name,
+.fin-steps .pc-line,
+.kv .pc-line {
+  display: block;
+}
+
+.pc-toolbar > .field {
+  margin-bottom: 0;
+}
+
+.fin-note {
+  margin: 0 0 var(--space-14);
+}

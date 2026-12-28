@@ -1,0 +1,261 @@
+/*
+ * Produce & Crop Calendar grid, legend, quick actions strip, and day modal cards.
+ * Uses only theme.css / tokens.generated.css variables.
+ */
+
+.cal-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding: 2px var(--space-4);
+  border-radius: var(--r-pill);
+  border: var(--border-card);
+  background: var(--tohfa-surface);
+}
+
+.cal-nav .pc-icon-btn {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+}
+
+.cal-month-label {
+  min-width: 132px;
+  text-align: center;
+  font-size: var(--fs-cell);
+  font-weight: var(--fw-bold);
+  color: var(--tohfa-ink);
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--space-6);
+}
+
+.cal-weekday {
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  font-size: var(--fs-badge);
+  font-weight: var(--fw-bold);
+  color: var(--tohfa-slate);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.cal-day {
+  min-height: 76px;
+  padding: var(--space-8);
+  border: var(--border-card);
+  border-radius: var(--r-md);
+  background: var(--tohfa-surface);
+  color: var(--tohfa-ink);
+  font-family: var(--font);
+  font-size: var(--fs-dense);
+  font-weight: var(--fw-semi);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+
+.cal-day:hover {
+  border-color: var(--tohfa-amber);
+  background: color-mix(in srgb, var(--tohfa-amber-tint) 38%, var(--tohfa-surface));
+  transform: translateY(-1px);
+}
+
+.cal-day:focus-visible {
+  outline: 2px solid var(--tohfa-amber);
+  outline-offset: 2px;
+}
+
+.cal-day[data-today='true'] {
+  border-color: var(--tohfa-amber);
+  background: color-mix(in srgb, var(--tohfa-amber-tint) 55%, var(--tohfa-surface));
+}
+
+.cal-day[data-selected='true'] {
+  box-shadow: inset 0 0 0 1px var(--tohfa-amber);
+}
+
+.cal-day-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  border-radius: var(--r-circle);
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-day[data-today='true'] .cal-day-num {
+  background: var(--tohfa-amber);
+  color: var(--tohfa-surface);
+  font-weight: var(--fw-bold);
+}
+
+.cal-empty {
+  min-height: 76px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--tohfa-page) 60%, var(--tohfa-surface));
+}
+
+.cal-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 8px;
+}
+
+.cal-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-circle);
+  background: var(--tohfa-slate);
+  flex-shrink: 0;
+}
+
+.cal-dot[data-mark='planting'] {
+  background: var(--ok);
+}
+
+.cal-dot[data-mark='growthStage'] {
+  background: var(--info);
+}
+
+.cal-dot[data-mark='harvest'] {
+  background: var(--tohfa-amber);
+}
+
+.cal-dot[data-mark='activity'] {
+  background: var(--purple);
+}
+
+.cal-dot.ring {
+  background: transparent;
+  border: 2px solid var(--tohfa-amber);
+}
+
+.cal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-14);
+  margin-top: var(--space-14);
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--tohfa-divider);
+  font-size: var(--fs-cap);
+  font-weight: var(--fw-semi);
+  color: var(--tohfa-slate);
+}
+
+.cal-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+/* ── Quick actions list in right sidebar ────────────────── */
+
+.cal-quick {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.cal-quick-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-10);
+  width: 100%;
+  min-height: var(--tohfa-min-touch-target);
+  padding: var(--space-10) var(--space-12);
+  border: var(--border-card);
+  border-radius: var(--r-md);
+  background: var(--tohfa-page);
+  color: var(--tohfa-ink);
+  font-family: var(--font);
+  font-size: var(--fs-cell);
+  font-weight: var(--fw-semi);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.cal-quick-btn:hover {
+  border-color: var(--tohfa-amber);
+  background: color-mix(in srgb, var(--tohfa-amber-tint) 35%, var(--tohfa-surface));
+}
+
+.cal-quick-left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-10);
+  min-width: 0;
+}
+
+.cal-quick-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm);
+  background: var(--tohfa-amber-tint);
+  border: 1px solid var(--tohfa-amber-border);
+  color: var(--tohfa-amber);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cal-quick-icon .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.cal-quick-arrow {
+  color: var(--tohfa-slate);
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.cal-quick-btn:hover .cal-quick-arrow {
+  color: var(--tohfa-amber);
+}
+
+/* ── Day modal event cards ──────────────────────────────── */
+
+.cal-event {
+  margin-bottom: var(--space-10);
+  padding: var(--space-14) var(--space-16);
+}
+
+.cal-event:last-of-type {
+  margin-bottom: 0;
+}
+
+.cal-event-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.cal-event-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--fs-card);
+  font-weight: var(--fw-bold);
+  color: var(--tohfa-ink);
+}
+
+@media (max-width: 640px) {
+  .cal-day,
+  .cal-empty {
+    min-height: 58px;
+    padding: var(--space-6);
+  }
+}

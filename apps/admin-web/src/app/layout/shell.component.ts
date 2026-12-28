@@ -16,6 +16,7 @@ import { RbacService } from '../core/rbac.service';
 import { customersNavSection } from '../features/customers/customers.logic';
 import { unreadBadgeText } from '../features/notifications/notifications.logic';
 import { NotificationsStore } from '../features/notifications/notifications.store';
+import { reportsNavItem } from '../features/reports/reports-views.logic';
 import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohfa-logout-confirm.component';
 
 @Component({
@@ -705,10 +706,10 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
 
             <div class="nav-sub-list" *ngIf="auditsExpanded()">
               <a [routerLink]="['/audits']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
-              <a [routerLink]="['/audits/schedule']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Audit Schedule</a>
-              <a [routerLink]="['/audits/history']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Audit History</a>
-              <a [routerLink]="['/audits/reports']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Audit Reports</a>
-              <a [routerLink]="['/audits/reports/history']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Report History</a>
+              <a [routerLink]="['/audits']" [queryParams]="{ tab: 'schedule' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Audit Schedule</a>
+              <a [routerLink]="['/audits']" [queryParams]="{ tab: 'history' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Audit History</a>
+              <a *ngIf="can('audit.report.generate')" [routerLink]="['/audits']" [queryParams]="{ tab: 'generate-report' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Audit Reports</a>
+              <a [routerLink]="['/audits']" [queryParams]="{ tab: 'report-history' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Report History</a>
             </div>
 </div>
           </ng-container>
@@ -741,16 +742,17 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
 
             <div class="nav-sub-list" *ngIf="inputsPestExpanded()">
               <a [routerLink]="['/inputs-pest']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
-              <a [routerLink]="['/inputs-pest']" [queryParams]="{ view: 'catalog' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Input Catalog</a>
-              <a [routerLink]="['/inputs-pest']" [queryParams]="{ view: 'pest_library' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Pest & Disease Library</a>
-              <a [routerLink]="['/inputs-pest']" [queryParams]="{ view: 'guides_library' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Application Guides</a>
+              <a *ngIf="can('inputs.catalog.view')" [routerLink]="['/inputs-pest']" [queryParams]="{ view: 'catalog' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Input Catalog</a>
+              <a *ngIf="can('pest.library.view')" [routerLink]="['/inputs-pest']" [queryParams]="{ view: 'pest_library' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Pest & Disease Library</a>
+              <a *ngIf="can('pest.library.view')" [routerLink]="['/inputs-pest']" [queryParams]="{ view: 'application_guides' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Application Guides</a>
               <a [routerLink]="['/inputs-pest']" [queryParams]="{ view: 'pest_incidents' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Pest Incidents</a>
+              <a *ngIf="can('pest.library.manage')" [routerLink]="['/inputs-pest']" [queryParams]="{ view: 'weather_notes' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Weather Risk Notes</a>
             </div>
 </div>
           </ng-container>
 
           <!-- Produce & Crop with Submenu -->
-          <ng-container *ngIf="item.path === 'listings'">
+          <ng-container *ngIf="item.path === 'produce'">
 <div class="nav-group" routerLinkActive="group-active">
             <button
               type="button"
@@ -772,13 +774,12 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
             </button>
 
             <div class="nav-sub-list" *ngIf="produceExpanded()">
-              <a [routerLink]="['/listings']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Crop Calendar</a>
-              <a [routerLink]="['/listings']" [queryParams]="{ view: 'breakdown' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone &amp; Crop Breakdown</a>
-              <a [routerLink]="['/listings']" [queryParams]="{ view: 'forecast_insights' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Harvest Forecast &amp; Insights</a>
-              <a [routerLink]="['/listings']" [queryParams]="{ view: 'crop_detail', tab: 'Crop history' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Crop History</a>
-              <a [routerLink]="['/listings']" [queryParams]="{ view: 'crop_data' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Crop Data</a>
-              <a [routerLink]="['/listings']" [queryParams]="{ view: 'crop_compare' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Crop Compare</a>
-              <a [routerLink]="['/listings']" [queryParams]="{ view: 'product_listings' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Product Listings</a>
+              <!-- Same views as the mobile flow; Farm Data needs a manage code there too. -->
+              <a [routerLink]="['/produce']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Crop Calendar</a>
+              <a [routerLink]="['/produce']" [queryParams]="{ view: 'breakdown' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone &amp; Crop Breakdown</a>
+              <a [routerLink]="['/produce']" [queryParams]="{ view: 'forecast' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Harvest Forecast &amp; Insights</a>
+              <a [routerLink]="['/produce']" [queryParams]="{ view: 'history' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Crop History &amp; Records</a>
+              <a *ngIf="can('admin.crop_taxonomy.manage') || can('admin.diary_taxonomy.manage') || can('platform.event.manage')" [routerLink]="['/produce']" [queryParams]="{ view: 'farm_data' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Farm Data</a>
             </div>
 </div>
           </ng-container>
@@ -807,12 +808,11 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
 
             <div class="nav-sub-list" *ngIf="pricingExpanded()">
               <a [routerLink]="['/pricing']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
-              <a [routerLink]="['/pricing']" [queryParams]="{ tab: 'overview' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Market Price Overview</a>
               <a [routerLink]="['/pricing']" [queryParams]="{ tab: 'fair-prices' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Fair Price Ceilings</a>
-              <a [routerLink]="['/pricing']" [queryParams]="{ tab: 'retail-prices' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Retail Pricing</a>
-              <a [routerLink]="['/pricing']" [queryParams]="{ tab: 'categories-grades' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Categories &amp; Grades</a>
+              <a *ngIf="can('pricing.retail_price.view')" [routerLink]="['/pricing']" [queryParams]="{ tab: 'retail-prices' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Retail Pricing</a>
               <a [routerLink]="['/pricing']" [queryParams]="{ tab: 'history' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Price History &amp; Counter-Offers</a>
-              <a [routerLink]="['/pricing']" [queryParams]="{ tab: 'bulk-update' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Bulk Update Ceilings</a>
+              <a *ngIf="can('pricing.fair_price.bulk_update')" [routerLink]="['/pricing']" [queryParams]="{ tab: 'bulk-update' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Bulk Update Ceilings</a>
+              <a *ngIf="can('listing.queue.view_pending')" [routerLink]="['/pricing']" [queryParams]="{ tab: 'listings' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Listings Queue</a>
             </div>
 </div>
           </ng-container>
@@ -940,18 +940,21 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
               </button>
 
               <div class="nav-sub-list" *ngIf="financeExpanded()">
-                <a [routerLink]="['/payouts']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
-                <a *ngIf="can('payout.dues.view')" [routerLink]="['/payouts/dues']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dues &amp; Payouts</a>
-                <a *ngIf="can('finance.sales_income.view')" [routerLink]="['/finance/sales-income']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Sales Income &amp; Revenue</a>
-                <a *ngIf="can('finance.pnl.view')" [routerLink]="['/finance/pnl']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Profit &amp; Loss</a>
-                <a *ngIf="can('finance.sales_income.view')" [routerLink]="['/finance/revenue']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Revenue &amp; Expenses</a>
-                <a *ngIf="can('customer.wallet.view')" [routerLink]="['/wallet/customers']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Customer Wallet</a>
-                <a *ngIf="can('rma.request.process')" [routerLink]="['/finance/returns']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Review Returns</a>
-                <a *ngIf="can('payout.view')" [routerLink]="['/payouts/transactions']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Payout Transactions</a>
-                <a *ngIf="can('payout.view')" [routerLink]="['/payouts/batches']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Payout Batches</a>
-                <a *ngIf="can('finance.expense.log')" [routerLink]="['/finance/expenses/new']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Add Expense</a>
-                <a *ngIf="can('payment.method.configure')" [routerLink]="['/payments/methods']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Payment Methods</a>
-                <a *ngIf="can('invoice.view_own')" [routerLink]="['/finance/invoices']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Invoice &amp; Billing</a>
+                <!-- The Super Admin mobile flow: every view is a ?tab= of /payouts. -->
+                <a [routerLink]="['/payouts']" class="nav-sub-item" [class.active]="financeViewIn(['overview', 'payout-processing'])">Dashboard</a>
+                <a [routerLink]="['/payouts']" [queryParams]="{ tab: 'business' }" class="nav-sub-item" [class.active]="financeViewIn(['business'])">Finance &amp; Business</a>
+                <a *ngIf="can('finance.sales_income.view') && can('finance.expense.log')" [routerLink]="['/payouts']" [queryParams]="{ tab: 'profit-loss' }" class="nav-sub-item" [class.active]="financeViewIn(['profit-loss'])">Profit &amp; Loss</a>
+                <a *ngIf="can('finance.sales_income.view')" [routerLink]="['/payouts']" [queryParams]="{ tab: 'sales-income' }" class="nav-sub-item" [class.active]="financeViewIn(['sales-income', 'sale'])">Sales Income &amp; Revenue</a>
+                <a *ngIf="can('finance.expense.log')" [routerLink]="['/payouts']" [queryParams]="{ tab: 'expenses' }" class="nav-sub-item" [class.active]="financeViewIn(['expenses', 'expense-new', 'expense', 'vouchers', 'voucher', 'expense-categories'])">Expenses</a>
+                <a *ngIf="can('payout.view')" [routerLink]="['/payouts']" [queryParams]="{ tab: 'dues' }" class="nav-sub-item" [class.active]="financeViewIn(['dues'])">Dues &amp; Payouts</a>
+                <a *ngIf="can('wallet.cash_topup.process')" [routerLink]="['/payouts']" [queryParams]="{ tab: 'wallet' }" class="nav-sub-item" [class.active]="financeViewIn(['wallet', 'wallet-history', 'wallet-attention', 'daily-cash'])">Customer Wallet</a>
+                <a *ngIf="can('invoice.view_own')" [routerLink]="['/payouts']" [queryParams]="{ tab: 'invoices' }" class="nav-sub-item" [class.active]="financeViewIn(['invoices', 'invoice'])">Invoice &amp; Billing</a>
+                <a *ngIf="can('rma.request.process')" [routerLink]="['/payouts']" [queryParams]="{ tab: 'returns' }" class="nav-sub-item" [class.active]="financeViewIn(['returns', 'return'])">Review Returns</a>
+                <a *ngIf="can('payout.view')" [routerLink]="['/payouts']" [queryParams]="{ tab: 'payouts' }" class="nav-sub-item" [class.active]="financeViewIn(['payouts', 'payout'])">Payout Transactions</a>
+                <a *ngIf="can('payout.view')" [routerLink]="['/payouts']" [queryParams]="{ tab: 'batches' }" class="nav-sub-item" [class.active]="financeViewIn(['batches', 'batch', 'batch-payout'])">Payout Batches</a>
+                <a *ngIf="can('invoice.view_own') && can('finance.sales_income.view') && can('finance.expense.log')" [routerLink]="['/payouts']" [queryParams]="{ tab: 'history' }" class="nav-sub-item" [class.active]="financeViewIn(['history'])">Transaction History</a>
+                <a [routerLink]="['/payouts']" [queryParams]="{ tab: 'reports' }" class="nav-sub-item" [class.active]="financeViewIn(['reports'])">Report &amp; Export</a>
+                <a *ngIf="can('payment.method.configure')" [routerLink]="['/payouts']" [queryParams]="{ tab: 'payment-methods' }" class="nav-sub-item" [class.active]="financeViewIn(['payment-methods'])">Payment Methods</a>
               </div>
             </div>
           </ng-container>
@@ -976,13 +979,12 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
               </button>
 
               <div class="nav-sub-list" *ngIf="workforceExpanded()">
-                <a [routerLink]="['/workforce']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
-                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'staff_list' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Staff List</a>
-                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'create_staff', step: 1 }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Staff Account</a>
-                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'staff_detail' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Staff Details</a>
-                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'today_attendance' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Today's Attendance</a>
-                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'attendance_history' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Attendance History</a>
-                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'attendance_correction' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Attendance Correction</a>
+                <!-- The mobile Staff hub's entries (StaffScreen); each drawn on the code its view needs. -->
+                <a [routerLink]="['/workforce']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Staff</a>
+                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'list' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Staff List</a>
+                <a *ngIf="can('admin.staff.attendance.view')" [routerLink]="['/workforce']" [queryParams]="{ view: 'attendance' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Attendance</a>
+                <a *ngIf="can('admin.staff.attendance.view')" [routerLink]="['/workforce']" [queryParams]="{ view: 'history' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Attendance History</a>
+                <a *ngIf="can('role.definition.view')" [routerLink]="['/workforce']" [queryParams]="{ view: 'roles' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Roles</a>
               </div>
             </div>
           </ng-container>
@@ -1037,7 +1039,8 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
 
               <div class="nav-sub-list" *ngIf="reportsExpanded()">
                 <a *ngIf="can('notification.own.view')" [routerLink]="['/notifications']" [class.active]="onReportsSubView('notifications')" class="nav-sub-item">Notifications</a>
-                <a *ngIf="can('report.export.file')" [routerLink]="['/reports']" [queryParams]="{ view: 'reports' }" [class.active]="onReportsSubView('reports')" class="nav-sub-item">Reports</a>
+                <a *ngIf="can('report.export.file')" [routerLink]="['/reports']" [class.active]="onReportsSubView('reports')" class="nav-sub-item">Reports</a>
+                <a *ngIf="can('report.export.file')" [routerLink]="['/reports']" [queryParams]="{ view: 'operational' }" [class.active]="onReportsSubView('operational')" class="nav-sub-item">Operational Reports</a>
               </div>
             </div>
           </ng-container>
@@ -1109,7 +1112,7 @@ import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohf
 
           <!-- Standard Nav Item -->
           <a
-            *ngIf="item.path !== 'farmers' && item.path !== 'audits' && item.path !== 'inputs-pest' && item.path !== 'pricing' && item.path !== 'listings' && item.path !== 'purchases' && item.path !== 'inventory' && item.path !== 'customers' && item.path !== 'payouts' && item.path !== 'workforce' && item.path !== 'community' && item.path !== 'reports' && item.path !== 'settings' && item.path !== 'zones'"
+            *ngIf="item.path !== 'farmers' && item.path !== 'audits' && item.path !== 'inputs-pest' && item.path !== 'pricing' && item.path !== 'produce' && item.path !== 'purchases' && item.path !== 'inventory' && item.path !== 'customers' && item.path !== 'payouts' && item.path !== 'workforce' && item.path !== 'community' && item.path !== 'reports' && item.path !== 'settings' && item.path !== 'zones'"
             [routerLink]="['/' + item.path]"
             routerLinkActive="active"
             class="nav-link"
@@ -1557,14 +1560,8 @@ export class ShellComponent {
     return path === '/reports' || path.startsWith('/reports/') || path === '/notifications' || path.startsWith('/notifications/');
   }
 
-  onReportsSubView(kind: 'notifications' | 'reports'): boolean {
-    if (!this.onReportsRoute()) return false;
-    const url = this.currentUrl();
-    const isReportsChild =
-      url.includes('view=reports') ||
-      url.includes('view=view_report') ||
-      url.includes('view=export_report');
-    return kind === 'reports' ? isReportsChild : !isReportsChild;
+  onReportsSubView(kind: 'notifications' | 'reports' | 'operational'): boolean {
+    return reportsNavItem(this.currentUrl()) === kind;
   }
 
   openReportsHub(): void {
@@ -1628,7 +1625,7 @@ export class ShellComponent {
 
   openAuditsDashboard(): void {
     const urlPath = this.router.url.split('?')[0] ?? '';
-    if (urlPath === '/audits') {
+    if (urlPath === '/audits' && !this.router.url.includes('tab=')) {
       this.auditsExpanded.update((open) => !open);
       return;
     }
@@ -1708,18 +1705,19 @@ export class ShellComponent {
   }
 
   private isFinancePath(url: string): boolean {
-    const path = url.split('?')[0] ?? '';
-    return (
-      path.startsWith('/payouts') ||
-      path.startsWith('/finance') ||
-      path.startsWith('/wallet') ||
-      path.startsWith('/payments')
-    );
+    return url.split('?')[0] === '/payouts';
+  }
+
+  /** True on /payouts when its `tab` query param (missing = overview) is one of `views`. */
+  financeViewIn(views: readonly string[]): boolean {
+    if (!this.onFinanceRoute()) return false;
+    const query = this.currentUrl().split('?')[1] ?? '';
+    return views.includes(new URLSearchParams(query).get('tab') ?? 'overview');
   }
 
   openFinanceDashboard(): void {
-    const urlPath = this.router.url.split('?')[0] ?? '';
-    if (urlPath === '/payouts') {
+    const onDashboard = this.isFinancePath(this.router.url) && !this.router.url.includes('tab=');
+    if (onDashboard) {
       this.financeExpanded.update((open) => !open);
       return;
     }

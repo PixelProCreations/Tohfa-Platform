@@ -1,0 +1,164 @@
+<form (submit)="save($event)">
+  <fieldset class="pc-section" [disabled]="readOnly()">
+    <section class="ck-panel">
+      <div class="ck-panel-head">
+        <h2><span class="material-symbols-outlined" aria-hidden="true">info</span><span>{{ t('produce.addCrop.section1') }}</span></h2>
+      </div>
+      <div class="ck-panel-body">
+        <div class="pc-form-grid">
+          <label class="field">
+            <span class="label">{{ t('produce.addCrop.name') }} <span class="required" aria-hidden="true">{{ t('pc.required') }}</span></span>
+            <input class="input" [maxLength]="max.name" [placeholder]="t('produce.addCrop.namePlaceholder')" [value]="form().name" (input)="setText('name', $event)" />
+          </label>
+          <div>
+            <tohfa-produce-select-add
+              [label]="t('produce.addCrop.cropCategory')"
+              [placeholder]="t(categoryStatus() === 'loading' ? 'produce.addCrop.categoryLoading' : 'produce.addCrop.categoryPlaceholder')"
+              [required]="true"
+              [allowAdd]="false"
+              [disabled]="readOnly() || categoryStatus() !== 'ready'"
+              [options]="categoryOptions()"
+              [value]="categoryValue()"
+              (picked)="setCategory($event)"
+            ></tohfa-produce-select-add>
+            @if (categoryStatus() === 'error') {
+              <p class="error-text" role="alert">
+                {{ t('produce.addCrop.categoryLoadFailed') }}
+                <button type="button" class="link-btn" (click)="store.categories.reload()">{{ t('produce.addCrop.categoryRetry') }}</button>
+              </p>
+            }
+          </div>
+          <label class="field">
+            <span class="label">{{ t('produce.addCrop.localName') }}</span>
+            <input class="input" [maxLength]="max.nameTa" [value]="form().localName" (input)="setText('localName', $event)" />
+          </label>
+          <label class="field pc-span">
+            <span class="label">{{ t('produce.addCrop.description') }}</span>
+            <textarea class="input" rows="3" [maxLength]="max.description" [value]="form().description" (input)="setText('description', $event)"></textarea>
+          </label>
+        </div>
+      </div>
+    </section>
+  </fieldset>
+
+  <fieldset class="pc-section" [disabled]="readOnly()">
+    <section class="ck-panel">
+      <div class="ck-panel-head">
+        <h2><span class="material-symbols-outlined" aria-hidden="true">image</span><span>{{ t('produce.addCrop.uploadImage') }}</span></h2>
+      </div>
+      <div class="ck-panel-body">
+        <tohfa-produce-crop-image [image]="image" [disabled]="readOnly()"></tohfa-produce-crop-image>
+      </div>
+    </section>
+  </fieldset>
+
+  <fieldset class="pc-section" [disabled]="readOnly()">
+    <section class="ck-panel">
+      <div class="ck-panel-head">
+        <h2><span class="material-symbols-outlined" aria-hidden="true">tune</span><span>{{ t('produce.addCrop.section2') }}</span></h2>
+      </div>
+      <div class="ck-panel-body">
+        <div class="pc-form-grid">
+          @for (field of attributes; track field.key) {
+            <tohfa-produce-select-add
+              [label]="t(field.label)"
+              [placeholder]="t(field.placeholder)"
+              [required]="true"
+              [addMax]="field.max"
+              [disabled]="readOnly()"
+              [options]="options()[field.key]"
+              [value]="form()[field.key]"
+              (picked)="setAttribute(field.key, $event)"
+              (added)="addAttribute(field.key, $event)"
+            ></tohfa-produce-select-add>
+          }
+        </div>
+      </div>
+    </section>
+  </fieldset>
+
+  <fieldset class="pc-section" [disabled]="readOnly()">
+    <section class="ck-panel">
+      <div class="ck-panel-head">
+        <h2><span class="material-symbols-outlined" aria-hidden="true">agriculture</span><span>{{ t('produce.addCrop.section3') }}</span></h2>
+      </div>
+      <div class="ck-panel-body">
+        <div class="pc-form-grid">
+          <tohfa-produce-select-add
+            [label]="t('produce.addCrop.season')"
+            [placeholder]="t('produce.addCrop.seasonPlaceholder')"
+            [required]="true"
+            [allowAdd]="false"
+            [disabled]="readOnly()"
+            [options]="seasons"
+            [value]="form().season"
+            (picked)="setSeason($event)"
+          ></tohfa-produce-select-add>
+          <label class="field">
+            <span class="label">{{ t('produce.addCrop.harvestDays') }}</span>
+            <input #days class="input" inputmode="numeric" [maxLength]="harvestDigits" [placeholder]="t('produce.addCrop.harvestDaysPlaceholder')" [value]="form().harvestDays" (input)="setHarvestDays(days)" />
+          </label>
+          @for (list of tagLists; track list.key) {
+            <tohfa-produce-select-add
+              [label]="t(list.label)"
+              [placeholder]="t(list.placeholder)"
+              [addMax]="max.listItem"
+              [disabled]="readOnly()"
+              [options]="options()[list.key]"
+              [value]="lastPicked()[list.key] ?? ''"
+              [tags]="tags()[list.key]"
+              (picked)="pickTag(list.key, $event)"
+              (added)="addTag(list.key, $event)"
+              (removed)="removeTag(list.key, $event)"
+            ></tohfa-produce-select-add>
+          }
+          <tohfa-produce-select-add
+            [label]="t('produce.addCrop.grades')"
+            [placeholder]="t('produce.addCrop.gradesPlaceholder')"
+            [allowAdd]="false"
+            [disabled]="readOnly()"
+            [options]="gradeOptions"
+            [value]="lastPicked().grades ?? ''"
+            [tags]="tags().grades"
+            (picked)="pickGrade($event)"
+            (removed)="removeGrade($event)"
+          ></tohfa-produce-select-add>
+        </div>
+      </div>
+    </section>
+  </fieldset>
+
+  <fieldset class="pc-section" [disabled]="readOnly()">
+    <section class="ck-panel">
+      <div class="ck-panel-head">
+        <h2><span class="material-symbols-outlined" aria-hidden="true">timeline</span><span>{{ t('produce.addCrop.section4') }}</span></h2>
+      </div>
+      <div class="ck-panel-body">
+        <p class="hint pc-note-block">{{ t('produce.addCrop.stagesHint') }}</p>
+        <tohfa-produce-select-add
+          [label]="t('produce.addCrop.growthPattern')"
+          [placeholder]="t('produce.addCrop.growthPatternPlaceholder')"
+          [allowAdd]="false"
+          [disabled]="readOnly()"
+          [options]="patternOptions()"
+          [value]="patternValue()"
+          (picked)="pickPattern($event)"
+        ></tohfa-produce-select-add>
+        <tohfa-produce-crop-stages [rows]="form().stages" [disabled]="readOnly()" (changed)="setStages($event)"></tohfa-produce-crop-stages>
+      </div>
+    </section>
+  </fieldset>
+
+  @if (!readOnly() && editing(); as c) {
+    <div class="pc-save-note"><tohfa-produce-reference-values [cropId]="c.id" [cropName]="c.name"></tohfa-produce-reference-values></div>
+  }
+
+  <div class="ck-form-footer">
+    @if (readOnly()) {
+      <button type="button" class="btn" (click)="nav.back()">{{ t('produce.addCrop.close') }}</button>
+    } @else {
+      <button type="button" class="btn" (click)="nav.back()">{{ t('produce.cancel') }}</button>
+      <button type="submit" class="btn btn-primary" [disabled]="saving() || image.uploading()">{{ t('produce.addCrop.save') }}</button>
+    }
+  </div>
+</form>

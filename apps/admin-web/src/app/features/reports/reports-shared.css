@@ -1,0 +1,119 @@
+/*
+ * Reports additions to community-shared.css, produce-shared.css and finance-shared.css. Only theme.css /
+ * tokens.generated.css custom properties: no literal colours, no inline style attributes.
+ */
+
+.rp-section {
+  margin-top: var(--space-18);
+}
+
+.rp-chips {
+  margin-bottom: var(--space-14);
+}
+
+.pc-toolbar .rp-chips {
+  margin-bottom: 0;
+}
+
+.rp-kpi,
+.rp-row-title {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.rp-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-14);
+}
+
+.rp-breakdowns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: var(--space-14);
+  align-items: start;
+  margin-top: var(--space-14);
+}
+
+.rp-breakdowns > .card {
+  margin-top: 0;
+}
+
+.rp-selected {
+  border-color: var(--tohfa-amber);
+  background: var(--tohfa-amber-tint);
+}
+
+/* ── Bar charts ─────────────────────────────────────────── */
+
+.rp-chart {
+  display: flex;
+  gap: var(--space-14);
+  margin: var(--space-14) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rp-bar {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.rp-bar-value {
+  font-size: var(--fs-cap);
+  font-weight: var(--fw-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.rp-bar-track {
+  width: 48px;
+  height: 120px;
+  border-radius: var(--r-md);
+  background: var(--tohfa-amber-tint);
+}
+
+.rp-bar-fill {
+  fill: var(--tohfa-amber);
+}
+
+.rp-chart-empty {
+  margin: var(--space-14) 0 0;
+}
+
+/* ── Alerts ─────────────────────────────────────────────── */
+
+.pc-cards > .card.rp-alert {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: var(--space-10);
+}
+
+.card.rp-alert[data-level='critical'] {
+  border-color: var(--err);
+}
+
+.card.rp-alert[data-level='warning'] {
+  border-color: var(--warn);
+}
+
+.card.rp-alert[data-level='info'] {
+  border-color: var(--info);
+}
+
+[data-level='critical'] > .material-symbols-outlined,
+.pc-stat-value[data-level='critical'] {
+  color: var(--err);
+}
+
+[data-level='warning'] > .material-symbols-outlined,
+.pc-stat-value[data-level='warning'] {
+  color: var(--warn);
+}
+
+[data-level='info'] > .material-symbols-outlined,
+.pc-stat-value[data-level='info'] {
+  color: var(--info);
+}

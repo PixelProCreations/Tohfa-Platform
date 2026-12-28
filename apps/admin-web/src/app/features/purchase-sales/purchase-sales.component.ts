@@ -9940,6 +9940,6 @@ export class PurchaseSalesComponent implements OnInit {
   }
 
   openBillingInvoicesModal(): void {
-    void this.router.navigate(['/finance/invoices']);
+    void this.router.navigate(['/payouts'], { queryParams: { tab: 'invoices' } });
   }
 }

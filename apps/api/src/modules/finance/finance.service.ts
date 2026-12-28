@@ -13,6 +13,7 @@ import { writeAuditLog } from '../../audit/auditLog.js';
 import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
+import { warehouseVisible } from '../../rbac/warehouseScope.js';
 import { isCalendarDate } from '../certifications/certifications.schema.js';
 import {
   decodeCursorParts,
@@ -38,6 +39,8 @@ import type {
   CreateExpenseBody,
   ExpenseReportResponse,
   ExpenseResponse,
+  FinanceSummaryQuery,
+  FinanceSummaryResponse,
   ListExpenseCategoriesResponse,
   ListExpensesQuery,
   ListExpensesResponse,
@@ -115,6 +118,7 @@ export interface FinanceService {
   getRevenue(scope: ResolvedScope, id: string): Promise<RevenueDetailResponse>;
   revenueReport(scope: ResolvedScope, query: ReportQuery): Promise<RevenueReportResponse>;
   expenseReport(scope: ResolvedScope, query: ReportQuery): Promise<ExpenseReportResponse>;
+  summary(scope: ResolvedScope, query: FinanceSummaryQuery): Promise<FinanceSummaryResponse>;
 }
 
 export function createFinanceService(
@@ -123,11 +127,21 @@ export function createFinanceService(
   const { repo, db, runTx } = deps;
 
   /** The `finance_report_max_range_days` cap; `from`/`to` are real dates (schema), so the subtraction is exact. */
-  async function assertRangeWithinCap(query: ReportQuery): Promise<void> {
+  async function assertRangeWithinCap(query: { from?: string | undefined; to?: string | undefined }): Promise<void> {
+    if (query.from === undefined || query.to === undefined) return;
     const maxDays = await repo.getReportMaxRangeDays(db);
     const spanDays = (Date.parse(`${query.to}T00:00:00Z`) - Date.parse(`${query.from}T00:00:00Z`)) / MS_PER_DAY;
     if (spanDays > maxDays) {
       failValidation({ 'query.to': [`Date range cannot exceed ${maxDays} days.`] });
+    }
+  }
+
+  async function assertWarehouseAccessible(scope: ResolvedScope, warehouseId: string | undefined): Promise<void> {
+    if (
+      warehouseId !== undefined &&
+      (!warehouseVisible(scope, warehouseId) || !(await repo.activeWarehouseExists(db, warehouseId)))
+    ) {
+      throw notFound('Warehouse', warehouseId);
     }
   }
 
@@ -260,18 +274,52 @@ export function createFinanceService(
 
     async revenueReport(scope, query) {
       await assertRangeWithinCap(query);
-      const byChannel = await repo.revenueByChannel(db, scope, { from: query.from, to: query.to });
-      const byDay: DayTotalRecord[] = await repo.revenueReportByDay(db, scope, query.from, query.to);
-      const byPaymentMethod = await repo.revenueReportByPaymentMethod(db, scope, query.from, query.to);
+      await assertWarehouseAccessible(scope, query.warehouseId);
+      const byChannel = await repo.revenueByChannel(db, scope, {
+        from: query.from,
+        to: query.to,
+        warehouseId: query.warehouseId,
+      });
+      const byDay: DayTotalRecord[] = await repo.revenueReportByDay(db, scope, query.from, query.to, query.warehouseId);
+      const byPaymentMethod = await repo.revenueReportByPaymentMethod(
+        db,
+        scope,
+        query.from,
+        query.to,
+        query.warehouseId,
+      );
       return { from: query.from, to: query.to, summary: sumTotals(byChannel), byDay, byChannel, byPaymentMethod };
     },
 
     async expenseReport(scope, query) {
       await assertRangeWithinCap(query);
-      const byDay = await repo.expenseReportByDay(db, scope, query.from, query.to);
-      const byCategory = await repo.expenseReportByCategory(db, scope, query.from, query.to);
-      const byPaymentMethod = await repo.expenseReportByPaymentMethod(db, scope, query.from, query.to);
+      await assertWarehouseAccessible(scope, query.warehouseId);
+      const byDay = await repo.expenseReportByDay(db, scope, query.from, query.to, query.warehouseId);
+      const byCategory = await repo.expenseReportByCategory(db, scope, query.from, query.to, query.warehouseId);
+      const byPaymentMethod = await repo.expenseReportByPaymentMethod(
+        db,
+        scope,
+        query.from,
+        query.to,
+        query.warehouseId,
+      );
       return { from: query.from, to: query.to, summary: sumTotals(byDay), byDay, byCategory, byPaymentMethod };
+    },
+
+    async summary(scope, query) {
+      await assertRangeWithinCap(query);
+      await assertWarehouseAccessible(scope, query.warehouseId);
+      const agg = await repo.getSummaryAggregates(db, scope, {
+        from: query.from,
+        to: query.to,
+        warehouseId: query.warehouseId,
+      });
+      return {
+        from: query.from ?? null,
+        to: query.to ?? null,
+        ...agg,
+        netSummary: fromPaise(toPaise(agg.salesRevenue) - toPaise(agg.expenses)),
+      };
     },
   };
 }

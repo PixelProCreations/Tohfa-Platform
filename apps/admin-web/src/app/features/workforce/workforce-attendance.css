@@ -1,0 +1,204 @@
+/*
+ * Attendance views (overview, detail, correction, history): layout on top of
+ * ../settings/settings-shared.css and ./workforce-shared.css. Tokens only.
+ */
+:host {
+  display: block;
+}
+
+.at-day-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.at-date-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 3px var(--space-6);
+  background: var(--tohfa-page);
+  border: var(--border-card);
+  border-radius: var(--r-md);
+}
+
+.at-date-picker .at-date-input {
+  min-height: 32px;
+  border: 0;
+  background: transparent;
+  padding: 0 var(--space-6);
+  width: auto;
+  font-weight: var(--fw-semi);
+}
+
+.at-date-input {
+  width: auto;
+}
+
+.at-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+
+.at-chip {
+  min-height: 34px;
+  padding: 0 var(--space-14);
+  border-radius: var(--r-pill);
+  border: var(--border-card);
+  background: var(--tohfa-surface);
+  color: var(--tohfa-ink);
+  font-family: var(--font);
+  font-size: var(--fs-dense);
+  font-weight: var(--fw-semi);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.at-chip:hover {
+  background: var(--tohfa-page);
+  border-color: var(--tohfa-amber);
+}
+
+.at-chip.active {
+  background: var(--tohfa-amber);
+  border-color: var(--tohfa-amber);
+  color: var(--tohfa-neutral-white);
+}
+
+.at-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding: 4px var(--space-10);
+  border: var(--border-card);
+  border-radius: var(--r-sm);
+  background: var(--tohfa-surface);
+  color: var(--tohfa-ink);
+  font-family: var(--font);
+  font-size: var(--fs-dense);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.at-status-btn:hover {
+  border-color: var(--tohfa-amber);
+  background: var(--tohfa-page);
+}
+
+.at-status-btn .material-symbols-outlined {
+  font-size: var(--icon-chevron);
+  color: var(--tohfa-muted);
+}
+
+.at-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-cap);
+  color: var(--tohfa-slate);
+}
+
+.at-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-14) var(--space-20);
+}
+
+.at-cell-label {
+  margin: 0;
+  font-size: var(--fs-dense);
+  color: var(--tohfa-slate);
+}
+
+.at-cell-value {
+  margin: 2px 0 0;
+  font-size: var(--fs-cell);
+  font-weight: var(--fw-semi);
+  color: var(--tohfa-ink);
+}
+
+.at-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-10);
+  margin-bottom: var(--space-10);
+}
+
+.at-note {
+  margin: var(--space-12) 0 0;
+  padding: var(--space-10) var(--space-14);
+  border-radius: var(--r-md);
+  background: var(--info-bg);
+  border: 1px solid var(--info-bd);
+  color: var(--tohfa-ink);
+  font-size: var(--fs-dense);
+}
+
+.at-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-12) var(--space-16);
+}
+
+.at-required {
+  color: var(--err);
+}
+
+.at-textarea {
+  min-height: 88px;
+  padding: var(--space-10) var(--space-12);
+  resize: vertical;
+}
+
+.at-review-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: var(--space-10) 0;
+}
+
+.at-review-table th,
+.at-review-table td {
+  padding: var(--space-8) 0;
+  border-bottom: 1px dashed var(--tohfa-border);
+  text-align: left;
+  font-size: var(--fs-cell);
+}
+
+.at-review-table th {
+  font-weight: var(--fw-regular);
+  color: var(--tohfa-slate);
+}
+
+.at-review-table td {
+  text-align: right;
+  font-weight: var(--fw-bold);
+  color: var(--tohfa-ink);
+}
+
+.at-modal-title {
+  margin: 0 0 var(--space-4);
+  font-size: var(--fs-section);
+  font-weight: var(--fw-bold);
+  color: var(--tohfa-ink);
+}
+
+.at-done-banner {
+  margin: 0 0 var(--space-14);
+}
+
+.at-group-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-14);
+}
+
+.at-group-stack > .wf-panel + .wf-panel {
+  margin-top: 0;
+}
+
+@media (max-width: 720px) {
+  .at-grid-2,
+  .at-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

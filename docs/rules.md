@@ -923,6 +923,8 @@ See also BR-66.
 - `BR-45b` Deactivating a sub-activity that is in use does not fail or alter existing entries; it disappears from the farmer taxonomy fetch and is rejected by BR-42a for new entries.
 - `BR-45c` Every admin taxonomy mutation writes exactly one `audit_log` row in the same transaction.
 
+**Extended 2026-12-08 by BR-258.** `POST /admin/diary/activities` creates a category (or reuses one) and several sub-activities in one transaction, each optionally limited to crop types; it writes one BR-45 audit row per row it creates. **Extended again 2026-12-08:** `PATCH /admin/diary/sub-activities/{key}` and `POST /admin/diary/categories/{categoryKey}/sub-activities` accept `cropIds` to replace / set an activity's crop links (BR-258, items 5).
+
 ---
 
 ### BR-46 — A plot cannot have two crops simultaneously in status GROWING
@@ -1480,6 +1482,9 @@ See also BR-66.
 3. **Dates:** Revenue dates use the Asia/Kolkata day of `completed_at`.
 4. **Span cap:** Report spans are capped by `system_config.finance_report_max_range_days` (default 366); a wider span is 422.
 5. **Raw aggregates only:** reports return sums and counts; no profit/loss, thresholds or scores.
+6. **Business overview** (`GET /admin/finance/summary`, `finance.dashboard.view`): revenue, purchase order value, expenses and refunds in the range and scope; dues in the scope; wallet liability and payouts waiting for approval platform-wide. Its `netSummary` is revenue minus expenses (*Open contradictions* #46).
+7. **One warehouse:** the reports and the overview accept an optional `warehouseId`; an unknown or out-of-scope one is 404.
+8. **Payout batches** (`GET /admin/payout-batches`, `payout.view`) are read only: no endpoint creates one.
 
 **Failure mode if unenforced.** One warehouse's admin reads another's spend and takings (and a 403 would confirm which ids exist); unpaid or cancelled orders inflate revenue; a UTC day boundary shifts late-evening sales into the wrong day.
 
@@ -1975,7 +1980,7 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 | **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/`; `warehouse_staff` (`0056_warehouse_staff.sql`) |
 | **Scope** | Track 1 |
 
-**Rule.** A staff member belongs to exactly one warehouse and is NOT a user (no login). A row outside the caller's scope is 404, by id and when a warehouse or staff id is used as a read filter for a confined caller. Deactivation is soft (status `INACTIVE`); attendance stays; no hard delete. The phone is personal data: never logged, never in an audit image. Create, update and deactivate each write one masked audit row (ids, staff code `STF-nnnn`, warehouse, status; changed field names) in the same transaction; a no-op `PATCH` or a repeat deactivate writes none. Permissions: reads `admin.staff.list_view` (existing; Sub none); writes `admin.staff.manage` (new: Super Admin and TOHFA Admin all, Main own, Sub none; a spec gap, contradiction 27). **A Sub Warehouse Admin cannot list staff** (owner decision 2026-10-11: the rules are followed as written): it holds none of `admin.staff.list_view`, `admin.staff.manage`, `admin.staff.attendance.view` and `admin.staff.attendance.mark`, so EVERY staff and attendance route answers it 403 (for its own warehouse's staff too) and no response can carry a staff name, designation, phone or id to it. Main `own` means all four warehouses (confirmed by the owner 2026-10-11: a Main Warehouse Admin sees all four warehouses); a Main Warehouse Admin with an assigned warehouse is confined to it.
+**Rule.** A staff member belongs to exactly one warehouse and is NOT a user (no login). A row outside the caller's scope is 404, by id and when a warehouse or staff id is used as a read filter for a confined caller. Deactivation is soft (status `INACTIVE`); attendance stays; no hard delete. The phone is personal data: never logged, never in an audit image. Create, update and deactivate each write one masked audit row (ids, staff code `STF-nnnn`, warehouse, status; changed field names) in the same transaction; a no-op `PATCH` or a repeat deactivate writes none. Permissions: reads `admin.staff.list_view` (existing; Sub `own` since 2026-12-11, see below); writes `admin.staff.manage` (new: Super Admin and TOHFA Admin all, Main own, Sub none; a spec gap, contradiction 27). The legacy bank-account, documents and emergency-contact sub-resource READS are gated on `admin.staff.manage` (since 2026-12-11; identical holders to `admin.staff.list_view` for every role except Sub), so the Sub roster grant reaches no full bank account number and no family member's mobile. **Change 2026-12-11 (owner instruction, OWNER-APPROVED: confirmed by the owner in review, Dec 2026):** the owner decision of 2026-10-11 ("a Sub Warehouse Admin cannot list staff") is overturned so that a Sub Warehouse Admin can take the attendance of its own floor staff: Sub holds `admin.staff.list_view`, `admin.staff.attendance.view` and `admin.staff.attendance.mark` at `own` (its one assigned warehouse; another warehouse's staff is absent from lists and 404 by id or as a filter, BR-84r) and still none of `admin.staff.manage` (create, edit, deactivate, bank, documents, emergency contact stay 403). **Narrowed by the owner decision of 2026-12-16 (the Sub access itself is approved):** a caller without `admin.staff.manage` for the staff member's warehouse sees a staff member's name, designation and attendance ONLY. The roster row and the detail read (`GET /admin/warehouse-staff/{id}`) answer it `WarehouseStaffLimited` = `id`, `fullName`, `designation`: no staff code, warehouse id, phone, joined date, status, timestamps, date of birth, address, ID proof, employment, photo, documents, bank account or emergency contact, not even as an empty or null key. The server builds it with an explicit allow-list (a pick of named fields, never a delete of known ones), so a field added to the internal record can never reach it; the app's hiding of sections is display only. Super Admin, TOHFA Admin and Main keep the full shapes unchanged (BR-84r). Main `own` means all four warehouses (confirmed by the owner 2026-10-11: a Main Warehouse Admin sees all four warehouses); a Main Warehouse Admin with an assigned warehouse is confined to it.
 
 **Failure mode if unenforced.** A Sub Warehouse Admin obtains the staff list through a roster or attendance route, an admin confined to one warehouse sees or edits another warehouse's staff, a staff phone number leaks through logs or audit, or deactivating a person erases their attendance.
 
@@ -1991,7 +1996,7 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 - `BR-83i` The database rejects a malformed phone, blank name, unknown status, unknown warehouse and duplicate staff code.
 - `BR-83j` Every route is 401 without a token and 403 for farmer, customer and Farmer Admin, as `problem+json`.
 - `BR-83k` The role matrix holds through the real router for the roles that keep staff access: Tohfa Admin reads but cannot mark; Main (confined or not) and Super Admin may do everything.
-- `BR-83` (one test per route) A Sub Warehouse Admin gets 403 on every staff and attendance route (all 11 route/verb pairs, both Sub tokens, own warehouse's staff included), `problem+json` `FORBIDDEN` with no staff data, nothing written; a companion test proves the list covers every route the two routers expose.
+- ~~`BR-83` (one test per route) A Sub Warehouse Admin gets 403 on every staff and attendance route~~ superseded 2026-12-11 by `BR-84r` below: a Sub Warehouse Admin still gets 403 on every staff WRITE and on the bank / documents / emergency-contact reads (both Sub tokens, own warehouse's staff included), `problem+json` `FORBIDDEN` with no staff data, nothing written; a companion test proves the refused and allowed Sub route lists together cover every route the two routers expose.
 - `BR-83l` Staff lifecycle over HTTP: create, get, list with filters, patch, deactivate (idempotent), bad input 422 with nothing written.
 - `BR-83m` Audit rows of the HTTP writes carry ids and statuses only: no name, phone, designation or note.
 
@@ -2005,9 +2010,9 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 | **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/`; `staff_attendance`, `staff_attendance_history` and its trigger (`0056_warehouse_staff.sql`, `0057_staff_attendance_history.sql`); `system_config.staff_attendance_max_range_days` |
 | **Scope** | Track 1 |
 
-**Rule.** There is one `staff_attendance` row per staff member per Asia/Kolkata day. A re-mark updates it in place, and every creation and real change is copied by a database trigger into the append-only `staff_attendance_history`. Statuses are exactly `PRESENT`, `ABSENT`, `LEAVE` (no half-day in the design). Times are allowed only for `PRESENT`; check-out needs a check-in and cannot precede it. A future day is 422; a deactivated staff member is 409; another warehouse's staff is 404 for an admin confined to one warehouse. A bulk mark (max 200) is all-or-nothing. An identical replay writes no update, history or audit row. Summaries are exact integer counts; a span is capped by `system_config.staff_attendance_max_range_days` (366, an UNCONFIRMED default). Permissions `admin.staff.attendance.view` (Super Admin and TOHFA Admin all, Main own, Sub none) and `admin.staff.attendance.mark` (Super Admin all, TOHFA Admin none, Main own, Sub none) are both new spec gaps (contradiction 27). Sub is none on both by owner decision 2026-10-11: a Sub Warehouse Admin cannot list staff, so no attendance access (the roll call, list, summary and history all name staff). Main `own` means all four warehouses (confirmed by the owner 2026-10-11: a Main Warehouse Admin sees all four warehouses). No payroll or salary.
+**Rule.** There is one `staff_attendance` row per staff member per Asia/Kolkata day. A re-mark updates it in place, and every creation and real change is copied by a database trigger into the append-only `staff_attendance_history`. Statuses are exactly `PRESENT`, `ABSENT`, `LEAVE` (no half-day in the design). Times are allowed only for `PRESENT`; check-out needs a check-in and cannot precede it. A future day is 422; a deactivated staff member is 409; another warehouse's staff is 404 for an admin confined to one warehouse. A bulk mark (max 200) is all-or-nothing. An identical replay writes no update, history or audit row. Summaries are exact integer counts; a span is capped by `system_config.staff_attendance_max_range_days` (366, an UNCONFIRMED default). Permissions `admin.staff.attendance.view` (Super Admin and TOHFA Admin all, Main own, Sub own) and `admin.staff.attendance.mark` (Super Admin all, TOHFA Admin none, Main own, Sub own) are both new spec gaps (contradiction 27), and so is `admin.staff.attendance.correct` (Super Admin all, Main own; TOHFA Admin, Sub and everyone else none). **Change 2026-12-11 (owner instruction, OWNER-APPROVED: confirmed by the owner in review, Dec 2026):** the owner decision of 2026-10-11 that Sub is none on both (no attendance access because Sub could not list staff) is overturned. A Sub Warehouse Admin now lists the staff of its OWN warehouse and reads and marks their attendance, confined by the server to its one assigned warehouse (`own` resolves to the assigned warehouse for Sub, and to all four for an unconfined Main): another warehouse's staff is absent from every list, roll call and summary, 404 by id on detail, mark and history and when named as a filter, and a bulk mark naming any of them is refused whole (BR-84r). **What the Sub sees (BR-84r, owner decision 2026-12-16):** name, designation and attendance only. Every attendance read and mark response is decided by `admin.staff.manage` reaching the staff member's warehouse, which the route resolves for the same actor (like `admin.staff.attendance.correct`); without it the server answers allow-list shapes: an attendance row (single mark, bulk `items`, attendance list) is `StaffAttendanceLimited` = `staffId`, `staffName`, `designation`, `workDate`, `status`, `checkIn`, `checkOut`, `note` (no row id, staff code, warehouse, `markedBy` or timestamps); a roll-call row is `staffId`, `staffName`, `designation` and `attendance` {`status`, `checkIn`, `checkOut`, `note`} or null (no staff code, warehouse, staff status or attendance id); a summary row is `staffId`, `staffName`, `designation` and the four counts; a history change is the from/to values, `action` and `createdAt` (no row id, no `changedBy`). Counts, totals, dates and paging are unchanged. Main, Super Admin and TOHFA Admin keep the full shapes. **Today only for Sub (BR-84q):** marking or correcting a day BEFORE today (Asia/Kolkata) additionally needs `admin.staff.attendance.correct`, which the route resolves for the same actor and the service checks before any SQL; without it the request is 403 `ATTENDANCE_PAST_DAY_LOCKED` and nothing is read or written. The rule is a permission in `docs/rbac.json` (so a Super Admin may lift it per role in-app under BR-265, at `own` at most for Sub), not a role name in code. Super Admin and Main keep correcting past days exactly as before; a future day stays 422 for everyone. **No correction for Sub, today included (BR-84t; change 2026-12-11 on the user's instruction "for sub warehouse admin can't do attendance correction in it - remove that in the attendance detail screen", OWNER-APPROVED: confirmed by the owner in review, Dec 2026):** a CORRECTION is any mark that changes an already-recorded fact of the day: a different status (PRESENT to ABSENT, ABSENT to PRESENT, LEAVE to anything, and so on), or a check-in, check-out or note that is already set being overwritten or cleared. It needs `admin.staff.attendance.correct` reaching the staff member's warehouse; without it the single or bulk mark is 403 `ATTENDANCE_CORRECTION_LOCKED`, decided on the day's row locked for update and before any update, history or audit row (a bulk is refused whole, so "mark the unmarked as present" works only while every entry is unmarked or repeats its mark). NOT a correction, so allowed to every holder of `admin.staff.attendance.mark`: the first mark of the day (PRESENT or ABSENT), filling in a missing check-in or check-out ("Check in now" on a PRESENT row with no times, "Check out now" after the check-in) and a first note. An identical replay stays a no-op for everyone (no update, history or audit row, never a 403). The note is counted as a recorded fact (a decision taken here, the instruction names status and times only: confirm with the owner). Main and Super Admin, who hold the code, correct exactly as before. Main `own` means all four warehouses (confirmed by the owner 2026-10-11: a Main Warehouse Admin sees all four warehouses). No payroll or salary.
 
-**Failure mode if unenforced.** A correction erases what was first recorded, a future or half-written day is accepted, a partial bulk leaves attendance half applied, a Sub Warehouse Admin reads or marks attendance (and so learns the staff list), or an admin confined to one warehouse marks another warehouse's staff.
+**Failure mode if unenforced.** A correction erases what was first recorded, a future or half-written day is accepted, a partial bulk leaves attendance half applied, a Sub Warehouse Admin reads or marks another warehouse's attendance (or rewrites a past day's record), or an admin confined to one warehouse marks another warehouse's staff.
 
 **Test contract.** (`apps/api/src/modules/warehouse-staff/warehouse-staff.test.ts`)
 - `BR-84a` The mark body takes exactly `PRESENT`, `ABSENT`, `LEAVE`; times only for a `PRESENT` day; check-out needs a check-in and cannot precede it; bulk needs 1-200 entries with no duplicate staff.
@@ -2026,6 +2031,10 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 - `BR-84n` A Main admin confined to one warehouse marks its own warehouse (201, then 200 on replay and correction); another warehouse's staff is 404 on mark, bulk, history and filters; an unconfined Main reaches both.
 - `BR-84o` Bad attendance input is 422 and writes nothing (`HALF_DAY`, times on an absent day, future or impossible date, duplicate in bulk, invalid cursor or range).
 - `BR-84p` Bulk, roll call, summary and list answer with their documented shapes for a Main admin confined to one warehouse, and a bulk request is applied entirely or not at all.
+- `BR-84q` (2026-12-11) Without `admin.staff.attendance.correct` a past day is 403 `ATTENDANCE_PAST_DAY_LOCKED` for a single and a bulk mark, before any SQL (mocked repo) and with nothing written (database, real router); a scope for another permission does not unlock it; a future day stays 422; a Sub Warehouse Admin marks and replays TODAY (its correction of today is BR-84t since 2026-12-11) and since 2026-12-16 reads back name, designation and attendance only: its `GET /admin/warehouse-staff/{id}` is exactly `{id, fullName, designation}` with no bank, IFSC, emergency, document, date-of-birth, address or phone key at any depth (deep-key denylist; mocked repo `warehouse-staff.test.ts` "BR-84q: Sub gets name, designation and attendance only", and through the real router for detail, roster, roll call, list, summary, history, single and bulk mark); Main and Super Admin still mark and correct past days; the grant follows `docs/rbac.json` (Super all, Main own, Sub and TOHFA none); and under BR-265 the Sub staff grants can never be raised to `all` and the correction can be added for Sub at `own` only (`src/rbac/grantOverrides.test.ts`).
+- `BR-84r` (2026-12-11) A Sub Warehouse Admin lists, reads and marks its own warehouse only: another warehouse's staff is absent from the roster, roll call, attendance list and summary, 404 on detail, mark, history and as a staff or warehouse filter, and a bulk mark naming one of them writes nothing (service and real router, both Sub tokens); it still gets 403 on every staff write and on the bank / documents / emergency-contact reads. Since 2026-12-16 (mocked repo, "BR-84r limited staff view"): without `admin.staff.manage` the roster rows and detail are `WarehouseStaffLimited`, the roll call, attendance list, summary and per-staff history rows are their limited allow-list shapes (field lists in the rule above) with no denylisted key or personal value at any depth; a scope for another permission, or a manage grant not reaching the warehouse, does not unlock the full shape; Main and Super Admin (holding `admin.staff.manage`) still get every full shape exactly as before; the limited zod schemas are `.strict()` (an extra key fails them). The roster search `q` follows the same line: it matches the staff NAME only on any row the caller sees in the limited shape, and also the staff CODE only on rows in a warehouse reached by the caller's `admin.staff.manage` grant, so a Sub Warehouse Admin cannot probe staff codes by searching (a code, a code fragment or a code in lower case finds nothing for it; Main and Super Admin keep finding staff by code); test `BR-84r: the \`q\` search of a Sub Warehouse Admin's limited roster matches the staff NAME only ...` in `warehouse-staff.test.ts`.
+- `BR-84t` (2026-12-11, user instruction, owner-approved: confirmed by the owner in review, Dec 2026) Without `admin.staff.attendance.correct` a correction of TODAY is 403 `ATTENDANCE_CORRECTION_LOCKED` with nothing written (no update, history or audit row): a changed status (every pair of PRESENT, ABSENT, LEAVE), an overwritten or cleared check-in or check-out, an overwritten or cleared note, and a bulk with one such entry (refused whole, its unmarked entries not kept); a Sub Warehouse Admin still first-marks (PRESENT, ABSENT, with or without a check-in), checks in on a PRESENT row with no times, checks out after the check-in and adds a first note; an identical replay (single and bulk) is a 200 no-op; a scope for another permission, or a correction grant not reaching the staff member's warehouse, does not unlock it; Main and Super Admin still correct today. Since 2026-12-16 a Sub's single and bulk mark RESPONSE is `StaffAttendanceLimited` (BR-84r; marking itself unchanged). Tested with a mocked repo, against the database and through the real router (`warehouse-staff.test.ts`, "BR-84t"). Mobile (`staff_sub_warehouse_br84.test.ts`, "BR-84t"): `canCorrectAttendance` and `attendanceActionsFor` offer a holder of mark without correct only the first Present / Absent of an unmarked day, "Check in now" on a PRESENT row with no times and "Check out now" after the check-in, never a status change or the Attendance Correction entry, and show the read-only hint on a marked record; `ATTENDANCE_CORRECTION_LOCKED` has an English and a Tamil message.
+- `BR-84s` (2026-12-11, mobile display only; the server rules are BR-84q and BR-84r) The admin app's staff module for a Sub Warehouse Admin shows no admin-account rows (they need `admin.staff.manage`), no Add / Edit / Deactivate staff and no Roles / Assign Access shortcuts. Mobile tests (`apps/mobile/src/roles/admin/tests/staff_sub_warehouse_br84.test.ts`, `availability.test.ts`, `mappers_staffAttendance.test.ts`, `staff_accounts_merge.test.ts`) reuse the ids: `BR-84r` a Sub sees the Staff menu row and is locked to its own warehouse; `BR-84q` it can mark today but a past day is locked, and `ATTENDANCE_PAST_DAY_LOCKED` has an English and a Tamil message; `BR-84s` as above. Since 2026-12-16 (`staff_sub_limited_view.test.ts`, "BR-84r"): the app types the limited shapes, its mappers invent no field for a limited row, and the staff detail shows a section only when the user holds `admin.staff.manage` AND the response carries its data, so a Sub sees no empty bank, contact, emergency, document, personal or employment section.
 
 ---
 
@@ -2686,14 +2695,14 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 **Rule.**
 1. `GET /roles` and `GET /roles/{code}` read the `roles`, `permissions` and `role_permissions` tables (synced from `docs/rbac.json` by the seed), never a copy in code. Each role carries its code, name, hierarchy level, scope dimension, summary and its granted permissions with their scope and, for `conditional`, the predicate. A grant of `none` is omitted.
 2. An unknown role code is 404.
-3. Role definitions are not warehouse, zone or farmer rows: every role holding `role.definition.view` (SA/TA `all`; FA/MW/SW `view`) reads the same list. There is no write route (`role.permission.edit` is not built).
+3. Role definitions are not warehouse, zone or farmer rows: every role holding `role.definition.view` (SA/TA `all`; FA/MW/SW `view`) reads the same list. There is no write route here other than BR-300's grant editing (`role.permission.edit`, SUPER_ADMIN only); since BR-300 each grant also says whether it is an in-app override and its `docs/rbac.json` default.
 
 **Failure mode if unenforced.** An admin screen shows grants that differ from what the server enforces, or a farmer or customer reads the platform's authorization map.
 
 **Test contract.** (`apps/api/src/modules/roles/roles.test.ts`)
 - `BR-109a` The response is built from the permission tables (a changed grant row changes the response) and omits `none` grants.
 - `BR-109b` An unknown code is 404.
-- `BR-109c` Permission wiring: 401 without a token; 403 for FARMER and CUSTOMER; GET only.
+- `BR-109c` Permission wiring: 401 without a token; 403 for FARMER and CUSTOMER; GET only, plus the two BR-300 write routes.
 
 ---
 
@@ -3395,6 +3404,8 @@ Every other place that adds a role creates a brand-new account in the same trans
 | **Layer** | Server-side: `apps/api/src/modules/admin-produce/` (`adminProduceRepo`, `adminProduceService`, `adminProduceRoutes`); no schema change |
 | **Scope** | Track 1 |
 
+**Extended 2026-12-07 by BR-255.** The calendar day events gain an `ACTIVITY` type (one per farm diary entry, with its category and sub-activity), every event item gains `activity` (null for the other types), and each month day gains an `activity` count. The day-events order gains a tie-breaker id. Records, totals and detail are unchanged.
+
 **Rule.** `GET /v1/admin/produce/records`, `GET /v1/admin/produce/records/{id}`, `GET /v1/admin/produce/calendar`, `GET /v1/admin/produce/calendar/events`, and `GET /v1/admin/produce/filter-options` provide scoped, read-only produce and crop planting data for the admin Produce Control Calendar.
 1. **Permission and grants.** Gated by `produce.calendar.view_consolidated`: SUPER_ADMIN `all`, TOHFA_ADMIN `all`, FARMER_ADMIN `view`, MAIN_WH_ADMIN `view`, SUB_WH_ADMIN `view`. FARMER and CUSTOMER roles have no grant (403). Unauthenticated requests are 401.
 2. **Scope (BR-108a pattern).** A crop record is visible to the caller exactly when its farmer is visible to the caller in `GET /admin/farmers`:
@@ -3550,6 +3561,8 @@ Every other place that adds a role creates a brand-new account in the same trans
 | **Status** | DERIVED (scope confirmed by the owner 2026-11-10, P1 / BR-108a pattern; see open contradiction 37) |
 | **Layer** | Server-side: `apps/api/src/modules/admin-produce/` (`adminProduceRepo`, `adminProduceService`, `adminProduceRouter`); no schema change |
 | **Scope** | Track 1 |
+
+**Extended 2026-12-07 by BR-255.** The calendar day events gain an `ACTIVITY` type (one per farm diary entry, with its category and sub-activity), every event item gains `activity` (null for the other types), and each month day gains an `activity` count. The day-events order gains a tie-breaker id. Records, totals and detail are unchanged.
 
 **Rule.** `GET /v1/admin/produce/records`, `GET /v1/admin/produce/records/{id}`, `GET /v1/admin/produce/calendar`, `GET /v1/admin/produce/calendar/events`, and `GET /v1/admin/produce/filter-options` provide scoped, read-only produce and crop planting data for the admin Produce Control Calendar.
 1. **Permission and grants.** Gated by `produce.calendar.view_consolidated`: SUPER_ADMIN `all`, TOHFA_ADMIN `all`, FARMER_ADMIN `view`, MAIN_WH_ADMIN `view`, SUB_WH_ADMIN `view`. FARMER and CUSTOMER roles have no grant (403). Unauthenticated requests are 401.
@@ -3761,6 +3774,10 @@ Crop master entities maintain screen parity with the admin Crop Data management 
 3. `deactivation_reason`: Persisted when `isActive: false` (retiring a crop type).
 4. `created_by`: UUID FK to `users(id)`, capturing the admin user who created the crop type.
 5. **Response fields (`BR-150n`, added 2026-11-24 — owner to sign off).** Every `CropMaster` response carries `createdAt` (ISO-8601, always present) and `updatedAt` (ISO-8601, `null` until the first edit; stamped by the generic `app_touch_updated_at` trigger), so the admin screen can show "Updated" and compute "Recently added (7d)". It carries `createdByName`, the creator's `users.full_name`, beside — never instead of — the `createdBy` uuid; it is `null` when `created_by` is `NULL` (seeded or legacy crops) or the user row is gone. `createdByName` is an admin-staff identity and is returned only by the admin endpoints (`GET/POST/PATCH /admin/crop-master`), never by the farmer-facing `GET /farmers/me/crop-master`. The create body accepts `gradeSystem`, `durationDays`, `storageTemp` and `description`, and the update body those four plus `deactivationReason`, `comingTomorrow` and `isUnsalable`, exactly as the implementation does. `hsn_code` remains outside the response allow-list. No migration: every column already exists.
+
+**Extended 2026-12-08 by BR-263.** Create/update accept `imageUploadId`; every crop master response (admin and farmer) carries `imageUrl` (signed URL or null).
+
+**Extended 2026-12-08 by BR-257.** The admin create and update bodies gain `family`, `classification`, `variety`, `suitableZones`, `suitableSoils`, `notes` and `growthStages` (the crop's own milestone template), and the admin responses carry them; the farmer-facing list is unchanged.
 
 **Test contract.**
 - `BR-150a`: Creating a crop accepts metadata fields, generates unique sequential code, records creator, and returns in response.
@@ -5301,6 +5318,1014 @@ RMA return requests and detail responses:
 
 ---
 
+### BR-295 — Warehouse staff personal, contact, employment, bank and emergency details
+
+| | |
+|---|---|
+| **Source** | Owner/user decision 2026-12-09: every input of the Super Admin mobile "Create account" form for warehouse staff must be persisted. Extends BR-83 (roster, masking, scope) and follows BR-53 (bank account: last 4 digits only) |
+| **Status** | DERIVED — awaiting owner sign-off (field set, enums, employee-id uniqueness, DOB visibility, PII retention; see *Open contradictions* #39) |
+| **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/` (`POST /admin/warehouse-staff`, `GET /admin/warehouse-staff/{id}`, `PATCH /admin/warehouse-staff/{id}`); `db/migrations/0246_warehouse_staff_profile_details.sql` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. `POST /admin/warehouse-staff` additionally accepts, all optional and nullable (omitted or `null` is stored NULL; strings are trimmed and a blank or whitespace-only string is 422, never stored as `''`): `dateOfBirth` (a real `YYYY-MM-DD` date, not before 1900-01-01, not after today in Asia/Kolkata), `gender` (MALE, FEMALE, OTHER), `maritalStatus` (SINGLE, MARRIED, DIVORCED, WIDOWED), `guardianName` (1-120), `nationality` (1-60), `preferredLanguage` (`en`, `ta`: the app locales), `bloodGroup` (A_POS, A_NEG, B_POS, B_NEG, AB_POS, AB_NEG, O_POS, O_NEG), `altPhone` (same format as `phone`), `email` (at most 254, valid, stored lower-cased, NOT unique), `addressLine` (1-300), `state`, `district`, `city` (1-80 each), `pinCode` (`^[1-9][0-9]{5}$`), `idProofType` (AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT), `idProofName` (1-120, the name printed on the ID), `employeeId` (`^[A-Za-z0-9][A-Za-z0-9/_-]{0,29}$`), `employmentType` (FULL_TIME, PART_TIME, CONTRACT, TEMPORARY), `department` (1-80, free text: no department taxonomy is configured), and two nested objects: `bankAccount` {`accountHolderName`, `bankName`, `branchName` (1-120), `accountNumber` (9-18 digits), `ifsc` (upper-cased, `^[A-Z]{4}0[A-Z0-9]{6}$`), `accountType` (SAVINGS, CURRENT)} and `emergencyContact` {`name` (1-120), `relationship` (SPOUSE, PARENT, SIBLING, CHILD, FRIEND, OTHER), `phone`, optional `altPhone`, optional `address` (1-300)}. Invalid values are 422 `VALIDATION_FAILED` with per-field `errors`.
+2. **ID number: see BR-298** (amended 2026-12-10 by owner/user request). Until then no ID number was accepted. Now `idProofNumber` is accepted on create and `PATCH`, validated against `idProofType`, and only its LAST 4 characters are stored and answered (`idProofNumberLast4`); a client-sent `idProofNumberLast4` is still an unknown key (422). Full or encrypted storage remains an open owner question.
+3. **Bank account: last 4 digits only.** As BR-53 for farmers, the create path stores `account_number_last4` and writes `account_number` NULL; the service hands the repo the last 4 digits only, and no response of the create/detail/patch path carries more than `accountNumberLast4`. The number is never logged.
+4. **Employee id** is unique case-insensitively among ACTIVE staff across all warehouses (partial unique index on `lower(employee_id)`); a deactivated holder frees it. A duplicate on create, on `PATCH`, or on reactivating a former holder is 409 `STAFF_EMPLOYEE_ID_TAKEN`.
+5. The staff row, the optional bank account, the optional emergency contact and ONE `staff.create` audit row are written in a single transaction: if any insert fails nothing is kept. The audit row carries the masked BR-83 image plus `changedFields` naming the details provided (e.g. `dateOfBirth`, `bankAccount`), never a value.
+6. `PATCH` takes the same scalars (`null` clears one); bank account and emergency contact are changed through their own routes, not `PATCH`. A real change audits the changed field NAMES only; a no-op `PATCH` writes nothing (BR-83g).
+7. Permissions and scope are BR-83's: writes `admin.staff.manage`, reads `admin.staff.list_view`; Sub Warehouse Admin 403; cross-scope 404. **The list rows gain no field**: the details are returned only by the detail read (`GET /admin/warehouse-staff/{id}`) and as the result of `POST` and `PATCH`. The detail read shows the date of birth (and every other detail) only to a caller holding `admin.staff.manage` for the staff member's warehouse (Super Admin, Tohfa Admin, Main Warehouse Admin); any other holder of `admin.staff.list_view` (a Sub Warehouse Admin) gets the BR-84r limited shape (id, name, designation) since the owner decision of 2026-12-16.
+
+**Failure mode if unenforced.** The form's inputs are silently dropped; a full bank account number or a government ID number is stored and later leaks; personal data appears in the staff list or an audit row; two active staff share an employee id; a failed bank insert leaves a half-created staff member.
+
+**Test contract.** (`apps/api/src/modules/warehouse-staff/warehouse-staff.test.ts`)
+- `BR-295a` Create body: every field and enum value accepted, trimming, email lower-cased, IFSC upper-cased, `null` accepted; bad enums, pre-1900 / impossible dates, PIN, email, phones, employee id, blank and over-long text, a client-sent `idProofNumberLast4`, unknown nested keys rejected (the `idProofNumber` cases moved to BR-298a).
+- `BR-295b` Update body takes the same scalars, `null` clears each; bank, emergency contact and a client-sent `idProofNumberLast4` are not accepted on `PATCH`.
+- `BR-295c` A date of birth after today (Asia/Kolkata) is 422 on create and `PATCH` before any write; today is accepted (mocked repo).
+- `BR-295d` The employee-id unique violation is 409 `STAFF_EMPLOYEE_ID_TAKEN` on create, `PATCH` and reactivation; other unique violations are not relabelled (mocked repo).
+- `BR-295e` The repo receives the bank account with the last 4 digits only (mocked repo).
+- `BR-295f` Create stores every detail, the bank account (`account_number` NULL, last 4 kept) and the emergency contact; the detail read returns them; one audit row with field names and no value.
+- `BR-295g` A failing bank-account or emergency-contact insert rolls back the staff row and its audit row.
+- `BR-295h` Employee id: duplicate (other case, other warehouse) 409 on create and `PATCH`; INACTIVE rows not compared; free after deactivation; reactivating the old holder 409.
+- `BR-295i` `PATCH` sets, changes and clears the scalars, audits changed names only, a repeat is a no-op; list rows carry no new field.
+- `BR-295j` The database rejects a pre-1900 DOB, unknown enums, malformed PIN / email / phone / employee id, blank or over-long text and a non-4-digit last4.
+- `BR-295k` Through the real router: 201 with every detail, detail GET returns them with last 4 only, list row unchanged, future DOB and an Aadhaar number of the wrong shape (BR-298, on `body.idProofNumber`, not echoed) 422, duplicate employee id 409 `problem+json`.
+
+### BR-297 — Admin login account details: login email, alternate mobile, ID proof type and number (last 4 kept), one emergency number
+
+| | |
+|---|---|
+| **Source** | Owner/user request 2026-12-09: in the Super Admin mobile "Create account" form, the "Application login" mode drops the middle name and the document uploads, and adds an alternate number, an email for login, the ID proof, and ONE emergency contact number. Follow-up the same day: the ID proof NAME was dropped and the ID proof NUMBER collected instead, stored as its last 4 only (BR-33 / BR-53 pattern). Follows BR-295 (staff details) for the ID line, BR-112 / BR-81 for the account itself |
+| **Status** | DERIVED — awaiting owner sign-off (field set, who reads them, the ID-number question and what "email for login" should mean; see *Open contradictions* #40) |
+| **Layer** | Server-side, `apps/api/src/modules/admin-accounts/admin-login-details.ts`, used by `POST /admin/accounts` (admin-accounts) and `POST /admin/sub-warehouse-admins` (warehouse-ops sub-admins); read by `GET /admin/accounts/{id}`; `db/migrations/0247_admin_login_account_details.sql`, `0248_admin_login_id_proof_number.sql` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. Both create bodies (still strict) additionally accept, all optional and nullable (omitted or `null` is stored NULL; strings are trimmed; a blank string is 422, never stored as `''`): `email` (at most 254, valid, stored lower-cased), `altMobile` (E.164, same pattern as `mobile`), `idProofType` (AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT), `idProofNumber` (the full number, at most 40 characters as typed; see item 4), `emergencyContactPhone` (E.164). There is no name-on-ID field (an `idProofName` key is 422). Invalid values are 422 `VALIDATION_FAILED` with per-field `errors`. The API keeps `email` optional because other callers (the older Create Admin screen) do not send it; the mobile "Application login" form requires it.
+2. Before any write: an `altMobile` equal to `mobile` is 422 on `body.altMobile`; an `idProofNumber` without `idProofType` is 422 on `body.idProofType` (a type without a number is allowed); a number of the wrong shape for its type is 422 on `body.idProofNumber`. No message echoes the number.
+3. **Email uniqueness.** The email is stored on `users.email`. The existing partial unique index `uq_users_email_live` makes it unique case-insensitively among live (not soft-deleted) users of every type (customers included); a DISABLED account keeps its email. A violation is 409 `ADMIN_EMAIL_TAKEN` on `body.email`; the address is never echoed. A taken mobile stays 409 `CONFLICT` on `body.mobile`.
+4. **ID proof number: collected, LAST 4 kept** (user decision 2026-12-09, following BR-33 `aadhaar_last4` and BR-53 `account_number_last4`, which keep the last 4 and no token or encrypted copy). The number is normalised (spaces and hyphens removed, upper case) and must match its type: AADHAAR `^[2-9][0-9]{11}$`, PAN `^[A-Z]{5}[0-9]{4}[A-Z]$`, DRIVING_LICENSE `^[A-Z0-9]{10,20}$`, VOTER_ID `^[A-Z]{3}[0-9]{7}$`, PASSPORT `^[A-Z][0-9]{7}$` (format only: no Aadhaar checksum, no issuer lookup). The service keeps its last 4 characters (`admin_profiles.id_proof_number_last4`, CHECK `^[A-Z0-9]{4}$`, needs a type) and discards the rest before any repo call: the full number is never stored, logged, written to an audit row or returned; responses carry `idProofNumberLast4` only. Full or encrypted storage is an open owner question. The staff record follows the same rule since 2026-12-10 (BR-298).
+5. **Emergency contact** for a login account is ONE number: no name, relationship, alternate number or address.
+6. The account, the admin profile, the details, the role assignment and ONE create audit row are one transaction; if any write fails nothing is kept. The audit image is unchanged (role, zone/warehouse, admin code) and `changedFields` names the details provided (e.g. `email`, `altMobile`), never a value.
+7. Reads: the create responses echo the details as stored; `GET /admin/accounts/{id}` returns them (gated as before: `admin.staff.list_view` or `role.definition.view`); list rows gain no field (`GET /admin/accounts` keeps only the `email` it already had; `GET /admin/sub-warehouse-admins` has none).
+8. **What the email is for today.** It is stored, shown in the admin detail and list, and searchable by the list `q`. Sign-in (`POST /auth/login`) and password reset (`POST /auth/forgot-password`, SMS OTP) remain by mobile only; OAuth sign-in never matches a user by email (BR-39). Making it a real login identifier is an owner decision (Open contradictions #40).
+
+**Failure mode if unenforced.** The login form's inputs are silently dropped; two live accounts share an email; an ID number is stored and later leaks; the details appear in a list or an audit row; a failed write leaves a half-created admin.
+
+**Test contract.** (`apps/api/src/modules/admin-accounts/admin-accounts.login-details.test.ts`)
+- `BR-297a` Both create bodies accept every detail and ID type, trim, lower-case the email, normalise the ID number and accept `null`; blank, malformed, over-long values, unknown ID types, `idProofName`, a client-sent `idProofNumberLast4` and other unknown keys are rejected; responses and the detail carry the five fields (`idProofNumberLast4`).
+- `BR-297b` Alt mobile equal to the mobile, an ID number without its type, or an ID number of the wrong shape for its type is 422 on the field before any write, never echoing the number; a type alone is accepted (both paths, mocked repo).
+- `BR-297h` The ID number rules per type: normalising, and valid and invalid shapes for each type.
+- `BR-297c` The email unique violation is 409 `ADMIN_EMAIL_TAKEN` on `body.email` without echoing it; a taken mobile stays `CONFLICT`; other errors are not relabelled (both paths).
+- `BR-297d` The details are saved inside the create transaction with the ID number as its last 4 only (the full number is not in the repo call, the SQL, the audit row or the response), echoed, and audited by name only; nothing is saved when none is sent (both paths).
+- `BR-297e` PostgreSQL: both paths store the email lower-cased and the rest on `admin_profiles` (last 4 only; no column of the account holds the full number); the detail read returns them; an email held by another live user in another case is 409 and leaves nothing; a soft-deleted holder does not block it.
+- `BR-297f` The database rejects malformed phones, an unknown ID type, a last 4 that is not 4 upper-case letters or digits, and a last 4 without its type; there is no `id_proof_name` column.
+- `BR-297g` Through the real router: 201 with every detail and last 4 only, detail GET the same, list row unchanged, a bad PAN (not echoed), `idProofName` and equal alt mobile 422, taken email 409 `problem+json` on both create paths.
+
+### BR-298 — Warehouse staff ID proof number: collected in full, LAST 4 kept
+
+| | |
+|---|---|
+| **Source** | Owner/user request 2026-12-10: Create account form, 'No application access' mode. The staff record (BR-295) collects the ID proof NUMBER as the admin login account already does (BR-297), replacing BR-295 item 2 ("no ID number is accepted") |
+| **Status** | DERIVED — awaiting owner sign-off (last-4-only storage, as BR-297; full or encrypted storage is the open question of *Open contradictions* #40) |
+| **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/` (`POST /admin/warehouse-staff`, `PATCH /admin/warehouse-staff/{id}`, `GET /admin/warehouse-staff/{id}`), reusing the BR-297 helpers of `apps/api/src/modules/admin-accounts/admin-login-details.ts`; `db/migrations/0249_warehouse_staff_id_proof_number.sql` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. `POST /admin/warehouse-staff` and `PATCH /admin/warehouse-staff/{id}` accept `idProofNumber` (string or `null`, optional): the full number as typed, at most 40 characters, normalised (spaces and hyphens removed, upper case) to letters and digits only. It is the same field as BR-297. A client-sent `idProofNumberLast4` is an unknown key (422).
+2. **Create.** A number without `idProofType` is 422 on `body.idProofType`; a number of the wrong shape for its type is 422 on `body.idProofNumber` (the BR-297 item 4 patterns: AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT; format only). No message echoes the number. Both checks run before any write.
+3. **Only the last 4 characters go past the service.** They are stored in `warehouse_staff.id_proof_number_last4` (CHECK `^[A-Z0-9]{4}$`, and a last 4 needs a type); the full number never reaches the repo, the SQL, a log, an audit row or a response.
+4. **PATCH.** The type a number is checked against is the body's `idProofType` when present, else the stored one (no type anywhere, or a body that clears the type while sending a number: 422 on `body.idProofType`). `idProofNumber: null` clears the last 4. A `PATCH` that changes or clears `idProofType` without sending a number clears the stored last 4 (a last 4 of another kind of document is meaningless). Sending the same number again is a no-op (no write, no audit row).
+5. **Audit.** The create audit row's `changedFields` adds `idProofNumber` when one was given; a `PATCH` that changes the last 4 lists `idProofNumber`. Field names only, never a value.
+6. **Reads.** The detail read and the `POST` / `PATCH` results carry `idProofNumberLast4` (string or null). List rows gain nothing. Permissions are BR-83's, unchanged.
+7. The older BR-167 sub-resource (`/admin/warehouse-staff/{id}/documents`, table `warehouse_staff_documents`), which stores a typed document number, is not changed by this rule.
+
+**Failure mode if unenforced.** A full government ID number is stored and later leaks; a last 4 survives a change of ID type and is shown against the wrong document; the number appears in an audit row or an error message.
+
+**Test contract.** (`apps/api/src/modules/warehouse-staff/warehouse-staff.test.ts`)
+- `BR-298a` Create and `PATCH` bodies accept `idProofNumber` (normalised) or `null`; over-long, non-alphanumeric, empty and non-string values and a client-sent `idProofNumberLast4` are rejected.
+- `BR-298b` Create: a number without a type is 422 on `body.idProofType`, a wrong shape 422 on `body.idProofNumber`, before any write, never echoing the number (mocked repo).
+- `BR-298c` Create: the repo receives the last 4 only; the full number is in no query, audit row or response; the audit row names `idProofNumber` (mocked repo).
+- `BR-298d` `PATCH`: body type else stored type; no type 422; last 4 only; `null` clears; a type change or clear without a number clears the last 4; a replay writes nothing (mocked repo).
+- `BR-298e` The detail response carries `idProofNumberLast4` and no `idProofNumber`; the list row has neither.
+- `BR-295k` (real router, PostgreSQL) covers the wrong-shape 422 on `body.idProofNumber` without echoing it.
+
+### BR-299 — Warehouse staff photo and documents are uploaded files, checked, sanitised and kept private
+
+| | |
+|---|---|
+| **Source** | Owner/user request 2026-12-10: Create account form, 'No application access' mode. The staff record carries a photo and the staff member's documents, picked in the same form. Follows BR-259 (farmer profile photo: own upload, purpose, EXIF/GPS stripped, signed URL) and BR-105 (warehouse documents: upload id in the body, one file backs one record) |
+| **Status** | DERIVED — awaiting owner sign-off (document types, create-only documents, who may read them) |
+| **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/` (`POST /admin/warehouse-staff`, `PATCH /admin/warehouse-staff/{id}`, `GET /admin/warehouse-staff/{id}`) and `apps/api/src/modules/uploads/` (purposes `STAFF_PHOTO`, `STAFF_DOCUMENT`); `db/migrations/0250_warehouse_staff_photo_and_attachments.sql` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Upload purposes.** `POST /uploads/sign` accepts `STAFF_PHOTO` and `STAFF_DOCUMENT`. Both are always recorded PRIVATE (never public), against the signing user. Signing needs `upload.signed_url.create`, which the admin roles already hold.
+2. **Create body.** `POST /admin/warehouse-staff` accepts `photoUploadId` (uuid or `null`, optional) and `documents` (optional array of at most 8 strict items `{ docType, uploadId }`; `docType` one of `ID_PROOF`, `ADDRESS_PROOF`, `BANK_PROOF`, `APPOINTMENT_LETTER`, `EMPLOYMENT_AGREEMENT`, `EDUCATION`, `EXPERIENCE`, `OTHER`). Each document type at most once (422 on `body.documents.<i>.docType`) and each upload at most once (422 on `body.documents.<i>.uploadId`). The cap of 8 is the number of document types, not a business threshold.
+3. **Every upload is checked before anything is written.** It must exist and not be deleted, have been signed by the acting user (`uploaded_by` = actor), have been signed for `STAFF_PHOTO` (the photo) or `STAFF_DOCUMENT` (a document), read from the storage key prefix, and its bytes must have arrived. The photo must sniff (magic bytes, never the declared type) as a JPEG, PNG or WebP image; a document may be such an image or a PDF; anything else is refused. An image is re-encoded with EXIF and GPS stripped and written back under the same key (BR-16); a PDF is kept as is. Every failure is 422 `VALIDATION_FAILED` on `body.photoUploadId` or `body.documents.<i>.uploadId`, before the transaction opens.
+4. **One file, one record.** `warehouse_staff.photo_key` is unique and `warehouse_staff_attachments.upload_id` is unique. An upload already attached to another staff record is 409 `CONFLICT` on `body.photoUploadId` or `body.documents.<i>.uploadId` (the unique violation is translated; the transaction rolls back). One row per (staff member, document type).
+5. **One transaction.** The staff row (with `photo_key`), the attachments (with the SNIFFED MIME type), the bank account, the emergency contact and ONE `staff.create` audit row are written together. The audit row's `changedFields` adds `photo` and/or `documents`: names only, never a storage key or an upload id.
+6. **PATCH** accepts `photoUploadId`: an upload sets or replaces the photo (checked as in item 3), `null` removes it, omitted leaves it; the same photo again is a no-op. The audit row names `photo`. **Documents are create-only in this version**: `PATCH` has no `documents` field (422) and there is no route to replace or remove an attachment yet.
+7. **Reads.** The detail read and the `POST` / `PATCH` results carry `photoUrl` (a 15-minute signed read URL, or null) and `documents`: `[{ id, docType, mimeType, fileUrl, createdAt }]`, oldest first (then by document type), each `fileUrl` signed for 15 minutes. A storage key is never answered. List rows gain nothing. Permissions are BR-83's, unchanged: writes `admin.staff.manage`, reads `admin.staff.list_view`.
+8. The older BR-167 sub-resource (`/admin/warehouse-staff/{id}/documents`, a client-supplied `fileUrl`) is not changed by this rule.
+9. **Client (admin mobile Staff Detail).** A document opens in the shared in-app document viewer (images and PDFs in the app), never by handing its URL to another app. Each Preview tap re-reads the detail for a fresh signed URL, because the one loaded with the screen expires after 15 minutes. A failed read or a document that is gone shows a message under that document; tapping Preview again retries.
+
+**Failure mode if unenforced.** A staff photo carries GPS or camera EXIF; a public URL to a staff member's ID document; one admin attaches another user's upload, or an arbitrary file disguised as an image; a file backs two people's records; a failed attachment leaves a half-created staff member; a storage key or upload id leaks into an audit row.
+
+**Test contract.** (`apps/api/src/modules/uploads/uploads.test.ts`, `apps/api/src/modules/warehouse-staff/warehouse-staff.test.ts`)
+- `BR-299a` `STAFF_PHOTO` and `STAFF_DOCUMENT` are signable, recorded private against the signer, and their key prefix reads back as the purpose.
+- `BR-299b` Create body: `photoUploadId` uuid or `null`; up to 8 documents; a repeated doc type or upload, a 9th item, an unknown doc type, a non-uuid, extra keys and `null` rejected; `PATCH` takes `photoUploadId` and no `documents`.
+- `BR-299c` A photo upload that is unknown, another user's, a system upload, of another purpose, not uploaded, a PDF or undecodable is 422 on `body.photoUploadId` with nothing written (mocked repo).
+- `BR-299d` A valid photo is sanitised, its key reaches the repo, the response carries a 15-minute signed `photoUrl` and no key, the audit row says `photo` without key or id.
+- `BR-299e` A document that is unknown, another user's, a `STAFF_PHOTO`, not uploaded or neither image nor PDF is 422 on `body.documents.<i>.uploadId` with nothing written.
+- `BR-299f` Documents are attached with their sniffed type (image sanitised, PDF kept), listed with signed 15-minute URLs and no key; the audit row says `photo`, `documents` with no key or upload id.
+- `BR-299g` An upload already attached elsewhere is 409 `CONFLICT` on `body.documents.<i>.uploadId` / `body.photoUploadId`.
+- `BR-299h` `PATCH` `photoUploadId` sets or replaces (validated), `null` removes, omitted leaves, the same photo is a no-op; audit names `photo` only.
+- `BR-299` (client, `apps/mobile/src/roles/admin/tests/staff_record_uploads.test.ts`) A document opens with a fresh signed URL from a new detail read; a gone or unloadable document resolves to "no document"; a failed read rejects; Staff Detail uses the in-app viewer, not `Linking`.
+
+### BR-300 — Super Admin edits role grants in-app; the database overrides docs/rbac.json, within a privilege ceiling
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-10: role grants are editable from the Super Admin "Assign access" screen, and **the database overrides the file** (`docs/rbac.json` stays the default and the spec of what ships). Matrix §10 `Edit role permissions` (`role.permission.edit`, SA only) |
+| **Status** | DERIVED — **awaiting owner sign-off** (locked roles, the privilege ceiling items 4a–4e, PATCH body semantics, `RBAC_OVERRIDE_TTL_MS` default of 5 s, fail-closed 503) |
+| **Layer** | Server-side: `apps/api/src/rbac/grantPolicy.ts` (policy), `apps/api/src/rbac/grantOverrides.ts` (runtime overlay + cache), `apps/api/src/rbac/requirePermission.ts`, `apps/api/src/modules/roles/` (`PUT /roles/{code}/permissions`, `DELETE /roles/{code}/permissions/overrides`, `GET /roles[/{code}]`), `apps/api/src/server.ts`; `db/migrations/0251_role_permission_overrides.sql`; `db/seed/002_permissions.js`; `scripts/check-rbac-drift.ts` |
+| **Scope** | Track 1 (API; the mobile screen follows) |
+
+**Rule.**
+1. **Effective grant.** For every (permission, role) the server enforces the valid in-app override stored in `role_permissions` (`is_override = true`) when there is one, else the `docs/rbac.json` grant. Every `requirePermission` / `resolveScope` decision and the `/auth/me` permission list use the effective grant. (The BR-37 in-service backstop in `inventory.service.ts` deliberately still reads the file: an override cannot let a Sub Warehouse Admin approve stock adjustments.)
+2. **Who.** `PUT /roles/{code}/permissions` and `DELETE /roles/{code}/permissions/overrides` need `role.permission.edit` (SUPER_ADMIN only); every other role is 403 before any SQL.
+3. **Locked roles** (409 `ROLE_LOCKED`, nothing read or written): every role that holds `role.permission.edit` by default (SUPER_ADMIN: no lockout, and `role.permission.edit` can never be removed from it), and the end-user roles whose scope dimension is `farmer_id` / `customer_id` (FARMER, CUSTOMER: BR-16 farm-anonymity and the BR-36 own-data rules are not loosened from an admin UI). Editable: TOHFA_ADMIN, FARMER_ADMIN, MAIN_WH_ADMIN, SUB_WH_ADMIN. All derived from `docs/rbac.json`, no role named in code.
+4. **Privilege ceiling** (422 `ROLE_GRANT_NOT_ALLOWED`, `errors` on `body.grants.<i>.scope`, `meta.violations`; nothing written). For an editable role, `none` (removing a grant) and the role's own `docs/rbac.json` value are always allowed; any other value is refused when:
+   - a. `SUPER_ADMIN_ONLY` — every role other than the editors holds the permission at `none` in `docs/rbac.json` (the "SA only" rows: fair price ceiling, payouts above Rs 10,000, allocation, admin creation, role editing, system config, raw DB export, …). Such a permission is never granted to another role, at any scope.
+   - b. `PREDICATE_MUST_STAY` — the default is `conditional`: only `conditional` (with the permission's predicate) or `none` (e.g. a Farmer Admin can never get `all` on `listing.approve`, which would drop BR-29 NOT_OWN_LISTING).
+   - c. `CONDITIONAL_NOT_DEFAULT` — `conditional` is never introduced where the default is not `conditional` (predicates live in `docs/rbac.json`).
+   - d. `SCOPE_NOT_IN_USE` — `own` / `view` only where `docs/rbac.json` already grants that permission at that level to some role (a handler written for `all` callers may not narrow its query for `own` / `view`).
+   - e. `DIMENSION_ESCAPE` — a warehouse- or zone-confined role (SUB_WH_ADMIN, FARMER_ADMIN) is not raised to `all` where its default is not `all` (`all` skips the BR-30 warehouse filter).
+5. **Codes.** Unknown role: 404. Unknown permission: 422 `VALIDATION_FAILED` on `body.grants.<i>.permissionCode`. Scope must be one of `all`, `own`, `view`, `conditional`, `none`; each permission at most once; at least one entry; no extra keys (422).
+6. **Body.** PATCH semantics: listed permissions are set, others unchanged. A grant set to its `docs/rbac.json` value is stored unmarked (no longer an override).
+7. **One transaction, serialized, audited, idempotent.** The role row is locked (`FOR UPDATE`), the changed grants are written (with `override_by`, `override_at`), `rbac_override_version` is bumped and ONE `audit_log` row (`role.permission.edit`, entity `role`, actor, before/after of the changed grants) is written with the same client; a failure rolls all of it back. Saving what is already stored writes nothing, bumps nothing and audits nothing. **Reset** (`DELETE …/overrides`) restores every override of the role to its default the same way (`role.permission.reset` audit row); no overrides = no-op.
+8. **Reads.** `GET /roles[/{code}]` add per grant `isOverride` and `defaultScope`, per role `editable` and `overrides` (removals included, with `updatedBy` / `updatedAt`).
+9. **Cache.** Each API process keeps the overrides in memory. After a committed save the process reloads at once, so its very next request uses the new grants. Other processes re-check `rbac_override_version` at most every `RBAC_OVERRIDE_TTL_MS` (default 5 000 ms, 0 = every request) and reload when it moved, so a change reaches every instance within that window. There is no cross-instance push (no Redis pub/sub in the app): **a removed grant can still be honoured by another instance for up to the TTL** (documented limitation).
+10. **Fail closed.** The server does not start when the overrides cannot be loaded; a due version check that fails refuses the request with 503 `AUTHORIZATION_UNAVAILABLE` (never falls back to `docs/rbac.json`, which would restore removed grants); in production a process that never loaded them refuses every permission check. A stored override that breaks items 3–4 (hand-edited, or made illegal by a later `docs/rbac.json` change) is ignored at runtime and logged; the file default applies.
+11. **Seed and drift check.** `db/seed/002_permissions.js` never overwrites a marked override and reports it in `--check` without counting it; it still repairs unmarked drift. `pnpm rbac:check` reports a marked, policy-compliant override as intended (exit 0), fails an override that breaks items 3–4 (re-implemented independently in the script), and still fails any unmarked mismatch.
+
+**Failure mode if unenforced.** A Super Admin removes their own `role.permission.edit` and nobody can edit grants again; an admin UI quietly hands a Farmer Admin the fair price ceiling, `all` on approving their own listing, or a Sub Warehouse Admin every warehouse; a removed grant keeps working because the server reads only the file, or comes back when the cache cannot be refreshed; a seed run silently undoes the owner's change; a grant change with no audit trail.
+
+**Test contract.** `apps/api/src/rbac/grantOverrides.test.ts`, `apps/api/src/modules/roles/roles.permissions.test.ts`, `apps/api/src/rbac/grantOverrides.scripts.db.test.ts`.
+- `BR-300a` Locked roles derived from rbac.json; 409 `ROLE_LOCKED`; `role.permission.edit` cannot be removed from SUPER_ADMIN.
+- `BR-300b` Unknown role 404, unknown permission 422; body validation (scope enum, duplicates, empty, extra keys).
+- `BR-300c`–`f` Ceiling items 4a–4e, table-driven over rbac.json; `BR-300g` the default is always legal.
+- `BR-300h` Overlay: static mode = rbac.json; valid overrides apply, invalid ones are ignored.
+- `BR-300i` Version check after the TTL, reload only on change; immediate reload after a save.
+- `BR-300j` Fail closed: 503 when unverifiable; enabling fails when the first load fails.
+- `BR-300k` The next request after a save uses the new grants (403 -> 200 on grant, 200 -> 403 on removal), unit and PostgreSQL.
+- `BR-300l` One transaction: writes, version bump and one audit row with the same client, rolled back together; cache refreshed only after commit; refresh failure does not fail the save.
+- `BR-300m` Idempotent replay writes and audits nothing; a value equal to the default clears the override.
+- `BR-300n` Reset restores defaults, audited once; second reset is a no-op.
+- `BR-300o` Only SUPER_ADMIN reaches the write routes (401 / 403 for every other role).
+- `BR-300p` Two edits of one role are serialized by the row lock.
+- `BR-300q` A seed re-run keeps a marked override and repairs unmarked drift.
+- `BR-300r` `rbac:check` passes with a marked legal override, fails an unmarked mismatch and an illegal override.
+
+### BR-255 — The admin produce calendar also shows every farm diary activity, with its category and sub-activity
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-07 (the admin Crop & Produce Calendar showed plantings, growth stages and harvests, but none of the farm activity farmers log in the diary); extends BR-142; reads the diary of BR-42 / BR-45 |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `apps/api/src/modules/admin-produce/` (`adminProduceRepo.listCalendarEvents` / `getCalendar`, `adminProduceService`, `admin-produce.schema.ts`). Permission `produce.calendar.view_consolidated` (unchanged, no new code in `docs/rbac.json`). Read-only, no audit row, no schema change |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **One event per diary entry.** `GET /v1/admin/produce/calendar/events` returns a fourth event type, `ACTIVITY`, for every `diary_entries` row with `deleted_at IS NULL` whose `activity_on` is the requested date. The event's `date` is `activity_on`, `stage` is null, and `record` is the entry's crop record (`diary_entries.farm_crop_id`) with the crop, farmer, zone and the crop's plot, exactly as for the other event types.
+2. **Same visibility, scope and filters as BR-142.** The entry is reached through its crop record, so it is shown only when the crop record, its plot, farm, farmer, user and crop are not soft-deleted, and only when the crop record is visible to the caller (BR-142 rule 2: Super Admin, Tohfa Admin and Main WH Admin all; Farmer Admin its zones; Sub WH Admin its warehouse's zones). Out-of-scope requests return an empty result, never 403. The `farmerId`, `zoneId`, `cropId`, `q` and `status` filters apply to the crop record exactly as for the other event types. `diary_entries.farm_crop_id` was `NOT NULL` (0021), so there was no entry without a crop to exclude. **Amended 2026-12-09 by BR-271:** since migration 0234 a FARM entry has `farm_crop_id` NULL; it has no crop record, so it is never an `ACTIVITY` event, never counted in `activity`, and never in a record's `related.diaryEntryCount`.
+3. **`activity` on every item.** Every event item carries `activity`: for `ACTIVITY`, `{ id, categoryKey, categoryName, categoryNameTa, subActivityKey, subActivityName, subActivityNameTa }` (`id` is the diary entry id; Tamil names are null when the taxonomy has none); for `PLANTING`, `GROWTH_STAGE` and `HARVEST`, null. The response has no language switch; the app picks the English or Tamil name.
+4. **Names come from the taxonomy, by key, whatever it holds now.** Category and sub-activity names are read from `diary_activity_categories` and `diary_sub_activities` by key at request time, with a left join and no `is_active` filter. A type an admin adds through BR-45 labels its entries with no code or deploy change; a type later renamed shows its current name; a deactivated type still labels its historic entries. A key with no taxonomy row (not possible while the foreign keys hold) is labelled with the humanised key (the part after the last `.`, underscores as spaces, first letter capitalised) and the event is never dropped.
+5. **Month markers.** Each day of `GET /v1/admin/produce/calendar` gains `activity`, the number of `ACTIVITY` events that day under the same scope and filters. A day with only diary activity is listed. `planting`, `growthStage` and `harvest` are unchanged.
+6. **Total, stable paging.** Day events are ordered by event type (`GROWTH_STAGE`, `HARVEST`, `PLANTING`, `ACTIVITY`: the three older types keep their earlier relative order and diary activities, which can be many per day, come last), then crop record id, then a tie-breaker id: the milestone id for `GROWTH_STAGE`, the diary entry id for `ACTIVITY` (one crop can have several of either on one day), none for `PLANTING` and `HARVEST`. The cursor carries all three, so no event is skipped or repeated across pages. A cursor issued before this rule (event type and record id only) is still accepted and resumes after that pair, as it did before. Any other cursor is 422 `VALIDATION_FAILED`.
+7. **Nothing else changes.** `GET /admin/produce/records`, its `total`, the record detail and the filter options do not read diary entries; their results are unchanged.
+
+**Failure mode if unenforced.** The admin calendar hides most of what happens on the farms (weeding, ploughing, spraying), so an admin cannot see from it whether a crop is being looked after; a Farmer Admin could see diary activity of another zone's farmers; a newly added activity type would show as nothing until a developer changed code; or a page boundary inside a busy day would skip or repeat activities.
+
+**Test contract.** (`apps/api/src/modules/admin-produce/admin-produce.test.ts`, `apps/api/src/modules/admin-produce/admin-produce.activity.db.test.ts`)
+- `BR-255a` A diary entry appears as an `ACTIVITY` event on its `activity_on` date, not on another day, with its crop record, plot, category and sub-activity keys and English and Tamil names.
+- `BR-255b` A Farmer Admin of zone A sees zone A activities only; asking for zone B or a zone B farmer returns no events and no month days (not 403); Super Admin sees both.
+- `BR-255c` The farmer, zone and crop filters apply to activities; filtering by crop Y drops crop X's activities.
+- `BR-255d` Month days carry `activity` counting that day's entries (a day with only activity is listed; next month's entries are not); a day without `activity` fails the schema.
+- `BR-255e` Paging with limits 1, 2 and 3 through one crop's same-day planting, harvest, two growth stages and seven diary entries returns every event once, in the same order as one page; cursors issued before BR-255 resume after their (event type, record id) pair; malformed cursors are 422.
+- `BR-255f` Soft-deleted diary entries, crop records, plots and farms hide their activities from events and month counts.
+- `BR-255g` Every item of every type validates against the strict schema; `activity` is required on every item, non-null only for `ACTIVITY`; extra keys are rejected.
+- `BR-255h` Adding diary entries changes neither the crop records list nor its `total`, nor the planting, growth-stage and harvest counts; the records query does not read `diary_entries`.
+- `BR-255i` A category and sub-activity created through the BR-45 taxonomy service label a diary entry on the calendar with their new names, with no code change.
+- `BR-255j` A deactivated sub-activity, and a deactivated and renamed category, still label their historic entries (with the current name); a key with no taxonomy row is labelled with the humanised key.
+
+**Open items (not decided by this rule).** (i) `diary_entries` has no index on `activity_on` alone (only `(farmer_id, activity_on)` and `farm_crop_id`), so the all-farmers day and month queries scan the table; an index (`activity_on WHERE deleted_at IS NULL`) needs a migration if the diary grows large. (ii) The diary entry's own `plot_id` is not used; the event shows the crop record's plot (they are the same plot when the entry was logged through the diary API).
+
+### BR-256 — An admin can list the whole diary activity taxonomy, with its sub-activities, retired rows included
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-07 (the admin Crop Data "Diary activity" tab was empty: it had no list of the categories and sub-activities farmers pick in New Entry); reads the taxonomy of BR-45 and extends the admin list of BR-146 |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `apps/api/src/modules/farm-diary/` (`farm-diary.admin.routes.ts`, `diaryTaxonomyAdminService.listCategories`, `farmDiaryRepo.listAllTaxonomy`, `farm-diary.schema.ts`). Permission `admin.diary_taxonomy.manage` (unchanged: the same one the BR-45 writes use; no new code in `docs/rbac.json`, only its description now says it also covers listing). Read-only, no audit row, no schema change |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Everything, nested.** `GET /v1/admin/diary/categories` returns `categories`: every row of `diary_activity_categories`, active or not, each with `subActivities`, every row of `diary_sub_activities` of that category, active or not. A category with none has `subActivities: []`. Each category carries `key, name, nameTa, iconKey, sortOrder, isActive`; each sub-activity `key, categoryKey, name, nameTa, sortOrder, isActive`.
+2. **Order.** Categories, and the sub-activities within a category, are ordered by `sortOrder`, then `key` (so the order is total). This is the same rule the farmer's `GET /farmers/me/diary/taxonomy` and the BR-146 summary use, so a tie on `sortOrder` shows the same order in all three; `name` plays no part.
+3. **Same source as the farmer's list.** The farmer's `GET /farmers/me/diary/taxonomy` (BR-42a) reads the same two tables and shows only the active rows of active categories. So a type an admin adds through BR-45 is in this list at once and, while active, in the farmer's New Entry; a type retired through BR-45 stays here with `isActive: false` and leaves the farmer's list.
+4. **Same permission as the writes.** `admin.diary_taxonomy.manage` (Super Admin and Tohfa Admin `all`; every other role `none`). A Farmer or Customer, and the other admin roles, get 403 from `requirePermission` before any handler logic. The list is global, not zone- or warehouse-scoped: the taxonomy is not farmer data.
+5. **Additive over BR-146.** `GET /admin/diary/categories` already existed (BR-146: flat `items` with a `subActivityCount`, and the summary counts). Those fields are kept unchanged beside `categories`, so nothing that read them breaks. The response is strict: no other field is sent.
+6. **No N+1.** Two flat reads (categories, sub-activities) folded into the nesting in memory, however many categories exist.
+
+**Failure mode if unenforced.** The admin cannot see which activity types farmers already have, so they add duplicates or cannot retire the right one; a retired type vanishes from the admin screen while old entries still show it; a Farmer or Customer reads the admin list; or the list costs one query per category.
+
+**Test contract.** (`apps/api/src/modules/farm-diary/farm-diary.test.ts`, `apps/api/src/modules/farm-diary/farm-diary.taxonomy.db.test.ts`, `apps/api/src/rbac/rbac.test.ts`)
+- `BR-256a` Every category is listed with its nested sub-activities, inactive ones included, ordered by `sortOrder` then `key` (a tie on `sortOrder` is broken by key, against the name order, and the farmer taxonomy lists the active rows in the same order); every sub-activity appears exactly once under its own category; the seeded farmer-facing categories are present.
+- `BR-256b` A category with no sub-activities lists an empty `subActivities` array.
+- `BR-256c` A category and sub-activity created through the BR-45 admin service appear in the admin list at once, and in the farmer taxonomy while active.
+- `BR-256d` A deactivated sub-activity and a deactivated category are in the admin list with `isActive: false` and absent from the farmer taxonomy.
+- `BR-256e` A Farmer and a Customer get 403 over HTTP (no token is 401), Super Admin and Tohfa Admin get 200; reading writes no audit row; `rbac.test.ts` pins the grant of `admin.diary_taxonomy.manage` for all seven roles.
+- `BR-256f` The response validates against the strict zod schema (an extra key on a category or sub-activity is rejected), and the repo reads the whole taxonomy in two queries.
+
+**Extended 2026-12-08 by BR-258.** Each sub-activity in this list (and in the farmer's `GET /farmers/me/diary/taxonomy`) also carries `cropIds`, read in one extra query.
+
+### BR-257 — The admin crop form is the crop-type master record: botanical and growing fields, and growth stages that become the crop's own milestone template
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-08 (the admin Crop Data "Add / Edit Crop Type" screen is replaced by the Crops tab of the admin Farm Records "Add record" design, `docs/antigravity/08a-farm-records-fields.md` section 5; the seven growth stages are the farmer's milestone data); extends the crop taxonomy of BR-150 and the milestone templates of BR-57 |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `apps/api/src/modules/crops/` (`crops.admin.routes.ts`, `crops.schema.ts`, `cropTaxonomyAdminService`, `cropsRepo`) and `db/migrations/0222_crop_master_botanical_growing_fields.sql`. Permission `admin.crop_taxonomy.manage` (unchanged; no new code in `docs/rbac.json`). Audit rows as BR-150 |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **New fields.** `POST /admin/crop-master` and `PATCH /admin/crop-master/{id}` accept `family`, `classification`, `variety` (text, 1-120), `suitableZones`, `suitableSoils` (up to 20 labels of 1-80 characters each) and `notes` (text, up to 2000), all optional on create and nullable on update (null clears). They are stored in new nullable `crop_master` columns (`family`, `classification`, `variety`, `suitable_zones`, `suitable_soils`, `notes`). Every field that existed keeps its meaning (`botanicalName` is the Scientific Name, `durationDays` the expected harvest days, `gradeSystem` the chosen grades joined as text; `seasonMonths` is computed from the Suitable Season by the app and stored as sent).
+2. **Growth stages.** Both bodies accept `growthStages`: up to seven `{stageCode, days}` objects, `stageCode` one of `seeding, germination, vegetative, flowering, fruit_setting, ripening, harvest` at most once each, `days` a whole number 0 to 3650 (the days spent IN that stage). A duplicate code, an unknown code, a negative, fractional or over-limit day count, an extra key or more than seven entries is 422 `VALIDATION_FAILED`. **Extended 2026-12-08 by BR-264**: this legacy shape is still accepted unchanged, and the bodies also accept BR-264's named stages `{name, nameTa?, days}` (up to 20, in the order sent; never mixed with this shape).
+3. **They are the crop's own milestone template.** Only stages with `days` above 0 are written, in the fixed order above whatever order the client sent, to `crop_milestone_templates` for that crop: `stage_code` `STAGE_SEEDING`, `STAGE_GERMINATION`, `STAGE_VEGETATIVE`, `STAGE_FLOWERING`, `STAGE_FRUIT_SETTING`, `STAGE_RIPENING`, `STAGE_HARVEST` (the `STAGE_` convention of the universal templates), `stage_name` the readable name (Seeding, Germination, Vegetative, Flowering, Fruit-setting, Ripening, Harvest), `sequence_order` 1 to n, and `expected_days_after_planting` the CUMULATIVE sum of the stage days up to and including that stage. By BR-57b a crop with templates of its own gets only those stages when its milestones are initialised; the universal templates remain the fallback. **Extended 2026-12-08 by BR-264**: for the legacy shape this is unchanged (fixed order, these codes and names, `stage_name_ta` NULL); for named stages the rows follow the order sent and the code is derived from the name.
+4. **Update semantics.** On `PATCH`, `growthStages` absent or `null` leaves the template alone; an array REPLACES it (stages that stay keep their template row, stages that went are deleted); an empty array removes the crop's own template, so the universal one applies again. A template-only edit stamps `updatedAt`.
+5. **Atomic and audited.** The crop write, the template write and the audit row are one transaction: a failure in any of them leaves no crop change, no template change and no audit row. The audit row carries the growth stages (before and after).
+6. **Existing farm crops are not rewritten.** Replacing a template never inserts, updates or deletes a `farm_crop_milestones` row. Milestones a farmer's crop already has keep their stage, status and dates; a milestone pointing at a stage that was dropped loses only its `template_id` link (the foreign key's `ON DELETE SET NULL`), nothing else. A farm crop whose milestones have not been initialised yet is initialised from whatever template the crop has at that moment (BR-57b).
+7. **Admin responses only.** The admin endpoints (`GET`, `POST`, `PATCH /admin/crop-master`) additionally return `family`, `classification`, `variety`, `suitableZones`, `suitableSoils`, `notes` (null when unset) and `growthStages: [{stageCode, days}]`, rebuilt from the crop's own template (the days of a stage are the difference of consecutive cumulative offsets; `[]` when the crop has no own template, never the universal stages). `GET /farmers/me/crop-master` is unchanged: its SELECT, its response and its allow-list do not carry any of them (BR-150, BR-16 doctrine). **Extended 2026-12-08 by BR-264**: each item is now `{stageCode, name, nameTa, days}` (`stageCode` null for a stage that is not one of the seven), EVERY own template row is reported, and the admin responses also carry `growthPatternKey`; the farmer list still carries none of it.
+9. **The slug is derived (BR-257k, 2026-12-08).** The admin form has no "Crop Code" field: the visible code `CRP-nnn` is generated by the server (BR-150), so `slug` on `POST /admin/crop-master` is OPTIONAL. Absent, the server derives it from `name` in the create transaction: lowercase letters, digits and `-` (diacritics folded, other runs collapsed to one `-`, at most 70 characters before the suffix), `crop` when the name has no Latin letter or digit (never `CRP`, which would look like the display code), then the first free of `base`, `base-2`, `base-3` ... checked against EVERY crop including soft-deleted ones (the unique constraint covers them). If a concurrent create takes the chosen slug first, the unique constraint rejects ours, that transaction rolls back and a new one re-picks, at most 5 attempts, then 409 `CONFLICT`. An explicit `slug` (existing API clients, seeds) is stored as sent and a taken one is 409 `CONFLICT`, not retried. `PATCH` never changes a slug.
+8. **Not in scope.** The crop image and document upload of the design have no endpoint and are not stored. **Superseded for the image by BR-263 (2026-12-08)**: the crop image is now stored and served; the document upload was dropped from the form.
+
+**Failure mode if unenforced.** A crop's stages and its milestone template drift apart, so a farmer sees stages the admin never set; a half-written template (the crop saved, its stages not) misleads BR-57b; editing a template rewrites the milestones farmers have already worked through; the new admin-only fields leak into the farmer's crop picker.
+
+**Test contract.** (`apps/api/src/modules/crops/crops.growth-stages.test.ts`, `apps/api/src/modules/crops/crops.growth-stages.db.test.ts`)
+- `BR-257a` Create with every new field stores and returns them; a crop created without them returns nulls and `growthStages: []`; the response satisfies the admin schema.
+- `BR-257b` `growthStages` become template rows with the right codes, names, order and cumulative offsets; zero-day stages are skipped and the rest close up; the universal templates are untouched.
+- `BR-257c` Update replaces the template; `null` or absent leaves it; `[]` removes it and a crop planted afterwards is initialised from the universal template (BR-57b prefers the crop's own while it has them); a template-only edit stamps `updatedAt`.
+- `BR-257d` The template write rolls back with the crop write (create and update), the old template survives a failed update, and a failed write leaves no audit row.
+- `BR-257e` Replacing a template leaves existing `farm_crop_milestones` rows unchanged (identical when the stages stay; for a dropped stage only `template_id` is cleared); the audit row records the growth stages.
+- `BR-257f` Responses (create, update, list) carry per-stage days rebuilt from the cumulative offsets, `[]` for a crop with no own template, and ignore a template row that is not one of the seven stages; the list reads every crop's template in one query. **Superseded 2026-12-08 by BR-264** for the "ignore" part: such a row is now reported with `stageCode: null` (the test asserts that), and every item carries `name` / `nameTa`.
+- `BR-257g` `GET /farmers/me/crop-master` carries none of the new fields (exact key list), even for a crop that has them, and the farmer path never reads the admin shape or the templates.
+- `BR-257h` A Farmer and a Customer get 403 on the list, create and update routes; Super Admin and Tohfa Admin pass.
+- `BR-257i` A duplicate stage, an unknown stage code, negative, fractional or over-limit days, an extra key, more than seven stages, or an over-long new text field is 422 `VALIDATION_FAILED` and writes nothing. **Extended 2026-12-08 by BR-264**: "more than seven" applies to the legacy `{stageCode, days}` shape only; the named shape allows up to 20 (`BR-264d`).
+- `BR-257j` `slug` is optional on create (a body with none validates; an explicit one is still validated; `code` cannot be sent). (`crops.slug.test.ts`)
+- `BR-257k` The derived slug is lowercase letters, digits and `-`; a long name leaves room for the suffix; a name with no Latin letter gets `crop`; create with no slug returns the crop with the derived slug and a `CRP-nnn` code; two crops with the same name get `-2`, `-3`; a soft-deleted crop's slug is skipped. (`crops.slug.test.ts`, `crops.slug.db.test.ts`)
+- `BR-257l` An explicit slug still works, and a duplicate of it is 409 `CONFLICT`. (`crops.slug.test.ts`, `crops.slug.db.test.ts`)
+- `BR-257m` Losing the unique-constraint race on a derived slug retries with the next free suffix; the retry is bounded and ends in 409; an explicit slug is not retried. (`crops.slug.test.ts`)
+
+### BR-258 — A diary activity may be limited to crop types; an admin creates a category and its activities in one operation
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-08 (the admin "add activity" form defines a category and one or more activities at once, each optionally linked to crops; farmers see them as the New Entry dropdown options). Extends the taxonomy of BR-45, the lists of BR-256 and the entry validation of BR-42 |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `apps/api/src/modules/farm-diary/` (`farm-diary.admin.routes.ts` `POST /admin/diary/activities`, `diaryTaxonomyAdminService.createActivities`, the entry create/edit paths of `farm-diary.service.ts`, `farmDiaryRepo`), and `db/migrations/0224_diary_sub_activity_crops.sql`. Permission `admin.diary_taxonomy.manage` (unchanged; no new code in `docs/rbac.json`). Audit rows as BR-45 |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Crop links.** `diary_sub_activity_crops (sub_activity_key, crop_master_id)` links an activity to crop types. An activity with NO links is available for ALL crops (every activity that existed before keeps working; no backfill). An activity WITH links is available only for those crops.
+2. **One operation.** `POST /admin/diary/activities` takes `category {name, nameTa?, key?}`, `activities [{name, nameTa?}]` (1 to 20) and `cropIds` (0 to 50, default `[]`) and, in ONE transaction:
+   - **Category.** `key` given: that existing category (unknown is 422 `VALIDATION_FAILED` naming `body.category.key`). Otherwise the existing category with the same name, compared case- and whitespace-insensitively. Otherwise a new active category: key = slug of the name (lowercase letters and digits joined by `_`, at most 40 characters, numbered `_2`, `_3`... if another category already owns it), `sort_order` after the last category. An existing category is used as it is (name, icon, order and active flag unchanged). The response says `created: true|false`.
+   - **Activities.** Each one a new active sub-activity of that category, key `<categoryKey>.<slug of its name>` (at most 80 characters), `sort_order` after the category's last one, in request order. A name with no Latin letter or digit (no slug) is 422.
+   - **Duplicates.** An activity whose key already exists, whose name already exists in the category (case- and whitespace-insensitive), or that is repeated in the request is 409 `CONFLICT` (the BR-45 sub-activity create's code) and NOTHING is saved, not even a new category.
+   - **Links.** Every `cropIds` entry must be a live (`deleted_at IS NULL`) `crop_master` row, else 422 `VALIDATION_FAILED` naming `body.cropIds` and nothing is saved. Duplicates collapse. The same crop set is linked to every activity of the request.
+   - **Audit.** One `audit_log` row per row created (`diary_taxonomy.category.create` when the category is new, `diary_taxonomy.sub_activity.create` per activity with its `cropIds`), on the same transaction: a rollback leaves none.
+3. **Lists.** Every sub-activity in `GET /admin/diary/categories` (BR-256) and `GET /farmers/me/diary/taxonomy` carries `cropIds` (ascending; `[]` = all crops), read in one extra query, never one per row. The farmer list stays active-rows-only and gains no other field.
+4. **Enforcement.** Creating a diary entry (farmer's own, BR-42, and an admin's on-behalf create, BR-231/BR-237) with an activity whose links do not include the entry's crop (`farm_crops.crop_id` of the resolved GROWING crop) is 422 `VALIDATION_FAILED` with `errors["body.subActivityKey"]`, and nothing is written. Editing an entry (farmer or admin) to a different `subActivityKey` is checked the same way against the entry's crop. Activities without links accept every crop.
+5. **Editing links (extension 2026-12-08).** `PATCH /admin/diary/sub-activities/{key}` accepts `cropIds` (0 to 50 uuids). When present it REPLACES the activity's whole link set (duplicates collapse; `[]` removes every link, making the activity available for every crop); when omitted the links are untouched. It is validated like the create (every id a live `crop_master` row, else 422 naming `body.cropIds`, and neither the name/flags nor the links change) and applied in the SAME transaction as the other fields, with the one BR-45 `diary_taxonomy.sub_activity.update` audit row recording the `cropIds` before and after. `POST /admin/diary/categories/{categoryKey}/sub-activities` accepts the same optional `cropIds` (omitted = `[]`), validated and linked in the same transaction, so an admin can add an activity to an existing category with its crops. Both responses carry the current `cropIds`. Enforcement (item 4) reads the links live, so a change takes effect for the very next entry create or edit.
+6. **Not in scope.** Entries filed before a link was added or changed (they are not re-validated).
+7. **Seeded display names (extension 2026-12-09, owner design).** The 12 seeded categories carry the SHORT names of the farmer app's New Entry Step 2 tiles, by key: `land_prep` Land Prep, `sowing_planting` Sowing, `nutrient_mgmt` Nutrients, `water_mgmt` Water Mgmt, `weed_mgmt` Weed Mgmt, `pest_mgmt` Pest Mgmt, `crop_care` Crop Care, `monitoring` Monitoring, `harvesting` Harvesting, `post_harvest` Post-Harvest, `farm_maintenance` Maintenance, `livestock` Livestock. Set by `db/migrations/0233_diary_category_short_names.sql` and `db/seed/001_reference.sql`. The migration renames a row only while its name still equals the old seeded long name, so a name an admin already edited (BR-45) is kept; keys, icons, order, active flags, Tamil names and sub-activities are unchanged. Names are display data only: every lookup (entries, `diaryActivityFields`, the app) is by key.
+8. **FARM categories (BR-271, 2026-12-09).** Crop links are meaningful only for a CROP category: `cropIds` with any id on an activity of a FARM category (create, `PATCH`, `POST /admin/diary/activities`) is 422 `VALIDATION_FAILED` naming `body.cropIds` and nothing is saved; `[]` or omitted is accepted. A FARM entry has no crop, so item 4 never applies to it.
+
+**Failure mode if unenforced.** A farmer logs an activity that makes no sense for the crop (an activity meant only for one crop shows up and is accepted for every crop); the admin form half-saves (a category with only some of its activities, or activities without their crop links) and leaves duplicates behind; a link to a deleted or invented crop sits in the table; or the taxonomy lists cost one query per activity.
+
+**Test contract.** (`apps/api/src/modules/farm-diary/farm-diary.test.ts`, `apps/api/src/modules/farm-diary/farm-diary.activities.db.test.ts`, `apps/api/src/modules/farm-diary/farm-diary.category-names.db.test.ts`, `apps/api/src/rbac/rbac.test.ts`)
+- `BR-258a` A new category and two activities are created in one call: slug keys, sort orders after the last, active, `created: true`; a slug owned by another category gets a numbered key.
+- `BR-258b` An existing category is reused by case/space-insensitive name and by key (`created: false`), its activities placed after its last; an unknown key is 422 and saves nothing.
+- `BR-258c` A duplicate activity (existing key, existing name in another case, repeat in the request) is 409 and nothing is saved, including a newly named category.
+- `BR-258d` Crop links are stored for every activity and returned as `cropIds`; an unknown or deleted crop id is 422 naming `body.cropIds` and nothing is saved.
+- `BR-258e` The admin list and the farmer taxonomy return `cropIds`; an unlinked activity has `[]`.
+- `BR-258f` A farmer diary entry on a linked activity is refused for another crop (422 naming `body.subActivityKey`, nothing written) and accepted for the linked crop; an unlinked activity is accepted for every crop; the admin on-behalf create and an edit onto a linked activity get the same check.
+- `BR-258g` The audit rows are written in the same transaction; a failure after the writes leaves no category, activity, link or audit row.
+- `BR-258h` A Farmer and a Customer get 403 (no token 401); Farmer Admin and the warehouse admins get 403; Super Admin and Tohfa Admin pass.
+- `BR-258i` The farmer taxonomy exposes exactly the earlier fields plus `cropIds`.
+- `BR-258j` `PATCH` with `cropIds` replaces the link set (`[]` clears; omitted leaves it), in one transaction with the name change; the response and the single audit row carry `cropIds` (before/after); an unknown or deleted id is 422 naming `body.cropIds` and changes nothing.
+- `BR-258k` `POST .../sub-activities` with optional `cropIds` links them in the same transaction and returns them (`[]` when omitted); an unknown or deleted id is 422 and creates nothing.
+- `BR-258l` Changing an activity's `cropIds` changes what a farmer diary entry is allowed: 422 for a crop no longer linked, accepted for a newly linked crop, accepted for every crop once cleared (create and edit).
+- `BR-258m` After migrations and the reference seed, the 12 seeded categories carry exactly the short names of item 7 (keys, order and icons unchanged).
+- `BR-258n` Migration 0233 renames only a category still carrying its old seeded name, keeps an admin-edited name, is idempotent, touches no other column or sub-activity, and its Down restores only the rows it renamed.
+
+**On this branch (2026-12-27, web dashboard port):** the farmer-side check (item 5) covers a farmer's own entry; the admin on-behalf diary (BR-237) does not exist here.
+
+### BR-263 — A crop type has one image, uploaded by an admin, served as a signed URL to every role
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-08 (the admin "Add / Edit Crop Type" form's crop image upload, a disabled placeholder until now, must work; the one image is used for the crop type everywhere: admin lists, farmer pickers and cards, customer catalog). Extends BR-150 / BR-257 (crop taxonomy) and BR-16 (farm anonymity, EXIF stripping) |
+| **Status** | DERIVED |
+| **Layer** | Server-side: `apps/api/src/modules/uploads/` (upload purpose `CROP_IMAGE`, `PURPOSE_SIGN_PERMISSION`, `IMAGE_ONLY_PURPOSES`), `apps/api/src/modules/crops/cropImage.ts` (attach checks + signer), `cropTaxonomyAdminService`, `cropsService.listCropMaster`, `ListingsService.listGrowableCrops`, `CatalogService` / `serializeProduct`; `db/migrations/0227_crop_master_image.sql`. Permissions: `upload.signed_url.create` (route) plus `admin.crop_taxonomy.manage` (unchanged codes) |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Storage.** `crop_master.image_key` (nullable text) holds the storage key of the crop type's ONE image; NULL = no image. Only the key is stored.
+2. **Upload.** The image is uploaded with `POST /uploads/sign` purpose `CROP_IMAGE` (key prefix `crop_image/`), then a PUT of the bytes to the signed target. `CROP_IMAGE` accepts only `image/jpeg`, `image/png`, `image/webp` (anything else is 422 `VALIDATION_FAILED` naming `body.contentType`) and the common upload size cap (`UPLOAD_MAX_BYTES`, `@tohfa/shared-types`). Signing a `CROP_IMAGE` additionally needs `admin.crop_taxonomy.manage` (resolved from `docs/rbac.json`), else 403 `FORBIDDEN`; every other purpose is unchanged.
+3. **Attach.** `POST /admin/crop-master` accepts optional `imageUploadId` (uuid); `PATCH /admin/crop-master/{id}` accepts `imageUploadId` uuid (set or replace), `null` (remove) or absent (unchanged). The upload must be the CALLER's own (`uploads.uploaded_by`), signed for `CROP_IMAGE`, recorded with an image type, and its bytes must be in storage and sniff as JPEG/PNG/WebP. Otherwise 422 `VALIDATION_FAILED` with `errors["body.imageUploadId"]` and NOTHING is written (no crop, no change, no audit row). An unknown id gets the same answer as another user's upload. Bytes that still carry EXIF/XMP/IPTC are stripped and written back before the key is stored (BR-16; covers a direct-to-storage PUT that never passed the stripping route).
+4. **Audit.** The crop write and its one `audit_log` row (`crop_taxonomy.crop_master.create` / `.update`) are one transaction. Before/after carry `imageKey` (the stored key), never the signed URL.
+5. **Replace / remove.** Only `image_key` changes. The previous object is NOT deleted synchronously (a rollback never loses a file; an orphan sweep is a later job, not implemented).
+6. **Serving.** Every crop-type response carries `imageUrl: string | null`: a short-lived (15-minute) signed read URL minted from the key by the same storage helper as other signed file URLs, or null. The key itself never appears in any response. Caching is the storage read route's (`Cache-Control: private, no-store`) or the provider SAS expiry. Responses: admin `GET/POST/PATCH /admin/crop-master`, farmer `GET /farmers/me/crop-master`, farmer `GET /listings/growable-crops`, customer catalog products (list, search, detail, home featured and sections).
+7. **Customer allow-list.** `imageUrl` is added to the catalog serializer's allow-list explicitly, and nothing else: a crop-type image is generic (no farm, farmer, location or GPS; EXIF stripped), so it does not breach BR-16. `crop_image_key` is never copied.
+8. **Not in scope.** Farmer and customer screens displaying the image (later phases); deleting replaced objects; farm-crop and order/cart/wishlist shapes (they keep `iconKey` / existing photos). **Farm-crop shape and the farmer crop screens superseded by item 9 (2026-12-10).**
+9. **Farm crops (extended 2026-12-10).** Every farm crop response (`FarmCrop`: farmer `GET/POST /farmers/me/plots/{plotId}/crops`, `GET/PATCH /farmers/me/crops/{farmCropId}`, and the admin on-behalf list / create / update) carries `cropImageUrl: string | null`: the crop TYPE's image, signed by the same signer and lifetime as item 6, or null when the crop type has none. `crop_master.image_key` is joined in the SAME query that reads the farm crops (no per-row lookup) and signed in the service by one mapper; the key is never a field. The picture is crop-level, not farm-specific, so it identifies no farm (BR-16); the field is added to the allow-list explicitly. Admin on-behalf audit rows carry neither the key nor the URL (their before/after shape is unchanged). The farmer app shows it on Active Crops cards, the crop detail header and the crop picker, falling back to today's icon when the URL is null or the image fails to load (an expired URL included).
+10. **Crop category on the farmer crop lists (extended 2026-12-10, owner request: "the farmer app has no support for crop type: vegetables, fruits...").** The farmer's three crop lists carry the crop TYPE's category as `categorySlug: string | null` and `categoryName: string | null` (`categories.slug` / `categories.name`; null only when the category row is missing): farmer `GET /farmers/me/crop-master` (schema `FarmerCropMaster`), every `FarmCrop` response (item 9's list, so the admin on-behalf farm crop responses carry it too, as they share the shape and mapper), and `GET /listings/growable-crops` (`GrowableCrop`). The category is read with a join in the SAME query as the crops (no per-row lookup) and added to each allow-list explicitly; it is crop-level reference data, so it identifies no farm (BR-16). The admin crop-master shapes do not change; admin on-behalf audit rows do not carry it (their before/after shape is unchanged). No migration: `crop_master.category_id` and `categories` already exist. The farmer app groups and filters by it with one category chip row ("All" plus one chip per category present, ordered Vegetables, Fruits, Spices, Herbs & Greens, Grains, Dry Goods, then any other alphabetically, and "Other" only when a crop has no category) on the New Crop picker, Active Crops (combined with its status tabs) and the Create Listing crop step; the row is hidden when the list holds fewer than two categories (nothing to filter). It shows the category as a muted line on crop rows / cards, beside the chosen crop in the New Crop "Crop" field, and as a small pill under the name on the crop detail header. Labels come from the farmer i18n catalogue by slug (`farmer.cropCategory.<slug>`, English and Tamil; the Tamil labels await native review), falling back to the server `categoryName` for a slug without a key.
+
+**Failure mode if unenforced.** A farmer or customer uploads (or an admin attaches someone else's) picture as a crop type's image; a half-uploaded or non-image file is attached and every role sees a broken image; a storage key (or a permanent URL) leaks, so the file stays reachable forever; a photo carrying a farm's GPS reaches customers (BR-16); a failed save leaves an audit trail claiming a change.
+
+**Test contract.** (`apps/api/src/modules/crops/crops.image.test.ts`, `apps/api/src/modules/crops/crops.image.db.test.ts`, `apps/api/src/modules/catalog/catalog.test.ts`, mobile `apps/mobile/src/roles/admin/tests/cropImageUpload.test.ts`, `addCropType_image.test.tsx`)
+- `BR-263a` Create with an own, completed CROP_IMAGE upload stores the key and returns a signed `imageUrl` (never the key); without one, `imageUrl` is null; the audit row carries `imageKey`, not `imageUrl`.
+- `BR-263b` Update with a new upload replaces the image; before/after keys audited, `imageKey` in changed fields; the old object is not deleted.
+- `BR-263c` `imageUploadId: null` removes it; an update not mentioning the image leaves it.
+- `BR-263d` Another user's upload, or an unknown id, is 422 on `body.imageUploadId` and nothing is saved or audited (create and update).
+- `BR-263e` An upload signed for another purpose is 422.
+- `BR-263f` A signed-but-never-PUT upload, a PDF row or non-image bytes is 422.
+- `BR-263g` An image still carrying EXIF is stripped when attached.
+- `BR-263h` The admin list, the farmer crop picker and Create Listing growable crops carry the same signed `imageUrl`, never the key.
+- `BR-263i` The catalog serializer exposes `imageUrl` from the allow-list (exact key list, BR-16b) and still leaks no farm field or the key.
+- `BR-263j` Super/Tohfa Admin sign CROP_IMAGE under `crop_image/`; Farmer, Customer, warehouse admins and Farmer Admin are 403; a PDF is 422 on `body.contentType`.
+- `BR-263k..n` (PostgreSQL + HTTP) sign -> PUT -> create -> replace -> remove end to end; the signed URL serves the EXIF-free bytes with `private, no-store` and the bare key path is 404; rejections as above over HTTP; non-admins 403; the catalog and growable-crops SQL run against the migrated schema.
+- `BR-263o` (`crops.farm-crop-image.test.ts`) Farmer list / detail / create / update and admin on-behalf list / create / update farm crop responses carry `cropImageUrl` signed from the crop type's key, null without one; exactly the `farmCropResponse` keys, never the key; admin audit rows carry neither key nor URL.
+- `BR-263p` (`crops.farm-crop-image.db.test.ts`, PostgreSQL + HTTP) `GET /farmers/me/plots/{plotId}/crops` answers a signed `cropImageUrl` for a planting of an imaged crop type and null for one without; no key field.
+- `BR-263q` (`crops.crop-category.test.ts`) The farmer crop-master picker, farmer list / detail / create / update and admin on-behalf farm crops, and Create Listing growable crops carry `categorySlug` / `categoryName` (null when the record has none, never undefined); exact allow-list keys; the admin crop-master schema has neither field.
+- `BR-263r` (`crops.crop-category.db.test.ts`, PostgreSQL + HTTP) `GET /farmers/me/crop-master`, `GET /farmers/me/plots/{plotId}/crops` (+ crop detail) and `GET /listings/growable-crops` answer the right category for an imaged crop type and for a crop type in another category.
+- `BR-263s` (mobile `apps/mobile/src/roles/farmer/tests/crop_category_*.test.ts(x)`) The category helper orders and filters (known order, unknown category alphabetically, "Other" only when needed, none); the chip row filters the New Crop picker, Active Crops and the Create Listing crop step, together with their existing search / filters; rows and the crop detail show the category line; Tamil labels; fallback to `categoryName`; the API DTOs carry the two fields.
+
+**On this branch (2026-12-27, web dashboard port):** the crop type image is stored, signed and served on the crop master and farm crops. The customer catalog and Create Listing do not yet read it.
+
+### BR-264 — A crop's growth stages are picked from a growth pattern and then edited freely; the result is the crop's own milestone template
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-08 (crop milestones are no longer a fixed list of seven stages: the admin crop form picks a growth pattern that pre-fills the stages, then the admin renames, re-days, removes, adds and reorders them). Extends BR-257 (and supersedes parts of it, marked there), BR-57b and BR-254 |
+| **Status** | DERIVED |
+| **Layer** | Server-side: `apps/api/src/modules/crops/` (`growthStageKey.ts`, `crops.schema.ts`, `cropTaxonomyAdminService` incl. `listGrowthPatterns`, `cropsRepo.listGrowthPatterns` / `isActiveGrowthPattern` / `replaceOwnMilestoneTemplate`, `crops.admin.routes.ts` `GET /admin/crop-growth-patterns`), `apps/api/src/modules/crop-milestones/` (`stageNameTa`), `db/migrations/0228_crop_growth_patterns.sql`. Permission `admin.crop_taxonomy.manage` (unchanged; no new code in `docs/rbac.json`). Audit rows as BR-150 / BR-257 |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Growth patterns are reference data.** `crop_growth_patterns (key, name, name_ta, sort_order, is_active)` and `crop_growth_pattern_stages (pattern_key, sort_order, name, name_ta)`, seeded by migration 0228: `root_bulb`, `tuber`, `leaf_head`, `cut_greens`, `pods`, `short_fruiting_cereal`, `perennial_tree`, `standard` (the seven BR-257 stages). `GET /admin/crop-growth-patterns` returns every ACTIVE pattern ordered by `sortOrder`, each with its stages in order (`{ items: [{ key, name, nameTa, sortOrder, stages: [{ name, nameTa, sortOrder }] }] }`, strict), read in two queries. A pattern is a PREFILL only: nothing references its stages after a crop is saved.
+2. **The crop's template is edited freely.** `POST` / `PATCH /admin/crop-master` accept `growthStages` as named items `{name, nameTa?, days}`: written to `crop_milestone_templates` for that crop in the ORDER SENT, a 0-day stage dropped and the rest closing up, `sequence_order` 1..n, `expected_days_after_planting` cumulative, `stage_name` = name, `stage_name_ta` = nameTa (or NULL). Update semantics are BR-257 item 4 (null/absent leaves the template; an array replaces it; `[]` removes it).
+3. **Stage codes are derived from names.** `STAGE_` + the name folded (NFKD, combining marks removed), upper-cased, every run of characters other than A-Z/0-9 turned into one `_`, `_` trimmed, at most 60 characters; a name with no Latin letter or digit gets `STAGE_X` + the first 8 lower-case hex characters of the SHA-256 of the lower-cased, whitespace-collapsed name. So the seven standard names keep their legacy codes (`Seeding` -> `STAGE_SEEDING`, `Fruit setting` and `Fruit-setting` -> `STAGE_FRUIT_SETTING`), and re-saving a legacy crop through the named shape keeps the same template rows (same ids; farm milestones keep `template_id`). **Rename semantics:** renaming a stage changes its code, so its old template row is deleted and a new one inserted; a farmer's existing milestone for it keeps its own copied name, status and dates and only loses `template_id` (the BR-257e behaviour of a dropped stage). Reordering or re-daying a stage that keeps its name keeps its row.
+4. **The legacy shape is still accepted** exactly as BR-257 items 2-3 (`{stageCode, days}`, at most seven, fixed order, BR-257's names, `stage_name_ta` NULL). One list is either all legacy or all named.
+5. **Validation (422 `VALIDATION_FAILED`, keyed under `body.growthStages`, nothing written).** At most 20 named items; a name is trimmed with inner whitespace collapsed and must then be 1-80 characters; `nameTa` 1-80 (trimmed) or null; `days` a whole number 0-3650 (a perennial's first harvest can take months or years); no two names equal ignoring case; no two names deriving the same code; no extra keys; no mixing of shapes.
+6. **First and last are by sort order.** BR-254's first / last milestone is the lowest / highest `sequence_order` of the crop's own milestone set, regardless of stage code, so a crop with custom stages starts (`PLANNED` -> `GROWING`) and finishes (`GROWING` -> `HARVESTED`) and undoes exactly as BR-254 says.
+7. **`growthPatternKey` is display only.** `crop_master.growth_pattern_key` (nullable, FK `ON DELETE SET NULL`) records the pattern the admin last picked; the template rows are the truth. `POST` accepts it optionally, `PATCH` accepts a key, `null` (clears) or absent (leaves). It must be an existing, ACTIVE pattern, else 422 `VALIDATION_FAILED` with `errors["body.growthPatternKey"]` and nothing is written (no crop, no template, no audit row). Admin responses carry `growthPatternKey` (null when none); `GET /farmers/me/crop-master` carries neither it nor the stages (BR-257g).
+8. **Responses.** Admin `growthStages` items are `{stageCode, name, nameTa, days}` for EVERY own template row in sequence order; `stageCode` is the legacy lowercase code when the row's code is `STAGE_<one of the seven>`, else null (supersedes BR-257f's "ignore").
+9. **Farmer milestones carry `stageNameTa`.** `farm_crop_milestones.stage_name_ta` is copied from the template at initialisation like `stage_name`; milestone and template responses (`GET/POST .../milestones`, `PATCH .../milestones/{id}`, `GET /farmers/me/crop-milestone-templates`) gain `stageNameTa` (null when none). Field names are otherwise unchanged.
+10. **Audit.** Unchanged mechanism (one `crop_taxonomy.crop_master.create` / `.update` row in the same transaction); before/after now carry the named stages and `growthPatternKey`.
+11. **Existing data keeps working.** Migration 0228 adds only nullable columns with no default and no backfill: existing crops (BR-257 legacy stages), universal templates, farmers' milestones and the demo seed are unchanged.
+12. **Not in scope.** Farmer screens showing Tamil stage names. The Tamil names of the patterns and their stages are NULL pending a native speaker's review (not invented).
+
+**Failure mode if unenforced.** The admin cannot describe a potato, a coriander or a tea bush with the seven fruiting stages, so farmers track stages that do not exist; a rename silently rewrites the history farmers have already worked through; two stages that differ only in punctuation collide on one template row; a typo in a pattern key is stored; or BR-254 depends on fixed codes and a crop with custom stages never starts or finishes.
+
+**Test contract.** (`apps/api/src/modules/crops/crops.growth-patterns.test.ts`, `apps/api/src/modules/crops/crops.growth-patterns.db.test.ts`)
+- `BR-264a` `GET /admin/crop-growth-patterns` returns the 8 patterns in order with ordered stages, matching the strict schema; Super Admin and Tohfa Admin 200, Farmer and Customer 403 (and the other admin roles 403 at `requirePermission`), no token 401; an inactive pattern is not listed; two queries. (both files)
+- `BR-264b` Stage-code derivation (legacy names keep legacy codes; punctuation, diacritics, the 60 cap, the Tamil hash); create with named stages round-trips names, nameTa, days and order; template rows have derived codes, sequence 1..n, cumulative offsets; 0-day dropped; `stageCode` null for custom names and the legacy code for standard names. (both files)
+- `BR-264c` The legacy `{stageCode, days}` shape still writes exactly the BR-257 rows (the BR-257 tests stay green, with names added to the expected responses), and re-saving a legacy crop with the named shape built from its own response keeps the same template row ids, and its farm milestones keep `template_id`. (both files)
+- `BR-264d` 422 and nothing written for duplicate names (case-insensitive), names deriving the same code, more than 20 entries, an empty or whitespace name, a name or nameTa over 80, days over 3650 / negative / fractional, mixed shapes and extra keys (create and update, schema and HTTP); a bad `growthPatternKey` format is 422. (both files)
+- `BR-264e` A farmer crop planted from a custom template gets milestones with the custom names, nameTa, order and target dates; with first and last stages that are NOT legacy codes, completing the first moves `PLANNED -> GROWING`, completing the last `GROWING -> HARVESTED`, a middle one nothing, and the undo rules hold. (db)
+- `BR-264f` Migration 0228 adds only nullable, default-less columns; the universal templates are exactly 0036's with `stage_name_ta` NULL; its Up section has no UPDATE / DELETE and inserts only into the two new tables. (db; plus a before/after demo-seed snapshot comparison recorded with the change)
+- `BR-264g` `growthPatternKey` is stored and returned (create, update, list); unknown or inactive is 422 naming `body.growthPatternKey` with nothing written (create and update, no audit row); `null` clears; absent leaves; the farmer crop list does not carry it. (both files)
+- `BR-264h` The audit row, in the same transaction, carries the named stages and `growthPatternKey` (create; update before/after and changed fields); a failure after the template write leaves no crop, template change or audit row. (both files)
+- `BR-264i` Reordering a template keeps its rows and leaves existing `farm_crop_milestones` identical; renaming a stage leaves the farmer's milestone unchanged except `template_id` cleared (and the trigger-stamped `updated_at`). (db)
+
+**On this branch (2026-12-27, web dashboard port):** the own-template writes and growth patterns are here; the farmer crop status moves of BR-254 are not.
+
+### BR-265 — A crop type declares its sellable grades as real produce grades (storage only)
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-09 (the crop form's grade picker must store real grades, not free text: `crop_master.grade_system` is free text, empty on every crop, while every other grade in the system is the `produce_grade` enum). Extends BR-150 / BR-257 (crop taxonomy) |
+| **Status** | DERIVED |
+| **Layer** | Server-side: `apps/api/src/modules/crops/` (`crops.schema.ts` `supportedGrades` / `normaliseSupportedGrades`, `cropsRepo`, `cropTaxonomyAdminService`, `cropsService.listCropMaster`), `db/migrations/0229_crop_supported_grades.sql`. Permission `admin.crop_taxonomy.manage` (unchanged; no new code in `docs/rbac.json`). Audit rows as BR-150 / BR-257 |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Storage.** `crop_master.supported_grades produce_grade[] NOT NULL DEFAULT '{}'` holds the grades the crop type supports. Only the sellable grades `GRADE_1`, `GRADE_2`, `GRADE_3` may be declared: `REJECT` is goods receipt's rejection bucket, not a grade anyone sells. A database CHECK (`crop_master_supported_grades_sellable`) refuses `REJECT` even for a write that bypasses the API.
+2. **API.** `POST /admin/crop-master` accepts optional `supportedGrades` (absent = `[]`); `PATCH /admin/crop-master/{id}` accepts `supportedGrades`, which REPLACES the whole set (`[]` clears it, absent leaves it, `null` is refused). Values are accepted in any order with repeats; they are stored and returned de-duplicated in the canonical order `GRADE_1, GRADE_2, GRADE_3`. `REJECT`, an unknown value (`GRADE_A`, `A`, lower case, free text) or a non-array is 422 `VALIDATION_FAILED` keyed under `body.supportedGrades`, and nothing is written. Every `CropMaster` response (admin `GET/POST/PATCH /admin/crop-master`, farmer `GET /farmers/me/crop-master`) carries `supportedGrades` (`[]` when none), read canonically whatever order was stored.
+3. **Backward compatibility.** `crop_master.grade_system` and the `gradeSystem` field stay (accepted, stored, returned) and are marked DEPRECATED in `docs/openapi.yaml`. Migration 0229 backfills `supported_grades` from `grade_system` where the text mentions G1 / G2 / G3 (also `Grade 1`, `GRADE_2`; a standalone 1-3, so `G12` is not G1), e.g. `Grade (G1), Grade (G2)` -> `{GRADE_1, GRADE_2}`; every other row keeps `{}`.
+4. **Audit.** Unchanged mechanism (one `crop_taxonomy.crop_master.create` / `.update` row in the same transaction); before/after carry `supportedGrades`, and a changed set is in `changed_fields`.
+5. **Not enforced anywhere yet (deliberate).** Nothing checks listings, pricing, retail prices or goods receipts against a crop's `supportedGrades`; whether and where to enforce it is an owner decision still to be made, so enforcement is a deliberate follow-up, not an omission.
+
+**Failure mode if unenforced.** The grades a crop supports stay free text that no query can use, typed differently by every admin; a crop declares `REJECT` as something it sells; the same grade is stored twice or in a random order and every screen shows it differently; or an old client that still sends `gradeSystem` breaks.
+
+**Test contract.** (`apps/api/src/modules/crops/crops.supported-grades.test.ts`, `apps/api/src/modules/crops/crops.supported-grades.db.test.ts`)
+- `BR-265` rejects `REJECT` as a supported grade (create and update, 422 on `supportedGrades`); rejects non-enum values, a non-array and `null`; de-duplicates into canonical order; the field is optional on both bodies; the response schemas require it and allow only sellable grades. (unit)
+- `BR-265` create stores and returns the canonical set (absent = `[]`); PATCH replaces / leaves / clears; a record without the field reads as `[]` on the admin and farmer lists; `gradeSystem` is still accepted and returned beside it; the audit row carries it (create after; update before/after and changed fields). (both files)
+- `BR-265` migration 0229 adds `supported_grades` as `produce_grade[]` NOT NULL DEFAULT `'{}'` and keeps `grade_system`; the CHECK refuses `REJECT` (23514); the backfill statement maps G1/G2/G3 mentions and leaves other text (and NULL) `[]`, and the Up section writes no other table; a value stored out of order reads back canonically; over HTTP `REJECT` is 422 on create and update with nothing written, and the admin list items carry `supportedGrades`. (db)
+
+### BR-266 — The admin crop form's botanical name, family, classification and variety options come from the server
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-09 (the Add Crop form hard-coded four options each for scientific name, family, classification and variety; the lists must come from the server and grow with what admins add). Extends BR-257 (botanical / growing fields) |
+| **Status** | DERIVED |
+| **Layer** | Server-side: `apps/api/src/modules/crops/` (`cropsRepo.listCropAttributeOptionRows`, `mergeCropAttributeOptions` / `cropTaxonomyAdminService.listAttributeOptions`, `crops.admin.routes.ts` `GET /admin/crop-attribute-options`), `db/migrations/0230_crop_attribute_options.sql`. Permission `admin.crop_taxonomy.manage` (the one `GET /admin/crop-master` uses; no new code in `docs/rbac.json`) |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Reference data.** `crop_attribute_options (kind, value, created_at)`, `kind` one of `BOTANICAL_NAME`, `FAMILY`, `CLASSIFICATION`, `VARIETY`; `value` trimmed, non-empty, at most 160 characters; unique per kind ignoring case (`UNIQUE (kind, lower(value))`). Migration 0230 seeds a starter list (at least 12 plain, factual values per kind: the reference crops' botanical names plus common ones, plant families, simple crop classes, common cultivar / type names), idempotently.
+2. **Endpoint.** `GET /admin/crop-attribute-options` returns `{ botanicalNames, families, classifications, varieties }` (strict; each a string array). Each list is the seeded values of that kind UNION the non-blank values already saved on NON-DELETED crops (`crop_master.botanical_name`, `family`, `classification`, `variety`; inactive crops count), trimmed; values equal ignoring case appear once, with the seeded casing if there is one, otherwise the casing first seen (oldest crop first); sorted ignoring case. Read in one query. Read-only; no audit row.
+3. **Adding a value.** A value typed with "+ Add" in the form is saved on the crop row itself (the existing `POST` / `PATCH /admin/crop-master` fields), so it appears in the list for everyone automatically. There is no write endpoint for the reference table.
+4. **Authorization.** Super Admin and Tohfa Admin (holders of `admin.crop_taxonomy.manage`) 200; every other role 403 at `requirePermission`; no token 401.
+
+**Failure mode if unenforced.** Every admin sees only the four options built into the app, so the same family is typed five different ways; a value one admin adds is invisible to the next; or the list leaks values of deleted crops.
+
+**Test contract.** (`apps/api/src/modules/crops/crops.attribute-options.test.ts`, `apps/api/src/modules/crops/crops.attribute-options.db.test.ts`)
+- `BR-266` each kind fills its own list, sorted ignoring case, in one repo read; a value equal ignoring case appears once with the seed casing even when a crop row comes first; a crop-only value keeps the casing first seen; the same text under two kinds is listed under both; values are trimmed and blanks dropped; empty input gives four empty lists; the response schema is strict. (unit)
+- `BR-266` migration 0230 seeds at least 12 trimmed values per kind, unique ignoring case, including the reference crops' botanical names; the table refuses a case-insensitive duplicate (23505), an unknown kind and a blank or untrimmed value (23514); values on non-deleted crops are merged in (seed casing wins), deleted crops are ignored, lists are sorted; `GET /v1/admin/crop-attribute-options` is 200 with the strict shape for Super / Tohfa Admin, 403 for Farmer, Customer, Main and Sub warehouse admins, 401 without a token. (db)
+
+### BR-271 — A diary entry is either a CROP entry (plot and growing crop) or a FARM entry (no crop); the category decides
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-09: Livestock and Farm Maintenance work (fencing, repairs, feeding, milking) is not about any crop, and a farmer with no crop planted could log nothing, because every entry needed a plot and a GROWING crop (BR-42b). Two kinds of entry: CROP (exactly as before) and FARM (no crop). Extends BR-42, BR-43, BR-45, BR-228, BR-237, BR-255, BR-258 |
+| **Status** | DERIVED |
+| **Layer** | Migration `db/migrations/0234_diary_farm_scope.sql`; seed `db/seed/001_reference.sql`; API `apps/api/src/modules/farm-diary/` (`farm-diary.schema.ts`, `farm-diary.repo.ts` `findActiveSubActivityScope` / `ENTRY_SELECT` / `listEntries`, `farm-diary.service.ts` `createEntryForFarmer` / `updateEntryForFarmer` / taxonomy admin service). Permissions unchanged (`farmer.diary.*`, `farmer.farm_records.manage`, `farmer.profile.view_all`, `admin.diary_taxonomy.manage`; no change to `docs/rbac.json`). Audit rows as BR-45 / BR-237 |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **The category decides the kind.** `diary_activity_categories.applies_to` is `CROP` or `FARM` (NOT NULL, default `CROP`). Migration 0234 sets `farm_maintenance` and `livestock` to `FARM` (by key, only where still the default); every other category stays `CROP`. A sub-activity belongs to its category's kind.
+2. **Entry kind.** `diary_entries.plot_id` and `farm_crop_id` are nullable. An entry is a FARM entry iff `farm_crop_id IS NULL`. A database CHECK (`diary_entries_crop_entry_has_plot`: `farm_crop_id IS NULL OR plot_id IS NOT NULL`) keeps every crop entry on a plot. Existing rows are all CROP entries and are not changed. An entry's kind is read from the entry itself, never from its category's current `applies_to` (an older entry filed under `farm_maintenance` with a crop stays a CROP entry).
+3. **Create (farmer `POST /farmers/me/diary/entries` and admin on-behalf `POST /admin/farmers/{farmerId}/diary/entries`).** After the BR-42a pair check (which now also yields the category's kind):
+   - **CROP category:** unchanged. `plotId` is required (absent is 422 `VALIDATION_FAILED` naming `body.plotId`; it is optional only at the schema level, because zod cannot see the category's kind), must be the farmer's own plot (404 `NOT_FOUND` otherwise, BR-40a), `farmCropId` optional (the plot's most recent GROWING crop), BR-42b `DIARY_NO_ACTIVE_CROP`, BR-258 crop filter.
+   - **FARM category:** `farmCropId` must be absent (422 `VALIDATION_FAILED` naming `body.farmCropId`). `plotId` is optional; when sent it must be the farmer's own plot (404 `NOT_FOUND` for another farmer's or an unknown plot, never 403) and the plot's crop is NOT attached. No crop rule and no BR-258 check.
+   - Both kinds: BR-42c `minutes`, BR-44 workers, BR-267 `activityFields`, BR-268 date/time, photos and notes exactly as before. Nothing is written when any check fails.
+4. **Edit.** Plot, crop and kind are not editable (BR-43). A `PATCH` whose `categoryKey` changes to a category of the other kind is 422 `VALIDATION_FAILED` naming `body.categoryKey`; the check runs only when the category changes. The BR-258 re-check on a changed `subActivityKey` runs only for an entry with a crop.
+5. **Responses.** Every entry shape (list summary, detail, create/update response, admin reads) carries `plotId` (uuid or null), `plotName` (or null), `farmCropId` (uuid or null), `cropName` (`crop_master.name`, or null) and `appliesTo` (`CROP` | `FARM`). Names are read by key at request time, with no soft-delete filter (a historic entry keeps naming its plot and crop).
+6. **Lists.** The farmer's main list (`GET /farmers/me/diary/entries`) and calendar include FARM entries; the `plotId` filter includes FARM entries logged on that plot. New optional list filters: `farmCropId` (one crop's entries — never a FARM entry) and `appliesTo` (`CROP` | `FARM`). The admin farm-records diary read (BR-228, `GET /admin/farmers/{farmerId}/diary[/entries[/{entryId}]]`) includes FARM entries; its scope is decided by the farmer's zone exactly as before (out of scope stays 404 for the farmer, never 403), so a FARM entry with no plot is visible exactly when its farmer is. The admin produce calendar and a crop record's diary count (BR-255) exclude FARM entries (they have no crop record).
+7. **Taxonomy.** Every category in `GET /farmers/me/diary/taxonomy`, `GET /admin/diary/categories` (`categories` and `items`) and the admin category write responses carries `appliesTo`. `POST /admin/diary/categories` accepts optional `appliesTo` (default `CROP`); `PATCH /admin/diary/categories/{key}` changes it only when sent, and refuses `FARM` (422 naming `body.appliesTo`) while any activity of the category has crop links. `POST /admin/diary/activities` accepts optional `category.appliesTo`: the kind of a NEW category (default `CROP`); for an existing category it must equal that category's kind (422 naming `body.category.appliesTo`). BR-258 `cropIds` on an activity of a FARM category: see BR-258 item 8 (422 naming `body.cropIds`).
+8. **Down.** The 0234 Down raises (deletes nothing) while any FARM entry exists.
+
+**Failure mode if unenforced.** Farm-level work (fencing, repairs, livestock) cannot be logged, or is logged against an unrelated crop and pollutes that crop's history and the produce calendar; a farmer with no crop planted can log nothing; a FARM entry quietly picks up a crop, or a crop entry loses its plot; an entry changes kind on edit and silently leaves or joins a crop's history; a farmer files a FARM entry on another farmer's plot.
+
+**Test contract.** (`apps/api/src/modules/farm-diary/farm-diary.test.ts` unit, `apps/api/src/modules/farm-diary/farm-diary.farm-scope.db.test.ts` db)
+- `BR-271a` A FARM activity with no plot and no crop is created (also for a farmer with no plot or crop at all) and reads back with `appliesTo: FARM` and null `plotId`, `plotName`, `farmCropId`, `cropName`; the row stores NULLs.
+- `BR-271b` A FARM activity on the farmer's own plot stores the plot (and its name) but no crop, even when the plot grows one; another farmer's plot is 404 `NOT_FOUND` and writes nothing.
+- `BR-271c` `farmCropId` on a FARM activity is 422 naming `body.farmCropId` and writes nothing.
+- `BR-271d` A CROP activity without `plotId` is 422 naming `body.plotId`; on a plot with no GROWING crop it is still `DIARY_NO_ACTIVE_CROP`; a valid one reads back `appliesTo: CROP` with `cropName`.
+- `BR-271e` The main list, the plot filter and the calendar include FARM entries; keyset paging returns every entry once; `farmCropId` returns only that crop's entries; `appliesTo` filters by kind; the admin produce calendar, its month `activity` count and a crop record's `diaryEntryCount` exclude FARM entries.
+- `BR-271f` An edit moving a FARM entry to a CROP category, or a CROP entry to a FARM category, is 422 naming `body.categoryKey` and changes nothing; a FARM entry edits within its kind.
+- `BR-271g` An admin on-behalf FARM create works under the same rules and writes its audit row; the BR-228 admin read lists FARM entries for an in-zone Farmer Admin and stays 404 out of zone.
+- `BR-271h` Every category in the farmer and admin taxonomies carries `appliesTo` (Maintenance and Livestock `FARM`); admin create defaults to `CROP`; `PATCH` changes it only when sent.
+- `BR-271i` `cropIds` on an activity of a FARM category is 422 naming `body.cropIds` on create, `PATCH` and the bulk create (nothing saved), `[]` is accepted; a CROP category with crop-linked activities cannot become FARM.
+- `BR-271j` The request schemas accept a create body without `plotId`, `appliesTo` on the category bodies and `farmCropId` / `appliesTo` on the list query; the entry response schema accepts the nulls.
+- `BR-271k` Migration 0234 Up makes both columns nullable, adds the CHECK (a crop entry without a plot is refused by the database), marks exactly Maintenance and Livestock FARM and leaves every existing entry row identical; Down restores the old schema when there is no FARM entry and refuses while one exists.
+
+**Open items (not decided by this rule).** (i) The demo seed records diary entries only as crop history, so it gained no FARM entries; its one Maintenance entry on a crop (plum orchard) now uses the CROP activity `water_mgmt.irrigation`. (ii) A database that already ran the earlier demo seed keeps that Maintenance entry as a CROP entry (item 2), and a re-run of the seed adds the irrigation entry beside it.
+
+**On this branch (2026-12-27, web dashboard port):** only the taxonomy side (item 7 and the `cropIds` rules) is implemented. A farmer's entry still needs a plot and a GROWING crop (BR-42b); FARM entries and their list filters are not here.
+
+### BR-274 — The farmer app's dropdown lists are admin-managed master lists; a farmer may type "Other" everywhere except species, and retiring an option never touches a farmer's record
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-10 ("master lists like crop master for the farmer app dropdowns"). Extends BR-47 (livestock), BR-45 (retire, never delete, like the diary taxonomy) |
+| **Status** | DERIVED |
+| **Layer** | Migration `db/migrations/0237_catalog_options.sql` (`catalog_options`, seed, drops 0024's `livestock_animals_species_check`); API `modules/catalog-options/` (admin + farmer routes), `modules/livestock/` (species check) |
+| **Scope** | Track 1 + Track 2 (Farmer app, Admin) |
+
+**Rule.**
+1. **One catalog.** `catalog_options` holds seven lists (`kind`): `LIVESTOCK_SPECIES`, `LIVESTOCK_BREED`, `PLANT_TYPE`, `TOOL`, `EQUIPMENT`, `MACHINERY`, `FUEL_TYPE`. Each option has a `name` (trimmed, 1..120), an optional Tamil `nameTa`, a `sortOrder` (0..100000) and `isActive`.
+2. **Kind / parent / code invariants** (enforced by the database as well as the API). A `LIVESTOCK_BREED` has exactly one parent, which must be a `LIVESTOCK_SPECIES`; no other kind has a parent. A `LIVESTOCK_SPECIES` has a `code` (UPPER_SNAKE, `^[A-Z][A-Z0-9_]{0,39}$`, unique); no other kind has one. `kind`, `parentId` and `code` never change after create. A name is unique within its (kind, parent) ignoring case — the same breed name may exist under two species.
+3. **Who manages it.** Only `admin.catalog_options.manage` (Super Admin, TOHFA Admin): `GET /admin/catalog-options?kind=&parentId=&includeInactive=` (with `usageCount`), `POST /admin/catalog-options`, `PATCH /admin/catalog-options/{id}` (name, nameTa, sortOrder, isActive). There is no delete: retiring is `isActive: false`, and a retired option can be reactivated. Every create and update writes an `audit_log` row (`catalog_options.create` / `catalog_options.update`, entity `catalog_option`, before/after images) in the same transaction. A duplicate name is `409 CONFLICT` (also against a retired option: reactivate it instead). A breed without a species parent, or a `parentId` on any other kind, is `422 VALIDATION_FAILED` on `body.parentId`; a `parentId` filter on a list of a kind with no parent is `422` on `query.parentId`. Sending `kind`, `parentId` or `code` in a PATCH is `422` (the fields do not exist there).
+4. **Species code.** The admin never types a code. A new species' code is derived from its name once at create (accents folded, every run of other characters to `_`, upper case; a name with no Latin letter or digit gives `SPECIES`, one starting with a digit is prefixed `SPECIES_`; cut to 34 characters) and made unique with `_2`, `_3` … against every code, retired species included. Renaming a species changes only its display name, never its code. The five seeded codes `CATTLE`, `BUFFALO`, `GOAT`, `POULTRY`, `SHEEP` are exactly the values the former fixed enum allowed.
+5. **What the farmer sees.** `GET /farmers/me/catalog-options?kind=&parentId=` (`farmer.catalog_options.view`) returns ACTIVE options only, ordered by `sortOrder` then name (breeds listed without `parentId` are grouped by their species' own order). A retired species hides its breeds with it (the breeds keep their own flag). The response is an allow-list: `id, kind, parentId, code, name, nameTa` — no counts, no state, no audit fields.
+6. **"Other" is typed text — except species.** Farmer records hold text, never an id of this table (no foreign key): breed (`livestock_animals.breed`), plant type (`tree_plantings.species_name`), tool / equipment / machinery name (`farm_assets.name`) and fuel type (`farm_assets.fuel_type`) stay free text, so the app fills them from the list or lets the farmer type "Other". Species is the exception: `livestock_animals.species` must be the `code` of an ACTIVE `LIVESTOCK_SPECIES`, checked by the service on create and on a CHANGE of species (farmer and admin on-behalf paths alike); an unknown and a retired code get the same `422 VALIDATION_FAILED` on `body.species`.
+7. **Retire never touches records.** Retiring, renaming or re-ordering an option never updates a farmer record. An animal whose species is retired later stays readable and listable (and filterable by that code), and stays editable as long as its species is not changed (re-sending the stored species is not a change); it cannot be moved TO a retired species.
+8. **Usage count.** `usageCount` (admin list and write responses) is how many live (not soft-deleted) farmer records carry the option's text, ignoring case and surrounding spaces: animals by species code; animals of the breed's species by breed; tree plantings by species name; farm assets of the same category by name; farm assets of any category by fuel type. Animals count whatever their lifecycle status. Computed by one grouped query per list, never per option.
+9. **A species with no special handling.** The API has no species-specific branch (production logs, lifecycle events, health, breeding, feed and housing records accept every species alike), so an admin-added species works on every livestock endpoint exactly as a seeded one.
+
+**Failure mode if unenforced.** A hard-coded list that only a developer can extend; a species code that changes on rename and silently re-labels every animal carrying it; a farmer's record rewritten or orphaned when an admin tidies a list; a breed attached to a plant; an admin-added species rejected by the old database CHECK; a typo species ("COW", "Cattle") stored next to `CATTLE` and splitting every herd count.
+
+**Test contract.** (`apps/api/src/modules/catalog-options/catalog-options.test.ts` unit, `apps/api/src/modules/catalog-options/catalog-options.db.test.ts` db, `apps/api/src/modules/livestock/livestock.test.ts` unit, `apps/api/src/modules/livestock/livestock.species-catalog.db.test.ts` db, `apps/api/src/rbac/rbac.test.ts`)
+- `BR-274` Species code derivation (UPPER_SNAKE, Tamil-only → `SPECIES`, leading digit prefixed, length cap, `_2`/`_3`).
+- `BR-274` Schemas: kind required, `includeInactive` default false, name trimmed 1..120, no `code`/`isActive` on create, PATCH refuses `kind`/`parentId`/`code` and an empty body.
+- `BR-274` Admin service: list passes filters and returns the strict shape with `usageCount`; breed without species parent and parent on a non-breed `422`; duplicate name `409` (ignoring case, also against a retired option, also when the unique index wins a race); same breed name under two species allowed; species code derived, `_2` when taken; sortOrder appended; audit rows on create and update (before/after/changedFields); unknown id `404`; rename of a species keeps its code; retiring a species keeps but hides its breeds.
+- `BR-274` Farmer read: active only, sorted, allow-list keys exactly; breed filter by species; `parentId` on another kind `422`.
+- `BR-274` (db) Seed: species codes equal the former enum, breeds under the right species, every list filled, every species already stored on an animal is an active catalog species; migration Down/Up/Up round-trip (Down restores the old CHECK as `NOT VALID`, Up drops it, re-running Up duplicates nothing and keeps admin edits, Up attaches a touch trigger to `catalog_options` only); table invariants (kind, parent, code, format, uniqueness, immutability, no delete of a species with breeds); create/409/422/audit on PostgreSQL; `usageCount` deltas per list; retire hides from the farmer list, keeps in the admin list, leaves animals untouched; farmer order; HTTP matrix (admin routes: Super/TOHFA Admin only, everyone else `403`, missing `kind` `422`; farmer list: farmer `200`, customer and warehouse admins `403`; anonymous `401`).
+- `BR-274` Livestock: any UPPER_SNAKE code passes the schema, other shapes `422`; seeded and admin-added active species accepted; unknown and retired species `422 body.species` on create (farmer and admin on-behalf) with nothing stored; an animal with a since-retired species stays readable, listable and editable without changing species; changing TO an unknown or retired species `422`.
+- `BR-274` RBAC: `admin.catalog_options.manage` all for SA/TOHFA Admin, none for everyone else; `farmer.catalog_options.view` own for FARMER, view for FARMER_ADMIN, all for SA/TOHFA Admin, none for warehouse admins and customers.
+
+**On this branch (2026-12-27, web dashboard port):** the admin catalog (`/admin/catalog-options`) is implemented. The farmer route `GET /farmers/me/catalog-options`, its permission `farmer.catalog_options.view` and the livestock/machinery form changes are not here.
+
+### BR-290 — The TOHFA Calendar shows, per month, which crops to sow, which are in harvest season and which of the farmer's own plantings are due, computed from the crop master and the farmer's own plantings; crop detail adds stages, today's ceiling and the k-anonymous community count
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-10 ("TOHFA Calendar should also show crop-wise data and we want some more details"); brief 19 (`19-tohfa-calendar-crop-wise-brief.md`), owner decisions T1–T7; D1–D14 pending (recommended defaults implemented) |
+| **Status** | DERIVED |
+| **Layer** | Server (item 1): migration `db/migrations/0245_growth_pattern_perennial.sql`, `apps/api/src/modules/crops/` (`crops.repo.ts` farmer `listCropMaster`, `crops.schema.ts` `farmerCropMasterResponse`, `crops.service.ts`). Mobile (items 2–6): `apps/mobile/src/roles/farmer/screens/dashboard/tohfaCalendarLogic.ts` and the TOHFA Calendar screens |
+| **Scope** | Track 1 (Farmer app) |
+
+**Rule.**
+1. **`isPerennial` (server).** `GET /farmers/me/crop-master` carries `isPerennial: boolean` on every item: `COALESCE(crop_growth_patterns.is_perennial, false)` through the crop's `growth_pattern_key` (true for the `perennial_tree` pattern today; false for a crop with no pattern or a pattern not marked perennial). `is_perennial` is data on the pattern row, not a code constant. Only the boolean is exposed: `growthPatternKey` and the other BR-257 admin-only fields (`family`, `classification`, `variety`, `suitableZones`, `suitableSoils`, `notes`) and `createdByName` never reach the farmer, and the admin crop-master shapes are unchanged. No new endpoint and no new permission: everything else the calendar needs is already readable by a farmer.
+2. **What `season_months` means (D1, pending).** For a non-perennial crop, `season_months` are its sowing months. For a perennial crop they are its harvest season: it has no sowing months and its harvest months are not shifted by `duration_days`. Switch `TOHFA_CALENDAR_DEFAULTS.perennialSeasonIsHarvest` (default true).
+3. **Duration text (D2).** `duration_days` is trimmed and lower-cased and accepted only as `^(\d{1,4})\s*(days?)?$` (one value) or `^(\d{1,4})\s*(-|–|to)\s*(\d{1,4})\s*(days?)?$` (a range), with integers 1–3650 and min ≤ max. Anything else is null ("Days to harvest not set"); it is never guessed.
+4. **Harvest months (D3).** `offset(days) = round(days × 12 / 365)` months; a non-perennial crop's harvest months are every sowing month shifted by every offset from `offset(minDays)` to `offset(maxDays)`, wrapping the year (months 1–12).
+5. **The farmer's own harvest date (D4).** `HARVESTED` → `actualHarvestOn`, else `expectedHarvestOn`; `PLANNED` / `GROWING` → `expectedHarvestOn`, else `plantedOn + minDays` marked estimated, else none; `FAILED` is never shown. A planting is in a month by its `YYYY-MM` date prefix (no time-zone shift). Harvested plantings are kept for `TOHFA_CALENDAR_DEFAULTS.harvestedLookbackDays` (365) days.
+6. **Community figure only as released (T5).** The crop detail shows how many farmers grow the crop only from that crop's own `byCrop` row of the BR-136 summary; when the server withholds it, the screen says not enough farmers yet (naming `minGroupSize`). The phone never derives a withheld figure, never shows `totals` or `other` there, and no new community aggregate (no "harvesting this month") exists.
+
+**Failure mode if unenforced.** The calendar advises a farmer to sow coffee, pepper or orange in their picking months; a "90 - 120 days" or "3 months" text becomes a wrong harvest month; the growth-pattern key or another admin-only crop field leaks to the farmer app; a community count withheld by k-anonymity is rebuilt on the phone from totals, re-identifying a farmer (BR-136).
+
+**Test contract.** (`apps/api/src/modules/crops/crops.perennial.test.ts` unit, `apps/api/src/modules/crops/crops.perennial.db.test.ts` db, `apps/mobile/src/roles/farmer/tests/tohfa_calendar_logic.test.ts`, `tohfa_calendar_crops.test.tsx`, `tohfa_calendar_crop_detail.test.tsx`, `tohfa_calendar_guards.test.ts`)
+- `BR-290a` (unit, mocked repo) The farmer crop-master items carry `isPerennial` (true / false; false when the row does not know, never absent) and `durationDays`, and no `growthPatternKey`, `family`, `variety`, `suitableZones`, `suitableSoils`, `notes` or `createdByName`; the farmer schema requires `isPerennial` and the admin shape does not gain it.
+- `BR-290b` (db) Migration 0245 marks exactly `perennial_tree` perennial; after the crop-detail seed the farmer list marks exactly Avocado, Black Pepper, Cardamom, Coffee, Orange, Passion Fruit, Peach, Pear and Plum `isPerennial: true` and every other crop false; a crop with no pattern, or on a pattern added without the flag, is false; marking another pattern perennial flips its crops (data, not code).
+- `BR-290c` Duration parsing (single values, ranges with `-`, `–`, `to`; null for empty, "3 months", "0 days", reversed ranges, over 3650).
+- `BR-290d` Month offsets and harvest months, with year wrap, perennials under both switch values, 12-month crops, ranges, null durations and bad months.
+- `BR-290e` The farmer's own harvest date (expected, estimated, actual, FAILED hidden, lookback).
+- `BR-290f` The month view for December and June 2026 on the dev crop table, category filtering, `monthRuns` and `shiftYearMonth`.
+- `BR-290g` The calendar screen's month picker, category chips, three sections, errors, refresh and navigation; the community section unchanged.
+- `BR-290h` The crop detail: season strip, stages, prices per grade, community released / not released / unavailable, own plantings; `BR-290h: never derives a withheld community figure`.
+
+**Open owner items.** D1 (the meaning of `season_months`, and the research disputes the stored months of pear, potato and passion fruit, `docs/crop-data-sources.md`), D5–D14 (month-view sections, community on the month view, month range, layout, price rows, colours, names, stages, own plantings, days text) are implemented as the recommended defaults and await the owner. New Crop's `DEFAULT_MATURITY_DAYS = 75` still sets every crop's expected harvest to planted + 75 days instead of the crop's `duration_days` (follow-up, not done here).
+
+**On this branch (2026-12-27, web dashboard port):** only the server field `isPerennial` (item 1) is implemented; the TOHFA Calendar mobile screen is not here.
+
+### BR-229 — An admin reviews farmer-reported pest incidents inside their own scope; a review never edits what the farmer reported
+
+| | |
+|---|---|
+| **Source** | Derived from the implementation (Brief 08 item 5.2). No rule entry existed for it on any branch: the code and tests cite BR-229, rbac.json and the 0202 migration cite BR-223 (*Open contradictions* #41) |
+| **Status** | DERIVED — requires client confirmation |
+| **Layer** | API: `apps/api/src/modules/pest/` (`GET /admin/pest-incidents`, `GET`/`PATCH /admin/pest-incidents/{detectionId}`, `farmer.pest.review`); `db/migrations/0202_pest_admin_review.sql` |
+| **Scope** | Admin |
+
+**Rule.**
+1. **Who and what.** SUPER_ADMIN and TOHFA_ADMIN see every farmer's pest detections; a FARMER_ADMIN sees only those of farmers in their own zone. Warehouse admins, farmers and customers get 403. An out-of-scope detection is absent from the list and is 404 on the detail and the `PATCH`, never 403.
+2. **List.** Newest detection first (`detectedOn`, then `createdAt`, then `id`), cursor-paged, filtered by `status`, `severity`, `zoneId`, `farmerId` and `q` (pest, scientific name, crop, farmer name, TOHFA farmer id). `summary` counts the whole filtered set by status, not the page.
+3. **Review.** `PATCH` may link a `pestLibraryId` (unknown is 422; `null` unlinks), set `status`, `adminRecommendedTreatment` and `adminReviewNote`. Linking fills `scientificName` only when the farmer left it empty. No other farmer-entered field can be sent (strict body).
+4. **Status dates.** Moving to `Resolved` stamps `resolvedAt`; moving away from it clears `resolvedAt` and `resolutionEffective`.
+5. **Audit.** Every review stamps `reviewedBy` and `reviewedAt` and writes one `farmer.pest.review` `audit_log` row (before and after) in the same transaction.
+6. **Static only (BR-38).** The recommendation is text an admin typed; nothing is suggested or scheduled from it.
+
+**Failure mode if unenforced.** A Farmer Admin reads or changes another zone's incidents; an admin's edit silently replaces what the farmer reported; nobody can tell who closed an incident.
+
+**Test contract.** (`apps/api/src/modules/pest/pest.test.ts`, `apps/api/src/rbac/rbac.test.ts`)
+- `BR-229` role refusals, zone-scoped list and summary, out-of-zone 404 on read and write, unknown library id 422, review fields, reviewer stamp and audit row.
+
+### BR-235 — The approved-inputs catalogue is admin-managed: unique codes, a stamped approval, soft delete, an audit row on every write
+
+| | |
+|---|---|
+| **Source** | Derived from the implementation (owner decision 2026-11-25, D11). No rule entry existed for it on any branch: the API contract cites BR-235, the module's first test cites BR-241 (*Open contradictions* #42) |
+| **Status** | DERIVED — requires client confirmation |
+| **Layer** | API: `apps/api/src/modules/inputs/` (`/admin/inputs`; `inputs.catalog.view` to read, `inputs.catalog.manage` to write); `db/migrations/0206_approved_inputs_catalog.sql` |
+| **Scope** | Admin reference data |
+
+**Rule.**
+1. **Status.** An input is `PENDING` (the default), `APPROVED` or `INACTIVE`. Setting `APPROVED` on create or `PATCH` stamps `approvedBy` and `approvedAt`. A rejection is `INACTIVE` with an optional `statusReason`: the server does not require the reason.
+2. **Code.** Stored upper-case and unique, ignoring case, among inputs that are not deleted; a duplicate is 409 `CONFLICT`.
+3. **Read.** `GET /admin/inputs` lists every status, newest first, cursor-paged, filtered by `status`, `category` and `search` (name, code, manufacturer). A deleted input is in no list and is 404.
+4. **Delete.** `DELETE /admin/inputs/{id}` is a soft delete (`deleted_at`); the row is kept.
+5. **Audit.** Create, `PATCH` and delete each write an `audit_log` row (`inputs.create`, `inputs.update`, `inputs.delete`) in the same transaction.
+
+The agronomic fields and the farmer read are BR-304; farmer requests are BR-305.
+
+**Failure mode if unenforced.** Two products share a code; nobody can tell who approved a product; a deleted product takes its history with it.
+
+**Test contract.** (`apps/api/src/modules/inputs/inputs.test.ts`, titled `BR-241`)
+- create, search, approve, delete, the farmer view and the audit rows.
+
+### BR-304 — The approved-input master carries input type, default unit, PHI and N-P-K %; the farmer catalogue shows APPROVED inputs only, through an allow-list
+
+| | |
+|---|---|
+| **Source** | Owner decisions 2026-12-15 (Inputs and Pest data from the Admin side, decisions 1 and 3): N-P-K % on the input master so a farmer log can auto-fill it; no invented default quantities |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/inputs/` (`/admin/inputs`, `/inputs`; `inputs.catalog.view`, `inputs.catalog.manage`); `db/migrations/0255_approved_inputs_agronomy.sql` |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **New fields, all optional.** `inputType` (`FERTILIZER`, `MANURE`, `BIO_INPUT`, `PESTICIDE`, `OTHER`: the `crop_inputs.input_type` set), `defaultUnit` (`KG`, `LITRE`, `GRAM`, `ML`, `BAG`, `TONNE`, `OTHER`: the `crop_inputs.unit` set), `phiDays` (integer 0-365), `nitrogenPct`, `phosphorusPct`, `potassiumPct` (numeric(5,2)). Admin create and `PATCH` accept them (`null` clears on `PATCH`); every admin and farmer response carries them (`null` when unset).
+2. **N-P-K is validated exactly like BR-56.** Each percentage is 0-100 and the three together are at most 100 (the `assertNpkTotal` check of crop inputs). On `PATCH` the total is checked on the values the row will have after the patch (stored values for the fields not sent). A breach is 422 `VALIDATION_FAILED` and nothing is written. The database repeats both checks (`approved_inputs_npk_range_chk`, `approved_inputs_npk_total_chk`).
+3. **Static reference values only (BR-38).** The master stores what an admin typed. The server never derives a quantity, a dose or an N-P-K value from it; the farmer app copies the percentages into a log only when the farmer picks the input, and the quantity starts empty.
+4. **The farmer catalogue is APPROVED only.** `GET /inputs` and `GET /inputs/{id}` return APPROVED, not-deleted rows only, whatever `status` the query asks for; a PENDING or INACTIVE id is 404.
+5. **Allow-list.** The farmer item is built from an explicit list of fields (`PublicInput`), never from the admin row minus some fields. It never carries `referenceNote`, `statusReason`, `supportingDocs`, `approvedBy`, `approvedAt`, `createdBy` or `updatedBy`.
+
+**Failure mode if unenforced.** A farmer log auto-fills N-P-K values that add up to more than 100 % and the NPK contribution screen shows impossible totals; a farmer sees a product that was never approved, or the internal review note and documents of one that was.
+
+**Test contract.** (`apps/api/src/modules/inputs/inputs.agronomy.test.ts`, `inputs.test.ts`)
+- `BR-304a` create and update round-trip the six fields; `null` clears them on `PATCH`.
+- `BR-304b` N+P+K above 100 is 422 on create and on `PATCH` (the patched value plus the stored values); a single value outside 0-100 is 422; nothing is written.
+- `BR-304c` the farmer list and detail return APPROVED rows only, even with `?status=PENDING`.
+- `BR-304d` the farmer item has exactly the allow-listed keys (no `referenceNote`, `statusReason`, `supportingDocs`, `approvedBy`, `createdBy`).
+
+### BR-305 — A farmer can request a missing input; the request is a PENDING catalogue row that only a Super Admin or Tohfa Admin can approve
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (decision 2): a farmer may send a request that creates a Pending row in the master; Super Admin or Tohfa Admin approves it; Farmer Admin only views. "Other" stays allowed as free text in the farmer's own log |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/inputs/` (`POST /inputs/suggestions`, `GET /inputs/suggestions`; new permission `inputs.catalog.suggest`, FARMER `own`); approval stays `PATCH /admin/inputs/{id}` with `inputs.catalog.manage` (SUPER_ADMIN, TOHFA_ADMIN only); `db/migrations/0255_approved_inputs_agronomy.sql` (category and manufacturer nullable while PENDING) |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **What a request is.** `POST /inputs/suggestions {name, inputType?, manufacturer?, composition?, note?}` creates one `approved_inputs` row with `status = 'PENDING'`, `created_by` = the farmer's user id, `approved_by` NULL, and the farmer's `note` in `reference_note`. Status is forced: a body cannot ask for APPROVED (`.strict()`, unknown keys are 422).
+2. **The code is generated.** `REQ-` followed by 8 upper-case hex characters, unique among live inputs (case-insensitive, the existing `uq_approved_inputs_code`); a collision re-picks, at most 5 attempts, then 409 `CONFLICT`. The admin may change the code when approving.
+3. **No duplicates.** A live input (any status) with the same name, ignoring case and surrounding spaces, makes the request 409 `CONFLICT`: the farmer picks the existing one, or waits for the pending one.
+4. **Incomplete until approved.** A PENDING row may lack `category` and `manufacturer`; an APPROVED or INACTIVE row must have both. Approving (or rejecting to INACTIVE) a row that still lacks either is 422 `VALIDATION_FAILED` on the missing field (and the database refuses it: `approved_inputs_complete_unless_pending_chk`).
+5. **Who decides.** Approve = `PATCH /admin/inputs/{id} {status: 'APPROVED'}`; reject = `{status: 'INACTIVE', statusReason}`. Both need `inputs.catalog.manage` (SUPER_ADMIN, TOHFA_ADMIN); a Farmer Admin or Farmer gets 403. A Farmer Admin sees requests through `GET /admin/inputs?status=PENDING` (`inputs.catalog.view`, view). Every create (including the farmer's request) and every admin change writes an `audit_log` row in the same transaction (`inputs.suggest`, `inputs.update`).
+6. **The farmer sees only their own requests.** `GET /inputs/suggestions` lists the requests whose `created_by` is the caller (another farmer's requests are never listed, an empty list is not an error), each with `id, code, name, inputType, status, createdAt` only: no admin reason, note or documents. A request stays out of `GET /inputs` until it is APPROVED (BR-304 rule 4).
+7. **No rate limit.** No other farmer write is rate-limited, so neither is this one; the duplicate rule bounds repeats.
+
+**Failure mode if unenforced.** A farmer publishes an unvetted product into every farmer's catalogue; an elected Farmer Admin approves a product the platform never reviewed; the farmer reads the admin's internal rejection reason.
+
+**Test contract.** (`apps/api/src/modules/inputs/inputs.suggestions.test.ts`)
+- `BR-305a` a farmer request creates a PENDING row with `created_by` = the farmer and a `REQ-` code, and it is listed by `GET /admin/inputs?status=PENDING` (Farmer Admin too) and not by `GET /inputs`.
+- `BR-305b` a farmer and a Farmer Admin get 403 on `PATCH /admin/inputs/{id}`; Tohfa Admin approves; approving without category or manufacturer is 422.
+- `BR-305c` a duplicate name (case-insensitive) is 409; an unknown body key (`status`) is 422.
+- `BR-305d` `GET /inputs/suggestions` returns only the caller's requests with the allow-listed keys; an admin or customer token gets 403 on both suggestion routes.
+- `BR-305e` the request writes an `inputs.suggest` audit row in the same transaction.
+
+### BR-306 — Application methods and input purposes are admin-managed catalog options
+
+| | |
+|---|---|
+| **Source** | Inputs and Pest data from the Admin side, section 5.1 (owner approved 2026-12-15): application methods and purposes become admin-managed lists using the existing `catalog_options` pattern (BR-274) |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/catalog-options/` (`/admin/catalog-options`, `/farmers/me/catalog-options`); `db/migrations/0256_catalog_options_input_kinds.sql`, `0257_catalog_options_input_seed.sql` |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **Two new kinds.** `APPLICATION_METHOD` and `INPUT_PURPOSE` join the BR-274 kinds, with every BR-274 rule (list, create, rename, re-order, retire with `isActive: false`, no hard delete, audit row in the same transaction, `admin.catalog_options.manage` to write, `farmer.catalog_options.view` to read active options).
+2. **What the farmer record stores.** `crop_inputs.application_method` stores the method's name as text (what the app sends today), so `APPLICATION_METHOD` has no code, like `TOOL`. `crop_inputs.purpose` stores a stable code (BR-56k), so `INPUT_PURPOSE` is coded like `LIVESTOCK_SPECIES`: the code is derived from the name once at create time (UPPER_SNAKE, `_2`, `_3` on a clash within the kind), never changes, and a rename changes the label only. Codes are unique per kind (`uq_catalog_options_kind_code`), not across kinds.
+3. **Nothing lost.** Migration 0257 seeds exactly the values the farmer app had typed in: methods Drench, Foliar spray, Drip irrigation, Soil incorporation, Broadcasting, Root drench; purposes GENERAL_NUTRITION, PEST_PREVENTION, DISEASE_CONTROL, SOIL_FERTILITY, FLOWERING_BOOSTER with their English labels. Re-running it changes nothing.
+4. **Usage counts.** A method counts live `crop_inputs` rows whose `application_method` equals its name (case and spaces ignored); a purpose counts live rows whose `purpose` equals its code.
+5. **Free text stays valid.** A farmer log is not validated against the list (BR-274: farmer records hold text, never an id here). Retiring an option hides it from the farmer picker and never touches stored logs.
+
+**Failure mode if unenforced.** The farmer app keeps lists only a developer can change; renaming a purpose changes the meaning of every stored log; a purpose code collides with a species code and cannot be created.
+
+**Test contract.** (`apps/api/src/modules/catalog-options/catalog-options.input-kinds.test.ts`)
+- `BR-306a` the farmer endpoint returns the seeded methods and purposes (active only, in sort order), purposes with their codes, methods with `code: null`.
+- `BR-306b` creating a purpose derives an immutable code; creating a method stores no code; a purpose code equal to an existing species code is allowed.
+- `BR-306c` retiring an option hides it from the farmer list and keeps it in the admin list with `includeInactive=true`.
+- `BR-306d` usage counts match `crop_inputs` rows by name (methods) and by code (purposes).
+
+**On this branch (2026-12-27, web dashboard port):** the two kinds, their codes and the admin routes are implemented; the farmer route is not here (BR-274).
+
+### BR-307 — An admin sets static reference values per crop (ideal soil pH range, recommended N, P, K in kg per hectare); the farmer sees them for their own planting, and nothing else from the crop master
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (decision 6): per-crop reference values set by the admin, shown to the farmer next to what they applied; static numbers, no automatic advice. Coordinator 2026-12-15: the farmer Log Fertigation "REFERENCE" card shows Ideal pH and N/P/K **kg/ha**, and is shown before anything is logged, so the values are per hectare and readable per planting |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/crops/` (`GET`/`PUT /admin/crop-master/{id}/reference-values`, `admin.crop_taxonomy.manage`); `apps/api/src/modules/crop-inputs/` (`GET /farmers/me/crops/{farmCropId}/reference-values`, and `reference` + `plotAreaAcres` on `GET /farmers/me/crops/{farmCropId}/npk-contribution`, both `farmer.crop_input.manage_own`); `db/migrations/0258_crop_reference_values.sql` |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **The values.** One optional row per crop: `soilPhMin`, `soilPhMax` (one decimal, 0-14, `min <= max`, both set or both null), `nKgPerHa`, `pKgPerHa`, `kKgPerHa` (>= 0, two decimals, at most 999999.99), `note` (at most 2000 characters). Anything else is 422 `VALIDATION_FAILED`, and the database repeats the checks.
+2. **Unit.** N, P and K are **kg of nutrient per hectare for one crop cycle** (the farmer card is labelled kg/ha). This is NOT the basis of the NPK contribution totals, which stay kg of nutrient applied to the whole planting (quantity converted to kg times the nutrient %), and plot area is recorded in acres (`plots.area_acres`). The NPK response adds that area as `plotAreaAcres` (null when not recorded) so the app can label both honestly; the server does not convert, compare or judge them.
+3. **Admin write.** `PUT /admin/crop-master/{id}/reference-values` replaces the whole set (every field present, `null` to clear) and upserts the row; `GET` returns the set, all nulls when none was saved. A missing or deleted crop is 404. Both need `admin.crop_taxonomy.manage` (SUPER_ADMIN, TOHFA_ADMIN). The upsert and its `crop_master.reference_values.set` `audit_log` row (before and after) are written in one transaction.
+4. **Farmer read, own planting only.** The farmer reads the values of the crop of their OWN planting, before or after logging anything: `GET /farmers/me/crops/{farmCropId}/reference-values` returns `{farmCropId, cropId, reference}`, and the NPK contribution of the same planting carries the same `reference` block. A `farmCropId` on someone else's farm (or unknown) is 404. `reference` is `null` when the crop has no saved values or all of them are null. The block carries exactly `soilPhMin, soilPhMax, nKgPerHa, pKgPerHa, kKgPerHa, note`: never `updatedBy` or timestamps.
+5. **Reference values are farmer-visible; nothing else from the admin crop record is.** BR-257 still holds: `GET /farmers/me/crop-master` and every other farmer path carry none of the admin crop fields and none of these values.
+6. **Static only (BR-38).** No status, warning, deficit, recommendation or "apply more" message is computed from these numbers on the server.
+
+**Failure mode if unenforced.** A farmer compares kg on their plot with a number in another unit and over- or under-applies; an inverted pH range is published; the farmer app receives admin-only crop data; the server starts issuing automatic advice the client has not approved.
+
+**Test contract.** (`apps/api/src/modules/crops/crop-reference-values.test.ts`, `apps/api/src/modules/crop-inputs/crop-inputs.test.ts`)
+- `BR-307a` PUT then GET round-trips the values; PUT with all nulls clears them; GET for a crop without values returns nulls; unknown crop is 404.
+- `BR-307b` pH min above max, pH above 14, one pH without the other, a negative N are 422 and nothing is written.
+- `BR-307c` a Farmer Admin and a farmer get 403 on both admin routes; the PUT writes its audit row in the same transaction.
+- `BR-307d` the NPK contribution of the farmer's own planting carries `reference` with exactly the six keys and `plotAreaAcres`; `reference` is null without values; another farmer's planting is 404.
+- `BR-307f` `GET /farmers/me/crops/{farmCropId}/reference-values` returns `{farmCropId, cropId, reference}` with exactly the six reference keys for the farmer's own planting (also when nothing is logged), `reference: null` without values, 404 for another farmer's planting, 403 for an admin token.
+- `BR-307e` `GET /farmers/me/crop-master` carries no reference values.
+
+**On this branch (2026-12-27, web dashboard port):** the admin `GET`/`PUT /admin/crop-master/{id}/reference-values` are implemented; the farmer read for their own planting is not here.
+
+### BR-308 — Pest library entries are edited and retired, never deleted; the crop link is a real reference to the crop master, and the old crop-name list is kept in step with it
+
+| | |
+|---|---|
+| **Source** | Inputs and Pest data from the Admin side, section 5.3 (owner approved 2026-12-15): pests get edit and retire; the crop link moves from free text to the crop master; existing text is matched by name |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/pest/` (`GET`/`POST /admin/pest-library`, `GET`/`PATCH /admin/pest-library/{id}`, `pest.library.view` / `pest.library.manage`; farmer `GET /pest-library`, `GET /pest-library/{id}`, `pest_library.view`); `db/migrations/0259_pest_library_retire_and_crop_links.sql` |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **Edit.** `PATCH /admin/pest-library/{id}` changes any field of the entry (`null` clears an optional one); a name another entry already has (ignoring case) is 409 `CONFLICT`; an unknown id is 404. No `DELETE` exists.
+2. **Retire.** `isActive: false` retires the entry, `true` reactivates it. A retired entry is not listed by `GET /pest-library` and `GET /pest-library/{id}` is 404 for it; the admin list shows it only with `includeInactive=true`, and the admin detail always shows it. Farmer detections and treatment logs that reference it are untouched.
+3. **The crop link.** `pest_library_crops (pest_library_id, crop_id)` is the link. Create and `PATCH` accept `cropIds` (crop master ids, not deleted, else 422 `VALIDATION_FAILED`); the service replaces the links and rewrites `pest_library.crops` (text[]) to the linked crops' names in name order, in the same transaction. A request that sends the legacy `crops` names instead links every name that matches a crop master name (case-insensitive) and stores the names as sent. Sending both is 422.
+4. **Compatibility.** `crops` stays on every response (the names), and every response gains `cropIds`. `GET /pest-library?crop=<name>` matches an entry linked to a crop of that name OR whose `crops` text holds the name (case-insensitive), so it works for linked and legacy entries.
+5. **Backfill.** Migration 0259 links every existing `crops` name that matches a crop master name (case-insensitive, trimmed). Unmatched names stay in the text only.
+6. **Audit.** Create and `PATCH` write an `audit_log` row (`pest.library.manage` create / `pest.library.update`, before and after, links included) in the same transaction.
+7. **Static only (BR-38).** The library stays admin-written reference text; nothing is suggested from it.
+
+**Failure mode if unenforced.** A mistyped pest can never be corrected; deleting an entry orphans farmer records; crop names drift from the crop master so the farmer's crop filter misses entries; the text list and the links disagree.
+
+**Test contract.** (`apps/api/src/modules/pest/pest.library-admin.test.ts`)
+- `BR-308a` PATCH edits fields and writes the audit row; duplicate name 409; unknown id 404.
+- `BR-308b` a retired entry disappears from the farmer list and detail (404) and stays in the admin detail and in the admin list with `includeInactive=true`; reactivation brings it back.
+- `BR-308c` `cropIds` replaces the links and rewrites `crops` to the crop names; an unknown crop id is 422; `crops` names link by name; both together are 422.
+- `BR-308d` `?crop=` matches by linked crop name and by legacy text.
+
+### BR-309 — Treatment guides store the linked input, growing stage, frequency and restrictions; guides are edited and retired; the farmer reads the active guides of an active pest
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (decision 5): store all four Add Guide form fields the server lacked (owner rule: never remove a field); report section 5.3: guides get edit and retire |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/pest/` (`GET`/`POST /admin/treatment-guides`, `PATCH /admin/treatment-guides/{id}`, `pest.library.view` / `pest.library.manage`; farmer `GET /pest-library/{id}/treatment-guides`, `pest_library.view`); `db/migrations/0260_treatment_guides_fields.sql` |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **Four more fields.** `inputId` (an approved-input id, not deleted, else 422), `growingStage` (1-120 characters), `frequency` (1-200), `restrictions` (1-1000), all optional. Create stores them, `PATCH` changes them (`null` clears), every response carries them.
+2. **Edit and retire.** `PATCH /admin/treatment-guides/{id}` changes any field; `isActive: false` retires (no delete). An unknown id is 404. The admin list shows retired guides only with `includeInactive=true`. Create and `PATCH` write an `audit_log` row in the same transaction.
+3. **Farmer read.** `GET /pest-library/{id}/treatment-guides` returns the ACTIVE guides of an ACTIVE pest (a retired or unknown pest is 404), each built from an allow-list: no `createdBy`, `updatedBy` or `isActive`. The linked input is shown as `inputId` and `inputName`, and `inputName` is null unless that input is APPROVED (BR-304 rule 4).
+4. **Static only (BR-38).** Frequency and restrictions are text an admin wrote; nothing schedules a treatment, creates a reminder or suggests a guide from them.
+
+**Failure mode if unenforced.** What the admin typed on the Add Guide form is silently thrown away; a wrong guide can never be corrected or withdrawn; the farmer app sees admin user ids or a pending product's name.
+
+**Test contract.** (`apps/api/src/modules/pest/pest.guides-weather-admin.test.ts`)
+- `BR-309a` the four fields round-trip on create, list and PATCH; an unknown `inputId` is 422.
+- `BR-309b` PATCH `isActive: false` hides the guide from the farmer endpoint and from the default admin list; audit rows written.
+- `BR-309c` the farmer endpoint returns active guides of an active pest with the allow-listed keys only; a retired pest is 404; `inputName` is null for a non-approved input.
+
+### BR-310 — Admins write weather risk notes (static advisories); the farmer sees active notes inside their validity window only
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (decision 4): weather notes written by admins, static only (BR-38 forbids computed risk) |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/pest/` (`GET`/`POST /admin/weather-risk-notes`, `PATCH /admin/weather-risk-notes/{id}`, `pest.library.manage`; farmer `GET /weather-risk-notes`, `pest_library.view`); `db/migrations/0261_weather_risk_notes_active.sql` |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **Write.** `POST /admin/weather-risk-notes {region, note, riskLevel?, validFrom?, validUntil?}` creates a note (`created_by` = the admin); `PATCH /admin/weather-risk-notes/{id}` changes any field (`null` clears an optional one) and `isActive: false` retires it (no delete). `validFrom` after `validUntil` (after the patch is applied) is 422 `VALIDATION_FAILED`. Unknown id 404. Each write has its `audit_log` row in the same transaction.
+2. **Admin list.** `GET /admin/weather-risk-notes` lists every note, retired and expired included, newest first, with `isActive`, `createdBy`, `updatedBy`.
+3. **Farmer list.** `GET /weather-risk-notes` lists notes that are active AND inside their window (a null bound is open; both bounds inclusive, in the server's current date). The farmer item carries `id, region, note, riskLevel, validFrom, validUntil, createdAt, updatedAt`: never `createdBy`, `updatedBy` or `isActive`.
+4. **Static only (BR-38).** A note is text an admin typed. Nothing generates, schedules or computes a note, a risk level or a validity window, and nothing is linked to a live weather feed.
+
+**Failure mode if unenforced.** Weather notes can only be written by a developer in SQL; a withdrawn warning keeps showing to every farmer; admin user ids reach the farmer app.
+
+**Test contract.** (`apps/api/src/modules/pest/pest.guides-weather-admin.test.ts`)
+- `BR-310a` admin create and PATCH round-trip; an inverted window is 422; audit rows written; a farmer gets 403 on the admin routes.
+- `BR-310b` the farmer list shows an active in-window note and hides a retired one, an expired one and a future one; the farmer item has the allow-listed keys only.
+
+### BR-311 — A farmer may set a next application date on a crop input record; it is farmer-set only, and "pending" lists the latest dated record per input
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-16: the farmer sets the next application date of an input when logging it, and the app lists what is still pending |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/crop-inputs/` (`POST`/`PATCH /farmers/me/crops/{farmCropId}/inputs`, `GET /farmers/me/crop-inputs?nextDue=pending`, all `farmer.crop_input.manage_own`); `db/migrations/0262_crop_inputs_next_application_date.sql` |
+| **Scope** | Track 1 (Farmer app) |
+
+**Rule.**
+1. **Field.** `nextApplicationDate` (`YYYY-MM-DD` real calendar date, or `null`) is accepted on create and PATCH (`null` clears it) and returned by every crop-input response shape: the single record, the per-crop list and the farm-wide list. Absent on create means `null`.
+2. **Not before the applied date.** The date must be on or after the applied date. On PATCH it is judged against the applied date the row will have AFTER the patch (so moving `appliedOn` past a stored date is also refused). A violation is 422 `VALIDATION_FAILED` and nothing is written. The same date is allowed. The column carries a CHECK that repeats this.
+3. **Pending list.** `GET /farmers/me/crop-inputs?nextDue=pending` returns the caller's own live (not deleted) rows with a non-null `nextApplicationDate` that are NOT superseded, ordered by `nextApplicationDate` ascending then `id`. Superseded = another live row of the same `farm_crop_id` with the same `lower(trim(input_name))` and a strictly later `appliedOn`. Overdue rows (date in the past) are included: the server neither hides nor labels them. It combines with `inputType`, `from` and `to` (which bound `appliedOn`) and pages with a cursor of its own; a cursor from the default list (or the reverse) is 422. Another farmer's rows are never returned (empty page, not 403).
+4. **Farmer-set only (BR-38).** The server never creates, computes or suggests a date: no default from a treatment interval or product, and editing other fields never fills it in. It sends no reminder from it.
+
+**Failure mode if unenforced.** A date before the application reaches the app as an impossible reminder; a re-applied input keeps showing the old date as pending; one farmer's reminders reach another; the server quietly invents schedules the client said must be manual.
+
+**Test contract.** (`apps/api/src/modules/crop-inputs/crop-inputs.test.ts`)
+- `BR-311a` create stores the date as sent, absent or null reads back null on create, get and both lists; the schema takes a real calendar date or null on create and PATCH; PATCH sets, changes and clears it.
+- `BR-311b` a date before the applied date is 422 on create and on PATCH (judged after the patch, in all combinations) and nothing is written; the database CHECK refuses it too.
+- `BR-311c` `nextDue=pending` lists own live dated rows soonest first then id, overdue included, superseded and deleted rows excluded, other farmers' rows never, with the other filters and its own cursor; only `nextDue=pending` is accepted.
+- `BR-311d` the server never creates or suggests a date.
+
+**On this branch (2026-12-27, web dashboard port):** only the column and its CHECK (migration 0262) are here. The API fields and `nextDue=pending` are NOT implemented: `crop-inputs` was left as it was, because no Super Admin screen calls it.
+
+### BR-312 — The admin Inputs & Pest home shows exact counts and the latest rows from two read-only summary endpoints
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-16: wire the admin "Inputs & Pest Management" home to real data without changing its design |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/inputs/` (`GET /admin/inputs/summary`, `inputs.catalog.view`) and `apps/api/src/modules/pest/` (`GET /admin/pest-library/summary`, `pest.library.view`); no migration |
+| **Scope** | Admin (mobile) |
+
+**Rule.**
+1. **Exact counts.** `GET /admin/inputs/summary` returns `total` (every live, not-deleted `approved_inputs` row of any status), `approved`, `pending` and `inactive` as integers counted in SQL, never from a limited page. `approved + pending + inactive = total`. `inactive` is the `INACTIVE` status only: an input has no expiry date, so nothing is inferred from time.
+2. **Latest rows.** `recent` is the two live rows with the newest `updated_at` (then `id`), each carrying only `id, code, name, status, updatedAt`; `latestPending` is the newest live `PENDING` row (`id, name, createdAt`) or null. Deleted rows are in no count and no list.
+3. **Pest side.** `GET /admin/pest-library/summary` returns `pests` (active `pest_library` rows), `guides` (active `treatment_guides` rows) and `recentPests` (two active pests, newest `updated_at`, else `created_at`, each `id, name, category, riskLevel, cropCount, updatedAt`). Retired entries are counted and listed nowhere.
+4. **Read-only and gated.** Both are GET, write no row and no audit row, and use the existing view permissions. Both responses are strict allow-lists: an admin-only column cannot ride along. `/summary` is registered before `/:id`.
+
+**Failure mode if unenforced.** The home shows totals capped at a page size, retired or deleted rows inflate the cards, or a request to `/summary` is read as an id and fails with 422.
+
+**Test contract.** (`apps/api/src/modules/inputs/inputs.summary.test.ts`, `apps/api/src/modules/pest/pest.summary.test.ts`)
+- `BR-312a` the service returns the repo counts and rows unchanged and they satisfy the response schema.
+- `BR-312b` the inputs response schema is strict (a stray key, `referenceNote` or a fractional count is refused).
+- `BR-312c` the inputs `/summary` route comes before `/:id`.
+- `BR-312d` against a database: counts by status, deleted rows excluded, two latest by `updated_at`, `latestPending` is the newest pending.
+- `BR-312e` a customer gets 403 and no token 401 on the inputs summary.
+- `BR-312f`-`BR-312h` pest service, strict schema and route order.
+- `BR-312i` only active pests and guides are counted; the two latest active pests are listed newest first.
+- `BR-312j` a customer gets 403 and no token 401 on the pest summary.
+
+### BR-280 — Market pricing lists join crop category metadata, filter by categoryId, and page with opaque keyset cursors
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-10 (Market & Pricing; brief 18 `18-market-pricing-brief.md` S1, owner decision D18 pending confirmation) |
+| **Status** | DERIVED |
+| **Layer** | `apps/api/src/modules/pricing/` (`pricing.schema.ts`, `pricing.repo.ts`, `pricing.service.ts`), `apps/api/src/http/keysetCursor.ts` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. `GET /fair-prices`, `GET /fair-prices/history`, and `GET /retail-prices` join `crop_master` → `categories` and include `categoryId`, `categorySlug`, and `categoryName` on each item (`FairPrice` / `RetailPrice`), plus signed `imageUrl` and `iconKey` on `FairPrice`.
+2. `GET /fair-prices` and `GET /retail-prices` accept optional `categoryId` (UUID, else `422 VALIDATION_FAILED`).
+3. All three list endpoints use opaque base64url keyset cursors (`CURSOR_TAGS.pricingFair`, `CURSOR_TAGS.pricingRetail`, `CURSOR_TAGS.pricingHistory`) matching their exact SQL `ORDER BY` (`(cm.name ASC, grade ASC, id DESC)` or `(effective_from DESC, id DESC)`). Passing a raw UUID or cursor from another list returns `422 VALIDATION_FAILED` on `query.cursor`.
+
+**Failure mode if unenforced.** The admin price screens cannot group or filter ceilings by category, so the Super Admin scrolls every crop to find one; a page cursor that does not match the sort order skips or repeats ceilings between pages, so a crop silently disappears from the list and is never re-priced; a cursor from another list is accepted and returns the wrong page instead of an error.
+
+**Test contract.** (`pricing.lists.test.ts`, `pricing.lists.db.test.ts`)
+- `BR-280a` `listFairPrices` and `listRetailPrices` include `categoryId`, `categorySlug`, `categoryName`.
+- `BR-280b` `?categoryId=` filters rows and rejects non-UUID with `422`.
+- `BR-280c` 45 ceilings walked at `limit=20` across random UUIDs (and 25 history rows at `limit=10`) return every row exactly once in deterministic order.
+- `BR-280d` Malformed `cursor` returns `422 VALIDATION_FAILED` (`errors['query.cursor']`).
+- `BR-280e` `effectiveOn` selects the window active on that date.
+
+---
+
+### BR-281 — Bulk fair price preview & apply uses crop.supportedGrades, exact integer percentage rounding, configurable bounds, and full auditability
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-10 (Market & Pricing bulk update; brief 18 `18-market-pricing-brief.md` S2 and fix brief 20, owner decisions D1–D11, D16–D17, D19 pending confirmation) |
+| **Status** | DERIVED |
+| **Layer** | Migration `db/migrations/0240_pricing_bulk_config.sql`; `@tohfa/shared-types` `applyPercentChange`; `system-config.service.ts`; `apps/api/src/modules/pricing/` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Exact integer percentage math (`BR-281a`).** `applyPercentChange(money, percentHundredths, roundingPaise)` computes half-up rounding in `BigInt` paise and clamps to a minimum of `roundingPaise` (`> 0`).
+2. **Configurable bounds & rounding (D2, D3, D19).** `system_config` keys `pricing.bulk_rounding_paise` (`{1, 50, 100}`, default `100`), `pricing.bulk_max_increase_pct` (whole integer `1..100`, default `100`), and `pricing.bulk_max_decrease_pct` (whole integer `1..100`, default `50`) are editable in `EDITABLE_BUSINESS_KEYS`.
+3. **Preview (`POST /fair-prices/bulk/preview`).** Active crops × sellable `crop.supportedGrades` (`GRADE_1`..`GRADE_3`, never `REJECT`), ordered by `categories.sort_order`, `crop_master.name`, `grade`. Computes percent ceilings with optional manual overrides, flags `READY` / `NO_BASIS` / `SAME_DATE_EXISTS` / `SCHEDULED_CONFLICT`, and reports `warnings`: `retailAbove`, `listingsAbove`, and `customerPriceFollows`.
+4. **Apply (`POST /fair-prices/bulk`).** Super Admin only (`BR-08`), atomic transaction, idempotent (`Idempotency-Key`), refuses `REJECT` (422), past `effectiveFrom` (`< getTodayKolkata()` with `PRICING_ALLOW_PAST_EFFECTIVE_DATE = false`, also on single `POST /fair-prices`) with 422, inactive/unknown crop with 422, server-recomputed `PERCENT` mismatch with 422, stale `basisFairPriceId` with 409, and same-date/future scheduled conflicts with 409. Writes per-item `before`/`after` audit rows plus one `fair_price_batch` summary row and returns `batchId`, `applied`, `items`, and `affectedRetailPrices` (`BR-09b`).
+5. **The percentage is always rechecked (`BR-281i`).** Each item's source is `item.source`, else `PERCENT` when `mode` is `PERCENT`, else `MANUAL`. `percentHundredths` (integer hundredths of a percent) is required and bound-checked whenever any item's source is `PERCENT`, whatever `mode` says, and every `PERCENT` item is recomputed on the server. The audit `after.source` is that same effective source.
+6. **Apply reports every bad row (`BR-281j`).** All rows are checked before anything is written. If any row has a validation error (unknown or inactive crop, unsupported grade, `PERCENT` mismatch, no basis for a percentage, past date, bad price), the answer is one `422` with every such row; otherwise, if any row conflicts (`SAME_DATE_EXISTS`, `SCHEDULED_CONFLICT`, `STALE_BASIS`), one `409` with every conflicting row. Both carry the RFC 9457 `errors` map keyed `body.items.<i>.<field>` and `meta.errors`; `meta.reason` stays the first row's reason. Nothing is written after a failed apply. The repo methods behind these checks are required, so a repo cannot silently skip them.
+7. **The preview body is strict (`BR-281k`).** Unknown keys (top level, `filter`, override) are `422`; at most 20 `categoryIds`, 500 `cropIds` and 500 `overrides`; `percentHundredths` is an integer. Every override must match a preview row: an override for an unknown or inactive crop, an unsupported grade, a crop outside the filter, or a duplicate is `422` in the `errors` map (`body.overrides.<i>.cropId`), never silently ignored. The apply body stays non-strict for older clients.
+8. **No signed URL on writes (`BR-281l`).** `POST /fair-prices` and the `POST /fair-prices/bulk` items return `imageUrl: null`, also on an idempotent replay, and the image signer is not called on a write; the GET lists and the preview keep the crop-master picture.
+9. **Single `POST /fair-prices` refuses `0.00` and sub-paise prices** with `422` on `body.ceilingPrice` (formerly `0` hit the database check as a `500`, and `1.005` was silently rounded by `numeric(12,2)`).
+
+**Failure mode if unenforced.** A phone sends a ceiling labelled "−10 %" that is really −15 % and the server stores it, because the percentage was only rechecked when `mode` said so; an apply that fails on its first bad row hides every other bad row, so the admin fixes one row per attempt; a preview silently ignores a typo'd override, so the admin approves a price they never saw; a half-applied batch, or an audit row for a batch that rolled back, leaves ceilings that nobody can reconcile; a stale signed picture URL is replayed from the idempotency record and breaks.
+
+**Test contract.** (`pricing.percent.test.ts`, `pricing.bulk.test.ts` unit with a mocked repo, `pricing.bulk.db.test.ts` db)
+- `BR-281a` Exact rounding, clamp, non-integer errors, and near-limit `BigInt` precision.
+- `BR-281b` / `BR-281c` / `BR-281d` Preview crop/grade scope, bounds, overrides, status flags, retail/listing/customer warnings; rows ordered by category `sort_order`, crop name, grade; `UNCHANGED` when rounding gives the same price, not counted as ready; a soft-deleted listing is not counted in `listingsAbove`.
+- `BR-281e` / `BR-281f` / `BR-281g` Apply past-date & `REJECT` 422, unknown/inactive crop 422, same-day, scheduled & stale basis 409, `PERCENT` mismatch 422, before/after + batch audit rows, idempotent replay writes once (row and audit counts); `fair_prices` and `audit_log` counts unchanged after a failed apply (past date, same date, scheduled, stale basis, `PERCENT` mismatch, `REJECT`, unknown crop); single `POST /fair-prices` refuses `0.00` and `1.005` with 422.
+- `BR-281h` `system_config` override validation & live effect on preview; fallback bounds when the config rows are missing.
+- `BR-281i` A `PERCENT` item with a wrong price and no `mode` is 422 on `body.items.<i>.ceilingPrice`; a `PERCENT` item without `percentHundredths` is 422 on `body.percentHundredths`; `mode: MANUAL` with a `PERCENT` item is still rechecked.
+- `BR-281j` A batch with an unknown crop, a same-date row and a stale-basis row is 422 first (`body.items.1.cropId`); with the crop fixed, one 409 lists both conflicting rows in `errors` and `meta.errors` (with `reason`); `createFairPrice` is never called.
+- `BR-281k` Unknown keys, 21 categoryIds / 501 cropIds / 501 overrides, a non-integer percentage, an unmatched override and a duplicate override are all 422 with an `errors` map.
+- `BR-281l` Single and bulk writes, and their replays, return `imageUrl: null`; the signer is not called on a write.
+
+---
+
+### BR-282 — Price windows expire inclusively at the end of effective_to
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-10 (Market & Pricing; brief 18 `18-market-pricing-brief.md` S3 and fix brief 20 F1, F11) |
+| **Status** | DERIVED |
+| **Layer** | Migration `db/migrations/0241_price_window_inclusive_end.sql` (`fair_prices_range_chk`, `retail_prices_range_chk`, `fair_prices_no_overlap`); `apps/api/src/modules/pricing/` (`pricing.service.ts` `getTodayKolkata`, 409 mapping), `apps/api/src/modules/catalog/catalog.repo.ts`, `cart/cart.repo.ts`, `sales/sales.repo.ts` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. Because closing an old `fair_prices` or `retail_prices` window sets `effective_to = newEffectiveFrom - 1 day`, `effective_to` is the last day in force: the closing window remains active throughout its `effective_to` date. Catalog, cart, and sales queries check `(effective_to IS NULL OR effective_to >= today)`.
+2. A price window may be one day long (`effective_to = effective_from`); a new window may start the day after the current one started. The database rules use the same inclusive meaning (`effective_to >= effective_from`, and the fair-price overlap guard on `daterange(effective_from, effective_to, '[]')`). A same-date window (`SAME_DATE_EXISTS` in bulk, `CONFLICT` on single and retail), a window before a scheduled later one, and a race lost to a concurrent write (`23505` / `23P01` / `23514`) are `409 CONFLICT`, never `500`; `23503` is `422`.
+3. The active-today check uses the Asia/Kolkata day. "Today" for every price-window reader (catalog, cart, sales, pricing, counter-offers) is `getTodayKolkata()` from `pricing.service.ts` (listings use their identical `listings.service.ts` copy), passed to SQL as a bound `date` parameter; never `CURRENT_DATE` or `now()::date`, which are the database session's (UTC) day.
+
+**Failure mode if unenforced.** On the last day of a window the old price vanishes a day early and the catalog falls back to a wrong price; "apply today, then set tomorrow" fails with a `500` because the one-day window breaks the database check; and if any reader uses the database's UTC day, then between 00:00 and 05:30 IST after every price change the catalog and cart still show (and the cart charges) yesterday's price while sales and the pricing screens already use the new one: the customer sees a different price from sales for 5.5 hours after each change.
+
+**Test contract.** (`pricing.window-expiry.db.test.ts`, `pricing.window-oneday.db.test.ts`, `pricing.window-ist-today.db.test.ts` db; `pricing.test.ts` unit; `catalog/customer-price-window.test.ts` unit, the SQL every customer-price reader sends)
+- `BR-282a` Retail window with `effective_to = today` (next starting tomorrow) is used by catalog and cart today.
+- `BR-282b` Fair-price ceiling with `effective_to = today` (with no retail price) is used by catalog, cart, and `salesRepo.activePrice` today.
+- `BR-282c` Ceiling A starts today; `POST /fair-prices` (and `POST /fair-prices/bulk`) from tomorrow succeeds and A becomes a one-day window ending today; a same-day start is 409 (`SAME_DATE_EXISTS` in bulk, `CONFLICT` on single), a start before a scheduled one is 409 (`SCHEDULED_CONFLICT` in bulk).
+- `BR-282d` Retail R starts today; `POST /retail-prices` from tomorrow is 201 and R ends today; a second retail on the same date is 409, not 500.
+- `BR-282e` After BR-282c, `GET /fair-prices?effectiveOn=today` returns A, `effectiveOn=tomorrow` the new row, and the catalog price today is A's.
+- `BR-282f` (unit, mocked repo) A `23514` from `createFairPrice` / `createRetailPrice` is 409 `CONFLICT`, never 500.
+- `BR-282g` With the clock at 02:00 IST (20:30 UTC the previous day) and a window starting today (IST), catalog (list, search, featured, detail, grades), cart and sales all return the new price, not the one that ended yesterday.
+
+---
+
+### BR-283 — The API never invents a customer price: retail price, else the ceiling, else not sold
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-11 ("yes remove the 50 fallback") |
+| **Status** | DERIVED |
+| **Layer** | Server: `apps/api/src/modules/catalog/catalog.repo.ts` (`CUSTOMER_PRICE_SELECT`, `PRICED_CONDITION` in list, search, featured, detail and grades), `apps/api/src/modules/cart/cart.repo.ts` (`findActiveRetailPrice`), `apps/api/src/modules/cart/cart.service.ts` (`requireCustomerPrice`) |
+| **Scope** | Track 1 (Customer app) |
+
+**Rule.**
+1. The customer price of a crop+grade is the live retail price (`retail_prices`) for that crop and grade. If there is none, it is the live fair-price ceiling (`fair_prices`) for that crop and grade; this fallback stays (the admin bulk screen says "Customer price follows this ceiling"). "Live" is the BR-282 window on the Asia/Kolkata day (`getTodayKolkata`, BR-282g).
+2. If there is neither, the crop+grade is NOT sold. There is no third fallback: the API never invents a price (it used to use a hard-coded `'50.00'`, which broke root `CLAUDE.md` §2.2 and §2.7).
+3. The catalog leaves an unpriced crop+grade out of the product list, search, featured products and the product detail with its variants. A crop whose stocked grades are all unpriced is not shown at all (it is absent, not listed as out of stock), and its detail is the ordinary `404 NOT_FOUND`. Other priced grades of the same crop still sell.
+4. The cart refuses an unpriced crop+grade on `POST /cart/items` and `PUT /cart` with `404 NOT_FOUND` and `meta.reason: PRICE_NOT_SET` (plus `productId`, `grade`), before any stock is reserved or any line written. 404, not a new code: to the customer it is the same as a delisted product, the customer app already shows "no longer available" and refreshes on a 404, and reorder (BR-162) already reports `NOT_FOUND` as `DELISTED`.
+5. Counter sales (`sales.repo.ts`) already follow the same rule (unpriced stock is left out of the product list and a quote/sale is `409 CONFLICT`); unchanged.
+
+**Failure mode if unenforced.** Any crop that is stocked before the Super Admin sets a price is shown and sold to customers at a made-up Rs 50/kg. A Rs 600/kg spice goes out at Rs 50, and a Rs 20/kg vegetable is overcharged, with nothing in the price tables to explain the amount on the invoice.
+
+**Test contract.** (`catalog/customer-price-window.test.ts` unit, SQL sent by every reader; `catalog/catalog.unpriced.db.test.ts` db; `cart/cart.unpriced.test.ts` unit)
+- `BR-283a` Catalog list: a crop with stock but no retail price and no ceiling is absent; ceiling-only shows the ceiling; retail wins over the ceiling; per grade, a priced GRADE_1 shows while the unpriced GRADE_2 of the same crop does not.
+- `BR-283b` Catalog search leaves out the unpriced product the same way.
+- `BR-283c` Featured products never include an unpriced product.
+- `BR-283d` Product detail of an unpriced product is `404 NOT_FOUND`; priced ones show their price; `variants` list only priced grades.
+- `BR-283e` `cartRepo.findActiveRetailPrice` returns no price (never `50.00`) when there is neither a retail price nor a ceiling.
+- `BR-283f` `POST /cart/items` and `PUT /cart` for an unpriced product are `404 NOT_FOUND`, `meta.reason PRICE_NOT_SET`; no cart line and no reserved quantity are written.
+- `BR-283g` A ceiling-only product goes into the cart at the ceiling.
+- `BR-283h` (unit, fake repo) The cart refusal happens before any allocation lookup, reservation or line write.
+- `BR-283i` (`catalog/catalog.price-sort.db.test.ts` db) `PRICE_ASC` / `PRICE_DESC` sort the customer price as a number, not text: 9.50, 50.00, 100.00 ascending and the reverse descending (text order was `100.00`, `50.00`, `9.50`). `pricePerKg` is still returned as the same string.
+
+---
+
+### BR-296 — Market open/close is one effective state shared by checkout, the admin card and the farmer dashboard card; schedules are IST wall-clock, compared in UTC
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-08 (Super Admin "Market Control" card must close/open and schedule the market; the customer home must show "market closed" / the upcoming close or reopening). Documents the previously unlisted per-warehouse market toggle + schedules referenced in code as BR-237 / BR-243 / BR-244 (`apps/api/src/modules/warehouses/market-control.ts`, migration 0207) |
+| **Status** | DERIVED — awaiting owner sign-off (customer endpoint, effective-state precedence, all-warehouses mapping of the Super Admin card, past one-time schedules refused). **Amended 2026-12-08** (owner request: "I don't want [the market card] for the customer application — change this to the farmer application"): the status card moved from the customer Home to the farmer dashboard; new farmer read `GET /farmers/me/market-status` with new spec-gap code `farmer.market_status.view_own` (FARMER `own`, every other role `none`) and the zone-warehouse resolution in item 4a — awaiting owner sign-off |
+| **Layer** | Server: `apps/api/src/modules/warehouses/market-state.ts` (`resolveMarketState`, pure), `market-control.ts` (`isWarehouseMarketOpen`, `GET /market/status`, admin status/schedule routes, `executeDueMarketSchedules` job), `cart.repo.ts` / `orders.repo.ts` gates. Mobile: admin `MarketControlCard` + `ScheduleMarketOpenCloseScreen` (`roles/admin/api/marketControlModel.ts`), farmer `MarketStatusCard` on the dashboard (`roles/farmer/screens/dashboard/marketStatusCard.ts`, `useMarketStatus.ts`, `MarketStatusCard.tsx`; API `roles/farmer/api/market.ts`). The customer Home card was removed by the 2026-12-08 amendment |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. A warehouse's market is open or closed by its **effective state**: the most recent of (a) the last status change (`warehouses.market_status_updated_at`, set by an admin's `POST /admin/warehouses/{id}/market-status` or by the schedule job) and (b) the latest occurrence, at or before now, of an active schedule — counted only if it is after both (a) and the moment that schedule was last saved. OPEN and CLOSE at the same instant resolve to CLOSE. With no such occurrence, the stored flag decides.
+2. One function computes it. `POST /cart/items` and `POST /orders` (409 `CONFLICT`, `meta.reason = MARKET_CLOSED`), the admin status read and the customer `GET /market/status` all use it, so a due schedule takes effect at its instant even if the schedule job is late or not running. The job only persists the effective state (audit row as the system actor, `actor_id` null) and retires passed one-off schedules; it is idempotent.
+3. Schedules are entered as an IST (Asia/Kolkata, fixed +05:30) wall-clock date + time and compared as UTC instants. ONE_TIME and CUSTOM fire once on `scheduleDate`; DAILY every day from it; WEEKLY on its weekday; MONTHLY on its day of month (months without that day are skipped). A ONE_TIME/CUSTOM schedule whose instant is not in the future is 422 `VALIDATION_FAILED`.
+4. `GET /market/status` (`catalog.browse`; 401 without a token, 403 for FARMER) returns only `isOpen`, `nextChangeAt` (UTC ISO), `nextChangeAction` and a reason-free `messageKey` — never the admin's reason, a warehouse id, an actor or farm data (BR-16). Warehouse: the `warehouseId` query if given; else the customer's ACTIVE/LOCKED cart warehouse; else the preferred warehouse; else all active warehouses, closed only if every one is closed. No customer screen calls it since the 2026-12-08 amendment; it is kept for customer-side use and its contract is unchanged.
+4a. **(Amendment 2026-12-08)** `GET /farmers/me/market-status` (`farmer.market_status.view_own`; 401 without a token, 403 for CUSTOMER and admin roles) returns the same four allow-listed fields. Warehouse: the `warehouseId` query if given (404 if unknown); else the warehouse of the farmer's zone (`farmers.zone_id -> zones.warehouse_id`, zone not deleted, warehouse live and active); else all active warehouses, closed only if every one is closed. A separate farmer route + code, not a widened `catalog.browse` (which would let a farmer browse the customer catalog) and not a role branch inside `GET /market/status` (an account holding FARMER + CUSTOMER would get whichever role ranks higher).
+5. The Super Admin dashboard card is one control over **all active warehouses**: Close (with a reason) / Open applies to each, a schedule is created on each, identical schedules are listed once. **(Amended 2026-12-08)** The farmer dashboard (not the customer Home) shows a card only when the market is closed ("Market is closed" with a factual note that customers cannot place orders until it reopens, plus "Reopens on <IST date> at <IST time>" if scheduled) or a close is scheduled ("Market closes on … at …"), refetches on mount, app foreground and every 5 minutes, and flips at `nextChangeAt` without waiting for the next poll. Customers are still refused at the cart and checkout while closed (item 2); only the Home card was removed.
+
+**Failure mode if unenforced.** The customer is told the market closes at 18:00 yet can still check out at 18:00:40 (or for hours if the job is down); the admin card shows "open" while checkout refuses; a schedule saved for an already-passed time silently closes the market; an admin's internal closure note reaches customers.
+
+**Test contract.** `apps/api/src/modules/warehouses/market-state.test.ts` (`BR-296a`..`BR-296j`), `apps/api/src/modules/warehouses/market-status.farmer.test.ts` (`BR-296` HTTP, amendment: 401, CUSTOMER 403, FARMER 200 with only the four keys, the farmer's zone warehouse closed -> closed while another warehouse's closure does not affect it, no-zone fallback closed only when every warehouse is closed, explicit `warehouseId` wins / unknown 404 / malformed 422), `apps/api/src/rbac/rbac.test.ts` (`farmer.market_status.view_own` rows), `apps/api/src/modules/warehouses/market-status.customer.test.ts` (`BR-296` HTTP: 401/403, allow-listed keys with no reason/warehouse id, scheduled reopening as `nextChangeAt`, past one-off refused 422, due schedule closes card and cart gate before the job runs, job persists once, warehouse resolution); `apps/api/src/modules/warehouses/market-control.test.ts` (BR-243 admin toggle/schedules/audit). App side `apps/mobile/src/roles/admin/tests/market_control_model.test.ts`, `apps/mobile/src/roles/farmer/tests/br-296.market_status_card.test.ts` (moved from the customer role by the 2026-12-08 amendment).
+- `BR-296a` Flag alone decides when no schedule is due; no next change without schedules.
+- `BR-296b`/`c` A scheduled close is reported as `nextChangeAt`, and the market is closed from that instant.
+- `BR-296d` A scheduled reopening after a close is reported, then takes effect at its instant.
+- `BR-296e` IST day boundary: 00:15 IST on 9 Dec is 18:45 UTC on 8 Dec.
+- `BR-296f` A manual change after an occurrence overrides it; `BR-296g` a recurring schedule saved after today's occurrence is not retroactive.
+- `BR-296h` Inactive schedules ignored; WEEKLY/MONTHLY recurrence; `BR-296i` same-instant tie closes; `BR-296j` all-warehouses combination.
+
+---
+
+### BR-234 — A waiting payout can be rejected with a reason, which frees the dues it held; an approved one can be announced to the farmer
+| | |
+|---|---|
+| **Source** | Derived from the implementation, ported 2026-12-28 from `origin/Dev` (owner decision 2026-11-25, D2 and D3). No rule entry existed on any branch: the Dev code cites BR-234 (reject) and BR-235 (intimate), its API contract and mobile app cite BR-228 and BR-229 (*Open contradictions* #44) |
+| **Status** | DERIVED (that rejection is SUPER_ADMIN only is the implementer's default, UNCONFIRMED) |
+| **Layer** | Server-side, `apps/api/src/modules/payouts/`; migrations 0203 (status `REJECTED`) and 0204 (columns, notification templates) |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Reject.** `POST /admin/payouts/{id}/reject` (`payout.reject`) moves a `REQUESTED` or `PENDING_APPROVAL` payout to `REJECTED`, storing who, when and a reason of 5 to 500 characters. Any other status is 409 `INVALID_STATE_TRANSITION`; an unknown id is 404. The row is locked first, so a rejection and an approval cannot both win.
+2. **Dues.** A `REJECTED` payout, like a `FAILED` or `REVERSED` one, no longer counts as paid against its goods receipts, so the amount is due again. No wallet or ledger row is written: nothing had been paid.
+3. **Replay (BR-72).** Rejection needs an `Idempotency-Key`; replaying it returns the original answer and writes and notifies nothing more.
+4. **Intimate.** `POST /admin/payouts/{id}/intimate` (`payout.farmer.initiate`) records the time and sends the farmer a notice, with an optional note of up to 500 characters, for an `APPROVED`, `PROCESSING` or `PAID` payout; any other status is 409. Status and amount never change. No key: each call is a new notice.
+5. **Audit (BR-35).** Each action writes one `audit_log` row (`payout.reject`, `payout.intimate`) in its own transaction; the farmer is notified only after it commits.
+
+**Failure mode if unenforced.** A refused payout keeps the farmer's receipts marked as settled, so the farmer is never paid for them; or a payout already released is "rejected" on screen after the money left.
+
+**Test contract.** (`apps/api/src/modules/payouts/payout-reject-intimate.test.ts`; PostgreSQL cases in `payouts.test.ts`)
+- `BR-234a` a `REQUESTED` / `PENDING_APPROVAL` payout becomes `REJECTED` with reason, actor and one audit row; its dues return; unknown id is 404.
+- `BR-234b` every other status is 409 and nothing changes.
+- `BR-234c` a replay updates, audits and notifies once; a different request on the key is 409; no key is 422.
+- `BR-234d` a failed audit write rolls the action back and notifies nobody.
+- `BR-234e` intimation works for `APPROVED` / `PROCESSING` / `PAID` only and leaves status and amount alone.
+- `BR-234f` 401 without a token, 403 outside the grants, 422 for a bad reason or note.
+
+---
+
+### BR-325 — Each invoice list row names its buyer and its order
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-16, list part only, ported 2026-12-28 from `origin/Dev`; extends BR-128 (buyer), BR-36 / BR-30 (visibility unchanged), BR-92 (no mobile). The detail's admin-only block (`adminContext`, BR-325a to e on Dev) is not on this branch |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `apps/api/src/modules/invoices/invoices.repo.ts` |
+| **Scope** | Track 1 |
+
+**Rule.** Each `GET /invoices` row carries `buyerName` (the customer's name, else the walk-in name on the order) and `orderNumber`, read in the row's own query. Both are null on a farmer-side invoice. Visibility is unchanged and no mobile, address or farm field is added.
+
+**Failure mode if unenforced.** The admin list shows order UUIDs and dashes, or a careless join exposes a buyer's mobile.
+
+**Test contract.** (`apps/api/src/modules/invoices/invoice-list-buyer.test.ts`)
+- `BR-325f` one SQL statement, visibility unchanged, and each row maps the two fields by allow-list.
+
+---
+
 ## Open contradictions — DO NOT GUESS
 
 | # | Topic | Requirements v1.0 says | Role & Feature Matrix v1.0 says | Codebase default | Status |
@@ -5328,7 +6353,7 @@ RMA return requests and detail responses:
 | 24 | Sub Warehouse Admin cap and deactivation (BR-25, BR-81) | BR-25: "5 incl. standby" | Not stated | Read as 5 live admins per warehouse (`sub_wh_admin_max_per_warehouse`), not 5 platform-wide. No permission defines who may deactivate a Sub Warehouse Admin, so deactivation is not built | requires owner confirmation |
 | 25 | Task/alert thresholds and gating (BR-77, BR-78) | Not stated | Not stated | `alert_batch_expiry_days` 7, `alert_capacity_utilization_percent` 90 (and `alert_snooze_max_hours` 168) seeded by `0052` are placeholders. `task.own.view` / `alert.own.view` are not gated per source: a user sees a task even if their role cannot act on it | requires owner values and decision |
 | 26 | Export permission for Main and CSV layout (BR-76) | Not stated | `report.export.file` MW = `view` | `view` is allowed to export, while SPEC_GAPS #11 says the screens hide Export for `view`. The CSV column layout (long format, sections for aggregates) is the implementer's choice | requires owner confirmation |
-| 27 | New permission codes (BR-74, BR-77, BR-79, BR-80, BR-82, BR-83, BR-84) | Not stated | No such rows | Added to `docs/rbac.json` as spec gaps pending owner approval (12 codes; `finance.expense.approve` and `finance.expense_category.manage` were removed on 2026-10-11 with BR-73): `finance.cash_close.manage`, `task.own.view`, `alert.own.view`, `warehouse.storage_location.manage`, `warehouse.profile.edit`, `auth.profile.edit_own`, `notification.own.admin_preferences`, `help.article.view`, `help.article.manage`, `admin.staff.manage`, `admin.staff.attendance.view`, `admin.staff.attendance.mark` | requires owner approval |
+| 27 | New permission codes (BR-74, BR-77, BR-79, BR-80, BR-82, BR-83, BR-84) | Not stated | No such rows | Added to `docs/rbac.json` as spec gaps pending owner approval (12 codes; `finance.expense.approve` and `finance.expense_category.manage` were removed on 2026-10-11 with BR-73): `finance.cash_close.manage`, `task.own.view`, `alert.own.view`, `warehouse.storage_location.manage`, `warehouse.profile.edit`, `auth.profile.edit_own`, `notification.own.admin_preferences`, `help.article.view`, `help.article.manage`, `admin.staff.manage`, `admin.staff.attendance.view`, `admin.staff.attendance.mark`. **Update 2026-12-11 (owner instruction, OWNER-APPROVED: confirmed by the owner in review, Dec 2026):** a 13th code `admin.staff.attendance.correct` (Super all, Main own, everyone else none) was added, and SUB_WH_ADMIN was changed from none to `own` on `admin.staff.list_view`, `admin.staff.attendance.view` and `admin.staff.attendance.mark` (overturning the owner decision of 2026-10-11), so a Sub Warehouse Admin marks its own warehouse's attendance, today only (BR-84q, BR-84r); new error code `ATTENDANCE_PAST_DAY_LOCKED` (403). Later on 2026-12-11 (user instruction) the same code also gates correcting a recorded mark of today (BR-84t, new error code `ATTENDANCE_CORRECTION_LOCKED`, 403); no grant changed | requires owner approval (the 2026-12-11 Sub change needs explicit sign-off) |
 | 28 | Admin notification categories (BR-82) | Not stated | Not stated | The 14 admin categories are stored preferences only: no admin domain event maps to them yet, so toggling one suppresses nothing | requires owner decision (event mapping) |
 | 29 | Sub Warehouse sales and customers surface (BR-85 to BR-98) | Not stated | No such rows | Decisions D1-D11 were approved by the owner on 2026-10-11; the codes, error codes and schema below are the implementer's names for them and were **approved by the owner on 2026-10-11**, on condition that implementation, database and documentation agree (reconciled the same day: openapi enums now list `DISPATCHED` and wallet `CLOSED`; derived issue/ticket fields documented in BR-91h and BR-97; `support_messages` made append-only by migration 0066; `order_number_seq` owned by migration 0065; the reply route's double gate `customer.support_history.view` + `support.ticket.respond` kept by owner decision). New permission codes added to `docs/rbac.json` as spec gaps (12): `customer.detail.view`, `customer.purchase_history.view`, `customer.wallet.view`, `customer.issues.view`, `customer.support_history.view`, `sales.sale.create`, `sales.history.view`, `sales.dashboard.view`, `sales.market_day.view`, `sales.horeca.view`, `sales.b2b.view`, `payment.record` (Sub = `own`, Super Admin and TOHFA Admin = `all`, Main = `own` on the `*.view` codes and `none` on `sales.sale.create` and `payment.record`; Farmer Admin, Farmer, Customer = `none`). New error codes: `SALE_PRICE_CHANGED` (409), `SALE_STOCK_CHANGED` (409), `WALKIN_WALLET_NOT_ALLOWED` (422), `PAYMENT_PENDING` (409), `PAYMENT_AMOUNT_INSUFFICIENT` (422), and `SALE_CHANNEL_NOT_SUPPORTED` (501) only if no existing not-implemented code applies. New schema (migrations 0059+): `orders.channel` value `DIRECT`; `orders.customer_id` nullable with `walk_in_name`, `walk_in_mobile` and the one-identity CHECK; `sale_payments`; append-only `sale_attempts`; the gap-free invoice number counter; `system_config` keys `retail_gst_rate_percent` (0) and `active_customer_window_days` (90). Existing codes reused: `customer.list.view`, `support.ticket.respond`. D9 (masked mobile for `own` scope) overrules BR-64d for the customer list and detail only; the customers report keeps BR-64d. GST rounding (per invoice, half-up) is the implementer's choice. COD behaviour (contradiction 9) is unchanged by this work: no COD payment method exists in a sale | **Resolved 2026-10-11** (decisions and codes approved by the owner) |
 | 30 | Who may disable an admin account (BR-110) | Not in this repository (Ch.6 unavailable) | §10 `Disable admin account`: rbac.json grants SA = all, TA = conditional, FA = conditional, MW = none, SW = none, but its source note reads "TA/MW restricted to roles below their own" | Grants implemented as written in `docs/rbac.json` with `LOWER_ROLES_ONLY` by role level: TA may disable FA/MW/SW accounts, FA may disable SW accounts only, MW none. The contradicting source note was reworded on 2026-10-23 to record the decision; no grant changed | **Resolved 2026-10-23** (owner decision: keep the grants exactly as written) |
@@ -5340,6 +6365,12 @@ RMA return requests and detail responses:
 | 36 | Manual farmer rating edit (BR-06, BR-04, BR-35) | Reqs 6.1 (via rbac.json `conflicts`): SUPER_ADMIN all, TOHFA_ADMIN all, FARMER_ADMIN own zone | Not separately stated | `farmer.rating.edit` reinstated 2026-11-09 by owner decision ("Edit Rating: super admin and tohfa admin can edit"): SUPER_ADMIN and TOHFA_ADMIN `all`, every other role `none` (reqs 6.1's FARMER_ADMIN own-zone grant is NOT restored). Status: reinstated by owner decision, details open. No endpoint exists yet; the mobile Save is not wired. UNDECIDED, none of it implemented or assumed: (a) which values are editable (the 10 category scores, the overall score, or something else); (b) whether a reason is mandatory; (c) whether each edit is audit-logged (BR-35); (d) how an edit interacts with the rating computed from completed INTERNAL audits (BR-04/BR-06): whether it overrides the computed rating, and for how long | requires owner decision (a to d) |
 | 37 | Produce calendar permission scope (BR-142 vs rbac.json description) | produce.calendar.view_consolidated description says "across all farmers" | Docs / BR-108a scope confinement | The permission description in docs/rbac.json says "across all farmers" (matrix §3), but the admin screens show farmer names and the endpoint scope follows BR-108a (owner decision: Farmer Admin sees only farmers in its own assigned zones; Sub WH Admin only its warehouse's zones; Main WH, Tohfa Admin and Super Admin see all). Farmer and Customer roles have no grant (403). The rbac.json description text is left unchanged | **Resolved 2026-11-10** (owner decision, P1 of the Produce Calendar API prompt: scope follows the BR-108a pattern) |
 | 38 | First-password creation scope (BR-142 vs BR-81a, BR-112c) | Not stated | Not stated | The owner's rule (2026-11-10) speaks of first-time users. Implemented for every account whose `/auth/me` says `hasPassword: false`, whatever its role and however it signed in: OTP, session restore, or a social login of an OAuth-only account. BR-81a and BR-112c say an admin created with no password "signs in only after the forgot-password flow"; `POST /auth/otp/verify` (unchanged, pre-existing) already issues tokens to any existing account for an OTP challenge, so such an admin can now sign in by OTP and is sent to Create Password. Setting the first password reuses `auth.password.change_own` (granted to every role) instead of a new permission code, and revokes no session. The password policy is the existing one (10 to 128 characters, no complexity rule) | requires owner confirmation (whether admins and OAuth-only accounts should be routed to Create Password, whether OTP sign-in should be allowed for admin roles at all, and the password policy) |
+| 41 | Rule ID for admin pest incident review (BR-229 vs BR-223) | Not stated | Not stated | The code and tests cite BR-229; `docs/rbac.json` (`farmer.pest.review`) and `db/migrations/0202_pest_admin_review.sql` cite BR-223, which in this file is "Cash on delivery / at the shop stays disabled". The payout intimation endpoint on the Dev branch also cites BR-229. Neither ID had a rule entry for incidents. Default: BR-229 is the incident review rule, written from what the code does; `docs/openapi.yaml` cites it; rbac.json and the applied migration keep their text | requires owner confirmation of the ID and the rule text |
+| 42 | Rule ID for the approved-inputs catalogue (BR-235 vs BR-241) | Not stated | Not stated | `docs/openapi.yaml` and the mobile client cite BR-235, `inputs.test.ts` cites BR-241, and payout intimation comments on the Dev branch also cite BR-235; none had a rule entry. Default: BR-235 is the catalogue rule, written from what the code does. `statusReason` is optional on a rejection, although BR-305 rule 5 writes the reject call with it | requires owner confirmation of the ID, and of whether a rejection reason is mandatory |
+| 43 | Farmer access to the admin inputs and pest reads (BR-304, BR-305, BR-308, BR-309 vs rbac.json) | Not stated | Not stated | `inputs.catalog.view` and `pest.library.view` grant FARMER `view`, and the admin reads (`GET /admin/inputs`, `/admin/inputs/{id}`, `/admin/pest-library`, `/admin/treatment-guides`) are gated by those same codes. A farmer token therefore gets 200 there and can read PENDING and INACTIVE inputs, other farmers' requests, `referenceNote`, `statusReason`, admin user ids and retired pests, which BR-304 rules 4-5, BR-305 rule 6, BR-308 rule 2 and BR-309 rule 3 forbid. The farmer routes themselves (`/inputs`, `/pest-library`) are correct. Default: grants kept identical to the Dev branch | **Open: needs an owner decision** (a separate admin read permission, or FARMER `none` on `pest.library.view`) before the catalogue holds real data |
+| 44 | Rule IDs for payout rejection and intimation (BR-234 vs BR-228, BR-229, BR-235) | Not stated | Not stated | On the Dev branch the API code cites BR-234 (reject), BR-235 (intimate), BR-236 (bulk) and BR-250 (mark paid), while its `docs/openapi.yaml` and mobile app cite BR-228, BR-229 and BR-230; only BR-250 has a rule entry there. Here BR-229 is pest incident review and BR-235 the approved-inputs catalogue. Default: both actions are written under BR-234; bulk creation and mark-paid are not on this branch | requires owner confirmation of the IDs |
+| 45 | What flags a wallet for attention (`GET /admin/wallets/flagged`) | Not stated | Not stated | A wallet is flagged when its balance is negative, it is `FROZEN`, it had 5 or more ledger rows in 24 hours, or it has a top-up `PENDING` for over 1 hour. The 5, the 24 hours and the 1 hour come from the Dev branch code, not from any document, and are named constants instead of `system_config` keys | **Open: needs owner values**, then a `system_config` migration |
+| 46 | Business overview figures vs BR-63 rule 5 | Not stated | Not stated | `netSummary` (revenue minus expenses) is close to the profit/loss figure BR-63 rule 5 excludes; it ignores farmer purchases and refunds. `walletLiability` and `pendingPayouts` ignore the caller's warehouse scope, so a warehouse admin holding `finance.dashboard.view` sees platform totals. Default: kept identical to the Dev branch | **Open: needs an owner decision** |
 
 ---
 

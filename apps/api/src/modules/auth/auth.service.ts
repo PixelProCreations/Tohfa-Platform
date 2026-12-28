@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { type RoleCode, ScopeLevel } from '@tohfa/shared-types';
 import { loadRbac } from '../../rbac/loadRbac.js';
+import { effectiveGrant } from '../../rbac/grantOverrides.js';
 import {
   roleAssignmentSchema,
   signOAuthLinkToken,
@@ -210,8 +211,9 @@ async function buildMe(repo: AuthRepo, db: Executor, userId: string, actor?: Act
   const permissionsSet = new Set<string>(dbPermissions);
   for (const roleCode of roleCodes) {
     for (const perm of rbac.document.permissions) {
-      const grant = perm.grants[roleCode as RoleCode];
-      if (grant && grant !== ScopeLevel.NONE) {
+      // BR-300: the effective grant (in-app override ?? rbac.json default), as requirePermission sees it.
+      const grant = effectiveGrant(perm.code, roleCode as RoleCode);
+      if (grant !== ScopeLevel.NONE) {
         permissionsSet.add(perm.code);
       }
     }

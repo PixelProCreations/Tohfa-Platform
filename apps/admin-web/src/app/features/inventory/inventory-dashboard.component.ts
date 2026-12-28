@@ -838,7 +838,9 @@ export class InventoryDashboardComponent implements OnInit {
       this.activeQuickModal.set({
         title: 'Daily Cash & Inventory Summary',
         summary: `Total Available Stock: ${this.kpis()[0]?.value ?? '—'} · Pending Transfer Receipts: ${this.kpis()[4]?.value ?? '0'} · Discrepancies: ${this.kpis()[5]?.value ?? '0'}.`,
-        link: '/finance/sales-income',
+        // The module's own gate: without it there is no link, not a refused page.
+        link: this.rbac.can('payout.dues.view') ? '/payouts' : null,
+        query: { tab: 'daily-cash' },
         actionLabel: 'Open Finance Summary',
       });
       return;
@@ -846,7 +848,8 @@ export class InventoryDashboardComponent implements OnInit {
     this.activeQuickModal.set({
       title: 'Wallet Cash Top-Up History',
       summary: 'View recent customer wallet cash top-up entries or record a new cash top-up receipt.',
-      link: '/wallet/cash-topup',
+      link: '/customers',
+      query: { view: 'customer_list' },
       actionLabel: 'Open Cash Top-Up',
     });
   }

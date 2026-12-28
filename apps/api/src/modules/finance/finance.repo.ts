@@ -84,6 +84,7 @@ export interface RevenueFilters {
   to?: string | undefined;
   channel?: SalesChannel | undefined;
   paymentMethod?: OrderPaymentMethod | undefined;
+  warehouseId?: string | undefined;
 }
 
 export interface RevenueCursor {
@@ -137,6 +138,16 @@ export interface ExpensePaymentMethodTotalRecord {
   paymentMethod: ExpensePaymentMethod | null;
   count: number;
   total: Money;
+}
+
+export interface FinanceSummaryRecord {
+  salesRevenue: Money;
+  farmerPurchaseValue: Money;
+  outstandingDues: Money;
+  expenses: Money;
+  walletLiability: Money;
+  pendingPayouts: MoneyCount;
+  refunds: Money;
 }
 
 export interface Page<T, C> {
@@ -309,6 +320,7 @@ function revenueWhere(scope: ResolvedScope, filters: RevenueFilters): WhereBuild
   if (filters.paymentMethod !== undefined) {
     w.addParam((p) => `o.payment_method::text = ${p}`, filters.paymentMethod);
   }
+  if (filters.warehouseId !== undefined) w.addParam((p) => `o.warehouse_id = ${p}::uuid`, filters.warehouseId);
   return w;
 }
 
@@ -341,21 +353,42 @@ export interface FinanceRepo {
   ): Promise<Page<RevenueRecord, RevenueCursor>>;
   revenueByChannel(db: Executor, scope: ResolvedScope, filters: RevenueFilters): Promise<ChannelTotalRecord[]>;
   getReportMaxRangeDays(db: Executor): Promise<number>;
-  revenueReportByDay(db: Executor, scope: ResolvedScope, from: string, to: string): Promise<DayTotalRecord[]>;
+  revenueReportByDay(db: Executor, scope: ResolvedScope, from: string, to: string, warehouseId?: string): Promise<DayTotalRecord[]>;
   revenueReportByPaymentMethod(
     db: Executor,
     scope: ResolvedScope,
     from: string,
     to: string,
+    warehouseId?: string,
   ): Promise<OrderPaymentMethodTotalRecord[]>;
-  expenseReportByDay(db: Executor, scope: ResolvedScope, from: string, to: string): Promise<DayTotalRecord[]>;
-  expenseReportByCategory(db: Executor, scope: ResolvedScope, from: string, to: string): Promise<CategoryTotalRecord[]>;
+  expenseReportByDay(db: Executor, scope: ResolvedScope, from: string, to: string, warehouseId?: string): Promise<DayTotalRecord[]>;
+  expenseReportByCategory(db: Executor, scope: ResolvedScope, from: string, to: string, warehouseId?: string): Promise<CategoryTotalRecord[]>;
   expenseReportByPaymentMethod(
     db: Executor,
     scope: ResolvedScope,
     from: string,
     to: string,
+    warehouseId?: string,
   ): Promise<ExpensePaymentMethodTotalRecord[]>;
+  getSummaryAggregates(
+    db: Executor,
+    scope: ResolvedScope,
+    filters: { from?: string | undefined; to?: string | undefined; warehouseId?: string | undefined },
+  ): Promise<FinanceSummaryRecord>;
+}
+
+function addIstTimestampRange(
+  w: WhereBuilder,
+  column: string,
+  from?: string,
+  to?: string,
+): void {
+  if (from !== undefined) {
+    w.addParam((p) => `${column} >= (${p}::date)::timestamp AT TIME ZONE 'Asia/Kolkata'`, from);
+  }
+  if (to !== undefined) {
+    w.addParam((p) => `${column} < ((${p}::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')`, to);
+  }
 }
 
 /** `SUM(numeric)` with a 2-decimal text result; an empty set sums to 0.00, not NULL. */
@@ -481,7 +514,7 @@ export const financeRepo: FinanceRepo = {
          FROM orders o
     LEFT JOIN LATERAL (SELECT i.invoice_number, i.status
                          FROM invoices i
-                        WHERE i.order_id = o.id
+                        WHERE i.order_id = o.id AND i.invoice_type <> 'CREDIT_NOTE'
                      ORDER BY i.created_at DESC, i.id DESC
                         LIMIT 1) inv ON TRUE
         WHERE ${where.sql}`,
@@ -545,8 +578,8 @@ export const financeRepo: FinanceRepo = {
     return Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_REPORT_MAX_RANGE_DAYS;
   },
 
-  async revenueReportByDay(db, scope, from, to) {
-    const where = revenueWhere(scope, { from, to }).build();
+  async revenueReportByDay(db, scope, from, to, warehouseId) {
+    const where = revenueWhere(scope, { from, to, warehouseId }).build();
     const result = await db.query<{ date: string; count: number; total: string }>(
       `SELECT to_char(o.completed_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS date,
               count(*)::int AS count, ${SUM_TEXT('o.total_amount')} AS total
@@ -559,8 +592,8 @@ export const financeRepo: FinanceRepo = {
     return result.rows.map((row) => ({ date: row.date, count: row.count, total: parseMoney(row.total) }));
   },
 
-  async revenueReportByPaymentMethod(db, scope, from, to) {
-    const where = revenueWhere(scope, { from, to }).build();
+  async revenueReportByPaymentMethod(db, scope, from, to, warehouseId) {
+    const where = revenueWhere(scope, { from, to, warehouseId }).build();
     const result = await db.query<{ payment_method: string; count: number; total: string }>(
       `SELECT o.payment_method::text AS payment_method, count(*)::int AS count, ${SUM_TEXT('o.total_amount')} AS total
          FROM orders o
@@ -576,8 +609,8 @@ export const financeRepo: FinanceRepo = {
     }));
   },
 
-  async expenseReportByDay(db, scope, from, to) {
-    const where = expenseWhere(scope, { from, to }).build();
+  async expenseReportByDay(db, scope, from, to, warehouseId) {
+    const where = expenseWhere(scope, { from, to, warehouseId }).build();
     const result = await db.query<{ date: string; count: number; total: string }>(
       `SELECT e.expense_date::text AS date, count(*)::int AS count, ${SUM_TEXT('e.amount')} AS total
          FROM expenses e
@@ -589,8 +622,8 @@ export const financeRepo: FinanceRepo = {
     return result.rows.map((row) => ({ date: row.date, count: row.count, total: parseMoney(row.total) }));
   },
 
-  async expenseReportByCategory(db, scope, from, to) {
-    const where = expenseWhere(scope, { from, to }).build();
+  async expenseReportByCategory(db, scope, from, to, warehouseId) {
+    const where = expenseWhere(scope, { from, to, warehouseId }).build();
     const result = await db.query<{ category: string; count: number; total: string }>(
       `SELECT e.category, count(*)::int AS count, ${SUM_TEXT('e.amount')} AS total
          FROM expenses e
@@ -602,8 +635,8 @@ export const financeRepo: FinanceRepo = {
     return result.rows.map((row) => ({ category: row.category, count: row.count, total: parseMoney(row.total) }));
   },
 
-  async expenseReportByPaymentMethod(db, scope, from, to) {
-    const where = expenseWhere(scope, { from, to }).build();
+  async expenseReportByPaymentMethod(db, scope, from, to, warehouseId) {
+    const where = expenseWhere(scope, { from, to, warehouseId }).build();
     const result = await db.query<{ payment_method: string | null; count: number; total: string }>(
       `SELECT e.payment_method, count(*)::int AS count, ${SUM_TEXT('e.amount')} AS total
          FROM expenses e
@@ -617,5 +650,78 @@ export const financeRepo: FinanceRepo = {
       count: row.count,
       total: parseMoney(row.total),
     }));
+  },
+
+  async getSummaryAggregates(db, scope, filters) {
+    const revWhere = revenueWhere(scope, filters).build();
+    const expWhere = expenseWhere(scope, filters).build();
+
+    const poW = new WhereBuilder();
+    poW.add(`po.status <> 'CANCELLED'`);
+    poW.addScope(scope, 'po.warehouse_id');
+    addIstTimestampRange(poW, 'po.created_at', filters.from, filters.to);
+    if (filters.warehouseId !== undefined) poW.addParam((p) => `po.warehouse_id = ${p}::uuid`, filters.warehouseId);
+    const poWhere = poW.build();
+
+    const duesW = new WhereBuilder();
+    duesW.add(`gr.status IN ('ACCEPTED', 'PARTIALLY_ACCEPTED', 'QC_DONE') AND gr.accepted_qty_kg > 0`);
+    duesW.addScope(scope, 'po.warehouse_id');
+    if (filters.warehouseId !== undefined) duesW.addParam((p) => `po.warehouse_id = ${p}::uuid`, filters.warehouseId);
+    const duesWhere = duesW.build();
+
+    const refW = new WhereBuilder();
+    refW.add(`r.status IN ('APPROVED', 'REFUND_PENDING_BANK', 'REFUNDED')`);
+    refW.addScope(scope, 'o.warehouse_id');
+    addIstTimestampRange(refW, 'r.created_at', filters.from, filters.to);
+    if (filters.warehouseId !== undefined) refW.addParam((p) => `o.warehouse_id = ${p}::uuid`, filters.warehouseId);
+    const refWhere = refW.build();
+
+    const [revRes, expRes, poRes, duesRes, walletRes, payoutRes, refundRes] = await Promise.all([
+      db.query<{ total: string }>(`SELECT ${SUM_TEXT('o.total_amount')} AS total FROM orders o WHERE ${revWhere.sql}`, revWhere.params),
+      db.query<{ total: string }>(`SELECT ${SUM_TEXT('e.amount')} AS total FROM expenses e WHERE ${expWhere.sql}`, expWhere.params),
+      db.query<{ total: string }>(`SELECT ${SUM_TEXT('po.total_amount')} AS total FROM purchase_orders po WHERE ${poWhere.sql}`, poWhere.params),
+      db.query<{ total: string }>(
+        `SELECT ${SUM_TEXT('GREATEST((po.price_per_kg * gr.accepted_qty_kg) - COALESCE(paid.total_paid, 0), 0)')} AS total
+           FROM goods_receipts gr
+           JOIN purchase_orders po ON po.id = gr.purchase_order_id
+      LEFT JOIN (
+             SELECT pi.goods_receipt_id, SUM(pi.amount) AS total_paid
+               FROM payout_items pi
+               JOIN payouts p ON p.id = pi.payout_id
+              WHERE p.status NOT IN ('FAILED', 'REVERSED', 'REJECTED')
+           GROUP BY pi.goods_receipt_id
+           ) paid ON paid.goods_receipt_id = gr.id
+          WHERE ${duesWhere.sql}`,
+        duesWhere.params,
+      ),
+      db.query<{ total: string }>(`SELECT ${SUM_TEXT('w.balance')} AS total FROM wallets w WHERE w.balance > 0`),
+      db.query<{ count: number; total: string }>(
+        `SELECT count(*)::int AS count, ${SUM_TEXT('p.amount')} AS total
+           FROM payouts p
+          WHERE p.status IN ('REQUESTED', 'PENDING_APPROVAL')`,
+      ),
+      db.query<{ total: string }>(
+        `SELECT ${SUM_TEXT('oi.unit_price * COALESCE(ri.accepted_qty, 0)')} AS total
+           FROM return_requests r
+           JOIN orders o ON o.id = r.order_id
+           JOIN return_request_items ri ON ri.return_request_id = r.id
+           JOIN order_items oi ON oi.id = ri.order_item_id
+          WHERE ${refWhere.sql}`,
+        refWhere.params,
+      ),
+    ]);
+
+    return {
+      salesRevenue: parseMoney(revRes.rows[0]?.total ?? '0.00'),
+      farmerPurchaseValue: parseMoney(poRes.rows[0]?.total ?? '0.00'),
+      outstandingDues: parseMoney(duesRes.rows[0]?.total ?? '0.00'),
+      expenses: parseMoney(expRes.rows[0]?.total ?? '0.00'),
+      walletLiability: parseMoney(walletRes.rows[0]?.total ?? '0.00'),
+      pendingPayouts: {
+        count: payoutRes.rows[0]?.count ?? 0,
+        total: parseMoney(payoutRes.rows[0]?.total ?? '0.00'),
+      },
+      refunds: parseMoney(refundRes.rows[0]?.total ?? '0.00'),
+    };
   },
 };

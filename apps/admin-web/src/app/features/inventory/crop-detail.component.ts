@@ -462,7 +462,7 @@ interface InfoRow {
         <h1 class="page-title">{{ cropName() }}</h1>
       </div>
       <div class="head-actions">
-        <a *ngIf="canEditCrop" routerLink="/listings" [queryParams]="editCropQuery()" class="tohfa-btn tohfa-btn-primary">
+        <a *ngIf="canEditCrop" routerLink="/produce" [queryParams]="editCropQuery()" class="tohfa-btn tohfa-btn-primary">
           <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>{{ S.EDIT_CROP }}
         </a>
         <button
@@ -638,8 +638,8 @@ export class CropDetailComponent implements OnInit {
   /** Crop Types editor in Produce & Crop → Edit Crop. */
   readonly editQuery = { view: 'edit_crop' };
   readonly editCropQuery = computed(() => ({
-    view: 'edit_crop',
-    cropId: this.crop()?.code ?? this.cropId,
+    view: 'crop_form',
+    id: this.crop()?.code ?? this.cropId,
   }));
 
   // UI gating only; every call is re-checked by the API's requirePermission.

@@ -109,7 +109,11 @@ export type ListRevenueQuery = z.infer<typeof listRevenueQuery>;
 // GET /v1/admin/finance/reports/{revenue,expenses}
 // ---------------------------------------------------------------------------
 export const reportQuery = z
-  .object({ from: isoDate, to: isoDate })
+  .object({
+    from: isoDate,
+    to: isoDate,
+    warehouseId: z.string().uuid('warehouseId must be a UUID').optional(),
+  })
   .strict()
   // The span cap is system_config.finance_report_max_range_days, enforced by the service.
   .refine(dateRange, DATE_RANGE_MESSAGE);
@@ -249,3 +253,30 @@ export const expenseVoucherResponse = z.object({
   recordedBy: personRef,
 });
 export type ExpenseVoucherResponse = z.infer<typeof expenseVoucherResponse>;
+
+// ---------------------------------------------------------------------------
+// GET /v1/admin/finance/summary
+// ---------------------------------------------------------------------------
+export const financeSummaryQuery = z
+  .object({
+    from: isoDate.optional(),
+    to: isoDate.optional(),
+    warehouseId: z.string().uuid('warehouseId must be a UUID').optional(),
+  })
+  .strict()
+  .refine(dateRange, DATE_RANGE_MESSAGE);
+export type FinanceSummaryQuery = z.infer<typeof financeSummaryQuery>;
+
+export const financeSummaryResponse = z.object({
+  from: z.string().nullable(),
+  to: z.string().nullable(),
+  salesRevenue: moneyResponse,
+  farmerPurchaseValue: moneyResponse,
+  outstandingDues: moneyResponse,
+  expenses: moneyResponse,
+  walletLiability: moneyResponse,
+  pendingPayouts: totalSummary,
+  refunds: moneyResponse,
+  netSummary: moneyResponse,
+});
+export type FinanceSummaryResponse = z.infer<typeof financeSummaryResponse>;

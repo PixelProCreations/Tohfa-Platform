@@ -76,6 +76,7 @@ const ALL_KEYS: InvoiceKey[] = ['A', 'B', 'F'];
 interface Download {
   status: number;
   type: string;
+  documentContentType: string | undefined;
   bytes: Buffer;
   location: string | undefined;
 }
@@ -230,6 +231,7 @@ describe('invoice detail and download ownership (real router)', () => {
     return {
       status: res.status,
       type: String(res.headers['content-type'] ?? ''),
+      documentContentType: res.headers['x-document-content-type'] as string | undefined,
       bytes: res.body as Buffer,
       location: res.headers['location'] as string | undefined,
     };
@@ -308,6 +310,7 @@ describe('invoice detail and download ownership (real router)', () => {
 
     const minted = await download(`${pdfPath(invoice.A)}?redirect=true`, 'customerA');
     expect(minted.status).toBe(302);
+    expect(minted.documentContentType).toBe('application/pdf');
     expect(minted.location).toMatch(new RegExp(`^/v1/invoices/${invoice.A}/download\\?token=[0-9a-f]{64}&expires=\\d+$`));
 
     const followed = await download(minted.location!);

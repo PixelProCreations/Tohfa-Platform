@@ -1,0 +1,203 @@
+/*
+ * Audit Management additions to community-shared.css and produce-shared.css. Only theme.css / tokens.generated.css
+ * custom properties: no literal colours, no inline style attributes.
+ */
+
+.au-block {
+  margin-bottom: var(--space-14);
+}
+
+.au-split {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--space-14);
+  align-items: start;
+  margin-bottom: var(--space-14);
+}
+
+.au-dot-scheduled {
+  background: var(--tohfa-amber);
+}
+
+.au-dot-progress {
+  background: var(--info);
+}
+
+.au-dot-completed {
+  background: transparent;
+  border: 2px solid var(--ok);
+}
+
+.au-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-10);
+  margin-top: var(--space-10);
+}
+
+.au-tile {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-10);
+  padding: var(--space-14);
+  border: var(--border-card);
+  border-radius: var(--r-md);
+  background: var(--tohfa-surface);
+  color: var(--tohfa-ink);
+  font: inherit;
+  font-weight: var(--fw-semi);
+  text-align: left;
+  cursor: pointer;
+}
+
+.au-tile .material-symbols-outlined {
+  color: var(--tohfa-amber);
+}
+
+.au-tile:hover:enabled,
+.au-tile.selected {
+  border-color: var(--tohfa-amber);
+  background: var(--tohfa-amber-tint);
+}
+
+.au-tile:focus-visible,
+.au-section:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--tohfa-focus-ring);
+}
+
+.au-tile:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.au-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: var(--space-10);
+}
+
+.au-score {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: var(--fw-xbold);
+  font-variant-numeric: tabular-nums;
+}
+
+.au-progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-top: var(--space-10);
+  appearance: none;
+  border: 0;
+  border-radius: var(--r-pill);
+  overflow: hidden;
+  background: var(--tohfa-divider);
+}
+
+.au-progress::-webkit-progress-bar {
+  background: var(--tohfa-divider);
+}
+
+.au-progress::-webkit-progress-value {
+  background: var(--tohfa-amber);
+}
+
+.au-progress::-moz-progress-bar {
+  background: var(--tohfa-amber);
+}
+
+.au-section {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-12) var(--space-14);
+}
+
+.au-section-number {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: var(--r-circle);
+  background: var(--tohfa-amber-tint);
+  color: var(--tohfa-brown);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: var(--fw-bold);
+}
+
+.au-section-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.au-options {
+  display: grid;
+  gap: var(--space-4);
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.au-option {
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--tohfa-ink);
+  font: inherit;
+  font-size: var(--fs-cell);
+  text-align: left;
+  cursor: pointer;
+}
+
+.au-option:hover,
+.au-option:focus-visible {
+  outline: none;
+  background: var(--tohfa-page);
+  border-color: var(--tohfa-border);
+}
+
+.au-picker {
+  width: 100%;
+  justify-content: space-between;
+}
+
+/* The gap already separates the cards. */
+.stack > .card,
+.grid-2 > .card,
+.au-split .card {
+  margin: 0;
+}
+
+@media (max-width: 1000px) {
+  .au-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── Cards that open an audit ───────────────────────────── */
+
+.au-open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.au-open:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--tohfa-focus-ring);
+}
+
+.au-open .caption {
+  display: block;
+  margin-top: var(--space-6);
+}

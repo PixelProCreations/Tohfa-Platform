@@ -1,0 +1,114 @@
+<tohfa-produce-header [title]="title()" [handlesBack]="true" (back)="leave()" icon="edit_note"></tohfa-produce-header>
+
+@if (tab() !== 'Assets' && !isEdit()) {
+  <div class="tabs" role="tablist">
+    @for (name of tabs; track name) {
+      <button type="button" class="tab" role="tab" [class.active]="tab() === name" [attr.aria-selected]="tab() === name" (click)="openTab(name)">{{ name }}</button>
+    }
+  </div>
+}
+
+@if (tab() === 'Diary') {
+  @if (!isEdit()) {
+    <tohfa-produce-diary-form [category]="null" (cancel)="leave()"></tohfa-produce-diary-form>
+  } @else if (category()) {
+    <tohfa-produce-diary-form [category]="category()" (cancel)="leave()"></tohfa-produce-diary-form>
+  } @else {
+    <tohfa-produce-gate [loading]="store.diary.loading()" [error]="loadError()" (retry)="store.diary.reload()"></tohfa-produce-gate>
+  }
+} @else {
+  @if (heading(); as text) {
+    <h2 class="section-title">{{ text }}</h2>
+  }
+  @if (tab() === 'Livestock') {
+    <p class="caption">{{ t('pc.form.step', { step: step() }) }}</p>
+    <div class="rf-steps" aria-hidden="true">
+      @for (s of steps; track s.title; let i = $index) {
+        <span [class.done]="i < step()"></span>
+      }
+    </div>
+    @if (step() === 1) {
+      <div class="pc-upload pc-lead"><button type="button" class="btn" disabled>{{ t('pc.form.addPhoto') }}</button></div>
+    }
+  }
+
+  @for (section of sections(); track section.title) {
+    <section class="ck-panel">
+      @if (section.title) {
+        <div class="ck-panel-head">
+          <h2><span class="material-symbols-outlined" aria-hidden="true">edit_note</span><span>{{ section.title }}</span></h2>
+        </div>
+      }
+      <div class="ck-panel-body">
+        @if (section.hint) {
+          <p class="hint pc-note-block">{{ section.hint }}</p>
+        }
+        <div class="pc-form-grid">
+          @for (field of section.fields; track field.key) {
+            @if (field.kind === 'select') {
+              <tohfa-produce-select-add
+                [label]="field.label"
+                [placeholder]="field.placeholder ?? ''"
+                [required]="field.required ?? false"
+                [allowAdd]="!field.noAdd"
+                [options]="optionsOf(field.key)"
+                [value]="values()[field.key] ?? ''"
+                [tags]="tagsOf(field.key)"
+                (picked)="set(field.key, $event)"
+                (added)="addOption(field.key, $event, field.tags ?? false)"
+                (removed)="removeTag(field.key, $event)"
+              ></tohfa-produce-select-add>
+            } @else {
+              <label class="field" [class.pc-span]="field.kind === 'area'">
+                <span class="label">{{ field.label }}@if (field.required) { <span class="required" aria-hidden="true">{{ t('pc.required') }}</span> }</span>
+                @if (field.kind === 'area') {
+                  <textarea class="input" rows="3" [placeholder]="field.placeholder ?? ''" [value]="values()[field.key] ?? ''" (input)="setFrom(field.key, $event)"></textarea>
+                } @else {
+                  <span class="pc-inline">
+                    <input class="input" [attr.inputmode]="field.numeric ? 'numeric' : null" [placeholder]="field.placeholder ?? ''" [value]="values()[field.key] ?? ''" (input)="setFrom(field.key, $event)" />
+                    @if (field.generate) {
+                      <button type="button" class="btn" disabled>{{ t('pc.form.generate') }}</button>
+                    }
+                  </span>
+                }
+                @if (field.generate && section.note) {
+                  <span class="hint">{{ section.note }}</span>
+                }
+              </label>
+            }
+          }
+        </div>
+        @if (section.after === 'cropUploads') {
+          <div class="pc-total pc-lead">{{ t('pc.form.total', { days: total() }) }}</div>
+          <div class="row">
+            <button type="button" class="btn" disabled>{{ t('pc.form.uploadImage') }}</button>
+            <button type="button" class="btn" disabled>{{ t('pc.form.uploadDocument') }}</button>
+          </div>
+        }
+        @if (section.after === 'cropImage') {
+          <h3 class="section-title pc-save-note">{{ imageTitle }}</h3>
+          <div class="pc-upload">
+            <button type="button" class="btn" disabled>{{ t('pc.form.upload') }}</button>
+            <p class="hint pc-flush">{{ imageHint }}</p>
+          </div>
+        }
+      </div>
+    </section>
+  }
+
+  @if (lastStep()) {
+    <p class="ck-note ck-note-unavailable pc-save-note" role="note" id="pc-save-note">{{ t('wiringFarmers.records.saveUnavailable') }}</p>
+  }
+  <div class="ck-form-footer">
+    @if (tab() === 'Livestock' && step() > 1) {
+      <button type="button" class="btn" (click)="step.set(step() - 1)">{{ t('produce.back') }}</button>
+    } @else {
+      <button type="button" class="btn" (click)="leave()">{{ t('produce.cancel') }}</button>
+    }
+    @if (lastStep()) {
+      <button type="button" class="btn btn-primary" disabled aria-describedby="pc-save-note">{{ saveLabel() }}</button>
+    } @else {
+      <button type="button" class="btn btn-primary" (click)="step.set(step() + 1)">{{ t('pc.form.next') }}</button>
+    }
+  </div>
+}

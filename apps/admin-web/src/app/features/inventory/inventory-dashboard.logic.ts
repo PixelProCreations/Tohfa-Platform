@@ -231,7 +231,7 @@ export const INVENTORY_QUICK_LINKS: readonly QuickLink[] = [
   { icon: 'autorenew', label: S.QL_CAPACITY, route: '/inventory/capacity', permission: 'warehouse.all.view' },
   { icon: 'error', label: S.QL_ISSUES, route: null, permission: 'warehouse.issue.view' },
   { icon: 'download', label: S.QL_RECEIVE, route: '/goods-receipts', permission: 'inventory.goods_receipt.record' },
-  { icon: 'add', label: S.QL_CASH_TOPUP, route: '/wallet/cash-topup', permission: 'wallet.cash_topup.process' },
+  { icon: 'add', label: S.QL_CASH_TOPUP, route: '/customers', permission: 'wallet.cash_topup.process' },
   { icon: 'balance', label: S.QL_DAILY_SUMMARY, route: null, permission: 'finance.cash_close.manage' },
   { icon: 'history', label: S.QL_TOPUP_HISTORY, route: null, permission: 'wallet.cash_topup.process' },
   { icon: 'inventory_2', label: S.QL_STOCK_OVERVIEW, route: '/inventory/overview', permission: 'inventory.batch.view' },

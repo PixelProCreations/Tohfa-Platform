@@ -24,6 +24,7 @@ import { expenseVoucherService } from './expense-voucher.service.js';
 import {
   createExpenseBody,
   financeIdParams,
+  financeSummaryQuery,
   listExpensesQuery,
   listRevenueQuery,
   reportQuery,
@@ -186,6 +187,19 @@ adminFinanceRouter.get(
     const scope = requireScope(req.scope);
     const query = getValidated(req, 'query', listCashClosesQuery);
     res.json(await cashCloseService.list(scope, query));
+  }),
+);
+
+// GET /v1/admin/finance/summary   (BR-63: KPI figures for the business overview)
+adminFinanceRouter.get(
+  '/summary',
+  requireAuth,
+  requirePermission('finance.dashboard.view'),
+  validate({ query: financeSummaryQuery }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const query = getValidated(req, 'query', financeSummaryQuery);
+    res.json(await financeService.summary(scope, query));
   }),
 );
 

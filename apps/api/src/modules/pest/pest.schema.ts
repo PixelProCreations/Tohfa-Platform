@@ -59,6 +59,37 @@ export const pestLibraryIdParams = z
   .strict();
 export type PestLibraryIdParams = z.infer<typeof pestLibraryIdParams>;
 
+export const adminPestDetectionIdParams = z
+  .object({
+    detectionId: z.string().uuid('detection id must be a UUID'),
+  })
+  .strict();
+export type AdminPestDetectionIdParams = z.infer<typeof adminPestDetectionIdParams>;
+
+export const listAdminPestIncidentsQuery = z
+  .object({
+    status: detectionStatusSchema.optional(),
+    severity: severitySchema.optional(),
+    zoneId: z.string().uuid().optional(),
+    farmerId: z.string().uuid().optional(),
+    q: z.string().trim().min(1).max(120).optional(),
+    cursor: z.string().max(512).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .strict();
+export type ListAdminPestIncidentsQuery = z.infer<typeof listAdminPestIncidentsQuery>;
+
+export const updateAdminPestIncidentBody = z
+  .object({
+    pestLibraryId: z.string().uuid().nullable().optional(),
+    status: detectionStatusSchema.optional(),
+    adminRecommendedTreatment: z.string().trim().max(2000).nullable().optional(),
+    adminReviewNote: z.string().trim().max(2000).nullable().optional(),
+  })
+  .strict()
+  .refine((b) => Object.keys(b).length > 0, { message: 'At least one field must be supplied' });
+export type UpdateAdminPestIncidentBody = z.infer<typeof updateAdminPestIncidentBody>;
+
 // ---------------------------------------------------------------------------
 // pest_library (global reference catalog)
 // ---------------------------------------------------------------------------
@@ -68,7 +99,7 @@ export const listPestLibraryQuery = z
   .object({
     /** Case-insensitive substring match against name and scientificName. */
     q: z.string().trim().min(1).max(120).optional(),
-    /** Case-insensitive exact match against one element of the crops array. */
+    /** Case-insensitive exact match: a linked crop master name OR one element of the crops array (BR-308). */
     crop: z.string().trim().min(1).max(60).optional(),
   })
   .strict();
@@ -82,6 +113,7 @@ export const pestLibraryEntryResponse = z.object({
   category: z.string(),
   riskLevel: z.string(),
   crops: z.array(z.string()),
+  cropIds: z.array(z.string().uuid()),
   season: z.string().nullable(),
   symptoms: z.array(z.string()),
   organicTreatments: z.array(z.string()),
@@ -98,7 +130,7 @@ export type PestLibraryEntryResponse = z.infer<typeof pestLibraryEntryResponse>;
 // weather_risk_notes (admin-authored, region-scoped static content)
 // ---------------------------------------------------------------------------
 
-/** Keep aligned with docs/openapi.yaml `WeatherRiskNote`. */
+/** Keep aligned with docs/openapi.yaml `WeatherRiskNote`. Farmer allow-list: no createdBy/updatedBy/isActive (BR-310). */
 export const weatherRiskNoteResponse = z.object({
   id: z.string().uuid(),
   region: z.string(),
@@ -106,11 +138,32 @@ export const weatherRiskNoteResponse = z.object({
   riskLevel: z.string().nullable(),
   validFrom: z.string().nullable(),
   validUntil: z.string().nullable(),
-  createdBy: z.string().uuid().nullable(),
   createdAt: z.string(),
   updatedAt: z.string().nullable(),
 });
 export type WeatherRiskNoteResponse = z.infer<typeof weatherRiskNoteResponse>;
+
+/** Keep aligned with docs/openapi.yaml `PestTreatmentGuide` (farmer allow-list, BR-309 rule 3). */
+export const pestTreatmentGuideResponse = z.object({
+  id: z.string().uuid(),
+  pestId: z.string().uuid().nullable(),
+  cropId: z.string().uuid().nullable(),
+  cropName: z.string().nullable(),
+  title: z.string(),
+  method: z.string(),
+  summary: z.string(),
+  dosage: z.string().nullable(),
+  applicationSteps: z.array(z.string()),
+  phiDays: z.number().int().nullable(),
+  safetyNotes: z.string().nullable(),
+  inputId: z.string().uuid().nullable(),
+  inputName: z.string().nullable(),
+  growingStage: z.string().nullable(),
+  frequency: z.string().nullable(),
+  restrictions: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type PestTreatmentGuideResponse = z.infer<typeof pestTreatmentGuideResponse>;
 
 // ---------------------------------------------------------------------------
 // pest_detections

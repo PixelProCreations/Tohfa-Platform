@@ -18,6 +18,7 @@
  */
 import { parseMoney, type Money } from '@tohfa/shared-types';
 import type { Executor } from '../../db/pool.js';
+import { getTodayKolkata } from '../pricing/pricing.service.js';
 import type { Grade, SaleChannel, SalePaymentMethod } from './sales.schema.js';
 
 /** Asia/Kolkata calendar day, the day every date rule on this platform uses. */
@@ -84,18 +85,24 @@ function sellableCte(channel: SaleChannel): string {
 
 const FEFO_ORDER = 's.expiry_on ASC NULLS LAST, s.received_on ASC, s.created_at ASC, s.batch_id ASC';
 
-/** The active retail price, else the active fair-price ceiling (Asia/Kolkata day). */
-const PRICE_CTES = `
+/**
+ * The active retail price, else the active fair-price ceiling (Asia/Kolkata day).
+ *
+ * BR-282g: `today` is the placeholder (e.g. `$3`) bound to getTodayKolkata(), the one "today" every
+ * price-window reader uses (catalog, cart, sales, pricing, listings), so the price a customer sees
+ * and the price a counter sale charges can never come from different days.
+ */
+const priceCtes = (today: string) => `
   active_retail AS (
     SELECT DISTINCT ON (crop_id, grade) crop_id, grade, price
       FROM retail_prices
-     WHERE effective_from <= ${TODAY_IST} AND (effective_to IS NULL OR effective_to > ${TODAY_IST})
+     WHERE effective_from <= ${today}::date AND (effective_to IS NULL OR effective_to >= ${today}::date)
      ORDER BY crop_id, grade, effective_from DESC
   ),
   active_ceiling AS (
     SELECT DISTINCT ON (crop_id, grade) crop_id, grade, ceiling_price
       FROM fair_prices
-     WHERE effective_from <= ${TODAY_IST} AND (effective_to IS NULL OR effective_to > ${TODAY_IST})
+     WHERE effective_from <= ${today}::date AND (effective_to IS NULL OR effective_to >= ${today}::date)
      ORDER BY crop_id, grade, effective_from DESC
   )`;
 
@@ -458,6 +465,8 @@ export const salesRepo: SalesRepo = {
     }
     params.push(limit + 1);
     const limitParam = `$${params.length}`;
+    params.push(getTodayKolkata());
+    const todayParam = `$${params.length}`;
 
     const result = await db.query<{
       product_id: string;
@@ -471,7 +480,7 @@ export const salesRepo: SalesRepo = {
     }>(
       `WITH ${HOLDS_CTE('$1')},
        ${sellableCte(channel)},
-       ${PRICE_CTES},
+       ${priceCtes(todayParam)},
        agg AS (
          SELECT s.crop_id, s.grade, SUM(s.sellable_qty) AS available_qty,
                 (ARRAY_AGG(s.batch_code ORDER BY ${FEFO_ORDER}) FILTER (WHERE s.sellable_qty > 0))[1] AS batch_code,
@@ -489,7 +498,7 @@ export const salesRepo: SalesRepo = {
          LEFT JOIN active_ceiling ac ON ac.crop_id = agg.crop_id AND ac.grade = agg.grade
         WHERE ${conditions.join(' AND ')}
           -- Unpriced stock is not sellable: no retail price and no ceiling means no price at all,
-          -- and inventing one (the catalog's '50.00') would sell at a made-up price.
+          -- and inventing one would sell at a made-up price (catalog and cart follow the same rule, BR-283).
           AND COALESCE(ar.price, ac.ceiling_price) IS NOT NULL
         ORDER BY cm.name, cm.id, agg.grade::text
         LIMIT ${limitParam}`,
@@ -525,12 +534,12 @@ export const salesRepo: SalesRepo = {
 
   async activePrice(db, productId, grade) {
     const result = await db.query<{ price: string | null }>(
-      `WITH ${PRICE_CTES}
+      `WITH ${priceCtes('$3')}
        SELECT COALESCE(
                 (SELECT price FROM active_retail WHERE crop_id = $1 AND grade = $2::produce_grade),
                 (SELECT ceiling_price FROM active_ceiling WHERE crop_id = $1 AND grade = $2::produce_grade)
               )::text AS price`,
-      [productId, grade],
+      [productId, grade, getTodayKolkata()],
     );
     const price = result.rows[0]?.price ?? null;
     return price === null ? null : money(price);

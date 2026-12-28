@@ -277,12 +277,14 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       expect(second).toBeNull(); // Deduplicated
     });
 
-    it('all 12 domain events have a defined template code mapping', () => {
-      expect(Object.keys(EVENT_TEMPLATE_MAP)).toHaveLength(12);
+    it('all 14 domain events have a defined template code mapping', () => {
+      expect(Object.keys(EVENT_TEMPLATE_MAP)).toHaveLength(14);
       expect(EVENT_TEMPLATE_MAP['wallet.debited']).toBe('WALLET_DEBITED'); // BR-150h sender
       expect(EVENT_TEMPLATE_MAP['farmer.application.approved']).toBe('FARMER_APP_APPROVED');
       expect(EVENT_TEMPLATE_MAP['goods.received']).toBe('GOODS_RECEIVED');
       expect(EVENT_TEMPLATE_MAP['wallet.credited']).toBe('WALLET_CREDITED');
+      expect(EVENT_TEMPLATE_MAP['payout.rejected']).toBe('PAYOUT_REJECTED'); // BR-234
+      expect(EVENT_TEMPLATE_MAP['payout.intimated']).toBe('PAYOUT_INTIMATED'); // BR-234
     });
   });
 

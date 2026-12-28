@@ -1,0 +1,94 @@
+/* The dashboard Market Control card. Only theme.css / tokens.generated.css custom properties. */
+
+.mc-card {
+  height: 100%;
+}
+
+.mc-flush {
+  margin: 0;
+}
+
+.mc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-10);
+}
+
+.mc-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-10);
+  margin: var(--space-10) 0 0;
+}
+
+.mc-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: var(--space-10);
+  margin: var(--space-14) 0;
+}
+
+.mc-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  padding: var(--space-10);
+  margin-top: var(--space-8);
+  border: var(--border-card);
+  border-radius: var(--r-md);
+}
+
+.mc-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mc-more {
+  display: inline-flex;
+  padding: var(--space-4);
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--tohfa-slate);
+  cursor: pointer;
+}
+
+.mc-menu {
+  position: absolute;
+  right: var(--space-10);
+  top: 100%;
+  z-index: 2;
+  display: grid;
+  min-width: 180px;
+  border: var(--border-card);
+  border-radius: var(--r-md);
+  background: var(--tohfa-surface);
+}
+
+.mc-menu button {
+  padding: var(--space-10) var(--space-12);
+  border: 0;
+  background: transparent;
+  color: var(--tohfa-ink);
+  font: inherit;
+  font-size: var(--fs-cell);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mc-menu button.error-text {
+  margin: 0;
+  color: var(--err);
+}
+
+.mc-menu button:hover,
+.mc-more:hover {
+  background: var(--tohfa-page);
+}
+
+.mc-summary {
+  background: var(--tohfa-page);
+}

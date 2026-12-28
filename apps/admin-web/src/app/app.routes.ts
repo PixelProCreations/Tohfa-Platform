@@ -21,15 +21,16 @@ export const NAV: readonly NavRoute[] = [
   { path: 'dashboard', label: 'Dashboard', permission: 'auth.principal.view_own', icon: 'dashboard' },
   { path: 'approvals', label: 'Approvals Inbox', permission: 'farmer.application.list_pending', icon: 'inbox', badge: '7' },
   { path: 'farmers', label: 'Farmers Management', permission: 'farmer.application.list_pending', icon: 'groups' },
-  { path: 'listings', label: 'Produce & Crop', permission: 'listing.queue.view_pending', icon: 'agriculture' },
+  { path: 'produce', label: 'Produce & Crop', permission: 'produce.calendar.view_consolidated', icon: 'agriculture' },
   { path: 'audits', label: 'Audit Management', permission: 'audit.view', icon: 'fact_check' },
-  { path: 'inputs-pest', label: 'Inputs & Pest Management', permission: 'auth.principal.view_own', icon: 'pest_control' },
+  { path: 'inputs-pest', label: 'Inputs & Pest Management', permission: 'inputs.catalog.manage', icon: 'pest_control' },
   { path: 'pricing', label: 'Market & Pricing', permission: 'pricing.fair_price.view', icon: 'currency_rupee' },
   { path: 'purchases', label: 'Purchase & Sales Management', permission: 'inventory.goods_receipt.record', icon: 'shopping_cart' },
   { path: 'inventory', label: 'Inventory & Warehouse', permission: 'inventory.stock_ledger.view_own', icon: 'warehouse' },
   { path: 'customers', label: 'Customers Management', permission: 'customer.list.view', icon: 'groups' },
   { path: 'payouts', label: 'Accounts & Finance', permission: 'payout.dues.view', icon: 'account_balance_wallet' },
-  { path: 'workforce', label: 'Workforce & Staff', permission: 'wallet.cash_topup.process', icon: 'badge' },
+  { path: 'workforce', label: 'Workforce & Staff', permission: 'admin.staff.list_view', icon: 'badge' },
+  { path: 'admin-accounts', label: 'Admin accounts', permission: 'role.definition.view', icon: 'badge' },
   { path: 'community', label: 'Community & Knowledge Management', permission: 'farmer.learning.view', icon: 'menu_book' },
   { path: 'zones', label: 'Zone Management', permission: 'zone.view', icon: 'location_on' },
   { path: 'reports', label: 'Notifications & Reports', permission: 'notification.own.view', icon: 'notifications' },
@@ -59,13 +60,8 @@ export const routes: Routes = [
           (await import('./features/dashboard/dashboard.component')).DashboardComponent,
       },
 
-      {
-        path: 'alert-thresholds',
-        canActivate: [permissionGuard('auth.principal.view_own')],
-        loadComponent: async () =>
-          (await import('./features/alert-thresholds/alert-thresholds.component'))
-            .AlertThresholdsComponent,
-      },
+      // Configure Alert Thresholds is a Reports view, as on mobile.
+      { path: 'alert-thresholds', redirectTo: '/reports?view=alert-thresholds' },
 
       {
         path: 'approvals',
@@ -201,28 +197,14 @@ export const routes: Routes = [
         path: 'pricing',
         canActivate: [permissionGuard('pricing.fair_price.view')],
         loadComponent: async () =>
-          (await import('./features/pricing/pricing-shell.component')).PricingShellComponent,
+          (await import('./features/pricing/pricing.component')).PricingComponent,
       },
 
+      // The Super Admin mobile "Crop & Produce Calendar" flow; its views are query params (?view=breakdown, ...).
       {
-        path: 'listings',
-        canActivate: [permissionGuard('listing.queue.view_pending')],
-        loadComponent: async () =>
-          (await import('./features/listings/listings-queue.component')).ListingsQueueComponent,
-      },
-
-      {
-        path: 'produce-crops',
-        canActivate: [permissionGuard('listing.queue.view_pending')],
-        loadComponent: async () =>
-          (await import('./features/listings/listings-queue.component')).ListingsQueueComponent,
-      },
-
-      {
-        path: 'produce-crop',
-        canActivate: [permissionGuard('listing.queue.view_pending')],
-        loadComponent: async () =>
-          (await import('./features/listings/listings-queue.component')).ListingsQueueComponent,
+        path: 'produce',
+        canActivate: [permissionGuard('produce.calendar.view_consolidated')],
+        loadComponent: async () => (await import('./features/produce/produce.component')).ProduceComponent,
       },
 
       {
@@ -462,228 +444,48 @@ export const routes: Routes = [
       },
 
       {
+        // Mobile's bottom tab "Finance" (FinanceManagementFlow). Every view is a ?tab= gated by its own code.
         path: 'payouts',
         canActivate: [permissionGuard('payout.dues.view')],
+        data: { title: 'Accounts & Finance' },
         loadComponent: async () =>
-          (await import('./features/payouts/accounts-finance-dashboard.component'))
-            .AccountsFinanceDashboardComponent,
+          (await import('./features/finance/finance.component')).FinanceComponent,
       },
+      // Old addresses of the screens that moved into the module.
+      { path: 'payouts/dues', redirectTo: '/payouts?tab=dues' },
+      { path: 'payouts/transactions', redirectTo: '/payouts?tab=payouts' },
+      { path: 'payouts/batches', redirectTo: '/payouts?tab=batches' },
+      { path: 'finance/pnl', redirectTo: '/payouts?tab=profit-loss' },
+      { path: 'finance/sales-income', redirectTo: '/payouts?tab=sales-income' },
+      { path: 'finance/revenue', redirectTo: '/payouts?tab=sales-income' },
+      { path: 'finance/expenses', redirectTo: '/payouts?tab=expenses' },
+      { path: 'finance/invoices', redirectTo: '/payouts?tab=invoices' },
+      { path: 'finance/returns', redirectTo: '/payouts?tab=returns' },
+      { path: 'payments/methods', redirectTo: '/payouts?tab=payment-methods' },
+      { path: 'wallet/customers', redirectTo: '/payouts?tab=wallet' },
+      // The top-up is the customer's own; warehouse roles hold customer.list.view but not payout.dues.view.
+      { path: 'wallet/cash-topup', redirectTo: '/customers?view=customer_list' },
 
       {
-        path: 'payouts/dues',
-        canActivate: [permissionGuard('payout.dues.view')],
-        loadComponent: async () =>
-          (await import('./features/payouts/payouts.component')).PayoutsComponent,
-      },
-      // Single-payout lifecycle (designs 37, 38, 44–56, 64; MOCK DATA). Reads use GET
-      // /admin/payouts/{id}'s `payout.view`; the actions inside are gated per BR-31 and by
-      // `payout.farmer.initiate` (rbac.json has no process / settle / reject codes: spec gap).
-      {
-        path: 'payouts/request/:id/review',
-        canActivate: [permissionGuard('payout.view')],
-        loadComponent: async () =>
-          (await import('./features/payout-requests/payout-review.component')).PayoutReviewComponent,
-      },
-      {
-        path: 'payouts/request/:id',
-        canActivate: [permissionGuard('payout.view')],
-        loadComponent: async () =>
-          (await import('./features/payout-requests/payout-request-details.component')).PayoutRequestDetailsComponent,
-      },
-      {
-        path: 'payouts/request/:id/pay',
-        canActivate: [mutationGuard('payout.farmer.initiate')],
-        loadComponent: async () =>
-          (await import('./features/payout-requests/payout-individual-payment.component')).PayoutIndividualPaymentComponent,
-      },
-      {
-        path: 'payouts/request/:id/failure',
-        canActivate: [permissionGuard('payout.view')],
-        loadComponent: async () =>
-          (await import('./features/payout-requests/payout-failure.component')).PayoutFailureComponent,
-      },
-      {
-        path: 'payouts/request/:id/processing',
-        canActivate: [permissionGuard('payout.view')],
-        loadComponent: async () =>
-          (await import('./features/payout-requests/payout-processing.component')).PayoutProcessingComponent,
-      },
-      {
-        path: 'payouts/request/:id/settlement',
-        canActivate: [permissionGuard('payout.view')],
-        loadComponent: async () =>
-          (await import('./features/payout-requests/payout-settlement.component')).PayoutSettlementComponent,
-      },
-      {
-        path: 'payouts/request/:id/settled',
-        canActivate: [permissionGuard('payout.view')],
-        loadComponent: async () =>
-          (await import('./features/payout-requests/payout-settled.component')).PayoutSettledComponent,
-      },
-      {
-        path: 'payouts/request/:id/settlement-details',
-        canActivate: [permissionGuard('payout.view')],
-        loadComponent: async () =>
-          (await import('./features/payout-requests/payout-settlement-details.component')).PayoutSettlementDetailsComponent,
-      },
-      // Payout batches (designs 39–43, 58–60; MOCK DATA). rbac.json has no batch codes (spec gap):
-      // the wizard uses `payout.farmer.initiate`, the read screens `payout.view`. The literal
-      // 'payouts/batches/new…' paths must stay before 'payouts/batches/:id'.
-      {
-        path: 'payouts/batches/new',
-        canActivate: [mutationGuard('payout.farmer.initiate')],
-        loadComponent: async () =>
-          (await import('./features/payout-batches/batch-create.component')).BatchCreateComponent,
-      },
-      {
-        path: 'payouts/batches/new/review',
-        canActivate: [mutationGuard('payout.farmer.initiate')],
-        loadComponent: async () =>
-          (await import('./features/payout-batches/batch-review.component')).BatchReviewComponent,
-      },
-      {
-        path: 'payouts/batches/new/submitted',
-        canActivate: [mutationGuard('payout.farmer.initiate')],
-        loadComponent: async () =>
-          (await import('./features/payout-batches/batch-submitted.component')).BatchSubmittedComponent,
-      },
-      {
-        path: 'payouts/batches/new/processing',
-        canActivate: [mutationGuard('payout.farmer.initiate')],
-        loadComponent: async () =>
-          (await import('./features/payout-batches/batch-processing.component')).BatchProcessingComponent,
-      },
-      {
-        path: 'payouts/batches/new/completed',
-        canActivate: [mutationGuard('payout.farmer.initiate')],
-        loadComponent: async () =>
-          (await import('./features/payout-batches/batch-completed.component')).BatchCompletedComponent,
-      },
-      {
-        path: 'payouts/batches',
-        canActivate: [permissionGuard('payout.view')],
-        loadComponent: async () =>
-          (await import('./features/payout-batches/payout-list.component')).PayoutListComponent,
-      },
-      {
-        path: 'payouts/batches/:id',
-        canActivate: [permissionGuard('payout.view')],
-        loadComponent: async () =>
-          (await import('./features/payout-batches/batch-detail.component')).BatchDetailComponent,
-      },
-      {
-        path: 'payouts/transactions',
-        canActivate: [permissionGuard('payout.view')],
-        loadComponent: async () =>
-          (await import('./features/payout-batches/payout-transactions.component')).PayoutTransactionsComponent,
-      },
-
-      // Package E (mock data): invoices (design 33) and returns (designs 35, 34).
-      {
-        path: 'finance/invoices',
-        canActivate: [permissionGuard('invoice.view_own')],
-        loadComponent: async () =>
-          (await import('./features/invoices/invoices-list.component')).InvoicesListComponent,
-      },
-      {
-        path: 'finance/returns',
-        canActivate: [permissionGuard('rma.request.process')],
-        loadComponent: async () =>
-          (await import('./features/returns/returns-list.component')).ReturnsListComponent,
-      },
-      {
-        path: 'finance/returns/:id',
-        canActivate: [permissionGuard('rma.request.process')],
-        loadComponent: async () =>
-          (await import('./features/returns/return-detail.component')).ReturnDetailComponent,
-      },
-
-      // Package D (mock data): P&L (designs 32 / 67, tab in ?tab=), sales income (36), revenue (68),
-      // expenses (69, modal 31) and expense detail (70).
-      {
-        path: 'finance/pnl',
-        canActivate: [permissionGuard('finance.pnl.view')],
-        loadComponent: async () =>
-          (await import('./features/finance-reports/pnl.component')).PnlComponent,
-      },
-      {
-        path: 'finance/sales-income',
-        canActivate: [permissionGuard('finance.sales_income.view')],
-        loadComponent: async () =>
-          (await import('./features/finance-reports/sales-income.component')).SalesIncomeComponent,
-      },
-      {
-        // GET /admin/finance/revenue is guarded by finance.sales_income.view (no revenue code exists).
-        path: 'finance/revenue',
-        canActivate: [permissionGuard('finance.sales_income.view')],
-        loadComponent: async () =>
-          (await import('./features/finance-reports/revenue.component')).RevenueComponent,
-      },
-      {
-        // finance.expense.log guards the expense reads too (openapi: a deliberate stretch, no read code).
-        path: 'finance/expenses',
-        canActivate: [permissionGuard('finance.expense.log')],
-        loadComponent: async () =>
-          (await import('./features/expenses/expenses-list.component')).ExpensesListComponent,
-      },
-      {
-        path: 'finance/expenses/new',
-        canActivate: [mutationGuard('finance.expense.log')],
-        loadComponent: async () =>
-          (await import('./features/expenses/expense-add.component')).ExpenseAddComponent,
-      },
-      {
-        path: 'finance/expenses/:id',
-        canActivate: [permissionGuard('finance.expense.log')],
-        loadComponent: async () =>
-          (await import('./features/expenses/expense-detail.component')).ExpenseDetailComponent,
-      },
-
-      {
+        // Mobile More > PEOPLE > "Staff & Admin Accounts" (StaffFlow), gated on admin.staff.list_view.
         path: 'workforce',
-        canActivate: [permissionGuard('wallet.cash_topup.process')],
+        canActivate: [permissionGuard('admin.staff.list_view')],
         data: { title: 'Workforce & Staff' },
         loadComponent: async () =>
-          (await import('./features/workforce/workforce-staff.component')).WorkforceStaffComponent,
-      },
-
-      {
-        path: 'wallet/cash-topup',
-        canActivate: [permissionGuard('wallet.cash_topup.process')],
-        loadComponent: async () =>
-          (await import('./features/wallet/cash-topup.component')).CashTopupComponent,
-      },
-
-      // Accounts & Finance → Customer's Wallet (designs 66, 65, 63) and Payment methods (62 + modal 61).
-      // MOCK DATA screens; see customer-wallet.service.ts / payment-methods.service.ts.
-      {
-        path: 'wallet/customers',
-        canActivate: [permissionGuard('customer.wallet.view')],
-        loadComponent: async () =>
-          (await import('./features/customer-wallet/customer-wallet-list.component')).CustomerWalletListComponent,
+          (await import('./features/workforce/workforce.component')).WorkforceComponent,
       },
       {
-        path: 'wallet/customers/:id',
-        canActivate: [permissionGuard('customer.wallet.view')],
+        // Mobile More > PEOPLE > "Admin accounts" (AdminAccountsFlow), gated on role.definition.view.
+        path: 'admin-accounts',
+        canActivate: [permissionGuard('role.definition.view')],
+        data: { title: 'Admin accounts' },
         loadComponent: async () =>
-          (await import('./features/customer-wallet/customer-wallet-detail.component')).CustomerWalletDetailComponent,
-      },
-      {
-        path: 'wallet/customers/:id/deduct',
-        canActivate: [mutationGuard('wallet.manual_credit_debit')],
-        loadComponent: async () =>
-          (await import('./features/customer-wallet/customer-wallet-deduct.component')).CustomerWalletDeductComponent,
-      },
-      {
-        path: 'payments/methods',
-        canActivate: [permissionGuard('payment.method.configure')],
-        loadComponent: async () =>
-          (await import('./features/payment-methods/payment-methods.component')).PaymentMethodsComponent,
+          (await import('./features/admin-accounts/admin-accounts.component')).AdminAccountsComponent,
       },
 
       {
         path: 'inputs-pest',
-        canActivate: [permissionGuard('auth.principal.view_own')],
+        canActivate: [permissionGuard('inputs.catalog.manage')],
         data: { title: 'Inputs & Pest Management' },
         loadComponent: async () =>
           (await import('./features/inputs-pest/inputs-pest.component')).InputsPestComponent,
@@ -692,132 +494,12 @@ export const routes: Routes = [
       {
         path: 'audits',
         canActivate: [permissionGuard('audit.view')],
+        data: { title: 'Audit Management' },
         loadComponent: async () =>
-          (await import('./features/audits/audit-dashboard.component')).AuditDashboardComponent,
+          (await import('./features/audits/audits.component')).AuditsComponent,
       },
-      {
-        path: 'audits/schedule',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-schedule-list.component')).AuditScheduleListComponent,
-      },
-      // The literal audit paths below must stay before 'audits/:id' (and 'audits/reports/history'
-      // before 'audits/reports/:id') so they are not captured as ids.
-      {
-        path: 'audits/history',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-history.component')).AuditHistoryComponent,
-      },
-      {
-        path: 'audits/reports',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-reports-config.component')).AuditReportsConfigComponent,
-      },
-      {
-        path: 'audits/reports/history',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-report-history.component')).AuditReportHistoryComponent,
-      },
-      {
-        path: 'audits/reports/:id',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-report-details.component')).AuditReportDetailsComponent,
-      },
-      {
-        path: 'audits/:id',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-detail.component')).AuditDetailComponent,
-      },
-      {
-        path: 'audits/:id/findings',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-findings.component')).AuditFindingsComponent,
-      },
-      {
-        path: 'audits/:id/inspection',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-inspection.component')).AuditInspectionComponent,
-      },
-      {
-        path: 'audits/:id/inspection/step/1',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-step-1-contact.component')).AuditStep1ContactComponent,
-      },
-      {
-        path: 'audits/:id/inspection/step/2',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-step-2-fmb-land.component')).AuditStep2FmbLandComponent,
-      },
-      {
-        path: 'audits/:id/inspection/step/3',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-step-3-farm-details.component')).AuditStep3FarmDetailsComponent,
-      },
-      {
-        path: 'audits/:id/inspection/step/4',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-step-4-certification.component')).AuditStep4CertificationComponent,
-      },
-      {
-        path: 'audits/:id/inspection/step/5',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-step-5-soil.component')).AuditStep5SoilComponent,
-      },
-      {
-        path: 'audits/:id/inspection/step/6',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-step-6-water.component')).AuditStep6WaterComponent,
-      },
-      {
-        path: 'audits/:id/inspection/step/7',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-step-7-practices.component')).AuditStep7PracticesComponent,
-      },
-      {
-        path: 'audits/:id/inspection/step/8',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-step-8-documents.component')).AuditStep8DocumentsComponent,
-      },
-      {
-        path: 'audits/:id/inspection/step/9',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-step-9-assessment.component')).AuditStep9AssessmentComponent,
-      },
-      {
-        path: 'audits/:id/inspection/step/10',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-step-10-schedule.component')).AuditStep10ScheduleComponent,
-      },
-      {
-        path: 'audits/:id/inspection/step/11',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-step-11-external.component')).AuditStep11ExternalComponent,
-      },
-      {
-        path: 'audits/:id/inspection/step/12',
-        canActivate: [permissionGuard('audit.view')],
-        loadComponent: async () =>
-          (await import('./features/audits/audit-step-12-rating.component')).AuditStep12RatingComponent,
-      },
-
+      // Old addresses still linked from the farmer application page.
+      { path: 'audits/schedule', redirectTo: '/audits?tab=schedule' },
 
       {
         path: 'customers',
@@ -879,10 +561,10 @@ export const routes: Routes = [
 
   {
     path: 'reports',
-    canActivate: [permissionGuard('notification.own.view')],
-    data: { title: 'Notifications & Reports' },
-    loadComponent: async () =>
-      (await import('./features/reports/notifications-reports.component')).NotificationsReportsComponent,
+    // Each view is gated again by the permission its own endpoint needs (features/reports/reports-views.logic canOpen).
+    canActivate: [permissionGuard('report.export.file')],
+    data: { title: 'Reports' },
+    loadComponent: async () => (await import('./features/reports/reports.component')).ReportsComponent,
   },
 
   {

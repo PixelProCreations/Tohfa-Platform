@@ -234,3 +234,39 @@ export function fromDbNumeric(value: string | null): Money | null {
 function roundHalfUp(value: number): number {
   return value < 0 ? -Math.round(-value) : Math.round(value);
 }
+
+/**
+ * Apply a percentage change expressed in hundredths of a percent (e.g., +500 = +5.00%,
+ * -1250 = -12.50%) to `money`, rounding half-up to `roundingPaise` (e.g., 1, 50, 100).
+ * Clamps at `roundingPaise` minimum so resulting prices stay strictly positive (BR-281a).
+ */
+export function applyPercentChange(
+  money: Money,
+  percentHundredths: number,
+  roundingPaise: number,
+): Money {
+  if (!Number.isSafeInteger(percentHundredths)) {
+    throw new MoneyError(`Invalid percentHundredths "${percentHundredths}": must be safe integer`);
+  }
+  if (!Number.isSafeInteger(roundingPaise) || roundingPaise <= 0) {
+    throw new MoneyError(`Invalid roundingPaise "${roundingPaise}": must be positive integer`);
+  }
+
+  const basePaise = BigInt(toPaise(money));
+  const multiplier = BigInt(10000 + percentHundredths);
+  if (multiplier <= 0n) {
+    return fromPaise(roundingPaise);
+  }
+
+  const rounding = BigInt(roundingPaise);
+  const numerator = basePaise * multiplier;
+  const denominator = 10000n * rounding;
+  const roundedUnits = (numerator + denominator / 2n) / denominator;
+  const resultPaise = roundedUnits * rounding;
+  const clamped = resultPaise < rounding ? rounding : resultPaise;
+
+  if (clamped > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new MoneyError('Percent change overflowed MAX_SAFE_INTEGER');
+  }
+  return fromPaise(Number(clamped));
+}

@@ -176,6 +176,37 @@ export async function insertFarmerWithPlot(db: Executor): Promise<FarmerFixture>
   return { userId, farmerId, farmId, plotId };
 }
 
+export type FixtureFarmCropStatus = 'PLANNED' | 'GROWING' | 'HARVESTED' | 'FAILED';
+
+/**
+ * A new farm + plot for an existing farmer, with one `farm_crops` row of `cropId` in `status`.
+ * A fresh plot every call, so two GROWING crops never meet the one-GROWING-per-plot index
+ * (BR-46). BR-253: a farmer may list a crop only while one of these is GROWING or HARVESTED,
+ * so every suite that creates listings through the service plants the crop first.
+ */
+export async function plantFarmCrop(
+  db: Executor,
+  farmerId: string,
+  cropId: string,
+  status: FixtureFarmCropStatus = 'GROWING',
+): Promise<{ farmId: string; plotId: string; farmCropId: string }> {
+  const farmId = newId();
+  await db.query(
+    `INSERT INTO farms (id, farmer_id, name, district) VALUES ($1, $2, 'Fixture Farm', 'The Nilgiris')`,
+    [farmId, farmerId],
+  );
+  const plotId = newId();
+  await db.query(`INSERT INTO plots (id, farm_id, name) VALUES ($1, $2, 'Fixture Zone')`, [plotId, farmId]);
+  const farmCropId = newId();
+  await db.query(`INSERT INTO farm_crops (id, plot_id, crop_id, status) VALUES ($1, $2, $3, $4)`, [
+    farmCropId,
+    plotId,
+    cropId,
+    status,
+  ]);
+  return { farmId, plotId, farmCropId };
+}
+
 /**
  * A brand-new crop_master row. Using a private crop (rather than "the first
  * seeded one") means a fair-price window in the test can never overlap a price

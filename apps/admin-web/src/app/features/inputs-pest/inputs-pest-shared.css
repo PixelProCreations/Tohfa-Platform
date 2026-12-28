@@ -1,0 +1,216 @@
+/*
+ * Inputs & Pest Management additions to community-shared.css and produce-shared.css. Only theme.css /
+ * tokens.generated.css custom properties: no literal colours, no inline style attributes.
+ */
+
+.ip-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-12);
+  margin-bottom: var(--space-12);
+}
+
+@media (max-width: 960px) {
+  .ip-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .ip-kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ip-quick {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-10);
+}
+
+.ip-quick-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-10);
+  min-height: 54px;
+  padding: var(--space-10) var(--space-12);
+  border: var(--border-card);
+  border-radius: var(--r-md);
+  background: var(--tohfa-page);
+  color: var(--tohfa-ink);
+  font: inherit;
+  font-size: var(--fs-cell);
+  font-weight: var(--fw-semi);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+
+.ip-quick-left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-10);
+  min-width: 0;
+}
+
+.ip-quick-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-sm);
+  background: var(--tohfa-amber-tint);
+  border: 1px solid var(--tohfa-amber-border);
+  color: var(--tohfa-amber);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ip-quick-icon .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.ip-quick-arrow,
+.ip-row-arrow {
+  color: var(--tohfa-slate);
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.ip-quick-card:hover {
+  border-color: var(--tohfa-amber);
+  background: color-mix(in srgb, var(--tohfa-amber-tint) 35%, var(--tohfa-surface));
+  transform: translateY(-1px);
+}
+
+.ip-quick-card:hover .ip-quick-arrow {
+  color: var(--tohfa-amber);
+}
+
+.ip-quick-card:focus-visible,
+.ck-stat:focus-visible,
+.chip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--tohfa-focus-ring);
+}
+
+.ip-row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.ip-row-text .name,
+.ip-row-text .meta {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.ip-block {
+  margin-bottom: var(--space-14);
+}
+
+.ip-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-12);
+  margin: var(--space-12) 0;
+}
+
+@media (max-width: 720px) {
+  .ip-grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ip-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  flex-wrap: wrap;
+}
+
+.ip-status-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.ip-status-field .select {
+  width: auto;
+  min-width: 145px;
+  min-height: 36px;
+}
+
+.ip-empty-icon {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto var(--space-10);
+  border-radius: var(--r-md);
+  background: var(--tohfa-amber-tint);
+  border: 1px solid var(--tohfa-amber-border);
+  color: var(--tohfa-amber);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ip-empty-icon .material-symbols-outlined {
+  font-size: 24px;
+}
+
+:host ::ng-deep .ck-panel-body tohfa-ip-empty .state {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: var(--space-20) var(--space-12);
+}
+
+.ip-picker-btn {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  font-weight: var(--fw-regular);
+}
+
+.ip-form-error {
+  margin: 0 auto 0 0;
+  align-self: center;
+}
+
+/* Notices and notes carry their own line breaks. */
+.ip-lines {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ip-italic {
+  font-style: italic;
+}
+
+.ip-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.ip-date {
+  position: relative;
+  display: flex;
+  gap: var(--space-8);
+}
+
+/* The browser's calendar needs a rendered input to open from; the text box beside it is the visible control. */
+.ip-date-native {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}

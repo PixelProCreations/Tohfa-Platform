@@ -14,6 +14,9 @@ import type {
   PayoutResponse,
   CreatePayoutInput,
   ApprovePayoutInput,
+  RejectPayoutInput,
+  IntimatePayoutInput,
+  IntimatePayoutResponse,
   ExportPayoutsQuery,
   ListPayoutsQuery,
   ListPayoutsResponse,
@@ -45,6 +48,21 @@ export interface PayoutsService {
     input: ApprovePayoutInput,
     idempotencyKey?: string,
   ): Promise<PayoutResponse>;
+
+  rejectPayout(
+    actor: Actor,
+    scope: ResolvedScope,
+    payoutId: string,
+    input: RejectPayoutInput,
+    idempotencyKey?: string,
+  ): Promise<PayoutResponse>;
+
+  intimatePayout(
+    actor: Actor,
+    scope: ResolvedScope,
+    payoutId: string,
+    input: IntimatePayoutInput,
+  ): Promise<IntimatePayoutResponse>;
 
   exportPayouts(
     scope: ResolvedScope,
@@ -90,7 +108,13 @@ function toResponse(
         : null,
     gatewayPayoutId: payout.gateway_payout_id ?? null,
     failureReason: payout.failure_reason ?? null,
+    rejectedBy: payout.rejected_by ?? null,
+    rejectedAt: payout.rejected_at ? new Date(payout.rejected_at).toISOString() : null,
+    rejectionReason: payout.rejection_reason ?? null,
+    intimatedAt: payout.intimated_at ? new Date(payout.intimated_at).toISOString() : null,
     paidAt: payout.paid_at ? new Date(payout.paid_at).toISOString() : null,
+    bankReference: payout.bank_reference ?? null,
+    paidBy: payout.paid_by ?? null,
     remarks: payout.remarks ?? null,
     createdAt: new Date(payout.created_at).toISOString(),
     updatedAt: payout.updated_at ? new Date(payout.updated_at).toISOString() : null,
@@ -464,6 +488,156 @@ export function createPayoutsService(
       }
 
       return outcome.response;
+    },
+
+    // -------------------------------------------------------------------
+    // POST /admin/payouts/{id}/reject  (BR-234, BR-72)
+    // -------------------------------------------------------------------
+    async rejectPayout(actor, scope, payoutId, input, idempotencyKey) {
+      const key = requireIdempotencyKey(idempotencyKey);
+
+      const outcome = await runTx(async (tx) => {
+        const idem = await beginIdempotent<PayoutResponse>(idempotency, tx, {
+          actorUserId: actor.userId,
+          key,
+          operation: 'payout.reject',
+          request: { payoutId, reason: input.reason },
+        });
+        if (idem.replay) return { replayed: true as const, response: idem.response };
+
+        const existing = await repo.findPayoutById(tx, payoutId, true);
+        if (!existing) {
+          throw new AppError('NOT_FOUND', {
+            status: 404,
+            detail: `Payout ${payoutId} not found.`,
+          });
+        }
+
+        const { payout } = existing;
+        if (payout.status !== 'PENDING_APPROVAL' && payout.status !== 'REQUESTED') {
+          throw new AppError('INVALID_STATE_TRANSITION', {
+            status: 409,
+            detail: `Payout is in status ${payout.status}; only REQUESTED or PENDING_APPROVAL payouts can be rejected.`,
+          });
+        }
+
+        const now = new Date();
+        await repo.updatePayoutStatus(tx, {
+          payoutId,
+          status: 'REJECTED',
+          rejectedBy: actor.userId,
+          rejectedAt: now,
+          rejectionReason: input.reason,
+        });
+
+        await writeAuditLog(tx, {
+          actorId: actor.userId,
+          actorRole: scope.roleCode,
+          actionCode: 'payout.reject',
+          entityType: 'payouts',
+          entityId: payoutId,
+          before: { status: payout.status },
+          after: { status: 'REJECTED', reason: input.reason },
+          changedFields: ['status', 'rejectionReason'],
+        });
+
+        const final = await repo.findPayoutById(tx, payoutId);
+        const result = toResponse(final!.payout, final!.approvals);
+        await idem.complete(result);
+        return { replayed: false as const, response: result };
+      });
+
+      if (!outcome.replayed) {
+        const farmerUserId = await repo.getFarmerUserId(db, outcome.response.farmerId);
+        if (farmerUserId) {
+          await eventBus.publish('payout.rejected', {
+            userId: farmerUserId,
+            payoutId: outcome.response.id,
+            amount: outcome.response.amount,
+            reference: outcome.response.payoutNumber,
+            reason: input.reason,
+          });
+        }
+      }
+
+      return outcome.response;
+    },
+
+    // -------------------------------------------------------------------
+    // POST /admin/payouts/{id}/intimate  (BR-234)
+    // -------------------------------------------------------------------
+    async intimatePayout(actor, scope, payoutId, input) {
+      const outcome = await runTx(async (tx) => {
+        const existing = await repo.findPayoutById(tx, payoutId, true);
+        if (!existing) {
+          throw new AppError('NOT_FOUND', {
+            status: 404,
+            detail: `Payout ${payoutId} not found.`,
+          });
+        }
+
+        const { payout } = existing;
+        if (payout.status !== 'APPROVED' && payout.status !== 'PROCESSING' && payout.status !== 'PAID') {
+          throw new AppError('INVALID_STATE_TRANSITION', {
+            status: 409,
+            detail: `Payout is in status ${payout.status}; only APPROVED, PROCESSING, or PAID payouts can be intimated.`,
+          });
+        }
+
+        const now = new Date();
+        await repo.updatePayoutStatus(tx, {
+          payoutId,
+          status: payout.status,
+          intimatedAt: now,
+          intimatedBy: actor.userId,
+        });
+
+        await writeAuditLog(tx, {
+          actorId: actor.userId,
+          actorRole: scope.roleCode,
+          actionCode: 'payout.intimate',
+          entityType: 'payouts',
+          entityId: payoutId,
+          after: {
+            status: payout.status,
+            note: input.note ?? null,
+            intimatedAt: now.toISOString(),
+          },
+        });
+
+        return {
+          payoutId: payout.id,
+          payoutNumber: payout.payout_number,
+          farmerId: payout.farmer_id,
+          amount: payout.amount,
+          status: payout.status as PayoutResponse['status'],
+          intimatedAt: now.toISOString(),
+          intimatedBy: actor.userId,
+          note: input.note ?? null,
+        };
+      });
+
+      const farmerUserId = await repo.getFarmerUserId(db, outcome.farmerId);
+      if (farmerUserId) {
+        await eventBus.publish('payout.intimated', {
+          userId: farmerUserId,
+          payoutId: outcome.payoutId,
+          amount: outcome.amount,
+          reference: outcome.payoutNumber,
+          note: outcome.note ?? '',
+          intimationId: `${outcome.payoutId}:${outcome.intimatedAt}`,
+        });
+      }
+
+      return {
+        payoutId: outcome.payoutId,
+        payoutNumber: outcome.payoutNumber,
+        farmerId: outcome.farmerId,
+        status: outcome.status,
+        intimatedAt: outcome.intimatedAt,
+        intimatedBy: outcome.intimatedBy,
+        note: outcome.note,
+      };
     },
 
     async exportPayouts(_scope, query) {

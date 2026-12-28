@@ -21,6 +21,7 @@ import { AppError } from '../../http/problem.js';
 import { requireIdempotencyKey } from '../../http/idempotency.js';
 import { writeAuditLog } from '../../audit/auditLog.js';
 import { walletService, type WalletService } from '../wallet/wallet.service.js';
+import { marketClosedError } from '../warehouses/market-control.js';
 import { cartService, type CartService } from '../cart/cart.service.js';
 import { gramsToKg, kgToGrams } from '../sales/sales.math.js';
 import { createOrderEventPublisher, type OrderEventPublisher } from './orders.events.js';
@@ -317,6 +318,12 @@ export function createOrdersService(opts: {
       }
 
       const placed = await withTransaction(async (tx) => {
+        // BR-296: inside the order transaction, before the slot, the debit or the order row.
+        if (repo.isWarehouseMarketOpen) {
+          const open = await repo.isWarehouseMarketOpen(tx, input.warehouseId);
+          if (!open) throw marketClosedError(input.warehouseId);
+        }
+
         if (fulfilment === 'DELIVERY' && input.deliveryDate && input.deliverySlot) {
           try {
             await repo.checkAndBookDeliverySlot(

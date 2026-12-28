@@ -23,9 +23,9 @@
  * number; active crops and soil records for a farmer; an editable land location; Terminate,
  * Block/Unblock listing and Lock/Unlock actions.
  *
- * Tabs: Farm & Land is wired to the real API (above). Soil, Produce Listing and KYC render their own
+ * Tabs: Farm & Land is wired to the real API (above). Soil, Produce Listing, KYC and Audit render their own
  * components built against real endpoints, with empty states where the API has no data. Ratings,
- * Subscription, Verification & Compliance, Audit, Farmer Records, History and Payout are UI-only
+ * Subscription, Verification & Compliance, Farmer Records, History and Payout are UI-only
  * components on mock data, by explicit request: they make no API calls.
  */
 import { CommonModule } from '@angular/common';
@@ -661,19 +661,9 @@ function activityTone(action: string): ActivityTone {
         </div>
 
         <div class="header-actions">
-          <a
-            *ngIf="fromListings(); else backFarmers"
-            class="tohfa-btn tohfa-btn-secondary"
-            routerLink="/listings"
-            [queryParams]="{ view: 'crop_detail' }"
-          >
-            <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Crop Details
+          <a class="tohfa-btn tohfa-btn-secondary" routerLink="/farmers">
+            <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back
           </a>
-          <ng-template #backFarmers>
-            <a class="tohfa-btn tohfa-btn-secondary" routerLink="/farmers">
-              <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back
-            </a>
-          </ng-template>
           <!-- Edit Farmer Profile (SA-M3-S02a): PATCH /admin/farmers/{id}, farmer.profile.edit. -->
           <a *ngIf="canEdit()" class="tohfa-btn tohfa-btn-primary" [routerLink]="['/farmers', f.id, 'edit']">
             <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>{{ S.BTN_EDIT_PROFILE }}
@@ -950,7 +940,7 @@ function activityTone(action: string): ActivityTone {
         </ng-template>
         <ng-template #tabAudit>
           <div *ngIf="tab() === 'audit'; else tabRecords" role="tabpanel" id="panel-audit" aria-labelledby="tab-audit">
-            <tohfa-farmer-audit-tab [farmerName]="f.fullName" />
+            <tohfa-farmer-audit-tab [farmerId]="f.id" [farmerName]="f.fullName" [farmerCode]="f.tohfaFarmerId" />
           </div>
         </ng-template>
         <ng-template #tabRecords>
@@ -1098,7 +1088,6 @@ export class FarmerDetailComponent implements OnInit {
   readonly dialog = signal<StatusDialog | null>(null);
   readonly saving = signal(false);
   readonly actionError = signal<string | null>(null);
-  readonly fromListings = signal(false);
   readonly plotDialog = signal<{ plot: DraftPlot | null } | null>(null);
   readonly fmbDialogOpen = signal(false);
   readonly selectedPlotId = signal<string | null>(null);
@@ -1319,7 +1308,6 @@ export class FarmerDetailComponent implements OnInit {
 
   ngOnInit(): void {
     this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((qp) => {
-      this.fromListings.set(qp.get('from') === 'listings');
       const requestedTab = this.tabs.find((t) => t.id === qp.get('tab'))?.id;
       if (requestedTab) {
         this.tab.set(requestedTab);
