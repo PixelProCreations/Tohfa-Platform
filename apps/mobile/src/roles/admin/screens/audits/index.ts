@@ -16,5 +16,5 @@ export { AuditManagementFlow, type AuditManagementFlowProps, type AuditSubScreen
 export { AuditHistoryComplianceScreen, type AuditHistoryComplianceScreenProps, type HistoryAuditItem, type CorrectiveActionItem } from './AuditHistoryComplianceScreen';
 export { GenerateAuditReportScreen, type GenerateAuditReportScreenProps, type ReportTypeOption } from './GenerateAuditReportScreen';
 export { AuditReportsTierConfigScreen, type AuditReportsTierConfigScreenProps } from './AuditReportsTierConfigScreen';
-export { AuditReportHistoryScreen, type AuditReportHistoryScreenProps, type ReportHistoryItem } from './AuditReportHistoryScreen';
+export { AuditReportHistoryScreen, type AuditReportHistoryScreenProps } from './AuditReportHistoryScreen';
 export { AuditDetailsFarmerRecordsScreen, type AuditDetailsFarmerRecordsScreenProps } from './AuditDetailsFarmerRecordsScreen';

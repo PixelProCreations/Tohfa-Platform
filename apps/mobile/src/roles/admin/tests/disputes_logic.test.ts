@@ -1,286 +1,301 @@
 /**
- * Pure rules of the admin Disputes module (screens/disputes/disputesLogic.ts
- * and api/disputes.ts): which mediation actions each status offers, the
- * resolution-summary and settlement-amount checks (mirroring
- * apps/api/src/modules/disputes/disputes.schema.ts), the DTO -> view mapping,
- * the permission gate, the Idempotency-Key fingerprint, and en/ta parity of the
- * new catalogue.
+ * Phase 4, admin disputes: the pure decisions behind the screens
+ * (screens/disputes/disputesLogic.ts). Plain Node, no React.
+ *
+ * BR-331 as the app applies it before the server checks again: which steps a
+ * status allows, who may decide an escalated dispute, and the settlement
+ * amount (holders of dispute.farmer.settle only, never above the claim, never
+ * when there is no claim, Money from integer paise, never a float).
  */
 import { describe, expect, it } from 'vitest';
 import type { Money } from '@tohfa/shared-types';
-import {
-  DISPUTE_STATUSES,
-  disputeKeys,
-  disputeWriteFingerprint,
-  MEDIATION_SUMMARY_MAX,
-  MEDIATION_SUMMARY_MIN,
-  type DisputeDto,
-} from '../api/disputes';
-import en from '../i18n/disputes.en.json';
-import ta from '../i18n/disputes.ta.json';
-import { t } from '../i18n';
+import { ApiError, NetworkError } from '../../../shell/api/client';
 import { makeCan } from '../permissions/can';
+import type { DisputeDetailView, DisputeRow } from '../api/disputes';
 import {
+  DISPUTE_CODES,
   allowedActions,
-  DISPUTE_FILTERS,
-  DISPUTES_PERMISSION,
-  disputesAllowed,
-  filterToStatus,
-  statusTone,
-  toDisputeDetailView,
-  toDisputeRow,
-  validateAmount,
-  validateMediationDraft,
+  canAddNote,
+  disputeAccess,
+  disputeErrorKind,
+  disputeErrorNeedsRefresh,
+  disputeTimeline,
+  EMPTY_FILTERS,
+  filterQuery,
+  activeFilterCount,
+  openDisputeSummary,
+  showsAmountField,
+  validateDecision,
+  validateFilterDraft,
   validateNote,
-  validateSummary,
 } from '../screens/disputes/disputesLogic';
 
-function dto(over: Partial<DisputeDto> = {}): DisputeDto {
+const MEDIATE = makeCan([DISPUTE_CODES.mediate]);
+const SETTLE = makeCan([DISPUTE_CODES.mediate, DISPUTE_CODES.settle]);
+const NONE = makeCan([]);
+const m = (s: string) => s as Money;
+
+function row(over: Partial<DisputeRow> = {}): DisputeRow {
   return {
-    id: '11111111-1111-4111-8111-111111111111',
-    disputeNumber: 'DSP-2026-0007',
-    farmerId: '22222222-2222-4222-8222-222222222222',
-    farmerName: 'Lakshmi Devi',
+    id: 'd1',
+    number: 'DSP-0001',
+    farmerName: 'Meena',
+    subject: 'Short payment',
+    description: 'Paid less than the PO',
+    status: 'OPEN',
+    claim: m('500.00'),
+    settled: null,
+    summary: null,
+    evidence: [],
     purchaseOrderId: null,
     orderId: null,
-    subject: 'Short payment on PO',
-    description: 'Paid for 40 kg, delivered 50 kg.',
-    status: 'OPEN',
-    claimAmount: '1250.50',
-    resolutionAmount: null,
-    resolutionSummary: null,
-    payoutAdjustmentTxnId: null,
-    evidenceUrls: [],
-    mediatedBy: null,
-    mediatedAt: null,
-    createdAt: '2026-12-01T05:30:00.000Z',
+    createdAt: '2026-12-20T04:00:00.000Z',
     updatedAt: null,
+    mediatedAt: null,
+    paid: false,
     ...over,
   };
 }
 
-describe('permission gate', () => {
-  it('is the dispute.farmer.mediate rbac code and nothing else', () => {
-    expect(DISPUTES_PERMISSION).toBe('dispute.farmer.mediate');
-    expect(disputesAllowed(makeCan(['dispute.farmer.mediate']))).toBe(true);
-    expect(disputesAllowed(makeCan(['dispute.farmer.manage_own', 'listing.approve']))).toBe(false);
-    expect(disputesAllowed(makeCan([]))).toBe(false);
+type ProblemCode = ConstructorParameters<typeof ApiError>[0]['code'];
+const problem = (status: number, code: ProblemCode) => new ApiError({ type: 'about:blank', title: 'x', status, code });
+
+describe('access is by permission code, never role name', () => {
+  it('maps dispute.farmer.mediate and dispute.farmer.settle; a missing can denies', () => {
+    expect(disputeAccess(MEDIATE)).toEqual({ mediate: true, settle: false });
+    expect(disputeAccess(SETTLE)).toEqual({ mediate: true, settle: true });
+    expect(disputeAccess(NONE)).toEqual({ mediate: false, settle: false });
+    expect(disputeAccess(undefined)).toEqual({ mediate: false, settle: false });
+  });
+
+  it('settle alone does not open anything: every route needs mediate first', () => {
+    const access = disputeAccess(makeCan([DISPUTE_CODES.settle]));
+    expect(allowedActions('UNDER_MEDIATION', access)).toEqual([]);
+    expect(canAddNote(access)).toBe(false);
   });
 });
 
-describe('allowed actions per status', () => {
-  it('OPEN offers start mediation, resolve, escalate and dismiss', () => {
-    expect(allowedActions('OPEN')).toEqual(['start_mediation', 'resolve', 'escalate', 'dismiss']);
+describe('BR-331c: only the steps the current status allows', () => {
+  it.each([
+    ['OPEN', ['start_mediation', 'escalate', 'dismiss']],
+    ['UNDER_MEDIATION', ['resolve', 'escalate', 'dismiss']],
+    ['ESCALATED', ['resolve', 'dismiss']],
+    ['RESOLVED', []],
+    ['DISMISSED', []],
+    ['SOMETHING_NEW', []],
+  ])('%s (with settle) -> %j', (status, actions) => {
+    expect(allowedActions(status, disputeAccess(SETTLE))).toEqual(actions);
   });
 
-  it('UNDER_MEDIATION offers resolve, escalate and dismiss (mediation already started)', () => {
-    expect(allowedActions('UNDER_MEDIATION')).toEqual(['resolve', 'escalate', 'dismiss']);
+  it('BR-331d: an escalated dispute is decided only with dispute.farmer.settle', () => {
+    expect(allowedActions('ESCALATED', disputeAccess(MEDIATE))).toEqual([]);
+    expect(allowedActions('ESCALATED', disputeAccess(SETTLE))).toEqual(['resolve', 'dismiss']);
   });
 
-  it.each(['RESOLVED', 'ESCALATED', 'DISMISSED', 'SOMETHING_NEW', ''])('%s offers nothing', (status) => {
-    expect(allowedActions(status)).toEqual([]);
-  });
-});
-
-describe('filters', () => {
-  it('are All plus the five API statuses, in order', () => {
-    expect(DISPUTE_FILTERS).toEqual(['ALL', ...DISPUTE_STATUSES]);
-    expect(DISPUTE_STATUSES).toEqual(['OPEN', 'UNDER_MEDIATION', 'RESOLVED', 'ESCALATED', 'DISMISSED']);
+  it('a mediator without settle still gets every non-escalated step', () => {
+    expect(allowedActions('OPEN', disputeAccess(MEDIATE))).toEqual(['start_mediation', 'escalate', 'dismiss']);
+    expect(allowedActions('UNDER_MEDIATION', disputeAccess(MEDIATE))).toEqual(['resolve', 'escalate', 'dismiss']);
   });
 
-  it('All sends no status; a status chip sends itself', () => {
-    expect(filterToStatus('ALL')).toBeUndefined();
-    expect(filterToStatus('ESCALATED')).toBe('ESCALATED');
-  });
-
-  it('the status is part of the list query key, so filters never share cached rows', () => {
-    expect(disputeKeys.list(undefined)).not.toEqual(disputeKeys.list('OPEN'));
-    expect(disputeKeys.list('OPEN').slice(0, 2)).toEqual(disputeKeys.module);
-    expect(disputeKeys.detail('x').slice(0, 2)).toEqual(disputeKeys.module);
+  it('without mediate there is no step and no note', () => {
+    expect(allowedActions('OPEN', disputeAccess(NONE))).toEqual([]);
+    expect(canAddNote(disputeAccess(NONE))).toBe(false);
+    expect(canAddNote(disputeAccess(MEDIATE))).toBe(true);
   });
 });
 
-describe('resolution summary validation (server: trimmed, 3..2000)', () => {
-  it('uses the API schema limits', () => {
-    expect(MEDIATION_SUMMARY_MIN).toBe(3);
-    expect(MEDIATION_SUMMARY_MAX).toBe(2000);
+describe('BR-331e/f: the settlement amount', () => {
+  it('is shown only to a settle holder, and only when there is a positive claim', () => {
+    expect(showsAmountField(disputeAccess(SETTLE), m('500.00'))).toBe(true);
+    expect(showsAmountField(disputeAccess(MEDIATE), m('500.00'))).toBe(false);
+    expect(showsAmountField(disputeAccess(SETTLE), null)).toBe(false);
+    expect(showsAmountField(disputeAccess(SETTLE), m('0.00'))).toBe(false);
   });
 
-  it('rejects an empty or whitespace-only summary', () => {
-    expect(validateSummary('')).toEqual({ ok: false, error: 'disputes.validation.summaryRequired' });
-    expect(validateSummary('    ')).toEqual({ ok: false, error: 'disputes.validation.summaryRequired' });
-  });
+  const settle = { claim: m('500.00'), access: disputeAccess(SETTLE) };
 
-  it('rejects a summary shorter than the minimum once trimmed', () => {
-    expect(validateSummary('  ok ')).toEqual({ ok: false, error: 'disputes.validation.summaryTooShort' });
-  });
-
-  it('rejects a summary over the maximum', () => {
-    expect(validateSummary('a'.repeat(2001))).toEqual({ ok: false, error: 'disputes.validation.summaryTooLong' });
-  });
-
-  it('accepts and trims a valid summary, including exactly the maximum', () => {
-    expect(validateSummary('  Paid the balance.  ')).toEqual({ ok: true, value: 'Paid the balance.' });
-    expect(validateSummary('a'.repeat(2000))).toEqual({ ok: true, value: 'a'.repeat(2000) });
-  });
-});
-
-describe('settlement amount validation (Money string, never a float)', () => {
-  it('blank means no amount', () => {
-    expect(validateAmount('')).toEqual({ ok: true, value: undefined });
-    expect(validateAmount('   ')).toEqual({ ok: true, value: undefined });
-  });
-
-  it('accepts whole and 1-2 dp amounts and normalises to a 2-dp Money string', () => {
-    expect(validateAmount('1250')).toEqual({ ok: true, value: '1250.00' });
-    expect(validateAmount(' 1250.5 ')).toEqual({ ok: true, value: '1250.50' });
-    expect(validateAmount('0.10')).toEqual({ ok: true, value: '0.10' });
-  });
-
-  it('keeps paise exact where a float would drift', () => {
-    const r = validateAmount('9999999999.99');
-    expect(r).toEqual({ ok: true, value: '9999999999.99' });
-  });
-
-  it.each(['-5', '12.345', 'abc', '1,250', '₹100', '.5', '5.', '1e3', '12345678901'])('rejects %s', (raw) => {
-    expect(validateAmount(raw)).toEqual({ ok: false, error: 'disputes.validation.amountInvalid' });
-  });
-});
-
-describe('mediation draft -> request body', () => {
-  it('resolve carries a summary and an optional amount', () => {
-    expect(validateMediationDraft('resolve', ' Settled ', '300')).toEqual({
+  it('an amount equal to the claim is sent as a Money string from paise', () => {
+    expect(validateDecision('resolve', { summary: 'Agreed', amount: '500' }, settle)).toEqual({
       ok: true,
-      body: { action: 'resolve', resolutionSummary: 'Settled', resolutionAmount: '300.00' as Money },
-    });
-    expect(validateMediationDraft('resolve', 'Settled', '')).toEqual({
-      ok: true,
-      body: { action: 'resolve', resolutionSummary: 'Settled' },
+      body: { action: 'resolve', resolutionSummary: 'Agreed', resolutionAmount: '500.00' },
     });
   });
 
-  it('only resolve ever sends an amount', () => {
-    const r = validateMediationDraft('dismiss', 'No evidence given', '300');
-    expect(r).toEqual({ ok: true, body: { action: 'dismiss', resolutionSummary: 'No evidence given' } });
+  it('paise survive without float drift (0.1 + 0.2 style inputs)', () => {
+    const check = validateDecision('resolve', { summary: 'Agreed', amount: '0.30' }, settle);
+    expect(check).toEqual({ ok: true, body: { action: 'resolve', resolutionSummary: 'Agreed', resolutionAmount: '0.30' } });
   });
 
-  it('reports both field errors at once', () => {
-    expect(validateMediationDraft('resolve', '', 'x')).toEqual({
+  it('over the claim is refused before sending', () => {
+    expect(validateDecision('resolve', { summary: 'Agreed', amount: '500.01' }, settle)).toEqual({
       ok: false,
-      summaryError: 'disputes.validation.summaryRequired',
-      amountError: 'disputes.validation.amountInvalid',
+      errors: { amount: 'overClaim' },
     });
   });
 
-  it('a bad amount on a non-resolve action is ignored, not an error', () => {
-    expect(validateMediationDraft('escalate', 'Needs finance review', 'x').ok).toBe(true);
+  it('a malformed, zero or negative amount is refused', () => {
+    for (const amount of ['abc', '0', '0.00', '-5', '1.234']) {
+      expect(validateDecision('resolve', { summary: 'Agreed', amount }, settle), amount).toEqual({ ok: false, errors: { amount: 'invalid' } });
+    }
   });
-});
 
-describe('note validation', () => {
-  it('requires a non-blank note within 2000 characters', () => {
-    expect(validateNote('  ')).toEqual({ ok: false, error: 'disputes.validation.noteRequired' });
-    expect(validateNote('a'.repeat(2001))).toEqual({ ok: false, error: 'disputes.validation.noteTooLong' });
-    expect(validateNote(' Called farmer ')).toEqual({ ok: true, value: 'Called farmer' });
-  });
-});
-
-describe('idempotency fingerprint', () => {
-  it('differs per dispute for the same body, and ignores key order', () => {
-    const body = { action: 'resolve', resolutionSummary: 'x' };
-    expect(disputeWriteFingerprint('a', body)).not.toBe(disputeWriteFingerprint('b', body));
-    expect(disputeWriteFingerprint('a', { resolutionSummary: 'x', action: 'resolve' })).toBe(disputeWriteFingerprint('a', body));
-  });
-});
-
-describe('DTO -> view', () => {
-  it('maps a list row with reference, subject, farmer, status, raised day and claim', () => {
-    const row = toDisputeRow(dto());
-    expect(row).toMatchObject({
-      id: dto().id,
-      reference: 'DSP-2026-0007',
-      subject: 'Short payment on PO',
-      farmerName: 'Lakshmi Devi',
-      status: 'OPEN',
-      statusLabel: t('disputes.status.OPEN'),
+  it('an empty amount resolves without a payment', () => {
+    expect(validateDecision('resolve', { summary: 'Agreed', amount: '  ' }, settle)).toEqual({
+      ok: true,
+      body: { action: 'resolve', resolutionSummary: 'Agreed' },
     });
-    expect(row.claim).toBe('₹1,250.50');
-    expect(row.raisedOn).toMatch(/2026/);
   });
 
-  it('a missing farmer name or claim is null (the screen shows the dash), never "0"', () => {
-    const row = toDisputeRow(dto({ farmerName: null, claimAmount: null }));
-    expect(row.farmerName).toBeNull();
-    expect(row.claim).toBeNull();
-    expect(toDisputeRow(dto({ claimAmount: 'garbage' })).claim).toBeNull();
-  });
-
-  it('an unknown status keeps its raw text rather than crashing', () => {
-    const row = toDisputeRow(dto({ status: 'REOPENED' as DisputeDto['status'] }));
-    expect(row.statusLabel).toBe('REOPENED');
-  });
-
-  it('maps the detail lines and the timeline notes, oldest first', () => {
-    const view = toDisputeDetailView({
-      ...dto({ status: 'RESOLVED', resolutionAmount: '300.00', resolutionSummary: 'Paid balance', evidenceUrls: ['a', 'b'] }),
-      notes: [
-        {
-          id: 'n2',
-          disputeId: dto().id,
-          authorId: 'u',
-          authorName: null,
-          authorRole: 'TOHFA_ADMIN',
-          isInternal: false,
-          note: 'Second',
-          createdAt: '2026-12-03T05:30:00.000Z',
-        },
-        {
-          id: 'n1',
-          disputeId: dto().id,
-          authorId: 'u',
-          authorName: 'Ravi',
-          authorRole: 'SUPER_ADMIN',
-          isInternal: true,
-          note: 'First',
-          createdAt: '2026-12-02T05:30:00.000Z',
-        },
-      ],
+  it('no amount ever leaves for a mediator without settle, or a dispute without a claim, or another action', () => {
+    const mediator = { claim: m('500.00'), access: disputeAccess(MEDIATE) };
+    expect(validateDecision('resolve', { summary: 'Agreed', amount: '100' }, mediator)).toEqual({
+      ok: true,
+      body: { action: 'resolve', resolutionSummary: 'Agreed' },
     });
-    const byId = Object.fromEntries(view.lines.map((l) => [l.id, l.value]));
-    expect(byId['resolutionAmount']).toBe('₹300');
-    expect(byId['resolutionSummary']).toBe('Paid balance');
-    expect(byId['evidence']).toBe(t('disputes.detail.evidenceCount', { count: 2 }));
-    expect(view.notes.map((n) => n.id)).toEqual(['n1', 'n2']);
-    expect(view.notes[0]).toMatchObject({ author: 'Ravi', isInternal: true, text: 'First' });
-    // No author name: the role code, never an invented name.
-    expect(view.notes[1]?.author).toBe('TOHFA_ADMIN');
-    expect(view.actions).toEqual([]);
-  });
-
-  it('tones: resolved success, open/under mediation warning, escalated info, dismissed neutral', () => {
-    expect(statusTone('RESOLVED')).toBe('success');
-    expect(statusTone('OPEN')).toBe('warning');
-    expect(statusTone('UNDER_MEDIATION')).toBe('warning');
-    expect(statusTone('ESCALATED')).toBe('info');
-    expect(statusTone('DISMISSED')).toBeUndefined();
+    expect(validateDecision('resolve', { summary: 'Agreed', amount: '100' }, { ...settle, claim: null })).toEqual({
+      ok: true,
+      body: { action: 'resolve', resolutionSummary: 'Agreed' },
+    });
+    expect(validateDecision('escalate', { summary: 'To TOHFA', amount: '100' }, settle)).toEqual({
+      ok: true,
+      body: { action: 'escalate', resolutionSummary: 'To TOHFA' },
+    });
   });
 });
 
-describe('catalogue', () => {
-  it('disputes.en.json and disputes.ta.json have the same keys', () => {
-    expect(Object.keys(ta).sort()).toEqual(Object.keys(en).sort());
+describe('BR-331l: the summary', () => {
+  const ctx = { claim: null, access: disputeAccess(MEDIATE) };
+
+  it('start_mediation sends no summary', () => {
+    expect(validateDecision('start_mediation', { summary: '', amount: '' }, ctx)).toEqual({ ok: true, body: { action: 'start_mediation' } });
   });
 
-  it('every Tamil string is translated (not a copy of the English) except pure placeholders', () => {
-    const same = Object.keys(en).filter((k) => {
-      const e = (en as Record<string, string>)[k];
-      const tv = (ta as Record<string, string>)[k];
-      return e === tv && /[A-Za-z]{2,}/.test(e!.replace(/\{\{\w+\}\}/g, ''));
+  it.each(['resolve', 'escalate', 'dismiss'] as const)('%s needs 3 to 2000 characters, trimmed', (action) => {
+    expect(validateDecision(action, { summary: ' ab ', amount: '' }, ctx)).toEqual({ ok: false, errors: { summary: true } });
+    expect(validateDecision(action, { summary: 'x'.repeat(2001), amount: '' }, ctx)).toEqual({ ok: false, errors: { summary: true } });
+    expect(validateDecision(action, { summary: '  abc  ', amount: '' }, ctx)).toEqual({ ok: true, body: { action, resolutionSummary: 'abc' } });
+  });
+});
+
+describe('notes', () => {
+  it('needs 1 to 2000 characters and carries the visibility', () => {
+    expect(validateNote({ text: '   ', internal: true })).toEqual({ ok: false });
+    expect(validateNote({ text: 'x'.repeat(2001), internal: true })).toEqual({ ok: false });
+    expect(validateNote({ text: ' Called the farmer ', internal: false })).toEqual({ ok: true, body: { note: 'Called the farmer', isInternal: false } });
+  });
+});
+
+describe('the filter offers only what GET /admin/disputes can filter by', () => {
+  it('status and a created-date range become query params; nothing else', () => {
+    expect(filterQuery(EMPTY_FILTERS)).toEqual({});
+    expect(filterQuery({ status: 'ESCALATED', from: '2026-12-01', to: '2026-12-31' })).toEqual({
+      status: 'ESCALATED',
+      from: '2026-12-01',
+      to: '2026-12-31',
     });
-    expect(same).toEqual([]);
+    expect(activeFilterCount({ status: 'OPEN', from: null, to: '2026-12-31' })).toBe(2);
+    expect(activeFilterCount(EMPTY_FILTERS)).toBe(0);
   });
 
-  it('is registered in the admin t()', () => {
-    expect(t('disputes.title')).toBe('Disputes');
+  it('dates must be real YYYY-MM-DD days, with from no later than to', () => {
+    expect(validateFilterDraft({ status: null, from: '', to: '' })).toEqual({ ok: true, filters: EMPTY_FILTERS });
+    expect(validateFilterDraft({ status: 'OPEN', from: '2026-12-01', to: '' })).toEqual({
+      ok: true,
+      filters: { status: 'OPEN', from: '2026-12-01', to: null },
+    });
+    expect(validateFilterDraft({ status: null, from: '2026-02-30', to: '' })).toEqual({ ok: false, errors: { from: true } });
+    expect(validateFilterDraft({ status: null, from: '', to: '12/31/2026' })).toEqual({ ok: false, errors: { to: true } });
+    expect(validateFilterDraft({ status: null, from: '2026-12-31', to: '2026-12-01' })).toEqual({ ok: false, errors: { range: true } });
+  });
+});
+
+describe('timeline: created date, notes and the latest decision only', () => {
+  const detail = (over: Partial<DisputeDetailView> = {}): DisputeDetailView => ({
+    ...row(),
+    notes: [
+      { id: 'n2', note: 'Second', authorName: 'Ravi', authorRole: 'TOHFA_ADMIN', internal: false, createdAt: '2026-12-22T05:00:00.000Z' },
+      { id: 'n1', note: 'First', authorName: null, authorRole: 'FARMER_ADMIN', internal: true, createdAt: '2026-12-21T05:00:00.000Z' },
+    ],
+    ...over,
+  });
+
+  it('an open dispute: created, then its notes oldest first, and no decision', () => {
+    expect(disputeTimeline(detail()).map((e) => e.kind === 'note' ? `note:${e.id}` : e.kind)).toEqual(['created', 'note:n1', 'note:n2']);
+  });
+
+  it('a decided dispute adds one entry for the latest decision, at mediatedAt, with its summary and amount', () => {
+    const entries = disputeTimeline(
+      detail({ status: 'RESOLVED', mediatedAt: '2026-12-21T09:00:00.000Z', summary: 'Paid in full', settled: m('500.00'), paid: true }),
+    );
+    expect(entries.map((e) => e.kind === 'note' ? `note:${e.id}` : e.kind)).toEqual(['created', 'note:n1', 'decision', 'note:n2']);
+    expect(entries.find((e) => e.kind === 'decision')).toEqual({
+      kind: 'decision',
+      at: '2026-12-21T09:00:00.000Z',
+      status: 'RESOLVED',
+      summary: 'Paid in full',
+      amount: '500.00',
+    });
+  });
+
+  it('never invents a date: an entry without one goes last', () => {
+    const entries = disputeTimeline(detail({ status: 'ESCALATED', mediatedAt: null, createdAt: null }));
+    expect(entries[entries.length - 1]).toMatchObject({ kind: 'decision', at: null });
+    expect(entries.find((e) => e.kind === 'created')).toEqual({ kind: 'created', at: null });
+  });
+});
+
+describe('errors: what each refusal means', () => {
+  it.each([
+    [problem(403, 'SELF_APPROVAL_FORBIDDEN'), 'ownDispute', true],
+    [problem(403, 'FORBIDDEN'), 'forbidden', true],
+    [problem(404, 'NOT_FOUND'), 'notFound', true],
+    [problem(409, 'INVALID_STATE_TRANSITION'), 'invalidStep', true],
+    [problem(409, 'IDEMPOTENCY_KEY_REUSED'), 'keyReused', true],
+    [problem(422, 'VALIDATION_FAILED'), 'validation', false],
+    [new NetworkError(new Error('offline')), 'network', false],
+    [new Error('boom'), 'other', false],
+  ])('%s -> %s (refresh %s)', (err, kind, refresh) => {
+    expect(disputeErrorKind(err)).toBe(kind);
+    expect(disputeErrorNeedsRefresh(err)).toBe(refresh);
+  });
+
+  it('no error is no kind', () => {
+    expect(disputeErrorKind(null)).toBeNull();
+    expect(disputeErrorKind(undefined)).toBeNull();
+    expect(disputeErrorNeedsRefresh(null)).toBe(false);
+  });
+});
+
+describe('Home: open disputes (OPEN, UNDER_MEDIATION, ESCALATED), exact or the dash', () => {
+  const list = (items: DisputeRow[], over: Partial<{ hasMore: boolean; isLoading: boolean; error: unknown }> = {}) => ({
+    items,
+    hasMore: false,
+    isLoading: false,
+    error: null as unknown,
+    ...over,
+  });
+
+  it('sums the three lists when each is complete, and names the newest by created date', () => {
+    const s = openDisputeSummary([
+      list([row({ id: 'a', createdAt: '2026-12-01T00:00:00.000Z' })]),
+      list([row({ id: 'b', status: 'UNDER_MEDIATION', createdAt: '2026-12-10T00:00:00.000Z' })]),
+      list([]),
+    ]);
+    expect(s.count).toBe(2);
+    expect(s.newest?.id).toBe('b');
+    expect(s.state).toBe('ok');
+  });
+
+  it('a list with more pages makes the count a dash, but the newest loaded still shows', () => {
+    const s = openDisputeSummary([list([row({ id: 'a' })], { hasMore: true }), list([]), list([])]);
+    expect(s.count).toBeNull();
+    expect(s.newest?.id).toBe('a');
+  });
+
+  it('loading, error and empty are said; never an invented figure', () => {
+    expect(openDisputeSummary([list([], { isLoading: true }), list([]), list([])])).toMatchObject({ count: null, state: 'loading' });
+    expect(openDisputeSummary([list([]), list([], { error: new Error('x') }), list([])])).toMatchObject({ count: null, state: 'error' });
+    expect(openDisputeSummary([list([]), list([]), list([])])).toEqual({ count: 0, newest: undefined, state: 'empty' });
+    expect(openDisputeSummary([list([], { hasMore: true }), list([]), list([])])).toMatchObject({ count: null, state: 'more' });
   });
 });

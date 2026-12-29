@@ -56,6 +56,7 @@ import {
   type SystemSettingsEntryScreen,
   type SystemSettingsScreen,
 } from './system-settings';
+import { BackPage } from '../warehouse/BackPage';
 
 export type AuditExportFormat = 'csv' | 'pdf' | 'json';
 
@@ -164,86 +165,91 @@ export function SystemSettingsFlow({
     setScreen('log_details');
   };
 
-  switch (screen) {
-    case 'config':
-      return <SystemConfigurationScreen onBack={toHub} />;
-    case 'audit_logs':
-      return (
-        <AuditLogListScreen
-          list={auditList}
-          onBack={backFromAuditList}
-          onOpenFilter={() => setScreen('filter_logs')}
-          onClearFilters={() => setFilters(DEFAULT_APPLIED_AUDIT_FILTERS)}
-          onOpenDetail={openLog}
-          onCopyText={onCopyText}
-          onDownloadLog={onDownloadLog}
-        />
-      );
-    case 'log_details':
-      return (
-        <AuditLogDetailScreen
-          row={selectedLog}
-          onBack={() => setScreen('audit_logs')}
-          onCopyText={onCopyText}
-          onDownloadLog={onDownloadLog}
-        />
-      );
-    case 'filter_logs':
-      return (
-        <AuditLogFilterScreen
-          initial={filters}
-          actionOptions={seenActions}
-          moduleOptions={seenModules}
-          onBack={() => setScreen('audit_logs')}
-          onApply={(draft) => {
-            setFilters(applyAuditFilters(draft, new Date()));
-            setScreen('audit_logs');
-          }}
-        />
-      );
-    case 'integration_keys':
-      return (
-        <IntegrationKeysScreen
-          items={NO_INTEGRATIONS}
-          onBack={toHub}
-          onAdd={() => setScreen('add_integration')}
-          onOpen={(item) => {
-            setSelectedIntegration(item);
-            setScreen('integration_detail');
-          }}
-        />
-      );
-    case 'add_integration':
-      return <IntegrationFormScreen key="add" mode="add" integration={null} onBack={() => setScreen('integration_keys')} />;
-    case 'integration_detail':
-      return (
-        <IntegrationDetailView
-          integration={selectedIntegration}
-          onBack={() => setScreen('integration_keys')}
-          onEdit={() => setScreen('edit_integration')}
-          onCopyText={onCopyText}
-        />
-      );
-    case 'edit_integration':
-      return (
-        <IntegrationFormScreen
-          key="edit"
-          mode="edit"
-          integration={selectedIntegration}
-          onBack={() => setScreen('integration_detail')}
-        />
-      );
-    case 'emergency_export':
-      return <EmergencyExportScreen onBack={toHub} onExport={onEmergencyExport} />;
-    case 'hub':
-    default:
-      return (
-        <SystemSettingsHubScreen
-          can={can}
-          onBack={onBack}
-          onOpen={hubTarget}
-          busyRow={builtInExport.exporting ? 'exportAuditLog' : null}
-        />
-      );
-  }
+  const renderScreen = () => {
+    switch (screen) {
+      case 'config':
+        return <SystemConfigurationScreen onBack={toHub} />;
+      case 'audit_logs':
+        return (
+          <AuditLogListScreen
+            list={auditList}
+            onBack={backFromAuditList}
+            onOpenFilter={() => setScreen('filter_logs')}
+            onClearFilters={() => setFilters(DEFAULT_APPLIED_AUDIT_FILTERS)}
+            onOpenDetail={openLog}
+            onCopyText={onCopyText}
+            onDownloadLog={onDownloadLog}
+          />
+        );
+      case 'log_details':
+        return (
+          <AuditLogDetailScreen
+            row={selectedLog}
+            onBack={() => setScreen('audit_logs')}
+            onCopyText={onCopyText}
+            onDownloadLog={onDownloadLog}
+          />
+        );
+      case 'filter_logs':
+        return (
+          <AuditLogFilterScreen
+            initial={filters}
+            actionOptions={seenActions}
+            moduleOptions={seenModules}
+            onBack={() => setScreen('audit_logs')}
+            onApply={(draft) => {
+              setFilters(applyAuditFilters(draft, new Date()));
+              setScreen('audit_logs');
+            }}
+          />
+        );
+      case 'integration_keys':
+        return (
+          <IntegrationKeysScreen
+            items={NO_INTEGRATIONS}
+            onBack={toHub}
+            onAdd={() => setScreen('add_integration')}
+            onOpen={(item) => {
+              setSelectedIntegration(item);
+              setScreen('integration_detail');
+            }}
+          />
+        );
+      case 'add_integration':
+        return <IntegrationFormScreen key="add" mode="add" integration={null} onBack={() => setScreen('integration_keys')} />;
+      case 'integration_detail':
+        return (
+          <IntegrationDetailView
+            integration={selectedIntegration}
+            onBack={() => setScreen('integration_keys')}
+            onEdit={() => setScreen('edit_integration')}
+            onCopyText={onCopyText}
+          />
+        );
+      case 'edit_integration':
+        return (
+          <IntegrationFormScreen
+            key="edit"
+            mode="edit"
+            integration={selectedIntegration}
+            onBack={() => setScreen('integration_detail')}
+          />
+        );
+      case 'emergency_export':
+        return <EmergencyExportScreen onBack={toHub} onExport={onEmergencyExport} />;
+      case 'hub':
+      default:
+        return (
+          <SystemSettingsHubScreen
+            can={can}
+            onBack={onBack}
+            onOpen={hubTarget}
+            busyRow={builtInExport.exporting ? 'exportAuditLog' : null}
+          />
+        );
+    }
+  };
+
+  // Android Back does what the shown screen's own arrow does.
+  return <BackPage>{renderScreen()}</BackPage>;
 }

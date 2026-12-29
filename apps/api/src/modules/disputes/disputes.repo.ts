@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { parseMoney, type Money } from '@tohfa/shared-types';
 import type { Executor } from '../../db/pool.js';
+import type { ScopedWhere } from '../../rbac/requirePermission.js';
 import type { DisputeStatus } from './disputes.schema.js';
 
 export interface DisputeNoteRecord {
@@ -37,6 +38,27 @@ export interface DisputeRecord {
 
 export interface DisputeDetailRecord extends DisputeRecord {
   notes: DisputeNoteRecord[];
+}
+
+/**
+ * What an admin may see (BR-331): the farmer-scope filter (numbered from $1, so its params go
+ * first), minus disputes raised by the actor's own farmer account.
+ */
+export interface AdminDisputeAccess {
+  scope: ScopedWhere;
+  actor: { userId: string; farmerId?: string | undefined };
+}
+
+/** The locked row the mediation decisions are made on. */
+export interface LockedDispute {
+  id: string;
+  disputeNumber: string;
+  farmerId: string;
+  farmerUserId: string;
+  status: DisputeStatus;
+  claimAmount: Money | null;
+  resolutionAmount: Money | null;
+  payoutAdjustmentTxnId: string | null;
 }
 
 interface DisputeRow {
@@ -139,12 +161,25 @@ const BASE_SELECT = `
     FROM disputes d
     LEFT JOIN farmers f ON f.id = d.farmer_id
     LEFT JOIN users u ON u.id = f.user_id
+    LEFT JOIN zones z ON z.id = f.zone_id
 `;
+
+/** SQL that leaves out the actor's own disputes, matched on both the user and the farmer account. */
+function notOwn(actor: AdminDisputeAccess['actor'], params: unknown[]): string {
+  params.push(actor.userId);
+  let sql = `f.user_id <> $${params.length}::uuid`;
+  if (actor.farmerId !== undefined) {
+    params.push(actor.farmerId);
+    sql += ` AND f.id <> $${params.length}::uuid`;
+  }
+  return sql;
+}
 
 export const disputesRepo = {
   async list(
     db: Executor,
     filters: {
+      access?: AdminDisputeAccess | undefined;
       farmerId?: string | undefined;
       status?: DisputeStatus | undefined;
       from?: string | undefined;
@@ -156,6 +191,10 @@ export const disputesRepo = {
     const params: unknown[] = [];
     const conds: string[] = [];
 
+    if (filters.access !== undefined) {
+      params.push(...filters.access.scope.params);
+      conds.push(filters.access.scope.sql, notOwn(filters.access.actor, params));
+    }
     if (filters.farmerId !== undefined) {
       params.push(filters.farmerId);
       conds.push(`d.farmer_id = $${params.length}::uuid`);
@@ -224,14 +263,79 @@ export const disputesRepo = {
     };
   },
 
-  async findByMediationIdempotencyKey(db: Executor, key: string): Promise<DisputeDetailRecord | null> {
-    const res = await db.query<{ id: string }>(
-      `SELECT id FROM disputes WHERE mediation_idempotency_key = $1 LIMIT 1`,
-      [key],
+  /**
+   * The admin detail: null when the dispute is unknown, outside the actor's scope, or the actor's
+   * own. An own dispute is left out because this view carries the internal notes.
+   */
+  async findForAdmin(db: Executor, id: string, access: AdminDisputeAccess): Promise<DisputeDetailRecord | null> {
+    const params: unknown[] = [...access.scope.params];
+    const own = notOwn(access.actor, params);
+    params.push(id);
+    const res = await db.query(
+      `SELECT 1
+         FROM disputes d
+         JOIN farmers f ON f.id = d.farmer_id
+         LEFT JOIN zones z ON z.id = f.zone_id
+        WHERE ${access.scope.sql} AND ${own} AND d.id = $${params.length}::uuid`,
+      params,
     );
-    const id = res.rows[0]?.id;
-    if (!id) return null;
+    if (res.rows[0] === undefined) return null;
     return disputesRepo.findById(db, id, { includeInternalNotes: true });
+  },
+
+  /**
+   * Lock the dispute row for the caller's transaction, if it is inside `scope`. An own dispute IS
+   * returned: the service has to refuse it with 403 and audit the attempt.
+   */
+  async lockInScope(tx: Executor, id: string, scope: ScopedWhere): Promise<LockedDispute | null> {
+    const res = await tx.query<DisputeRow & { farmer_user_id: string }>(
+      `SELECT d.*, f.user_id AS farmer_user_id
+         FROM disputes d
+         JOIN farmers f ON f.id = d.farmer_id
+         LEFT JOIN zones z ON z.id = f.zone_id
+        WHERE ${scope.sql} AND d.id = $${scope.params.length + 1}::uuid
+          FOR UPDATE OF d`,
+      [...scope.params, id],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      disputeNumber: row.dispute_number,
+      farmerId: row.farmer_id,
+      farmerUserId: row.farmer_user_id,
+      status: row.status as DisputeStatus,
+      claimAmount: row.claim_amount === null ? null : parseMoney(row.claim_amount),
+      resolutionAmount: row.resolution_amount === null ? null : parseMoney(row.resolution_amount),
+      payoutAdjustmentTxnId: row.payout_adjustment_txn_id,
+    };
+  },
+
+  async purchaseOrderBelongsTo(db: Executor, purchaseOrderId: string, farmerId: string): Promise<boolean> {
+    const res = await db.query(`SELECT 1 FROM purchase_orders WHERE id = $1::uuid AND farmer_id = $2::uuid`, [
+      purchaseOrderId,
+      farmerId,
+    ]);
+    return res.rows[0] !== undefined;
+  },
+
+  /**
+   * A customer order has no farmer of its own (stock is pooled, BR-24). The one true link is the
+   * stock ledger: the SALE movements an order made name the batches it drew on, and a batch names
+   * the farmer who grew it (BR-24b). Checkout does not fill `order_items.batch_id`, so that column
+   * cannot be used.
+   */
+  async orderSoldProduceOf(db: Executor, orderId: string, farmerId: string): Promise<boolean> {
+    const res = await db.query(
+      `SELECT 1
+         FROM stock_ledger l
+         JOIN inventory_batches b ON b.id = l.batch_id
+        WHERE l.ref_type = 'ORDER' AND l.ref_id = $1::uuid AND l.movement_type = 'SALE'
+          AND b.source_farmer_id = $2::uuid
+        LIMIT 1`,
+      [orderId, farmerId],
+    );
+    return res.rows[0] !== undefined;
   },
 
   async insertDispute(
@@ -272,22 +376,21 @@ export const disputesRepo = {
     input: {
       id: string;
       status: DisputeStatus;
-      resolutionSummary: string;
+      /** Null keeps what an earlier action recorded (BR-331i), as for the two fields below. */
+      resolutionSummary: string | null;
       resolutionAmount: Money | null;
       payoutAdjustmentTxnId: string | null;
       mediatedBy: string;
-      idempotencyKey: string;
     },
   ): Promise<DisputeDetailRecord | null> {
     const res = await db.query<{ id: string }>(
       `UPDATE disputes
           SET status = $2,
-              resolution_summary = $3,
-              resolution_amount = $4,
+              resolution_summary = COALESCE($3, resolution_summary),
+              resolution_amount = COALESCE($4, resolution_amount),
               payout_adjustment_txn_id = COALESCE($5, payout_adjustment_txn_id),
               mediated_by = $6,
               mediated_at = now(),
-              mediation_idempotency_key = $7,
               updated_at = now()
         WHERE id = $1::uuid
       RETURNING id`,
@@ -298,7 +401,6 @@ export const disputesRepo = {
         input.resolutionAmount,
         input.payoutAdjustmentTxnId,
         input.mediatedBy,
-        input.idempotencyKey,
       ],
     );
     if (!res.rows[0]) return null;

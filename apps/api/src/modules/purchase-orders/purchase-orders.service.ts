@@ -35,6 +35,13 @@ export interface ApproveListingInput {
   warehouseId: string;
   expectedDeliveryDate?: string | null;
   note?: string;
+  /**
+   * BR-334: the admin who committed the platform to buy, recorded as `issued_by`. Defaults to the
+   * actor (an admin approving). When a farmer accepts an admin's counter-offer the actor is the
+   * farmer, who never issues an order to themselves: the issuer is the admin whose offer it was.
+   * The audit row still names the actor, because that is who caused the order to exist.
+   */
+  issuedBy?: string;
 }
 
 export interface PurchaseOrdersService {
@@ -142,7 +149,7 @@ export function createPurchaseOrdersService(
         pricePerKg: parseMoney(effectivePricePerKg),
         quantityKg: gramsToKg(kgToGrams(effectiveQuantityKg)),
         totalAmount,
-        issuedBy: actor.userId,
+        issuedBy: input.issuedBy ?? actor.userId,
         expectedDeliveryDate: input.expectedDeliveryDate,
       });
 

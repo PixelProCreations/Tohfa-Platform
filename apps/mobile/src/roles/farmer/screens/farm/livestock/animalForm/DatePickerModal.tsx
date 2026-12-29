@@ -20,7 +20,7 @@ export interface DatePickerModalProps {
   onApply: (field: DateField, value: string) => void;
 }
 
-/** RegisterAnimalScreen's calendar for Date of Birth / Purchase Date. */
+/** The livestock calendar: Date of Birth / Purchase Date (Register, Edit) and the Sale / Transfer / Cull date. */
 export function DatePickerModal({ picker, onApply }: DatePickerModalProps): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const { isOpen, field, date, year, month, isYearPickerOpen } = picker.state;
@@ -45,7 +45,11 @@ export function DatePickerModal({ picker, onApply }: DatePickerModalProps): Reac
           {/* Header */}
           <View style={styles.calHeader}>
             <Text style={styles.calFieldBadge}>
-              {field === 'dob' ? t('farmer.profile.dob') : af('field.purchaseDateTitle')}
+              {field === 'dob'
+                ? t('farmer.profile.dob')
+                : field === 'eventDate'
+                  ? t('farmer.livestock.saleTransferCull.date')
+                  : af('field.purchaseDateTitle')}
             </Text>
             <Text style={styles.calSelectedDateTitle}>
               {date.getDate()} {monthName(date.getMonth())} {date.getFullYear()}

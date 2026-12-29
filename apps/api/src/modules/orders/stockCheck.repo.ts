@@ -14,14 +14,16 @@
  *    (`ORDER_CANCEL`, the order) or a refunded return (`return_request`, a return of the order) put
  *    back (BR-249). Matched to a line by the batch's crop and grade, at the order's warehouse, exactly
  *    as BR-249's return restock matches them (checkout writes no order_items.batch_id);
- *  - "free on the shelf" is `shelfFreeSql` (BR-100) summed over the ACTIVE batches of the line's
+ *    BR-337: while the order is still to be picked (CONFIRMED), stock set aside from a batch that has
+ *    since expired covers nothing. Once packed, the goods were picked: the record does not change;
+ *  - "free on the shelf" is `sellableShelfFreeSql` (BR-100, unexpired only: BR-337) summed over the ACTIVE batches of the line's
  *    crop and grade at the order's warehouse: qty_available less cart holds and pending DIRECT/MARKET
  *    sale lines.
  *
  * Read only: the ledger is append-only (BR-37) and nothing here writes. BR-16: no farm column is read.
  */
 import type { Executor } from '../../db/pool.js';
-import { shelfFreeSql } from '../../db/shelfAvailability.js';
+import { notExpiredSql, sellableShelfFreeSql } from '../../db/shelfAvailability.js';
 import type { StockFigureRow } from './stockCheck.rule.js';
 
 /** Which orders to read figures for: one order, or the CONFIRMED orders of a summary scope. */
@@ -59,19 +61,19 @@ export function stockCheckFiguresSql(orderWhere: string): string {
          JOIN order_items oi ON oi.order_id = so.order_id
      ),
      sc_moves AS (
-       SELECT so.order_id, so.warehouse_id AS order_warehouse_id, l.batch_id, l.warehouse_id, l.qty_delta
+       SELECT so.order_id, so.order_status, so.warehouse_id AS order_warehouse_id, l.batch_id, l.warehouse_id, l.qty_delta
          FROM sc_orders so
          JOIN stock_ledger l ON l.ref_type = 'ORDER'
                             AND l.ref_id = so.order_id
                             AND l.movement_type = 'SALE'
        UNION ALL
-       SELECT so.order_id, so.warehouse_id, l.batch_id, l.warehouse_id, l.qty_delta
+       SELECT so.order_id, so.order_status, so.warehouse_id, l.batch_id, l.warehouse_id, l.qty_delta
          FROM sc_orders so
          JOIN stock_ledger l ON l.ref_type = 'ORDER_CANCEL'
                             AND l.ref_id = so.order_id
                             AND l.movement_type = 'RETURN_IN'
        UNION ALL
-       SELECT so.order_id, so.warehouse_id, l.batch_id, l.warehouse_id, l.qty_delta
+       SELECT so.order_id, so.order_status, so.warehouse_id, l.batch_id, l.warehouse_id, l.qty_delta
          FROM sc_orders so
          JOIN return_requests rr ON rr.order_id = so.order_id
          JOIN stock_ledger l ON l.ref_type = 'return_request'
@@ -83,13 +85,14 @@ export function stockCheckFiguresSql(orderWhere: string): string {
          FROM sc_moves m
          JOIN inventory_batches b ON b.id = m.batch_id
         WHERE m.warehouse_id = m.order_warehouse_id
+          AND (m.order_status <> 'CONFIRMED' OR ${notExpiredSql('b')})
         GROUP BY m.order_id, b.crop_id, b.grade
      ),
      sc_keys AS (
        SELECT DISTINCT warehouse_id, crop_id, grade FROM sc_lines
      ),
      sc_shelf AS (
-       SELECT k.warehouse_id, k.crop_id, k.grade, SUM(${shelfFreeSql('b')}) AS qty
+       SELECT k.warehouse_id, k.crop_id, k.grade, SUM(${sellableShelfFreeSql('b')}) AS qty
          FROM sc_keys k
          JOIN inventory_batches b ON b.warehouse_id = k.warehouse_id
                                  AND b.crop_id = k.crop_id

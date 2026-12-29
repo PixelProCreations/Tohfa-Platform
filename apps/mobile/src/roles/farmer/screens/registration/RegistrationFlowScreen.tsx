@@ -21,7 +21,7 @@ import {
   saveFarmerApplicationStep,
 } from '../../api/registration';
 import { ApiError, formatErrorMessage } from '../../../../shell/api/client';
-import { t } from '../../../../i18n/farmer';
+import { getLocale, t } from '../../../../i18n/farmer';
 
 interface RegistrationFlowProps {
   onNavigate: (screen: 'ApplicationStatus' | 'Welcome', params?: Record<string, string | number | undefined>) => void;
@@ -79,7 +79,8 @@ export const RegistrationFlowScreen: React.FC<RegistrationFlowProps> = ({ onNavi
         const appRes = await createFarmerApplication({
           mobile: step1.mobile!,
           fullName: step1.fullName!,
-          preferredLocale: 'en',
+          // The language the farmer is using the app in, not always English.
+          preferredLocale: getLocale(),
         });
         if (appRes?.id) {
           currentAppId = appRes.id;

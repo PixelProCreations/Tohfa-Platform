@@ -36,12 +36,13 @@
  * Opened without a row it shows "not found" and fetches nothing. The old
  * sample-data movement detail / receipt screens (M3S15 / M3S18) are deleted.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { inventoryRouteArea, isAreaAvailable } from '../availability';
 import { useFlowBack } from '../useFlowBack';
-import { View } from 'react-native';
+import { Alert, View } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
 import { adminColors } from '../../../theme';
+import { AllWarehousesDashboard } from './AllWarehousesDashboard';
 import { AdjustmentDetailScreen } from './AdjustmentDetailScreen';
 import { AdjustmentHistoryScreen } from './AdjustmentHistoryScreen';
 import { BatchDetailScreen } from './BatchDetailScreen';
@@ -64,12 +65,18 @@ import { profileWarehouseId } from '../profile-settings/mappers';
 import { LiveStorageInfo } from '../profile-settings/ProfileFlow';
 import type { Grade } from '../../../api/inventory';
 import { adjustmentFilterOf } from './adjustmentMappers';
-import { inventoryWarehouseFilter } from './mappers';
+import { allocationConfigBody, inventoryWarehouseFilter, WAREHOUSE_LIST_CODE } from './mappers';
+import { useWarehouseOptions } from '../shared/useWarehouseOptions';
+import { istToday } from '../finance-expenses/mappers';
+import { adminErrorKey } from '../../../api/errors';
+import { t } from '../../../i18n';
 import type {
+  AllocationSplitDraft,
   InventoryProductRef,
   InventoryRouteParams,
   InventoryScreenBaseProps,
   PermissionCheck,
+  ProductStock,
   WarehouseScope,
   WarehouseTab,
 } from './types';
@@ -86,6 +93,7 @@ import {
   useStockSummary,
   ALLOCATION_SPLIT_CODE,
   useAllocationSplit,
+  useSaveAllocationSplit,
   useWarehouseAllocationRows,
 } from './useInventoryData';
 
@@ -281,10 +289,32 @@ function LiveLedgerRoute({ warehouseId, ...common }: RouteCommon) {
 
 function LiveAllocationRoute({ warehouseId, ...common }: RouteCommon) {
   const live = useAllocationDashboard(warehouseId);
-  // The configured split is read only with the Super Admin grant (useAllocationSplit); nothing here writes it.
-  const [splitCropId, setSplitCropId] = useState<string | undefined>(undefined);
-  const splitConfig = useAllocationSplit(common.can);
-  const produceSplitConfig = useAllocationSplit(common.can, splitCropId);
+  // The configured split is read and saved only with the Super Admin grant (BR-12, BR-166).
+  const [splitWarehouseId, setSplitWarehouseId] = useState<string | undefined>(warehouseId);
+  const [splitProduct, setSplitProduct] = useState<ProductStock | undefined>(undefined);
+  const splitConfig = useAllocationSplit(common.can, { warehouseId: splitWarehouseId });
+  const produceSplitConfig = useAllocationSplit(common.can, {
+    warehouseId: splitWarehouseId,
+    cropId: splitProduct?.cropId,
+    grade: splitProduct?.grade,
+  });
+  const saveSplit = useSaveAllocationSplit();
+  const onUpdateSplit = (draft: AllocationSplitDraft, product: ProductStock | undefined, onDone: () => void) => {
+    const body = allocationConfigBody(draft, {
+      effectiveFrom: istToday(),
+      warehouseId: splitWarehouseId,
+      cropId: product?.cropId,
+      grade: product?.grade,
+    });
+    if (body === null) return;
+    saveSplit.mutate(body, {
+      onSuccess: () => {
+        Alert.alert(t('inventory.allocation.save.done'));
+        onDone();
+      },
+      onError: (error) => Alert.alert(t('inventory.allocation.save.failed'), t(adminErrorKey(error))),
+    });
+  };
   const warehouseRows = useWarehouseAllocationRows(common.scope, common.warehouseOptions, warehouseId);
   const stock = useStockSummary(warehouseId);
   return (
@@ -292,10 +322,14 @@ function LiveAllocationRoute({ warehouseId, ...common }: RouteCommon) {
       {...common}
       canEditSplit={common.can(ALLOCATION_SPLIT_CODE)}
       splitConfig={splitConfig}
-      produceSplitConfig={splitCropId === undefined ? undefined : produceSplitConfig}
+      produceSplitConfig={splitProduct === undefined ? undefined : produceSplitConfig}
+      splitWarehouseId={splitWarehouseId}
+      onSelectSplitWarehouse={setSplitWarehouseId}
+      onUpdateSplit={onUpdateSplit}
+      isSavingSplit={saveSplit.isPending}
       warehouseRows={warehouseRows}
       produce={stock.summary.products}
-      onPickProduce={setSplitCropId}
+      onPickProduce={setSplitProduct}
       dashboard={live.dashboard}
       rowCount={live.rowCount}
       complete={live.complete}
@@ -338,16 +372,23 @@ function LiveLowStockRoute({
 }
 
 export function InventoryFlow({
-  scope,
+  scope: hostScope,
   can,
   initialScreen = HOME_SCREEN,
   initialParams = null,
   onBack,
   onTabChange,
-  warehouseOptions,
+  warehouseOptions: hostOptions,
   onInitiateTransfer,
   renderExternalScreen,
 }: InventoryFlowProps) {
+  // A host may hand over only a warehouse uuid (Super and TOHFA Admin do): the
+  // real list names it and fills the selector. A Sub admin cannot read it (BR-30).
+  const list = useWarehouseOptions({ enabled: hostOptions === undefined && can(WAREHOUSE_LIST_CODE) });
+  const warehouseOptions = hostOptions ?? list.options;
+  const scopeName =
+    hostScope.warehouseName ?? warehouseOptions.find((option) => option.warehouseId === hostScope.warehouseId)?.warehouseName;
+  const scope = useMemo<WarehouseScope>(() => ({ ...hostScope, warehouseName: scopeName }), [hostScope, scopeName]);
   const [stack, setStack] = useState<StackEntry[]>([{ screen: initialScreen, params: initialParams }]);
   // Main only: the warehouse picked in the selector (undefined = all). A Sub
   // scope ignores it; inventoryWarehouseFilter always sends its own warehouse.
@@ -404,10 +445,18 @@ export function InventoryFlow({
   // A deep link or an old host key into an area with no API opens the dashboard.
   const screen = isRouteAvailable(current.screen) ? current.screen : HOME_SCREEN;
 
+  // One warehouse gets its own home; a caller who sees them all gets the overview (design M3S01, Main variant).
+  const dashboard =
+    scope.warehouseId === undefined ? (
+      <AllWarehousesDashboard {...live} onInitiateTransfer={onInitiateTransfer} />
+    ) : (
+      <LiveDashboardRoute {...live} />
+    );
+
   const renderScreen = (): React.ReactNode => {
     switch (screen) {
       case 'M3S01':
-        return <LiveDashboardRoute {...live} />;
+        return dashboard;
       case 'M3S02':
         return <LiveStockListRoute {...live} initialTab={params?.initialTab} />;
       case 'M3S03':
@@ -453,7 +502,7 @@ export function InventoryFlow({
       }
       default: {
         const external = renderExternalScreen?.(current.screen, params, { navigate, back });
-        return external ?? <LiveDashboardRoute {...live} />;
+        return external ?? dashboard;
       }
     }
   };

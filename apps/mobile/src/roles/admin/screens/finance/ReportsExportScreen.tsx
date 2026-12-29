@@ -14,6 +14,7 @@ import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
 import { t } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { useStepBack } from '../warehouse/useFlowBack';
 import { ReportsScreen } from '../warehouse/reports';
 import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
 
@@ -48,6 +49,13 @@ export function ReportsExportScreen({ onBack, onNavigateToExport, can }: Reports
       setCurrentView('create');
     }
   };
+
+  // Android back closes the open record first; at the list the press is the host's.
+  useStepBack(currentView, () => {
+    if (currentView === 'list') return false;
+    setCurrentView('list');
+    return true;
+  });
 
   if (currentView === 'create') {
     return (

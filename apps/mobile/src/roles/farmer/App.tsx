@@ -17,6 +17,7 @@ import {
   popPastFlow,
   resetsHistoryOn,
   shouldLoadWarehousePermissions,
+  withNewestEntryParams,
 } from './utils/navigationSession';
 import { adminShellForRole } from './utils/adminShell';
 import { isPostLoginLoader, postLoginTargetFor } from './utils/postLogin';
@@ -704,6 +705,16 @@ export default function App(): React.JSX.Element {
     [screen, params, currentTab, warehouseCan],
   );
 
+  // The Sub Warehouse shell keeps its tab in its own state, which is lost while
+  // another route is open. Leave the tab on the history entry so Back returns to it.
+  const navigateFromSubShell = useCallback(
+    (nextScreen: string, routeParams: ParamsFor<ScreenName> | undefined, fromTab: string) => {
+      navigate(nextScreen as ScreenName, routeParams);
+      setHistory((prev) => withNewestEntryParams(prev, screen, { ...params, initialTab: fromTab }));
+    },
+    [navigate, screen, params],
+  );
+
   /**
    * Where a sign-out lands (owner decision): when the signed-in role is known, its own page. The admin shells,
    * the farmer app and the customer app go to 'Welcome' (Login / Join); the warehouse Profile / More / scope
@@ -1033,7 +1044,7 @@ export default function App(): React.JSX.Element {
                 scope={subScope}
                 can={warehouseCan}
                 onSignOut={() => signOutTo('Welcome')}
-                onNavigate={(s, p) => navigate(s as ScreenName, p)}
+                onNavigate={navigateFromSubShell}
                 onBack={goBack}
                 {...subDashboardParams(params)}
                 initialShowOrders={!!params['showOrders']}
@@ -1083,7 +1094,7 @@ export default function App(): React.JSX.Element {
                 initialShowOrders={!!params['showOrders']}
                 initialShowTodayOverview={screen === 'SubWarehouseTodayOverview' || !!params['showTodayOverview']}
                 onSignOut={() => signOutTo('Welcome')}
-                onNavigate={(s, p) => navigate(s as ScreenName, p)}
+                onNavigate={navigateFromSubShell}
                 onBack={goBack}
               />
             ))

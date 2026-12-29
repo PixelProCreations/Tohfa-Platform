@@ -714,7 +714,7 @@ describe('source guards', () => {
     'ApprovalsInboxScreen.tsx',
     'ApprovalDetailPayoutScreen.tsx',
     'approvalPayoutModel.ts',
-    'ApprovalDetailHost.tsx',
+    'ApprovalsFlow.tsx',
     'FinanceBusinessOverviewScreen.tsx',
     'saOverviewFormat.ts',
   ];

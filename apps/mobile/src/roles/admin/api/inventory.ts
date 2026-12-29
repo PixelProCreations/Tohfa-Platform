@@ -24,7 +24,7 @@
  */
 import type { GenericProblemCode, Money } from '@tohfa/shared-types';
 import type { Page } from '../../../shell/api/pagination';
-import { adminGet } from './http';
+import { adminGet, adminPatch } from './http';
 
 /** docs/openapi.yaml `Quantity`: kg as a decimal string, at most 3 places, signed only on ledger rows. */
 export type QuantityKg = string;
@@ -201,7 +201,7 @@ export function listAllocations(params: ListAllocationsParams = {}, signal?: Abo
 
 /**
  * docs/openapi.yaml `AllocationConfig`: the configured channel percentages
- * (BR-12). Read only here; the PATCH is not wired in the app.
+ * (BR-12), for one warehouse, crop and grade or the global default (BR-166).
  */
 export interface AllocationConfigDto {
   /** date (YYYY-MM-DD). */
@@ -211,10 +211,33 @@ export interface AllocationConfigDto {
   setAt?: string;
 }
 
+/** What an allocation configuration applies to; a missing part means "all" (BR-166). */
+export interface AllocationConfigTarget {
+  warehouseId?: string | undefined;
+  cropId?: string | undefined;
+  grade?: string | undefined;
+}
+
+/** docs/openapi.yaml `AllocationConfigUpdate`: all four channels, summing to exactly 100 (BR-12). */
+export interface AllocationConfigUpdateDto extends AllocationConfigTarget {
+  /** date (YYYY-MM-DD). */
+  effectiveFrom: string;
+  channels: { channel: AllocationChannel; percentage: number }[];
+}
+
 /**
  * GET /admin/allocation-config (allocation.channel_percentage.set, Super Admin
- * only). `cropId` asks for that crop's configuration.
+ * only). The server answers with the most specific configuration for the target.
  */
-export function getAllocationConfig(cropId: string | undefined, signal?: AbortSignal): Promise<AllocationConfigDto> {
-  return adminGet<AllocationConfigDto>('/admin/allocation-config', { cropId }, signal);
+export function getAllocationConfig(target: AllocationConfigTarget, signal?: AbortSignal): Promise<AllocationConfigDto> {
+  return adminGet<AllocationConfigDto>(
+    '/admin/allocation-config',
+    { warehouseId: target.warehouseId, cropId: target.cropId, grade: target.grade },
+    signal,
+  );
+}
+
+/** PATCH /admin/allocation-config (allocation.channel_percentage.set, Super Admin only; audited by the server). */
+export function updateAllocationConfig(body: AllocationConfigUpdateDto, idempotencyKey: string): Promise<AllocationConfigDto> {
+  return adminPatch<AllocationConfigDto>('/admin/allocation-config', body, { idempotencyKey });
 }

@@ -18,7 +18,7 @@ stop — do not silently deviate.
 | File | What it governs |
 |---|---|
 | `docs/rbac.json` | Every authorization decision. Roles, permissions, scopes, predicates. |
-| `docs/rules.md` | Every business rule, with an ID (`BR-01`…`BR-38`) and a test contract. |
+| `docs/rules.md` | Every business rule, with an ID (`BR-01` onwards) and a test contract. It is over 7,000 lines: find your rule by ID, do not read it all. Some IDs are used twice, see its *Reused rule numbers* table. |
 | `docs/openapi.yaml` | Every HTTP contract. Paths, schemas, status codes, error codes. |
 | `packages/design-tokens/src/tokens.json` | Every colour, size, spacing and radius. |
 
@@ -80,12 +80,12 @@ thresholds (the Rs 10,000 cap, the 24-hour window, the 70/10/10/10 split) come f
 ```
 docs/                    the four ground-truth files
 db/migrations/           numbered SQL, up + `-- +migrate Down`
-db/seed/                 001 reference data, 002 permissions synced from rbac.json
+db/seed/                 001 reference data, 002 permissions synced from rbac.json, 005_zones; see docs/dev-database.md
 packages/shared-types/   enums, ErrorCode, Problem, Money
 packages/design-tokens/  tokens.json + typed export + CSS custom property emitter
 apps/api/                Node + Express + TypeScript. The backbone.
 apps/admin-web/          Angular 17, standalone components
-apps/mobile/             React Native 0.74, one app serving farmer/customer/admin roles
+apps/mobile/             React Native 0.88, one app serving farmer/customer/admin roles
 scripts/                 rbac drift check, module scaffolder
 ```
 

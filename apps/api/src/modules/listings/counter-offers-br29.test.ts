@@ -48,9 +48,14 @@ describeIfDatabase('POST /admin/listings/:id/approve (BR-29)', () => {
       );
     }
 
-    const zoneRes = await pool.query<{ id: string }>('SELECT id FROM zones WHERE is_active = true LIMIT 1');
+    // BR-332: a Farmer Admin approval goes to the zone's own warehouse, so the pair must match.
+    const zoneRes = await pool.query<{ id: string; warehouse_id: string }>(
+      `SELECT z.id, z.warehouse_id FROM zones z JOIN warehouses w ON w.id = z.warehouse_id
+        WHERE z.is_active AND z.deleted_at IS NULL AND w.is_active AND w.deleted_at IS NULL LIMIT 1`,
+    );
     if (zoneRes.rows.length > 0) {
       zoneId = zoneRes.rows[0]!.id;
+      warehouseId = zoneRes.rows[0]!.warehouse_id;
     } else {
       zoneId = newId();
       await pool.query(
@@ -170,6 +175,7 @@ describeIfDatabase('POST /admin/listings/:id/approve (BR-29)', () => {
       await client.query('SET LOCAL session_replication_role = replica');
       for (const id of createdListingIds) {
         await client.query('DELETE FROM purchase_orders WHERE listing_id = $1', [id]).catch(() => undefined);
+        await client.query('DELETE FROM listing_acceptances WHERE listing_id = $1', [id]).catch(() => undefined);
         await client.query('DELETE FROM listing_routing WHERE listing_id = $1', [id]).catch(() => undefined);
         await client.query('DELETE FROM produce_listings WHERE id = $1', [id]).catch(() => undefined);
       }
@@ -212,7 +218,7 @@ describeIfDatabase('POST /admin/listings/:id/approve (BR-29)', () => {
     expect(routingRes.rows[0]!.attempted_action).toBe('approve');
   });
 
-  it('BR-29: a Farmer Admin approving someone elses listing in their zone succeeds with 200 and raises a purchase order', async () => {
+  it('BR-29: a Farmer Admin approving someone elses listing in their zone succeeds with 200; the terms are stored and no purchase order is raised yet (BR-335)', async () => {
     const res = await request(app)
       .post(`/v1/admin/listings/${peerListingId}/approve`)
       .set('Authorization', `Bearer ${farmerAdminToken}`)
@@ -221,14 +227,19 @@ describeIfDatabase('POST /admin/listings/:id/approve (BR-29)', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.listing.status).toBe('ACCEPTED');
-    expect(res.body.purchaseOrderId).toBeDefined();
+    expect(res.body.purchaseOrderId).toBeNull();
 
-    // Verify purchase order created in database
+    // BR-335: the order follows the quality check; the acceptance is what exists now.
     const poRes = await pool.query<{ id: string; listing_id: string }>(
       'SELECT id, listing_id FROM purchase_orders WHERE listing_id = $1',
       [peerListingId],
     );
-    expect(poRes.rows).toHaveLength(1);
+    expect(poRes.rows).toHaveLength(0);
+    const accepted = await pool.query<{ warehouse_id: string }>(
+      'SELECT warehouse_id FROM listing_acceptances WHERE listing_id = $1',
+      [peerListingId],
+    );
+    expect(accepted.rows).toEqual([{ warehouse_id: warehouseId }]);
   });
 
   it('BR-226: GET /admin/listings returns summary counts across the filtered set unaffected by limit/cursor', async () => {

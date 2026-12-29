@@ -1,43 +1,24 @@
 /**
- * Styles of the listing approval queue / single-listing review, on admin theme
- * tokens only (no hex, no raw font sizes). Rhythm: 16 between blocks, 12
- * inside cards, 8 between siblings. Every tappable box is at least
- * ADMIN_MIN_TOUCH (44dp) tall. The two action sheets share the footer look:
- * a neutral outlined Cancel and one filled confirm whose tone says what it
- * does (brand for a counter offer, danger for a rejection).
+ * Styles of the listing approval queue, ported from the design's
+ * ListingApprovalQueueScreen (origin/tofhafarmfin-rbac) onto admin theme
+ * tokens only. Where the design used a raw number (6, 10, 18, 40 ...) the
+ * nearest spacing token is used; type styles are the design's own adminType
+ * entries. The two action sheets reuse the design's counter-offer card look
+ * (FarmerCounterOfferScreen "Your Counter Offer": suffixed inputs, remarks
+ * box, docked Cancel / Confirm footer).
  */
 import { StyleSheet } from 'react-native';
-import { ADMIN_BUTTON_HEIGHT, ADMIN_MIN_TOUCH, adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
+import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
 
-/** The 40dp crop icon box / state icon circle. */
+/** The design's 40px round back button / crop icon box. */
 const ROUND = adminSpacing.largeSection;
-
-const actionBase = {
-  flex: 1,
-  flexDirection: 'row' as const,
-  alignItems: 'center' as const,
-  justifyContent: 'center' as const,
-  minHeight: ADMIN_MIN_TOUCH,
-  borderRadius: adminRadius.md,
-  paddingHorizontal: adminSpacing.sm,
-  gap: adminSpacing.xs,
-};
 
 export const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: adminColors.canvas },
-
-  // Header: back button + title block
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: adminSpacing.md,
-    paddingHorizontal: adminSpacing.lg,
-    paddingTop: adminSpacing.md,
-    paddingBottom: adminSpacing.md,
-  },
+  header: { paddingHorizontal: adminSpacing.xl, paddingTop: adminSpacing.md, paddingBottom: adminSpacing.sm },
   backBtn: {
-    width: ADMIN_MIN_TOUCH,
-    height: ADMIN_MIN_TOUCH,
+    width: ROUND,
+    height: ROUND,
     borderRadius: adminRadius.full,
     backgroundColor: adminColors.card,
     alignItems: 'center',
@@ -45,31 +26,28 @@ export const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: adminColors.border,
   },
-  headerText: { flex: 1, minWidth: 0 },
-  title: { ...adminType.title, color: adminColors.brandDeep },
-  subtitle: { ...adminType.readableMeta, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
-
+  backIcon: { transform: [{ rotate: '180deg' }] },
   scroll: { flex: 1 },
-  scrollContent: { paddingHorizontal: adminSpacing.lg, paddingBottom: adminSpacing.xxl },
-
-  // Grade tabs (with counts) and the deliver-to picker chips
-  tabsScroll: { marginBottom: adminSpacing.md, marginHorizontal: -adminSpacing.lg, flexGrow: 0 },
-  tabsContainer: { paddingHorizontal: adminSpacing.lg, gap: adminSpacing.sm },
+  scrollContent: { paddingHorizontal: adminSpacing.xl },
+  title: { ...adminType.title, color: adminColors.brandDeep, marginBottom: adminSpacing.xs },
+  subtitle: { ...adminType.body, color: adminColors.muted, marginBottom: adminSpacing.xl },
+  deliverToLabel: { ...adminType.rowTitle, color: adminColors.ink, marginBottom: adminSpacing.xs },
+  deliverToHint: { ...adminType.rowMeta, color: adminColors.muted, marginBottom: adminSpacing.md },
+  tabsScroll: { marginBottom: adminSpacing.xl, marginHorizontal: -adminSpacing.xl },
+  tabsContainer: { paddingHorizontal: adminSpacing.xl, gap: adminSpacing.xs },
   tab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: adminSpacing.xsSm,
-    minHeight: ROUND,
-    paddingLeft: adminSpacing.md,
-    paddingRight: adminSpacing.md,
+    paddingHorizontal: adminSpacing.lg,
+    paddingVertical: adminSpacing.sm,
     borderRadius: adminRadius.full,
     backgroundColor: adminColors.card,
     borderWidth: 1,
     borderColor: adminColors.border,
   },
   tabActive: { backgroundColor: adminColors.brand, borderColor: adminColors.brand },
-  tabText: { ...adminType.readableLabel, color: adminColors.ink },
-  tabTextActive: { color: adminColors.onBrand },
+  tabText: { ...adminType.body, fontWeight: '600', color: adminColors.muted },
+  tabTextActive: { color: adminColors.onBrand, fontWeight: '700' },
+  /** A grade tab with its count of loaded rows beside the label. */
+  gradeTab: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.xs },
   tabCount: {
     minWidth: adminSpacing.xl,
     paddingHorizontal: adminSpacing.xsSm,
@@ -81,95 +59,89 @@ export const styles = StyleSheet.create({
   tabCountActive: { backgroundColor: adminColors.card },
   tabCountText: { ...adminType.caption, color: adminColors.muted },
   tabCountTextActive: { color: adminColors.brandDeep },
-
-  deliverToCard: {
-    backgroundColor: adminColors.card,
-    borderRadius: adminRadius.lg,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    paddingTop: adminSpacing.md,
-    paddingHorizontal: adminSpacing.md,
-    marginBottom: adminSpacing.md,
-  },
-  deliverToHead: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.sm, marginBottom: adminSpacing.sm },
-  deliverToLabel: { ...adminType.readableLabel, color: adminColors.ink, flex: 1 },
-  deliverToHint: { ...adminType.readableMeta, color: adminColors.muted, marginBottom: adminSpacing.md },
-  deliverToTabs: { marginBottom: adminSpacing.md, marginHorizontal: -adminSpacing.md, flexGrow: 0 },
-  deliverToTabsContainer: { paddingHorizontal: adminSpacing.md, gap: adminSpacing.sm },
-
-  // Queue card
-  listingList: { gap: adminSpacing.md },
+  listingList: { gap: adminSpacing.sm },
   listingCard: {
+    flexDirection: 'row',
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.lg,
     padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    gap: adminSpacing.md,
     ...adminShadow.sm,
   },
-  cardHead: { flexDirection: 'row', alignItems: 'flex-start', gap: adminSpacing.md },
   iconBox: {
     width: ROUND,
     height: ROUND,
-    borderRadius: adminRadius.md,
+    borderRadius: adminRadius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: adminSpacing.sm,
+    backgroundColor: adminColors.brandTint,
+  },
+  listingContent: { flex: 1 },
+  listingHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
+  cropName: { ...adminType.rowTitle, color: adminColors.ink, flex: 1 },
+  priceColumn: { alignItems: 'flex-end' },
+  priceAmount: { ...adminType.rowTitle, color: adminColors.ink },
+  ceilingText: { ...adminType.caption, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
+  /** Same caption, danger ink: the BR-07d "above the ceiling" note (display only). */
+  ceilingOverText: { ...adminType.caption, color: adminColors.danger.text, marginTop: adminSpacing.xs / 2 },
+  farmerInfo: { ...adminType.caption, color: adminColors.muted, marginBottom: adminSpacing.xs },
+  /** Whose turn a countered listing is: the farmerInfo caption, bold in brand ink. */
+  offerTurn: { ...adminType.caption, fontWeight: '700', color: adminColors.brand, marginBottom: adminSpacing.xs / 2 },
+  /** A value line in the approve confirmation (the sheet's own field labels sit above it). */
+  sheetValue: { ...adminType.rowTitle, color: adminColors.ink, marginTop: adminSpacing.xs },
+  gradeBadgeRow: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.sm, marginBottom: adminSpacing.sm },
+  gradeBadge: {
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.xs,
+    borderRadius: adminRadius.xs,
+    backgroundColor: adminColors.warning.bg,
+  },
+  gradeBadge2: { backgroundColor: adminColors.brandTint },
+  gradeBadgeText: { ...adminType.caption, fontWeight: '700', color: adminColors.warning.text },
+  actionRow: { flexDirection: 'row', gap: adminSpacing.sm },
+  approveBtn: {
+    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: adminColors.success.bg,
-  },
-  cardHeadText: { flex: 1, minWidth: 0, gap: adminSpacing.xs },
-  cardTitleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: adminSpacing.sm },
-  cropName: { ...adminType.readableValue, color: adminColors.ink, flex: 1 },
-  gradeBadge: { flexShrink: 0 },
-  farmerRow: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.xs },
-  farmerInfo: { ...adminType.readableMeta, color: adminColors.muted, flex: 1 },
-
-  figures: {
-    flexDirection: 'row',
-    backgroundColor: adminColors.canvas,
-    borderRadius: adminRadius.md,
+    borderRadius: adminRadius.xs,
     paddingVertical: adminSpacing.sm,
+    gap: adminSpacing.xs,
   },
-  figureCell: { flex: 1, minWidth: 0, paddingHorizontal: adminSpacing.md, gap: adminSpacing.xs / 2 },
-  figureDivider: { width: 1, backgroundColor: adminColors.border, marginVertical: adminSpacing.xs },
-  figureLabel: { ...adminType.caption, color: adminColors.muted },
-  figureValue: { ...adminType.readableValue, color: adminColors.ink },
-  figureValueOver: { color: adminColors.danger.text },
-  ceilingText: { ...adminType.readableMeta, color: adminColors.muted },
-
-  noteDanger: {
+  approveBtnText: { ...adminType.caption, fontWeight: '700', color: adminColors.success.text },
+  counterBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: adminSpacing.sm,
+    justifyContent: 'center',
+    backgroundColor: adminColors.brandTint,
+    borderRadius: adminRadius.xs,
+    paddingVertical: adminSpacing.sm,
+    gap: adminSpacing.xs,
+  },
+  counterBtnText: { ...adminType.caption, fontWeight: '700', color: adminColors.ink },
+  rejectBtn: {
+    width: ROUND,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: adminColors.danger.bg,
-    borderRadius: adminRadius.md,
-    borderWidth: 1,
-    borderColor: adminColors.danger.border,
-    paddingHorizontal: adminSpacing.md,
-    paddingVertical: adminSpacing.sm,
+    borderRadius: adminRadius.xs,
   },
-  noteDangerText: { ...adminType.readableMeta, color: adminColors.danger.text, flex: 1 },
-  noteInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: adminSpacing.sm,
-    backgroundColor: adminColors.info.bg,
-    borderRadius: adminRadius.md,
-    paddingHorizontal: adminSpacing.md,
-    paddingVertical: adminSpacing.sm,
-  },
-  noteInfoText: { ...adminType.readableMeta, color: adminColors.info.text, flex: 1 },
-
-  actionRow: { flexDirection: 'row', gap: adminSpacing.sm },
-  rejectBtn: { ...actionBase, backgroundColor: adminColors.card, borderWidth: 1, borderColor: adminColors.danger.border },
-  rejectBtnText: { ...adminType.readableLabel, color: adminColors.danger.text, flexShrink: 1 },
-  counterBtn: { ...actionBase, backgroundColor: adminColors.card, borderWidth: 1, borderColor: adminColors.brandSoft.border },
-  counterBtnText: { ...adminType.readableLabel, color: adminColors.brandDeep, flexShrink: 1 },
-  approveBtn: { ...actionBase, flex: 1.3, backgroundColor: adminColors.success.text },
-  approveBtnText: { ...adminType.readableLabel, color: adminColors.onBrand, flexShrink: 1 },
   disabled: { opacity: 0.5 },
 
-  // Single listing: details panel
+  // BR-29: why a routed-away row has no buttons
+  noteInfo: {
+    backgroundColor: adminColors.info.bg,
+    borderRadius: adminRadius.md,
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.xs,
+  },
+  noteInfoText: { ...adminType.caption, color: adminColors.info.text },
+
+  // Single listing: details panel under the card
   detailBox: {
     marginTop: adminSpacing.md,
     backgroundColor: adminColors.card,
@@ -180,82 +152,43 @@ export const styles = StyleSheet.create({
     paddingTop: adminSpacing.md,
   },
   detailHeading: { ...adminType.sectionHead, color: adminColors.brandDeep, marginBottom: adminSpacing.xs },
+  detailReference: { ...adminType.caption, color: adminColors.muted, marginBottom: adminSpacing.sm },
   detailRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: adminSpacing.md,
-    minHeight: ADMIN_MIN_TOUCH,
-    paddingVertical: adminSpacing.sm,
+    paddingVertical: adminSpacing.md,
     borderTopWidth: 1,
     borderTopColor: adminColors.border,
   },
   detailLabel: { ...adminType.readableMeta, color: adminColors.muted, flex: 1 },
   detailValue: { ...adminType.readableLabel, color: adminColors.ink, flex: 1.4, textAlign: 'right' },
   detailBadge: { alignSelf: 'center' },
+  bottomSpacer: { height: ROUND },
 
-  // States (loading / error / empty / no access)
-  stateBox: {
-    backgroundColor: adminColors.card,
-    borderRadius: adminRadius.lg,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    paddingVertical: adminSpacing.xl,
-    paddingHorizontal: adminSpacing.lg,
-    alignItems: 'center',
-    gap: adminSpacing.sm,
-  },
-  stateBoxError: { borderColor: adminColors.danger.border },
-  stateIcon: {
-    width: ROUND + adminSpacing.sm,
-    height: ROUND + adminSpacing.sm,
-    borderRadius: adminRadius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: adminColors.brandTint,
-  },
-  stateIconError: { backgroundColor: adminColors.danger.bg },
-  stateText: { ...adminType.readableBody, color: adminColors.ink, textAlign: 'center' },
-  stateRetry: {
-    marginTop: adminSpacing.xs,
-    minHeight: ADMIN_MIN_TOUCH,
-    paddingHorizontal: adminSpacing.xl,
-    borderRadius: adminRadius.md,
-    backgroundColor: adminColors.brand,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stateRetryText: { ...adminType.readableValue, color: adminColors.onBrand },
+  // States and errors (not in the design: loading / error / empty / no access)
+  stateBox: { paddingVertical: adminSpacing.xxl, alignItems: 'center', gap: adminSpacing.sm },
+  stateText: { ...adminType.body, color: adminColors.muted, textAlign: 'center' },
+  stateRetry: { ...adminType.caption, fontWeight: '700', color: adminColors.brand },
   errorBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: adminSpacing.sm,
     backgroundColor: adminColors.danger.bg,
     borderRadius: adminRadius.md,
-    paddingHorizontal: adminSpacing.md,
-    paddingVertical: adminSpacing.sm,
+    padding: adminSpacing.sm,
     marginBottom: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.danger.border,
   },
-  errorText: { ...adminType.readableMeta, color: adminColors.danger.text, flex: 1 },
+  errorText: { ...adminType.caption, color: adminColors.danger.text },
   sheetError: { marginTop: adminSpacing.md, marginBottom: 0 },
 
   // Action sheets
   modalOverlay: { flex: 1, backgroundColor: adminOverlay.scrim, justifyContent: 'flex-end' },
   sheet: {
     backgroundColor: adminColors.canvas,
-    borderTopLeftRadius: adminRadius.xl,
-    borderTopRightRadius: adminRadius.xl,
+    borderTopLeftRadius: adminSpacing.xl,
+    borderTopRightRadius: adminSpacing.xl,
     maxHeight: '90%',
-  },
-  sheetHandle: {
-    alignSelf: 'center',
-    width: ROUND,
-    height: adminSpacing.xs,
-    borderRadius: adminRadius.full,
-    backgroundColor: adminColors.border,
-    marginTop: adminSpacing.sm,
   },
   sheetBody: { padding: adminSpacing.lg },
   sheetCard: {
@@ -265,9 +198,9 @@ export const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: adminColors.border,
   },
-  sheetTitle: { ...adminType.title, color: adminColors.ink },
-  sheetSubtitle: { ...adminType.readableMeta, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
-  fieldLabel: { ...adminType.readableLabel, color: adminColors.ink, marginTop: adminSpacing.lg },
+  sheetTitle: { ...adminType.sectionHead, color: adminColors.ink },
+  sheetSubtitle: { ...adminType.caption, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
+  fieldLabel: { ...adminType.caption, fontWeight: '600', color: adminColors.muted, marginTop: adminSpacing.md },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -276,14 +209,13 @@ export const styles = StyleSheet.create({
     borderRadius: adminRadius.md,
     backgroundColor: adminColors.card,
     paddingHorizontal: adminSpacing.md,
-    height: ADMIN_BUTTON_HEIGHT,
+    height: adminSpacing.xxxl - adminSpacing.xs,
     marginTop: adminSpacing.xs,
   },
-  inputInner: { ...adminType.readableBody, flex: 1, color: adminColors.ink },
-  inputSuffix: { ...adminType.readableLabel, color: adminColors.muted },
-  sheetCeiling: { ...adminType.readableMeta, color: adminColors.muted, marginTop: adminSpacing.xs },
+  inputInner: { ...adminType.rowTitle, flex: 1, color: adminColors.ink },
+  inputSuffix: { ...adminType.caption, fontWeight: '700', color: adminColors.muted },
   notesInput: {
-    ...adminType.readableBody,
+    ...adminType.body,
     color: adminColors.ink,
     borderWidth: 1,
     borderColor: adminColors.border,
@@ -295,53 +227,48 @@ export const styles = StyleSheet.create({
     marginTop: adminSpacing.xs,
   },
   charCounter: { ...adminType.caption, color: adminColors.muted, alignSelf: 'flex-end', marginTop: adminSpacing.xs },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: adminSpacing.sm, marginTop: adminSpacing.sm },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: adminSpacing.xs, marginTop: adminSpacing.xs },
   chip: {
     borderWidth: 1,
     borderColor: adminColors.border,
     borderRadius: adminRadius.full,
-    minHeight: ROUND,
-    justifyContent: 'center',
+    paddingVertical: adminSpacing.xs,
     paddingHorizontal: adminSpacing.md,
     backgroundColor: adminColors.card,
   },
   chipActive: { borderColor: adminColors.danger.border, backgroundColor: adminColors.danger.bg },
-  chipText: { ...adminType.readableLabel, color: adminColors.ink },
-  chipTextActive: { color: adminColors.danger.text },
-  fieldError: { ...adminType.readableMeta, color: adminColors.danger.text, marginTop: adminSpacing.xs },
+  chipText: { ...adminType.caption, fontWeight: '600', color: adminColors.ink },
+  chipTextActive: { color: adminColors.danger.text, fontWeight: '700' },
+  fieldError: { ...adminType.caption, color: adminColors.danger.text, marginTop: adminSpacing.xs },
   footer: {
     flexDirection: 'row',
     gap: adminSpacing.md,
     paddingHorizontal: adminSpacing.lg,
     paddingTop: adminSpacing.md,
     paddingBottom: adminSpacing.xl,
-    backgroundColor: adminColors.card,
+    backgroundColor: adminColors.canvas,
     borderTopWidth: 1,
     borderTopColor: adminColors.border,
   },
   cancelBtn: {
     flex: 1,
-    minHeight: ADMIN_BUTTON_HEIGHT,
     borderWidth: 1,
-    borderColor: adminColors.border,
+    borderColor: adminColors.danger.border,
     borderRadius: adminRadius.md,
+    paddingVertical: adminSpacing.md,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: adminColors.card,
   },
-  cancelBtnText: { ...adminType.readableValue, color: adminColors.ink },
+  cancelBtnText: { ...adminType.rowTitle, color: adminColors.danger.text },
   confirmBtn: {
-    flex: 1.4,
-    flexDirection: 'row',
-    gap: adminSpacing.sm,
-    minHeight: ADMIN_BUTTON_HEIGHT,
+    flex: 1,
     backgroundColor: adminColors.brand,
     borderRadius: adminRadius.md,
+    paddingVertical: adminSpacing.md,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: adminSpacing.sm,
     ...adminShadow.md,
   },
-  confirmBtnDanger: { backgroundColor: adminColors.danger.text },
-  confirmBtnText: { ...adminType.readableValue, color: adminColors.onBrand, textAlign: 'center' },
+  confirmBtnText: { ...adminType.rowTitle, color: adminColors.onBrand },
 });

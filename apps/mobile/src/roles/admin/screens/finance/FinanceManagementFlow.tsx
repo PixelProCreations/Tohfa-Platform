@@ -17,6 +17,7 @@ import {
 import { adminColors, adminOverlay, adminRadius, adminSpacing, adminType } from '../../theme';
 import { FinanceFlow } from '../warehouse/finance-expenses';
 import { SalesFlow } from '../warehouse/sales-direct';
+import { useStepBack } from '../warehouse/useFlowBack';
 import { WalletFlow } from '../warehouse/wallet-cashtopup';
 
 import { InvoicesGstBillingScreen } from './InvoicesGstBillingScreen';
@@ -30,17 +31,21 @@ import { TransactionHistoryScreen } from './TransactionHistoryScreen';
 import { WalletDeductionFlow } from './WalletDeductionFlow';
 import { PayoutTransactionsListScreen } from './PayoutTransactionsListScreen';
 import { PayoutBatchListScreen } from './PayoutBatchListScreen';
+import { ZERO } from '@tohfa/shared-types';
 import { useAdminQuery } from '../../api/hooks';
 import {
   getFinanceRevenueReport,
+  getFinanceByWarehouse,
   getFinanceExpenseReport,
+  getFinanceSummary,
+  getFinanceTimeSeries,
   listFinanceRevenue,
   type FinanceRevenueItemDto,
 } from '../../api/finance';
 import { listPayoutDues } from '../../api/payoutDues';
 import { listAllWarehouses } from '../../api/warehouseList';
 import { t } from '../../i18n';
-import { formatAdminDay } from '../../utils/datetime';
+import { formatAdminDate, formatAdminDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { countText, moneyText } from '../dashboard/saOverviewFormat';
 import { istToday } from '../warehouse/finance-expenses/mappers';
@@ -264,7 +269,7 @@ export type FinanceSubScreen =
   | 'paymentMethods';
 
 export interface FinanceManagementFlowProps {
-  role?: 'SUPER_ADMIN' | 'TOHFA_ADMIN' | string | undefined;
+  /** Permission check from /auth/me. Missing denies every code-gated card and read (fail closed). */
   can?: ((perm: string) => boolean) | undefined;
   initialSubScreen?: FinanceSubScreen | undefined;
   showBackButton?: boolean | undefined;
@@ -276,9 +281,17 @@ export interface FinanceManagementFlowProps {
 /** Recent transactions shown on the overview. */
 const RECENT_COUNT = 3;
 
+/** Today's total from a per-day list. The server leaves out a day with no rows, so a missing day is zero; no list is unknown. */
+function todayTotal(days: readonly { date: string; total: string }[] | undefined, today: string): string | undefined {
+  if (days === undefined) return undefined;
+  return days.find((d) => d.date === today)?.total ?? ZERO;
+}
+
+/** No permissions known yet: nothing gated is shown. */
+const denyAll = (): boolean => false;
+
 export function FinanceManagementFlow({
-  role = 'SUPER_ADMIN',
-  can = () => true,
+  can = denyAll,
   initialSubScreen = 'overview',
   showBackButton = false,
   onBack,
@@ -290,7 +303,8 @@ export function FinanceManagementFlow({
   // The header states the range ("Last 30 Days"), so the reports are asked for exactly that
   // (BR-63 reports need real YYYY-MM-DD dates; a blank date is a 422).
   const [rangeKey, setRangeKey] = useState<FlowRangeKey>('last30');
-  const range = flowRange(rangeKey, istToday());
+  const today = istToday();
+  const range = flowRange(rangeKey, today);
 
   const { data: revReport } = useAdminQuery(['admin', 'finance', 'revenue-report', range.from, range.to], (signal) =>
     getFinanceRevenueReport(range, signal),
@@ -305,6 +319,32 @@ export function FinanceManagementFlow({
   const { data: duesData } = useAdminQuery(['admin', 'payout-dues', 'totals'], (signal) => listPayoutDues({ limit: 1 }, signal));
   const warehousesQuery = useAdminQuery(['admin', 'warehouses', 'all'], (signal) => listAllWarehouses({}, signal));
 
+  // The dashboard figures the report endpoints do not carry (finance.dashboard.view). `netSummary` is
+  // sent too but never drawn: its formula is not decided (see the note under the cards).
+  const canSeeDashboard = can('finance.dashboard.view');
+  const summaryQuery = useAdminQuery(
+    ['admin', 'finance', 'summary', range.from, range.to],
+    (signal) => getFinanceSummary(range, signal),
+    { enabled: canSeeDashboard },
+  );
+  const byWarehouseQuery = useAdminQuery(
+    ['admin', 'finance', 'by-warehouse', range.from, range.to],
+    (signal) => getFinanceByWarehouse(range, signal),
+    { enabled: canSeeDashboard },
+  );
+  const purchaseTodayQuery = useAdminQuery(
+    ['admin', 'finance', 'time-series', 'purchase', today],
+    (signal) => getFinanceTimeSeries({ metric: 'purchase', period: 'day', from: today, to: today }, signal),
+    { enabled: canSeeDashboard },
+  );
+  const summary = summaryQuery.data;
+  const updatedAt = summaryQuery.dataUpdatedAt > 0 ? new Date(summaryQuery.dataUpdatedAt) : null;
+  const lastUpdatedText = updatedAt === null ? ADMIN_NO_VALUE : formatAdminDate(updatedAt, new Date());
+  const revenueTodayText = moneyText(todayTotal(revReport?.byDay, today));
+  const expenseTodayText = moneyText(todayTotal(expReport?.byDay, today));
+  const purchaseBuckets = purchaseTodayQuery.data?.buckets.map((b) => ({ date: b.date, total: b.value }));
+  const purchaseTodayText = moneyText(todayTotal(purchaseBuckets, today));
+
   const salesTotalText = moneyText(revReport?.summary.total);
   const expTotalText = moneyText(expReport?.summary.total);
   const duesTotalText = moneyText(duesData?.totals.totalDue);
@@ -312,6 +352,12 @@ export function FinanceManagementFlow({
   const collectedCountText = countText(revReport?.summary.count);
   const warehouses = warehousesQuery.data ?? [];
   const recent = recentQuery.data?.items ?? [];
+
+  const warehouseFigure = (id: string): string => {
+    const row = byWarehouseQuery.data?.items.find((item) => item.warehouseId === id);
+    if (row === undefined) return ADMIN_NO_VALUE;
+    return t('moduleWiring.finance.warehouse', { revenue: moneyText(row.revenue), expenses: moneyText(row.expenses) });
+  };
 
   const setSubScreen = (newSub: FinanceSubScreen) => {
     setSubScreenState(newSub);
@@ -322,8 +368,15 @@ export function FinanceManagementFlow({
     onSubScreenChange?.(subScreen);
   }, [subScreen, onSubScreenChange]);
 
+  // Android back: a sub-screen returns where its header arrow does; at the overview the press is the host's.
+  useStepBack(subScreen, () => {
+    if (subScreen === 'overview') return false;
+    setSubScreen(subScreen === 'walletDeduction' ? 'customerWallet' : 'overview');
+    return true;
+  });
+
   // RBAC checks
-  const canConfigurePayments = can('payment.method.configure') || role === 'SUPER_ADMIN';
+  const canConfigurePayments = can('payment.method.configure');
 
   // Subscreen routers
   if (subScreen === 'profitLoss') {
@@ -333,7 +386,6 @@ export function FinanceManagementFlow({
   if (subScreen === 'walletDeduction') {
     return (
       <WalletDeductionFlow
-        role={role}
         onBack={() => setSubScreen('customerWallet')}
         onSuccess={() => setSubScreen('customerWallet')}
       />
@@ -477,7 +529,7 @@ export function FinanceManagementFlow({
 
         {/* 2. Subheader */}
         <View style={styles.subheaderRow}>
-          <Text style={styles.lastUpdated}>{t('wiringFinance.flow.lastUpdated', { when: ADMIN_NO_VALUE })}</Text>
+          <Text style={styles.lastUpdated}>{t('wiringFinance.flow.lastUpdated', { when: lastUpdatedText })}</Text>
         </View>
 
         {/* 3. 8 KPI Cards: a live value only under the label that means it, the dash elsewhere (R5) */}
@@ -490,7 +542,7 @@ export function FinanceManagementFlow({
           />
           <OverviewDashboardCard
             title="Farmer Purchase Value"
-            value={ADMIN_NO_VALUE}
+            value={moneyText(summary?.farmerPurchaseValue)}
             icon="truck"
             onPress={() => setSubScreen('purchaseSales')}
           />
@@ -508,19 +560,19 @@ export function FinanceManagementFlow({
           />
           <OverviewDashboardCard
             title="Wallet Liability"
-            value={ADMIN_NO_VALUE}
+            value={moneyText(summary?.walletLiability)}
             icon="cash"
             onPress={() => setSubScreen('customerWallet')}
           />
           <OverviewDashboardCard
             title="Pending Payouts"
-            value={ADMIN_NO_VALUE}
+            value={moneyText(summary?.pendingPayouts.total)}
             icon="cash"
             onPress={() => setSubScreen('duesPayouts')}
           />
           <OverviewDashboardCard
             title="Refunds"
-            value={ADMIN_NO_VALUE}
+            value={moneyText(summary?.refunds)}
             icon="alert"
             onPress={() => setSubScreen('reviewReturns')}
           />
@@ -539,17 +591,16 @@ export function FinanceManagementFlow({
           </Text>
         </View>
 
-        {/* 4. Daily Bars (Revenue, Expense & Purchase). The reports give a period total, not a day's
-            figure, and there is no purchase total: every value is dashed and every bar is empty. */}
+        {/* 4. Today's revenue, purchase and expense. A bar width would be a ratio computed here, so the bars stay empty. */}
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionHeading}>Revenue, expense & purchase (daily)</Text>
+          <Text style={styles.sectionHeading}>{t('moduleWiring.finance.today')}</Text>
 
           <View style={styles.progressRow}>
             <Text style={styles.progressLabel}>Revenue</Text>
             <View style={styles.progressBarTrack}>
               <View style={[styles.progressBarFill, { width: 0, backgroundColor: adminColors.success.text }]} />
             </View>
-            <Text style={styles.progressValue}>{ADMIN_NO_VALUE}</Text>
+            <Text style={styles.progressValue}>{revenueTodayText}</Text>
           </View>
 
           <View style={styles.progressRow}>
@@ -557,7 +608,7 @@ export function FinanceManagementFlow({
             <View style={styles.progressBarTrack}>
               <View style={[styles.progressBarFill, { width: 0, backgroundColor: adminColors.brand }]} />
             </View>
-            <Text style={styles.progressValue}>{ADMIN_NO_VALUE}</Text>
+            <Text style={styles.progressValue}>{purchaseTodayText}</Text>
           </View>
 
           <View style={styles.progressRow}>
@@ -565,7 +616,7 @@ export function FinanceManagementFlow({
             <View style={styles.progressBarTrack}>
               <View style={[styles.progressBarFill, { width: 0, backgroundColor: adminColors.warning.text }]} />
             </View>
-            <Text style={styles.progressValue}>{ADMIN_NO_VALUE}</Text>
+            <Text style={styles.progressValue}>{expenseTodayText}</Text>
           </View>
         </View>
 
@@ -599,7 +650,7 @@ export function FinanceManagementFlow({
           </View>
         </View>
 
-        {/* 6. By Warehouse: every warehouse the server lists; the finance reports take no warehouse, so no per-warehouse figure. */}
+        {/* 6. By Warehouse: every warehouse the server lists; figures from GET /admin/finance/by-warehouse. */}
         <View style={styles.sectionBlock}>
           <Text style={styles.sectionHeading}>By warehouse</Text>
           {warehousesQuery.isPending ? (
@@ -615,7 +666,7 @@ export function FinanceManagementFlow({
                   {idx > 0 && <View style={styles.cardDivider} />}
                   <View style={styles.warehouseRow}>
                     <Text style={styles.warehouseName}>{wh.name}</Text>
-                    <Text style={styles.warehouseValue}>{ADMIN_NO_VALUE}</Text>
+                    <Text style={styles.warehouseValue}>{warehouseFigure(wh.id)}</Text>
                   </View>
                 </React.Fragment>
               ))}

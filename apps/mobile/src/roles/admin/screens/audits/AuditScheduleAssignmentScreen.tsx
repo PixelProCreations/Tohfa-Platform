@@ -43,7 +43,9 @@ import {
   isValidCancelReason,
   matchesSearch,
   mergeOptions,
+  parseDayInput,
   parseScoreBound,
+  scoreRangeFilter,
   statusTone,
   toListFilters,
   toScheduleRow,
@@ -53,7 +55,7 @@ import {
   type FilterOption,
   type ScheduleFilterValues,
 } from './auditScheduleFormat';
-import { useAuditList, useCancelAudit } from './useAuditsData';
+import { useAuditList, useCancelAudit, type AuditListFilters } from './useAuditsData';
 
 export type { AuditScheduleRow } from './auditScheduleFormat';
 
@@ -190,6 +192,8 @@ function FilterDropdown({
 // ─── Screen ──────────────────────────────────────────────────────────────────
 
 export interface AuditScheduleAssignmentScreenProps {
+  /** Opens on this list (a hub tile's status and year) until the filters are reset. */
+  preFilter?: AuditListFilters | undefined;
   onBack: () => void;
   onViewSchedule?: ((schedule: AuditScheduleRow) => void) | undefined;
   onEditSchedule?: ((schedule: AuditScheduleRow) => void) | undefined;
@@ -208,6 +212,7 @@ export function AuditScheduleAssignmentScreen({
   onEditSchedule,
   onReschedule,
   onCancelSchedule,
+  preFilter,
   can = FAIL_CLOSED,
 }: AuditScheduleAssignmentScreenProps) {
   const canView = can(AUDIT_SCHEDULE_CODES.view);
@@ -225,7 +230,9 @@ export function AuditScheduleAssignmentScreen({
   const [cancelError, setCancelError] = useState<string | null>(null);
   const cancelAudit = useCancelAudit();
 
-  const listFilters = useMemo(() => toListFilters(applied), [applied]);
+  const [preset, setPreset] = useState(preFilter);
+  const [filterError, setFilterError] = useState<string | null>(null);
+  const listFilters = useMemo(() => ({ ...toListFilters(applied), ...preset }), [applied, preset]);
   const list = useAuditList(listFilters, { enabled: canView });
 
   useEffect(() => {
@@ -242,7 +249,7 @@ export function AuditScheduleAssignmentScreen({
   }, [list.items, searchQuery, minScore, maxScore]);
 
   const viewState = queryViewState({ isLoading: list.isLoading, error: list.error, itemCount: rows.length });
-  const anyFilterActive = isAnyFilterActive(applied);
+  const anyFilterActive = isAnyFilterActive(applied) || preset !== undefined;
   const allLabel = ts('admin.audits.schedule.filters.all');
 
   const farmerOptions: DropdownOption[] = [{ id: null, label: allLabel }, ...options.farmers];
@@ -256,10 +263,19 @@ export function AuditScheduleAssignmentScreen({
 
   const openFilterModal = () => {
     setTemp(applied);
+    setFilterError(null);
     setOpenDropdown(null);
     setIsFilterModalVisible(true);
   };
   const applyFilters = () => {
+    if ([temp.dateFrom, temp.dateTo].some((text) => text.trim() !== '' && parseDayInput(text) === null)) {
+      setFilterError(t('auditFlow.filters.invalidDate'));
+      return;
+    }
+    if (scoreRangeFilter(temp.minScore, temp.maxScore) === null) {
+      setFilterError(t('auditFlow.filters.invalidScore'));
+      return;
+    }
     setApplied(temp);
     setIsFilterModalVisible(false);
   };
@@ -267,7 +283,10 @@ export function AuditScheduleAssignmentScreen({
     setTemp(EMPTY_SCHEDULE_FILTERS);
     setOpenDropdown(null);
   };
-  const clearAppliedFilters = () => setApplied(EMPTY_SCHEDULE_FILTERS);
+  const clearAppliedFilters = () => {
+    setApplied(EMPTY_SCHEDULE_FILTERS);
+    setPreset(undefined);
+  };
   const toggleDropdown = (key: DropdownKey) => setOpenDropdown(openDropdown === key ? null : key);
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -538,6 +557,7 @@ export function AuditScheduleAssignmentScreen({
                 value={temp.maxScore}
                 onChangeText={(v) => setTemp({ ...temp, maxScore: v })}
               />
+              {filterError !== null ? <Text style={styles.errorText}>{filterError}</Text> : null}
             </ScrollView>
 
             <View style={styles.modalButtonRow}>

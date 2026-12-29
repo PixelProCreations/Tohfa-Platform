@@ -1,10 +1,9 @@
 // Design id: M13-S04
 /**
- * Payout Transactions List Screen for Accounts & Finance (Super Admin).
+ * Payout Transactions List Screen for Accounts & Finance.
  *
  * Displays all farmer payout transactions, status badges (Completed, Awaiting approval,
- * Processing, Failed), payment method details, and allows navigating into individual
- * payout approval / transaction details.
+ * Processing, Failed). A row opens that payout (PayoutDetailScreen).
  *
  * Strictly follows admin design tokens (adminColors, adminRadius, adminSpacing, adminType).
  * No raw hex or rgba color literals.
@@ -35,11 +34,11 @@ import {
   ChevronRightIcon,
   SearchIcon,
 } from '../../components/AdminIcons';
-import { PurchaseOrderPayoutScreen } from '../sales/PurchaseOrderPayoutScreen';
+import { useStepBack } from '../warehouse/useFlowBack';
+import { PayoutDetailScreen } from './PayoutDetailScreen';
 import { WalletScreen } from '../warehouse/wallet-cashtopup/WalletParts';
-import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
+import { AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import {
-  usePayoutPurchaseOrderLink,
   usePayoutTransactionList,
   type PayoutTransactionDto,
 } from '../../api/payoutTransactions';
@@ -104,37 +103,16 @@ export interface PayoutTransactionsListScreenProps {
   onBack: () => void;
 }
 
-/**
- * Opens a payout's purchase order. The list row has no PO id, so it is read
- * from the payout detail; a payout with no purchase order goes back to the list.
- */
-function PayoutPurchaseOrder({ payoutId, onBack }: { payoutId: string; onBack: () => void }) {
-  const link = usePayoutPurchaseOrderLink(payoutId);
-  const purchaseOrderId = link.data?.purchaseOrderId ?? null;
-  if (purchaseOrderId) {
-    return <PurchaseOrderPayoutScreen orderId={purchaseOrderId} onBack={onBack} />;
-  }
-  return (
-    <WalletScreen
-      title="Payout Transactions list"
-      subtitle="Super Admin · Disbursals & Settlements"
-      onBack={onBack}
-    >
-      {link.isPending ? (
-        <AdminLoadingState variant="detail" screenName="payout-transaction-po" />
-      ) : link.isError ? (
-        <AdminErrorState error={link.error} onRetry={() => void link.refetch()} />
-      ) : (
-        <AdminEmptyState />
-      )}
-    </WalletScreen>
-  );
-}
-
 export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListScreenProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<StatusFilter>('All');
   const [selectedPayoutId, setSelectedPayoutId] = useState<string | null>(null);
+
+  useStepBack(selectedPayoutId ?? 'list', () => {
+    if (selectedPayoutId === null) return false;
+    setSelectedPayoutId(null);
+    return true;
+  });
 
   const list = usePayoutTransactionList();
   const items = useMemo(() => list.items.map(toItem), [list.items]);
@@ -154,7 +132,7 @@ export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListS
   }, [items, searchQuery, selectedFilter]);
 
   if (selectedPayoutId) {
-    return <PayoutPurchaseOrder payoutId={selectedPayoutId} onBack={() => setSelectedPayoutId(null)} />;
+    return <PayoutDetailScreen payoutId={selectedPayoutId} onBack={() => setSelectedPayoutId(null)} />;
   }
 
   // Counts come from the server's summary (they cover every page, not just the loaded ones).
@@ -172,7 +150,7 @@ export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListS
   return (
     <WalletScreen
       title="Payout Transactions list"
-      subtitle="Super Admin · Disbursals & Settlements"
+      subtitle={t('moduleWiring.payout.batchesSubtitle')}
       onBack={onBack}
     >
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>

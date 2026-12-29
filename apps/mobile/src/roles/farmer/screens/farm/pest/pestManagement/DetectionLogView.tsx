@@ -21,7 +21,8 @@ interface DetectionLogViewProps {
   detectionsLoading: boolean;
   detectionsError: string | null;
   filteredDetections: PestDetection[];
-  plotName: string;
+  /** Zone name by zone id: each card names the zone its own detection is on. */
+  plotNames: Readonly<Record<string, string>>;
   onBack: () => void;
   onSelect: (item: PestDetection) => void;
   onReport: () => void;
@@ -35,7 +36,7 @@ export function DetectionLogView({
   detectionsLoading,
   detectionsError,
   filteredDetections,
-  plotName,
+  plotNames,
   onBack,
   onSelect,
   onReport,
@@ -109,7 +110,7 @@ export function DetectionLogView({
                 <View style={styles.detectionMainCol}>
                   <Text style={styles.detectionName}>{item.pestName}</Text>
                   <Text style={styles.detectionSub}>
-                    {[item.cropLabel, plotName, formatIsoDisplay(item.detectedOn)].filter(Boolean).join(' · ')}
+                    {[item.cropLabel, plotNames[item.plotId], formatIsoDisplay(item.detectedOn)].filter(Boolean).join(' · ')}
                   </Text>
                   <DetectionBadges severity={item.severity} status={item.status} />
                 </View>

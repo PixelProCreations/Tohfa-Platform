@@ -40,6 +40,7 @@ import { adminKeys } from '../../api/queryKeys';
 import { t } from '../../i18n';
 import { formatAdminDate, formatAdminDay } from '../../utils/datetime';
 import { AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
+import { useStepBack } from '../warehouse/useFlowBack';
 import { useChangePassword } from '../warehouse/profile-settings/useProfileData';
 import {
   ADMIN_ROLE_LABEL,
@@ -203,6 +204,12 @@ export function AdminProfileScreen({
     if (target === 'exit') onBack?.();
     else setCurrentView(target);
   };
+  // Android back: the header arrow's own step; from the first view the press is the host's.
+  useStepBack(currentView, () => {
+    if (adminProfileBackTarget(currentView, initialView) === 'exit') return false;
+    goBack();
+    return true;
+  });
 
   const handleOpenEdit = () => {
     setEditFullName(fullName);

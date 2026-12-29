@@ -42,13 +42,15 @@ function DateBox({ form, field, value, a11yKey }: DateBoxProps): React.JSX.Eleme
   );
 }
 
-/** Step 2: Dates & Grade. */
+/** Step 2: Dates & Grade. `editing`: the zone is shown read-only, as on step 1. */
 export function DatesGradeStep({
   form,
   validation,
+  editing = false,
 }: {
   form: NewCropFormApi;
   validation: FieldValidation<NewCropField>;
+  editing?: boolean;
 }): React.JSX.Element {
   const { state, set } = form;
   // BR-301: what the note under the dates says. It describes the crop's own
@@ -69,13 +71,16 @@ export function DatesGradeStep({
         </View>
 
         <TouchableOpacity
-          style={[styles.selectorInput, styles.selectorInputActive]}
+          style={[styles.selectorInput, !editing && styles.selectorInputActive]}
           onPress={() => set({ showZonePicker: true })}
+          disabled={editing}
           activeOpacity={0.8}
+          accessibilityState={{ disabled: editing }}
         >
           <Text style={styles.selectorInputText}>{state.selectedZone}</Text>
-          <ChevronDownIcon size={ICON_SIZE.chevron} color={P.twGreen700} />
+          {editing ? null : <ChevronDownIcon size={ICON_SIZE.chevron} color={P.twGreen700} />}
         </TouchableOpacity>
+        {editing ? <Text style={styles.helpText}>{nt('basic.lockedInEdit')}</Text> : null}
       </View>
 
       {/* Field: Area (acres) — informational only, not sent when saving:

@@ -12,9 +12,9 @@ import {
 import { formatDisplayDate } from './dateUtils';
 
 export interface ScheduleState {
-  // Farm / zone resolution
+  // Farm resolution, and every zone of that farm (the list covers all of them)
   resolvedFarmId: string;
-  resolvedPlotId: string;
+  farmPlotIds: string[];
   contextLoading: boolean;
   contextError: string | null;
   // Reminder list
@@ -49,11 +49,11 @@ export type ScheduleAction =
   | { type: 'replaceReminder'; reminder: PestTreatmentReminder }
   | { type: 'savedReminder'; reminder: PestTreatmentReminder };
 
-export function initialScheduleState(farmId: string | undefined, plotId: string | undefined): ScheduleState {
+export function initialScheduleState(farmId: string | undefined): ScheduleState {
   const initialDate = new Date(DEFAULT_SCHEDULE_YEAR, DEFAULT_SCHEDULE_MONTH, DEFAULT_SCHEDULE_DAY);
   return {
     resolvedFarmId: farmId ?? '',
-    resolvedPlotId: plotId ?? '',
+    farmPlotIds: [],
     contextLoading: true,
     contextError: null,
     activeTab: 'Upcoming',

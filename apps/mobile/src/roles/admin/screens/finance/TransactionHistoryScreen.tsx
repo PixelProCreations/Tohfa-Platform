@@ -18,6 +18,7 @@ import { t, type TranslationKey } from '../../i18n';
 import { formatAdminDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { moneyText } from '../dashboard/saOverviewFormat';
+import { useStepBack } from '../warehouse/useFlowBack';
 import { LiveInvoiceDetail } from '../warehouse/billing-invoices';
 import { ExpenseDetailScreen, RevenueDetailScreen } from '../warehouse/finance-expenses';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
@@ -174,6 +175,13 @@ export function TransactionHistoryScreen({ can = () => false, onBack }: Transact
   // Drill-down: each row opens the live detail for its own record (R2).
   const scope = { warehouseId: undefined, warehouseName: undefined };
   const close = () => setOpenTarget(null);
+  // Android back closes the open record first; at the list the press is the host's.
+  useStepBack(openTarget === null ? 'list' : `${openTarget.kind}:${openTarget.id}`, () => {
+    if (openTarget === null) return false;
+    close();
+    return true;
+  });
+
   if (openTarget?.kind === 'expense') {
     return <ExpenseDetailScreen scope={scope} can={can} onBack={close} expenseId={openTarget.id} />;
   }

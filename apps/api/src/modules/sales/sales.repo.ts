@@ -18,6 +18,7 @@
  */
 import { parseMoney, type Money } from '@tohfa/shared-types';
 import type { Executor } from '../../db/pool.js';
+import { notExpiredSql } from '../../db/shelfAvailability.js';
 import { getTodayKolkata } from '../pricing/pricing.service.js';
 import type { Grade, SaleChannel, SalePaymentMethod } from './sales.schema.js';
 
@@ -30,7 +31,7 @@ const UNSELLABLE_GRN_STATES = `('REJECTED', 'AWAITING_QC', 'QC_PENDING')`;
 const CANDIDATE_BATCH = `
       b.status = 'ACTIVE'
   AND b.grade <> 'REJECT'
-  AND (b.expiry_on IS NULL OR b.expiry_on >= ${TODAY_IST})
+  AND ${notExpiredSql('b')}
   AND NOT EXISTS (
         SELECT 1 FROM goods_receipts g
          WHERE g.id = b.goods_receipt_id AND g.status::text IN ${UNSELLABLE_GRN_STATES})`;

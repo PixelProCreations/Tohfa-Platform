@@ -26,6 +26,8 @@ export interface AllocateBatchInput {
   batchId: string;
   warehouseId: string;
   cropId: string;
+  /** The batch's grade, so a split set for one crop and grade applies to it (BR-166). */
+  grade?: string;
   qtyReceivedKg: string;
   receivedOn?: string;
 }
@@ -55,6 +57,7 @@ export class AllocationsService {
         effectiveDate,
         input.cropId,
         input.warehouseId,
+        input.grade,
       );
 
       const batchGrams = kgToGrams(input.qtyReceivedKg);

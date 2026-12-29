@@ -15,7 +15,7 @@
  * flow that has just navigated back on top, and always calls the latest
  * closure over the flow's current stack.
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { BackHandler } from 'react-native';
 
 export function useFlowBack(onHardwareBack: () => boolean): void {
@@ -23,4 +23,19 @@ export function useFlowBack(onHardwareBack: () => boolean): void {
     const sub = BackHandler.addEventListener('hardwareBackPress', onHardwareBack);
     return () => sub.remove();
   });
+}
+
+/**
+ * The same, for a host whose steps are themselves flows with their own back.
+ * It registers only when `step` changes, not on every render: a child that
+ * re-registers when it moves then sits above this listener and pops its own
+ * screens first, and the press reaches the host once the child is at its root.
+ */
+export function useStepBack(step: string, onHardwareBack: () => boolean): void {
+  const latest = useRef(onHardwareBack);
+  latest.current = onHardwareBack;
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => latest.current());
+    return () => sub.remove();
+  }, [step]);
 }

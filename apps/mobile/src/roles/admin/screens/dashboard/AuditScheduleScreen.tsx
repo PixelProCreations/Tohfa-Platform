@@ -16,6 +16,7 @@
 import React, { useEffect, useState } from 'react';
 import type { AuditSummaryDto } from '../../api/audits';
 import { makeCan, type Can } from '../../permissions/can';
+import { useFlowBack } from '../warehouse/useFlowBack';
 import { AuditDetailView } from './audit-schedule/AuditDetailView';
 import { AuditDetailsM5View } from './audit-schedule/AuditDetailsM5View';
 import { AuditReportView } from './audit-schedule/AuditReportView';
@@ -105,6 +106,8 @@ export function AuditScheduleScreen({
   const [previousView, setPreviousView] = useState<string>(
     initialView === 'calendar_view' || initialTypeFilter === 'calendar_view' ? 'calendar_view' : 'calendar',
   );
+  /** The detail was picked from this screen's own list, not opened by the host. */
+  const [detailFromList, setDetailFromList] = useState(false);
   const [mode, setMode] = useState<Mode>(() => initialModeOf(initialView, initialTypeFilter, fieldVisitMode));
   const [selectedId, setSelectedId] = useState<string | undefined>(initialAuditId);
   const [selectedSummary, setSelectedSummary] = useState<AuditSummaryDto | undefined>(undefined);
@@ -138,6 +141,49 @@ export function AuditScheduleScreen({
     setView('calendar');
   };
 
+  /** One step back from the view on screen: the header arrow and Android back both use it. */
+  const back = () => {
+    switch (view) {
+      case 'calendar':
+        if (mode === 'List' && fieldVisitMode) setMode('Month');
+        else onBack();
+        return;
+      case 'audit_details_m5':
+        toCalendar(previousView === 'calendar_view' ? 'Month' : 'List');
+        return;
+      case 'detail':
+        if (initialView === 'detail' && !detailFromList) onBack();
+        else toCalendar('List');
+        return;
+      case 'audit_detail':
+        if (initialView === 'detail' || initialView === 'audit_detail') onBack();
+        else if (previousView === 'history') setView('history');
+        else if (previousView === 'calendar') setView('calendar');
+        else onBack();
+        return;
+      case 'audit_report':
+        if (initialView === 'audit_report' || initialTypeFilter === 'report') onBack();
+        else if (previousView === 'calendar_view') toCalendar('Month');
+        else setView('history');
+        return;
+      case 'filters':
+        setView('history');
+        return;
+      case 'history':
+        if (initialTypeFilter === 'history' || initialView === 'history') onBack();
+        else if (previousView === 'calendar_view') toCalendar('Month');
+        else if (previousView === 'detail') setView('detail');
+        else if (previousView === 'calendar' || previousView === 'calendar_list') toCalendar('List');
+        else toCalendar('Month');
+    }
+  };
+  useFlowBack(() => {
+    // The calendar as a host tab's root has nothing behind it here.
+    if (isTabRoot && view === 'calendar' && mode === 'Month') return false;
+    back();
+    return true;
+  });
+
   if (view === 'calendar' && mode === 'List') {
     return (
       <ScheduleListView
@@ -147,10 +193,11 @@ export function AuditScheduleScreen({
         onFiltersChange={setScheduleFilters}
         search={search}
         onSearchChange={setSearch}
-        onBack={() => (fieldVisitMode ? setMode('Month') : onBack())}
+        onBack={back}
         onOpenAudit={(audit) => {
           select(audit);
           const quick = fieldVisitMode && (audit.status === 'IN_PROGRESS' || audit.status === 'SCHEDULED');
+          setDetailFromList(true);
           go(quick ? 'audit_details_m5' : 'detail', 'calendar_list');
         }}
       />
@@ -165,7 +212,7 @@ export function AuditScheduleScreen({
         now={now}
         state={calState}
         onStateChange={setCalState}
-        onBack={onBack}
+        onBack={back}
         onOpenNotifications={onOpenNotifications}
         onOpenList={() => setMode('List')}
         onOpenAudit={(audit) => {
@@ -186,7 +233,7 @@ export function AuditScheduleScreen({
       <AuditDetailsM5View
         selected={selected}
         can={can}
-        onBack={() => toCalendar(previousView === 'calendar_view' ? 'Month' : 'List')}
+        onBack={back}
         onNavigateFarmerProfile={onNavigateFarmerProfile}
       />
     );
@@ -196,7 +243,7 @@ export function AuditScheduleScreen({
     return (
       <AuditDetailView
         selected={selected}
-        onBack={() => toCalendar('List')}
+        onBack={back}
         onViewHistory={() => go('history', 'detail')}
         onOpenInspection={onOpenInspection}
       />
@@ -207,12 +254,7 @@ export function AuditScheduleScreen({
     return (
       <AuditTimelineView
         selected={selected}
-        onBack={() => {
-          if (initialView === 'detail' || initialView === 'audit_detail') onBack();
-          else if (previousView === 'history') setView('history');
-          else if (previousView === 'calendar') setView('calendar');
-          else onBack();
-        }}
+        onBack={back}
         onOpenHistoryFilter={() => {
           setShowHistoryFilter(true);
           setView('history');
@@ -228,11 +270,7 @@ export function AuditScheduleScreen({
         selected={selected}
         can={can}
         fieldVisitMode={fieldVisitMode}
-        onBack={() => {
-          if (initialView === 'audit_report' || initialTypeFilter === 'report') onBack();
-          else if (previousView === 'calendar_view') toCalendar('Month');
-          else setView('history');
-        }}
+        onBack={back}
         onViewHistory={() => go('history', 'audit_report')}
         onNavigateFarmerProfile={onNavigateFarmerProfile}
       />
@@ -243,7 +281,7 @@ export function AuditScheduleScreen({
     return (
       <FiltersPageView
         filters={scheduleFilters}
-        onBack={() => setView('history')}
+        onBack={back}
         onApply={(next) => {
           setScheduleFilters(next);
           setView('history');
@@ -262,13 +300,7 @@ export function AuditScheduleScreen({
       onToggleFilter={() => setShowHistoryFilter((prev) => !prev)}
       search={search}
       onSearchChange={setSearch}
-      onBack={() => {
-        if (initialTypeFilter === 'history' || initialView === 'history') onBack();
-        else if (previousView === 'calendar_view') toCalendar('Month');
-        else if (previousView === 'detail') setView('detail');
-        else if (previousView === 'calendar' || previousView === 'calendar_list') toCalendar('List');
-        else toCalendar('Month');
-      }}
+      onBack={back}
       onOpenAudit={(audit) => {
         select(audit);
         go(fieldVisitMode ? 'audit_report' : 'audit_detail', 'history');

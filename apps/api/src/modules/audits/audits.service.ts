@@ -247,20 +247,20 @@ function completedFilterFor(status: ComplianceStatus | undefined, closed: boolea
 
 const iso = (date: Date | null): string | null => (date === null ? null : date.toISOString());
 
-function notFound(id: string): AppError {
+export function notFound(id: string): AppError {
   // 404 for "missing" and "outside your scope" alike: a 403 would confirm
   // that the row exists (root CLAUDE.md §2.1).
   return new AppError('NOT_FOUND', { detail: `No audit with id "${id}" is visible to you.` });
 }
 
-function invalidState(status: AuditStatus, action: string): AppError {
+export function invalidState(status: AuditStatus, action: string): AppError {
   return new AppError('INVALID_STATE_TRANSITION', {
     detail: `Cannot ${action} an audit that is ${status}.`,
     meta: { status, action },
   });
 }
 
-function fieldError(field: string, message: string): AppError {
+export function fieldError(field: string, message: string): AppError {
   return new AppError('VALIDATION_FAILED', { detail: message, errors: { [field]: [message] } });
 }
 
@@ -316,7 +316,7 @@ function decodeFarmerCursor(raw: string | undefined): ComplianceFarmerCursor | u
 }
 
 /** Admin visibility: the farmer's current zone for a Farmer Admin; FALSE for a farmer. */
-function adminAccess(scope: ResolvedScope): AuditAccess {
+export function adminAccess(scope: ResolvedScope): AuditAccess {
   return { scope: scopedWhere(scope, { zoneColumn: 'f.zone_id' }) };
 }
 
@@ -324,6 +324,26 @@ function adminAccess(scope: ResolvedScope): AuditAccess {
 function farmerAccess(scope: ResolvedScope): AuditAccess | null {
   if (scope.farmerId === undefined) return null;
   return { scope: scopedWhere(scope, { farmerColumn: 'a.farmer_id' }), farmerId: scope.farmerId };
+}
+
+export async function resolveReportUpload(
+  repo: Pick<AuditsRepo, 'findUploadByStorageKey'>,
+  tx: Executor,
+  scope: ResolvedScope,
+  storageKey: string,
+): Promise<string> {
+  // Attached by storage key, exactly like farm-diary photos: the key must be
+  // one the uploads module issued for purpose AUDIT_REPORT, to this admin.
+  const upload = storageKey.startsWith(AUDIT_REPORT_KEY_PREFIX)
+    ? await repo.findUploadByStorageKey(tx, storageKey)
+    : null;
+  if (upload === null || upload.uploadedBy !== scope.userId) {
+    throw fieldError(
+      'body.reportStorageKey',
+      'reportStorageKey must be a storageKey you received from POST /uploads/sign with purpose AUDIT_REPORT.',
+    );
+  }
+  return upload.id;
 }
 
 /** Token-authorised downloads were scope-checked when the token was minted. */
@@ -551,21 +571,6 @@ export function createAuditsService(deps: AuditsServiceDeps = {}): AuditsService
     if (!(await repo.userExists(tx, userId))) {
       throw fieldError('body.auditorUserId', `No active user with id "${userId}".`);
     }
-  }
-
-  async function resolveReportUpload(tx: Executor, scope: ResolvedScope, storageKey: string): Promise<string> {
-    // Attached by storage key, exactly like farm-diary photos: the key must be
-    // one the uploads module issued for purpose AUDIT_REPORT, to this admin.
-    const upload = storageKey.startsWith(AUDIT_REPORT_KEY_PREFIX)
-      ? await repo.findUploadByStorageKey(tx, storageKey)
-      : null;
-    if (upload === null || upload.uploadedBy !== scope.userId) {
-      throw fieldError(
-        'body.reportStorageKey',
-        'reportStorageKey must be a storageKey you received from POST /uploads/sign with purpose AUDIT_REPORT.',
-      );
-    }
-    return upload.id;
   }
 
   async function categoryIdsByCode(tx: Executor): Promise<Map<string, string>> {
@@ -843,6 +848,9 @@ export function createAuditsService(deps: AuditsServiceDeps = {}): AuditsService
           redFlaggedFarmers: counts.redFlaggedFarmers,
           openMajorFindings: counts.openMajorFindings,
           scheduledThisQuarter: counts.scheduledThisQuarter,
+          scheduledAudits: counts.scheduledAudits,
+          inProgressAudits: counts.inProgressAudits,
+          completedAudits: counts.completedAudits,
         },
         farmers: rows.map((row) => ({
           farmerId: row.farmerId,
@@ -1017,7 +1025,7 @@ export function createAuditsService(deps: AuditsServiceDeps = {}): AuditsService
           scoredBy: scope.userId,
         }));
         const reportUploadId =
-          body.reportStorageKey === undefined ? undefined : await resolveReportUpload(tx, scope, body.reportStorageKey);
+          body.reportStorageKey === undefined ? undefined : await resolveReportUpload(repo, tx, scope, body.reportStorageKey);
 
         const before = await assembleDetail(tx, row);
         await repo.upsertScores(tx, id, scores);
@@ -1126,7 +1134,7 @@ export function createAuditsService(deps: AuditsServiceDeps = {}): AuditsService
           });
         }
         const reportUploadId =
-          body.reportStorageKey === undefined ? undefined : await resolveReportUpload(tx, scope, body.reportStorageKey);
+          body.reportStorageKey === undefined ? undefined : await resolveReportUpload(repo, tx, scope, body.reportStorageKey);
 
         const before = await assembleDetail(tx, row);
         if (body.summary !== undefined || reportUploadId !== undefined) {

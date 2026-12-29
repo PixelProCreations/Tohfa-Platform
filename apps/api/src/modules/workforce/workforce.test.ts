@@ -25,6 +25,7 @@ import {
   __testing,
   computeWorkerPay,
   createWorkforceService,
+  istToday,
   localToday,
   monthBounds,
   type PayAttendanceInput,
@@ -199,6 +200,7 @@ function fakeRepo(options: FakeRepoOptions = {}): { repo: WorkforceRepo; calls: 
   const attendance = [...(options.attendance ?? [])];
   const advances = [...(options.advances ?? [])];
   const payouts = [...(options.payouts ?? [])];
+  const advanceKeys = new Map<string, WorkerAdvance>();
   const diaryLabour = [...(options.diaryLabour ?? [])];
   let loseRace = options.insertPayoutLosesRace === true;
 
@@ -321,9 +323,15 @@ function fakeRepo(options: FakeRepoOptions = {}): { repo: WorkforceRepo; calls: 
     },
     async insertAdvance(_db, params) {
       calls.insertAdvance.push(params);
-      const advance = anAdvance({ ...params, id: newId() });
+      const { idempotencyKey, ...fields } = params;
+      if (idempotencyKey !== null && advanceKeys.has(idempotencyKey)) return null;
+      const advance = anAdvance({ ...fields, id: newId() });
+      if (idempotencyKey !== null) advanceKeys.set(idempotencyKey, advance);
       advances.push(advance);
       return advance;
+    },
+    async findAdvanceByIdempotencyKey(_db, key) {
+      return advanceKeys.get(key) ?? null;
     },
     async listAdvancesForWorkers(_db, workerIds, from, to) {
       return advances.filter((a) => workerIds.includes(a.workerId) && between(a.givenOn, from, to));
@@ -1062,7 +1070,7 @@ describe('advances', () => {
     const { svc, calls, audit } = service({ workers: [a] });
     const advance = await svc.createAdvance(farmerScope(), FARM_A, a.id, { amountPaise: 50_000, givenOn: '2026-09-15' });
     expect(advance.amountPaise).toBe(50_000);
-    expect(calls.insertAdvance[0]).toEqual({ workerId: a.id, amountPaise: 50_000, givenOn: '2026-09-15', notes: null });
+    expect(calls.insertAdvance[0]).toEqual({ workerId: a.id, amountPaise: 50_000, givenOn: '2026-09-15', notes: null, idempotencyKey: null });
     expect(audit).toEqual(['farmer.workforce.advance.create']);
   });
 });
@@ -1070,6 +1078,83 @@ describe('advances', () => {
 // ---------------------------------------------------------------------------
 // payouts — the money-moving endpoint
 // ---------------------------------------------------------------------------
+
+describe('BR-41f — advances (Idempotency-Key)', () => {
+  const advance = { amountPaise: 50_000, givenOn: '2026-09-10' };
+
+  it('BR-41f: replaying the same key returns the original advance and records it once, with one audit row', async () => {
+    const worker = aWorker();
+    const { svc, calls, audit } = service({ workers: [worker] });
+    const key = newId();
+    const first = await svc.createAdvance(farmerScope(), FARM_A, worker.id, advance, key);
+    const replay = await svc.createAdvance(farmerScope(), FARM_A, worker.id, advance, key);
+    expect(replay).toEqual(first);
+    expect(calls.insertAdvance).toHaveLength(1);
+    expect(audit).toEqual(['farmer.workforce.advance.create']);
+  });
+
+  it('BR-41f: the same key with a different amount, day, note or worker is 409 IDEMPOTENCY_KEY_REUSED', async () => {
+    const worker = aWorker();
+    const other = aWorker();
+    const { svc, calls } = service({ workers: [worker, other] });
+    const key = newId();
+    await svc.createAdvance(farmerScope(), FARM_A, worker.id, advance, key);
+    for (const [workerId, body] of [
+      [worker.id, { ...advance, amountPaise: 1 }],
+      [worker.id, { ...advance, givenOn: '2026-09-11' }],
+      [worker.id, { ...advance, notes: 'other' }],
+      [other.id, advance],
+    ] as const) {
+      await expectAppError(svc.createAdvance(farmerScope(), FARM_A, workerId, body, key), 'IDEMPOTENCY_KEY_REUSED', 409);
+    }
+    expect(calls.insertAdvance).toHaveLength(1);
+  });
+
+  it('BR-41f: a malformed key is 400 and nothing is written', async () => {
+    const worker = aWorker();
+    const { svc, calls } = service({ workers: [worker] });
+    await expectAppError(svc.createAdvance(farmerScope(), FARM_A, worker.id, advance, 'not-a-uuid'), 'BAD_REQUEST', 400);
+    expect(calls.insertAdvance).toHaveLength(0);
+  });
+
+  it('BR-41f: without a key an advance is still recorded, for clients that send none', async () => {
+    const worker = aWorker();
+    const { svc, calls } = service({ workers: [worker] });
+    await svc.createAdvance(farmerScope(), FARM_A, worker.id, advance);
+    await svc.createAdvance(farmerScope(), FARM_A, worker.id, advance);
+    expect(calls.insertAdvance).toHaveLength(2);
+  });
+});
+
+describe('BR-41g — advances: any amount, never a future day', () => {
+  it('BR-41g: a day after today is 422 and writes nothing; today and earlier are recorded', async () => {
+    const worker = aWorker();
+    const { svc, calls, audit } = service({ workers: [worker] });
+    for (const givenOn of ['2026-09-30', '2026-10-01', '2027-01-01']) {
+      const refused = svc.createAdvance(farmerScope(), FARM_A, worker.id, { amountPaise: 1, givenOn }, newId());
+      await expect(refused).rejects.toMatchObject({ code: 'VALIDATION_FAILED', status: 422, errors: { 'body.givenOn': [expect.any(String)] } });
+    }
+    expect(calls.insertAdvance).toHaveLength(0);
+    expect(audit).toEqual([]);
+    for (const givenOn of [TODAY, '2025-01-01']) {
+      await svc.createAdvance(farmerScope(), FARM_A, worker.id, { amountPaise: 1, givenOn }, newId());
+    }
+    expect(calls.insertAdvance).toHaveLength(2);
+  });
+
+  it('BR-41g: the day is the one in India whatever the server time zone', () => {
+    expect(istToday(new Date('2026-12-23T18:29:59.000Z'))).toBe('2026-12-23');
+    expect(istToday(new Date('2026-12-23T18:30:00.000Z'))).toBe('2026-12-24');
+  });
+
+  it('BR-41g: an advance far above what the worker has earned is recorded', async () => {
+    const worker = aWorker();
+    const { svc, calls } = service({ workers: [worker] });
+    const body = createAdvanceBody.parse({ amountPaise: 1_000_000_000, givenOn: TODAY });
+    await svc.createAdvance(farmerScope(), FARM_A, worker.id, body, newId());
+    expect(calls.insertAdvance[0]).toMatchObject({ amountPaise: 1_000_000_000 });
+  });
+});
 
 describe('BR-41 — payouts (Idempotency-Key, net-payable guard, one payout per period)', () => {
   /** Daily worker with 3 present days in September (gross 180_000) and a 50_000 advance -> net 130_000. */
@@ -1515,6 +1600,13 @@ describeIfDatabase('workforceService (integration against PostgreSQL)', () => {
       await svc.upsertAttendance(scope, farmId, { date: '2026-09-01', items: [{ workerId: w.id, present: true }] });
       await svc.upsertAttendance(scope, farmId, { date: '2026-09-02', items: [{ workerId: w.id, present: true }] });
       await svc.createAdvance(scope, farmId, w.id, { amountPaise: 20_000, givenOn: '2026-09-05' });
+
+      // BR-41f: a retried advance is deducted once.
+      const advanceKey = newId();
+      const sent = { amountPaise: 1_000, givenOn: '2026-08-05' };
+      const given = await svc.createAdvance(scope, farmId, w.id, sent, advanceKey);
+      expect(await svc.createAdvance(scope, farmId, w.id, sent, advanceKey)).toEqual(given);
+      expect(await svc.listAdvances(scope, farmId, w.id)).toHaveLength(2);
 
       const [item] = await svc.getPayrollSummary(scope, farmId, '2026-09');
       expect(item).toMatchObject({ grossPaise: 120_000, advancesPaise: 20_000, netPayablePaise: 100_000, paidStatus: 'pending' });

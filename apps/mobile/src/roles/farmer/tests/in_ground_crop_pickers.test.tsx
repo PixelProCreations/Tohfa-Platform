@@ -221,10 +221,8 @@ describe('owner: a planned crop is not offered where something is done to a crop
   it('Report Detection (crop picker): Carrot yes, planned Avocado no', async () => {
     function Harness(): React.JSX.Element {
       const form = useReportForm({
-        resolvedFarmId: 'farm-1',
-        plotId: 'plot-1',
-        setResolvedFarmId: () => undefined,
-        setPlotId: () => undefined,
+        farmId: 'farm-1',
+        farmPlotIds: ['plot-1'],
         onCreated: () => undefined,
       });
       const { setIsReportModalVisible } = form;

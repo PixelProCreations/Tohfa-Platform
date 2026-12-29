@@ -1,21 +1,26 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
-import { SafeAreaView, EmptyState } from '@tohfa/mobile-ui';
+import { SafeAreaView, EmptyState, ErrorState, Skeleton } from '@tohfa/mobile-ui';
 import Svg, { Path, Circle, Line } from 'react-native-svg';
 import { t } from '../../../../i18n/farmer';
 import { authPalette as P, colors, typography } from '../../theme';
 import {
   effectivePricePerKg,
   effectiveQuantityKg,
+  getListing,
   lineTotal,
+  type FarmerDelivery,
   type Listing,
+  type ListingDetail,
 } from '../../api/listings';
 import {
+  dateTimeLabel,
   fullDateLabel,
   gradeLabel,
   kgLabel,
   moneyOrDash,
   pricePerKgLabel,
+  rejectionReasonLabel,
   statusLabel,
 } from './listingFormat';
 
@@ -52,8 +57,8 @@ const RemarksIcon = () => (
 
 interface ListingDetailScreenProps {
   /**
-   * Passed in from the list that was just fetched: docs/openapi.yaml has no
-   * `GET /listings/{id}`, so there is nothing to re-load here.
+   * The row the farmer tapped, drawn at once; `GET /listings/{id}` then replaces
+   * it with the current listing and its delivery (BR-335).
    */
   listing?: Listing | null | undefined;
   onBack?: () => void;
@@ -73,9 +78,110 @@ interface ListingDetailScreenProps {
 // ─────────────────────────────────────────────
 
 /** Statuses that are a step after "Submitted" on the timeline. */
-const LATER_TIMELINE_STATUSES = new Set(['COUNTER_OFFERED', 'ACCEPTED', 'REJECTED', 'WITHDRAWN', 'EXPIRED']);
+const LATER_TIMELINE_STATUSES = new Set(['COUNTER_OFFERED', 'ACCEPTED', 'REJECTED', 'WITHDRAWN', 'EXPIRED', 'FULFILLED']);
 
-export function ListingDetailScreen({ listing, onBack }: ListingDetailScreenProps): React.JSX.Element {
+/** Statuses only reached after both sides agreed, so the delivery is worth a loading box or an error. */
+const AGREED_STATUSES = new Set(['ACCEPTED', 'FULFILLED']);
+
+type DetailState = { kind: 'loading' } | { kind: 'error'; error: unknown } | { kind: 'ready'; detail: ListingDetail };
+
+/** BR-335: the token while it can be used, then what the warehouse received, passed and rejected. */
+function DeliveryCard({ delivery }: { delivery: FarmerDelivery }): React.JSX.Element {
+  const awaiting = delivery.status === 'AWAITING_DELIVERY';
+  const rows: { key: string; label: string; value: string }[] = [];
+  if (awaiting && delivery.token !== null) {
+    rows.push({ key: 'token', label: t('farmer.listings.detail.delivery.token'), value: delivery.token });
+  }
+  if (awaiting) {
+    rows.push({ key: 'until', label: t('farmer.listings.detail.delivery.bringBefore'), value: dateTimeLabel(delivery.expiresAt) });
+  }
+  rows.push({ key: 'warehouse', label: t('farmer.listings.detail.delivery.warehouse'), value: delivery.warehouseName });
+  if (delivery.receivedQtyKg !== null) {
+    rows.push({ key: 'received', label: t('farmer.listings.detail.delivery.received'), value: kgLabel(delivery.receivedQtyKg) });
+  }
+  if (delivery.shortfallQtyKg !== null && Number(delivery.shortfallQtyKg) > 0) {
+    rows.push({ key: 'short', label: t('farmer.listings.detail.delivery.short'), value: kgLabel(delivery.shortfallQtyKg) });
+  }
+  const returned = delivery.status === 'RETURNED';
+  if (delivery.status === 'CHECKED' || returned) {
+    if (delivery.passedQtyKg !== null) {
+      rows.push({ key: 'passed', label: t('farmer.listings.detail.delivery.passed'), value: kgLabel(delivery.passedQtyKg) });
+    }
+    if (delivery.rejectedQtyKg !== null) {
+      rows.push({ key: 'rejected', label: t('farmer.listings.detail.delivery.rejected'), value: kgLabel(delivery.rejectedQtyKg) });
+    }
+    if (delivery.rejectionReasonCode !== null) {
+      rows.push({
+        key: 'reason',
+        label: t('farmer.listings.detail.delivery.reasonLabel'),
+        value: rejectionReasonLabel(delivery.rejectionReasonCode),
+      });
+    }
+  }
+  if (returned && delivery.returnReasonCode !== null) {
+    rows.push({
+      key: 'returnReason',
+      label: t('farmer.listings.detail.delivery.returnReason'),
+      value: rejectionReasonLabel(delivery.returnReasonCode),
+    });
+  }
+  const note = awaiting
+    ? t('farmer.listings.detail.delivery.bringNote', { warehouse: delivery.warehouseName })
+    : delivery.status === 'EXPIRED'
+      ? t('farmer.listings.detail.delivery.expired')
+      : delivery.status === 'DELIVERED'
+        ? t('farmer.listings.detail.delivery.waitingCheck')
+        : returned
+          ? t('farmer.listings.detail.delivery.returnedNote')
+          : null;
+
+  return (
+    <>
+      <Text style={styles.sectionTitle}>{t('farmer.listings.detail.delivery.title')}</Text>
+      <View style={styles.detailsCard}>
+        {rows.map((row, index) => (
+          <React.Fragment key={row.key}>
+            {index > 0 ? <View style={styles.divider} /> : null}
+            <View style={styles.detailRow}>
+              <Text style={styles.detailLabel}>{row.label}</Text>
+              <Text style={row.key === 'token' ? styles.detailValueGreenLarge : [styles.detailValue, styles.detailValueWrap]}>
+                {row.value}
+              </Text>
+            </View>
+          </React.Fragment>
+        ))}
+        {note !== null ? <Text style={styles.remarksText}>{note}</Text> : null}
+      </View>
+    </>
+  );
+}
+
+export function ListingDetailScreen({ listing: opened, onBack }: ListingDetailScreenProps): React.JSX.Element {
+  const [state, setState] = useState<DetailState>({ kind: 'loading' });
+  const controllerRef = useRef<AbortController | null>(null);
+  const openedId = opened?.id;
+
+  const load = useCallback(async () => {
+    if (openedId === undefined) return;
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setState({ kind: 'loading' });
+    try {
+      const detail = await getListing(openedId, controller.signal);
+      if (!controller.signal.aborted) setState({ kind: 'ready', detail });
+    } catch (error) {
+      if (!controller.signal.aborted) setState({ kind: 'error', error });
+    }
+  }, [openedId]);
+
+  useEffect(() => {
+    void load();
+    return () => controllerRef.current?.abort();
+  }, [load]);
+
+  const listing = state.kind === 'ready' ? state.detail : opened;
+  const delivery = state.kind === 'ready' ? state.detail.delivery : null;
   const header = (
     <View style={styles.header}>
       <TouchableOpacity
@@ -105,10 +211,18 @@ export function ListingDetailScreen({ listing, onBack }: ListingDetailScreenProp
   }
 
   const price = effectivePricePerKg(listing);
+  // BR-335: after the check only the passed kilograms are bought, and none of goods given back.
+  const returned = delivery?.status === 'RETURNED';
+  const passedKg = returned ? '0' : delivery?.status === 'CHECKED' ? delivery.passedQtyKg : null;
   const quantity = effectiveQuantityKg(listing);
-  const total = lineTotal(price, quantity);
+  const total = lineTotal(price, passedKg ?? quantity);
   const adminOffer = listing.activeCounterOffer?.offeredBy === 'ADMIN' ? listing.activeCounterOffer : null;
-  const remarks = listing.rejectionReason ?? adminOffer?.message ?? null;
+  // The delivery card already names the reason of a rejected or returned delivery.
+  const rejection =
+    listing.rejectionReason !== null && !returned && listing.rejectionReason !== delivery?.rejectionReasonCode
+      ? rejectionReasonLabel(listing.rejectionReason)
+      : null;
+  const remarks = rejection ?? adminOffer?.message ?? null;
   const showLaterStep = LATER_TIMELINE_STATUSES.has(listing.status);
 
   return (
@@ -123,7 +237,9 @@ export function ListingDetailScreen({ listing, onBack }: ListingDetailScreenProp
           <View style={styles.greenBoxTopRow}>
             <View style={styles.paidBadge}>
               <PaidIcon />
-              <Text style={styles.paidBadgeText}>{statusLabel(listing.status)}</Text>
+              <Text style={styles.paidBadgeText}>
+                {returned ? t('farmer.listings.detail.delivery.returned') : statusLabel(listing.status)}
+              </Text>
             </View>
             <Text style={styles.listingId}>
               {t('farmer.listings.detail.listingNumber', { number: listing.listingNumber })}
@@ -163,6 +279,25 @@ export function ListingDetailScreen({ listing, onBack }: ListingDetailScreenProp
           </View>
         </View>
 
+        {/* Delivery (BR-335): the token, then the result of the warehouse check */}
+        {delivery !== null ? <DeliveryCard delivery={delivery} /> : null}
+        {state.kind === 'loading' && AGREED_STATUSES.has(listing.status) ? (
+          <View style={styles.deliveryState}>
+            <Skeleton width="100%" height={84} borderRadius={16} />
+          </View>
+        ) : null}
+        {state.kind === 'error' ? (
+          <View style={styles.deliveryState}>
+            <ErrorState
+              error={state.error}
+              message={t('farmer.listings.detail.delivery.loadError')}
+              retryTitle={t('farmer.common.retry')}
+              offlineMessage={t('farmer.common.offline')}
+              onRetry={() => void load()}
+            />
+          </View>
+        ) : null}
+
         {/* Timeline Section */}
         <Text style={styles.sectionTitle}>{t('farmer.listings.detail.timelineTitle')}</Text>
 
@@ -200,7 +335,7 @@ export function ListingDetailScreen({ listing, onBack }: ListingDetailScreenProp
         ) : null}
 
         {/* Payment Section: only once a price is agreed */}
-        {listing.status === 'ACCEPTED' ? (
+        {AGREED_STATUSES.has(listing.status) ? (
           <>
             <Text style={[styles.sectionTitle, { marginTop: 24 }]}>{t('farmer.listings.detail.paymentTitle')}</Text>
 
@@ -329,6 +464,14 @@ const styles = StyleSheet.create({
     fontSize: typography.body,
     color: P.grey900,
     fontWeight: '700',
+  },
+  detailValueWrap: {
+    flex: 1,
+    marginLeft: 16,
+    textAlign: 'right',
+  },
+  deliveryState: {
+    marginBottom: 24,
   },
   detailValueGreen: {
     fontSize: typography.body,

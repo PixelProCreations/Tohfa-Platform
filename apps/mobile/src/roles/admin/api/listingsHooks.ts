@@ -27,6 +27,7 @@ import {
   type ApproveListingBody,
   type CounterOfferBody,
   type ListingQueueRow,
+  type ListingQueueStatus,
   type RejectListingBody,
 } from './listings';
 import { useAdminMutation, useAdminQuery, useCursorList, useIdempotencyKey, type CursorList } from './hooks';
@@ -41,46 +42,58 @@ function toRow(dto: AdminListingDto): ListingQueueRow {
   return toListingQueueRow(dto);
 }
 
-/** listing.queue.view_pending: the listings awaiting approval, page by page. */
+export interface ListingQueueOptions extends ListingsHookOptions {
+  /** Which listings: PENDING_APPROVAL (the default, the approval queue) or COUNTER_OFFERED (offer embedded). */
+  status?: ListingQueueStatus | undefined;
+}
+
+/** listing.queue.view_pending: the listings awaiting approval (or another status), page by page. */
 export function useListingQueue(
   warehouseId: string | undefined,
-  options: ListingsHookOptions = {},
+  options: ListingQueueOptions = {},
 ): CursorList<ListingQueueRow, AdminListingPage> {
+  const status = options.status ?? QUEUE_STATUS;
   return useCursorList<AdminListingDto, ListingQueueRow, AdminListingPage>(
-    listingKeys.queue(warehouseId, { status: QUEUE_STATUS }),
-    (cursor, signal) => listAdminListings({ status: QUEUE_STATUS, cursor }, signal),
+    listingKeys.queue(warehouseId, { status }),
+    (cursor, signal) => listAdminListings({ status, cursor }, signal),
     toRow,
     { enabled: options.enabled ?? true },
   );
 }
 
-/**
- * listing.queue.view_pending: one listing (GET /admin/listings/{id}), as the
- * queue card's row plus the raw DTO for the detail lines. Keyed under the
- * listings module, so an approve / reject / counter refetches it.
- */
-export function useAdminListing(
-  warehouseId: string | undefined,
-  listingId: string | undefined,
-  options: ListingsHookOptions = {},
-) {
-  const enabled = (options.enabled ?? true) && listingId !== undefined;
-  const query = useAdminQuery<AdminListingDto>(
-    adminKeys.scoped(LISTINGS_MODULE, warehouseId, { resource: 'detail', id: listingId ?? '' }),
-    (signal) => getAdminListing(listingId ?? '', signal),
-    { enabled },
+export interface LiveListing {
+  /** undefined before the answer, or after a failure. */
+  row: ListingQueueRow | undefined;
+  /** The listing as sent, for the details panel (reference, status, submitted, rounds, rejection). */
+  dto?: AdminListingDto | undefined;
+  isLoading: boolean;
+  /** A pull-to-refresh reload in flight (not the first load). */
+  isRefreshing?: boolean | undefined;
+  /** 404 when the listing is outside the caller's zones or gone. */
+  error: unknown;
+  refresh: () => void;
+}
+
+/** listing.queue.view_pending: one listing (GET /admin/listings/{id}). Without an id nothing is fetched. */
+export function useAdminListing(listingId: string | undefined, options: ListingsHookOptions = {}): LiveListing {
+  const enabled = listingId !== undefined && listingId !== '' && (options.enabled ?? true);
+  const query = useAdminQuery<AdminListingDto>(listingKeys.detail(listingId ?? ''), (signal) => getAdminListing(listingId ?? '', signal), {
+    enabled,
+  });
+  const { data, isPending, isRefetching, error, refetch } = query;
+  return useMemo(
+    () => ({
+      row: data === undefined ? undefined : toListingQueueRow(data),
+      dto: data,
+      isLoading: enabled && isPending,
+      isRefreshing: enabled && isRefetching,
+      error,
+      refresh: () => {
+        void refetch();
+      },
+    }),
+    [data, enabled, isPending, isRefetching, error, refetch],
   );
-  return {
-    dto: query.data,
-    row: query.data === undefined ? undefined : toListingQueueRow(query.data),
-    isLoading: enabled && query.isPending,
-    /** A pull-to-refresh reload in flight (not the first load). */
-    isRefreshing: enabled && query.isRefetching,
-    error: query.error,
-    refresh: () => {
-      void query.refetch();
-    },
-  };
 }
 
 /**

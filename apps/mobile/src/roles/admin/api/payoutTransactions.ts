@@ -1,8 +1,7 @@
 /**
  * Payout Transactions list (Accounts & Finance): GET /admin/payouts
  * (docs/openapi.yaml listPayouts, payout.view, BR-63) and the detail read
- * GET /admin/payouts/{id} (getPayoutDetail, payout.view) used to find a
- * payout's purchase order.
+ * GET /admin/payouts/{id} (getPayoutDetail, payout.view) the payout page shows.
  *
  * Why not ./payouts.ts `listPayouts`: it types the page without the `page`
  * meta and the `summary` the server sends, so it cannot drive useCursorList or
@@ -80,21 +79,46 @@ export function usePayoutTransactionList(
   );
 }
 
-/** The part of openapi PayoutDetail the list needs to open the payout's purchase order. */
-export interface PayoutPurchaseOrderLinkDto {
+/** One goods receipt inside a payout. The server sends these as `items` (openapi still names the array `lineItems`). */
+export interface PayoutLinkedItemDto {
   id: string;
-  purchaseOrderId: string | null;
+  purchaseOrderNumber: string | null;
+  goodsReceiptNumber: string | null;
+  produce: string | null;
+  /** Decimal kg string. */
+  acceptedQuantity: string | null;
+  acceptedGrade: string | null;
+  unitPrice: Money | null;
+  purchaseValue: Money | null;
+  amount: Money;
 }
 
-export function getPayoutPurchaseOrderLink(payoutId: string, signal?: AbortSignal): Promise<PayoutPurchaseOrderLinkDto> {
-  return adminGet<PayoutPurchaseOrderLinkDto>(`/admin/payouts/${encodeURIComponent(payoutId)}`, undefined, signal);
+export interface PayoutAuditEventDto {
+  id: string;
+  actionCode: string;
+  actorName: string | null;
+  createdAt: string;
 }
 
-/** payout.view. Nothing is fetched without a payout id. */
-export function usePayoutPurchaseOrderLink(payoutId: string | undefined) {
-  return useAdminQuery<PayoutPurchaseOrderLinkDto>(
-    adminKeys.scoped(PAYOUTS_MODULE, undefined, { resource: 'purchaseOrderLink', payoutId: payoutId ?? null }),
-    (signal) => getPayoutPurchaseOrderLink(payoutId ?? '', signal),
-    { enabled: payoutId !== undefined },
+/** GET /admin/payouts/{id}. Carries no UTR, payment time or bank reconciliation. */
+export interface PayoutDetailDto extends PayoutTransactionDto {
+  farmerCode: string | null;
+  /** Masked, e.g. "•••• 4821". */
+  verifiedPayoutAccount: string | null;
+  items?: PayoutLinkedItemDto[] | undefined;
+  approver?: string | null | undefined;
+  rejectionReason?: string | null | undefined;
+  auditTrail?: PayoutAuditEventDto[] | undefined;
+}
+
+export function getPayoutDetail(payoutId: string, signal?: AbortSignal): Promise<PayoutDetailDto> {
+  return adminGet<PayoutDetailDto>(`/admin/payouts/${encodeURIComponent(payoutId)}`, undefined, signal);
+}
+
+/** payout.view. */
+export function usePayoutDetail(payoutId: string) {
+  return useAdminQuery<PayoutDetailDto>(
+    adminKeys.scoped(PAYOUTS_MODULE, undefined, { resource: 'detail', payoutId }),
+    (signal) => getPayoutDetail(payoutId, signal),
   );
 }

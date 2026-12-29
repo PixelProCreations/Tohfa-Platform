@@ -1,5 +1,5 @@
 import type { Executor } from '../../db/pool.js';
-import { effectiveAvailableSql, shelfClaimsSql, shelfFreeSql } from '../../db/shelfAvailability.js';
+import { effectiveAvailableSql, notExpiredSql, shelfClaimsSql, shelfFreeSql } from '../../db/shelfAvailability.js';
 import { getTodayKolkata } from '../pricing/pricing.service.js';
 import type { ProduceGrade } from './cart.schema.js';
 import { isWarehouseMarketOpen as isEffectiveMarketOpen } from '../warehouses/market-control.js';
@@ -54,7 +54,12 @@ export interface AllocationRecord {
 export interface CartRepo {
   getCartLockHours(db: Executor): Promise<number>;
 
-  findActiveCart(db: Executor, customerId: string): Promise<CartRecord | null>;
+  /**
+   * `lock` (BR-338) takes the cart row FOR UPDATE and must be used by every write, before anything
+   * else is locked: a checkout that has the cart makes the write wait, and once it commits the cart is
+   * CONVERTED and no longer returned here, so the write goes to a new cart instead of reopening it.
+   */
+  findActiveCart(db: Executor, customerId: string, opts?: { lock: boolean }): Promise<CartRecord | null>;
 
   createActiveCart(
     db: Executor,
@@ -169,7 +174,7 @@ export const cartRepo: CartRepo = {
     return 24;
   },
 
-  async findActiveCart(db, customerId) {
+  async findActiveCart(db, customerId, opts) {
     const res = await db.query<CartRecord>(
       `SELECT id, customer_id, warehouse_id, status, subtotal::text,
               locked_at, locked_until, created_at, updated_at
@@ -177,7 +182,8 @@ export const cartRepo: CartRepo = {
         WHERE customer_id = $1
           AND status IN ('ACTIVE', 'LOCKED')
         ORDER BY created_at DESC
-        LIMIT 1`,
+        LIMIT 1
+        ${opts?.lock === true ? 'FOR UPDATE' : ''}`,
       [customerId],
     );
     return res.rows[0] ?? null;
@@ -214,10 +220,11 @@ export const cartRepo: CartRepo = {
   async getHeldLineAvailability(db, cartId) {
     // backedKg: the line's own hold is part of the batch's claims, so it is fully on the shelf
     // while qty_available - claims >= 0; a deficit (a DIRECT sale took stock after the hold, BR-95k)
-    // eats into it. A batch that is no longer ACTIVE backs nothing.
+    // eats into it. A batch that is no longer ACTIVE, or is past its expiry date (BR-337),
+    // backs nothing.
     const res = await db.query<CartLineAvailabilityRow>(
       `SELECT ci.id AS "itemId",
-              (CASE WHEN b.id IS NULL OR b.status <> 'ACTIVE' THEN 0::numeric
+              (CASE WHEN b.id IS NULL OR b.status <> 'ACTIVE' OR NOT ${notExpiredSql('b')} THEN 0::numeric
                     ELSE GREATEST(0::numeric,
                            LEAST(ci.qty_kg, ci.qty_kg + b.qty_available - ${shelfClaimsSql('b')}))
                END)::numeric(12,3)::text AS "backedKg",
@@ -312,6 +319,7 @@ export const cartRepo: CartRepo = {
           AND b.grade = $2
           AND ($3::uuid IS NULL OR a.warehouse_id = $3)
           AND b.status = 'ACTIVE'
+          AND ${notExpiredSql('b')}
           AND a.available_qty >= $4::numeric
           AND ${ONLINE_EFFECTIVE} >= $4::numeric
         ORDER BY ${ONLINE_EFFECTIVE} DESC, b.created_at ASC
@@ -370,6 +378,7 @@ export const cartRepo: CartRepo = {
             WHERE b.crop_id = $1
               AND b.grade = $2
               AND b.status = 'ACTIVE'
+              AND ${notExpiredSql('b')}
          ) per_batch`,
       [params.cropId, params.grade, params.warehouseId ?? null],
     );

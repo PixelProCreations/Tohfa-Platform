@@ -16,9 +16,11 @@
  * The page cap is a guard against a looping cursor, not a business limit; when
  * it trips the result says `complete: false`.
  */
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { useAdminMutation, useAdminQuery, useCursorList, type CursorList } from '../../../api/hooks';
+import { createIdempotencyKeyCache } from '../../../../../shell/api/idempotency';
 import {
+  buyAtAgreedPrice,
   closeShortPurchaseOrder,
   createCounterOffer,
   createGoodsReceipt,
@@ -27,12 +29,14 @@ import {
   listGoodsReceipts,
   listPurchaseOrders,
   recordQualityCheck,
+  returnToFarmer,
   type CounterOfferCreate,
   type GoodsReceiptCreate,
   type GoodsReceiptDto,
   type GoodsReceiptStatus,
   type PurchaseOrderCloseShort,
   type QualityCheckCreate,
+  type ReturnToFarmerCreate,
   type PurchaseOrderDetailDto,
   type PurchaseOrderDto,
 } from '../../../api/receiving';
@@ -84,6 +88,8 @@ function queryState(query: { isPending: boolean; error: unknown; refetch: () => 
 function receiptsByOrder(receipts: readonly GoodsReceiptDto[]): Map<string, GoodsReceiptDto[]> {
   const byOrder = new Map<string, GoodsReceiptDto[]>();
   for (const receipt of receipts) {
+    // BR-335: a token delivery has no order before its quality check.
+    if (receipt.purchaseOrderId === null) continue;
     const list = byOrder.get(receipt.purchaseOrderId);
     if (list === undefined) byOrder.set(receipt.purchaseOrderId, [receipt]);
     else list.push(receipt);
@@ -123,7 +129,7 @@ export function useReceivingDashboard(warehouseId: string | undefined, naming: W
     const now = new Date();
     const byOrder = receiptsByOrder(receipts.items);
     const poNumbers = new Map(orders.items.map((po) => [po.id, po.poNumber]));
-    const records = receipts.items.map((gr) => toReceivingRecord(gr, { ...naming, now, poNumber: poNumbers.get(gr.purchaseOrderId) }));
+    const records = receipts.items.map((gr) => toReceivingRecord(gr, { ...naming, now, poNumber: gr.purchaseOrderId === null ? undefined : poNumbers.get(gr.purchaseOrderId) }));
     return {
       shipments: orders.items.map((po) => toIncomingShipment(po, { ...naming, receipts: byOrder.get(po.id) ?? [] })),
       records,
@@ -220,6 +226,8 @@ export function useReceiptHistory(
 
 export interface LiveReceipt extends LiveQueryState {
   record: ReceivingRecord | undefined;
+  /** The receipt as the API sent it. */
+  receipt: GoodsReceiptDto | undefined;
 }
 
 /** One receipt, with its order's quantity once the order loads. 404 outside the caller's scope. */
@@ -229,7 +237,7 @@ export function useReceipt(warehouseId: string | undefined, id: string | undefin
     (signal) => getGoodsReceipt(id ?? '', signal),
     { enabled: id !== undefined },
   );
-  const order = usePurchaseOrder(warehouseId, query.data?.purchaseOrderId, naming);
+  const order = usePurchaseOrder(warehouseId, query.data?.purchaseOrderId ?? undefined, naming);
   const expectedGrams = order.shipment?.expectedGrams ?? null;
   const poNumber = order.detail?.poNumber;
   const record = useMemo(
@@ -244,9 +252,10 @@ export function useReceipt(warehouseId: string | undefined, id: string | undefin
     isLoading: id !== undefined && query.isPending,
     refresh: () => {
       void query.refetch();
-      order.refresh();
+      if (query.data?.purchaseOrderId != null) order.refresh();
     },
     record,
+    receipt: query.data,
   };
 }
 
@@ -325,12 +334,51 @@ export function useReceivingWrites(): ReceivingWrites {
         );
         return walked.items;
       },
+      receiptsOfListing: async (listingNumber) => {
+        const walked = await collectPages((cursor) => listGoodsReceipts({ cursor, limit: WALK_PAGE_LIMIT, q: listingNumber }), WALK_MAX_PAGES);
+        return walked.items;
+      },
       getReceipt: (id) => getGoodsReceipt(id),
       recordQualityCheck: (id, body, key) => qcAsync({ id, body, key }),
       createCounterOffer: (id, body, key) => counterAsync({ id, body, key }),
     }),
     [createAsync, qcAsync, counterAsync],
   );
+}
+
+type RefusedPriceChoice = { kind: 'buy' } | { kind: 'offer'; body: CounterOfferCreate } | { kind: 'return'; body: ReturnToFarmerCreate };
+
+/**
+ * BR-335.13: the three choices after a refused price, for one receipt. One key
+ * per choice and body, so a retry after a lost answer replays it (CLAUDE.md
+ * 2.4). The receipt is read again when a choice fails too: another admin may
+ * have chosen first.
+ */
+export function useRefusedPriceChoice(receiptId: string | undefined, refresh: () => void) {
+  const keys = useRef(createIdempotencyKeyCache()).current;
+  const mutation = useAdminMutation({
+    mutationFn: async (choice: RefusedPriceChoice): Promise<void> => {
+      if (receiptId === undefined) return;
+      const key = keys.keyFor(JSON.stringify([receiptId, choice]));
+      if (choice.kind === 'buy') await buyAtAgreedPrice(receiptId, key);
+      else if (choice.kind === 'offer') await createCounterOffer(receiptId, choice.body, key);
+      else await returnToFarmer(receiptId, choice.body, key);
+    },
+    invalidates: [adminKeys.module(RECEIVING), adminKeys.module(INVENTORY), adminKeys.module(PURCHASE_ORDERS_MODULE)],
+  });
+  const choose = async (choice: RefusedPriceChoice): Promise<void> => {
+    try {
+      await mutation.mutateAsync(choice);
+    } catch (error) {
+      refresh();
+      throw error;
+    }
+  };
+  return {
+    onBuy: () => choose({ kind: 'buy' }),
+    onOffer: (body: CounterOfferCreate) => choose({ kind: 'offer', body }),
+    onReturn: (body: ReturnToFarmerCreate) => choose({ kind: 'return', body }),
+  };
 }
 
 /**

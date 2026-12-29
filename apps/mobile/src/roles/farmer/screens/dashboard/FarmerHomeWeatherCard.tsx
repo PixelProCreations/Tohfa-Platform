@@ -6,7 +6,7 @@ import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react
 import { Icon } from '@tohfa/mobile-ui';
 import { t, type TranslationKey } from '../../../../i18n/farmer';
 import type { FarmWeather, FarmWeatherHourly, WeatherCondition } from '../../api/weather';
-import { authPalette as P, typography } from '../../theme';
+import { authPalette as P, spacing, typography } from '../../theme';
 
 import clearDayAnim from '../../assets/weather/clear-day.json';
 import clearNightAnim from '../../assets/weather/clear-night.json';
@@ -336,9 +336,19 @@ function DayNightHorizonArc({ scene }: { scene: FarmerSkyScene }) {
 export interface FarmerHomeWeatherCardProps {
   weather: FarmWeather | null;
   onNavigateToWeather?: (() => void) | undefined;
+  /** The last weather load failed. With no weather to show, the card says so instead of placeholder readings. */
+  unavailable?: boolean | undefined;
+  /** Reloads the weather; shown as Retry in the unavailable state. */
+  onRetry?: (() => void) | undefined;
 }
 
-export function FarmerHomeWeatherCard({ weather, onNavigateToWeather }: FarmerHomeWeatherCardProps) {
+export function FarmerHomeWeatherCard({
+  weather,
+  onNavigateToWeather,
+  unavailable = false,
+  onRetry,
+}: FarmerHomeWeatherCardProps) {
+  const showUnavailable = unavailable && weather === null;
   const [hourlyOpen, setHourlyOpen] = useState(false);
   const [selectedHourIdx, setSelectedHourIdx] = useState<number | null>(null);
 
@@ -424,7 +434,8 @@ export function FarmerHomeWeatherCard({ weather, onNavigateToWeather }: FarmerHo
 
   const AnimatedView = RN_ANIMATED?.View;
   const lottieSource = lottieForCondition(displayCondition, scene.isNight);
-  const locationLabel = weather?.location.village ?? t('farmer.dashboard.weather.location');
+  // Without a snapshot the place is unknown: show the plain "Weather" title, never a default place.
+  const locationLabel = weather ? weather.location.village ?? weather.location.farmName : t('farmer.weather.title');
 
   const starsLayer = (
     <Svg width="100%" height="100%" viewBox="0 0 320 140" fill="none">
@@ -542,6 +553,26 @@ export function FarmerHomeWeatherCard({ weather, onNavigateToWeather }: FarmerHo
         </View>
       </View>
 
+      {showUnavailable ? (
+        // Honest failure state: no temperature, condition or stat placeholders that read like data.
+        <View style={styles.unavailableRow} testID="farmerWeather.unavailable">
+          <Text style={[styles.condition, styles.unavailableText, { color: inkPrimary }]}>
+            {t('farmer.dashboard.weather.unavailable')}
+          </Text>
+          {onRetry ? (
+            <TouchableOpacity
+              style={[styles.glassPillBtn, { backgroundColor: pillActiveBg }]}
+              onPress={onRetry}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              testID="farmerWeather.retry"
+            >
+              <Text style={[styles.glassPillText, { color: pillActiveText }]}>{t('farmer.common.retry')}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : (
+      <>
       {/* Main Hero Row: Temperature & Condition + Celestial Animation & Arc */}
       <View style={styles.mainRow}>
         <TouchableOpacity style={styles.leftHeroCol} onPress={onNavigateToWeather} activeOpacity={0.85}>
@@ -656,6 +687,8 @@ export function FarmerHomeWeatherCard({ weather, onNavigateToWeather }: FarmerHo
           <Text style={[styles.statLabel, { color: inkMuted }]}>{t('farmer.dashboard.weather.rain')}</Text>
         </View>
       </View>
+      </>
+      )}
     </View>
   );
 }
@@ -784,6 +817,16 @@ const styles = StyleSheet.create({
     fontSize: typography.caption,
     fontWeight: '700',
     color: P.weatherSunGlow,
+  },
+  unavailableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingVertical: spacing.md,
+  },
+  unavailableText: {
+    flex: 1,
   },
   arcWrap: {
     marginTop: 8,

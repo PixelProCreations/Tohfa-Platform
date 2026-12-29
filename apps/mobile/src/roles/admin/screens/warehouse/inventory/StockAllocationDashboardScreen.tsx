@@ -1,17 +1,16 @@
 // Design id: M3S07 (design M3-08 Allocation Dashboard)
 //
-// Read-only: the channel percentages are set by the Super Admin
-// (allocation.channel_percentage.set), so nothing here writes. Tapping a
-// bucket opens its detail sheet, built from the same GET /admin/allocations
-// totals the card shows (allocationBucketDetail). The FCFS note is static
-// text worded from BR-12c and BR-22 only.
+// The bucket cards are read-only. Tapping a bucket opens its detail sheet,
+// built from the same GET /admin/allocations totals the card shows
+// (allocationBucketDetail). The FCFS note is static text worded from BR-12c
+// and BR-22 only.
 //
-// The pencil (shown with `canEditSplit`) opens the design's 'Set Channel
-// Split', 'Adjust by Produce' and 'Override the split' views. They draw the
-// configured split read from GET /admin/allocation-config; their inputs are
-// read-only and their Save / Confirm / Save Override / Reset / Set default
-// buttons are disabled, because no write is wired yet (the PATCH needs an
-// owner-chosen effectiveFrom, and per-crop writes are not in docs/openapi.yaml).
+// The pencil (shown with `canEditSplit`, Super Admin only) opens the design's
+// 'Set Channel Split', 'Adjust by Produce' and 'Override the split' views. They
+// edit the four BR-12 buckets for the picked warehouse, or for one crop and
+// grade (BR-166), and save through `onUpdateSplit`; nothing says "saved" before
+// the server answered. HORECA and B2B have no bucket (BR-13), so those two
+// fields show the dash and are not part of the 100.
 import React, { useMemo, useState } from 'react';
 import { Alert, View, Text, ScrollView, StyleSheet, TouchableOpacity, RefreshControl, Modal, TextInput } from 'react-native';
 import { SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
@@ -22,12 +21,15 @@ import { isAreaAvailable } from '../availability';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
 import { InfoCard, InfoNote, WalletButton } from '../wallet-cashtopup/WalletParts';
-import { allocationBucketDetail } from './mappers';
+import { WarehouseSelector } from './WarehouseSelector';
+import { allocationBucketDetail, splitDraftOf, splitDraftTotalHundredths, splitDraftTotalLabel } from './mappers';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import type {
   AllocationChannelKey,
   AllocationDashboard,
+  AllocationSplitBucket,
   AllocationSplitChannel,
+  AllocationSplitDraft,
   AllocationSplitFigures,
   AllocationSplitView,
   InventoryLiveStateProps,
@@ -56,7 +58,13 @@ export interface StockAllocationDashboardScreenProps extends InventoryScreenBase
   /** The products listed in 'Adjust by Produce'. */
   produce?: readonly ProductStock[] | undefined;
   /** The produce whose split 'Override the split' shows (undefined = none). */
-  onPickProduce?: ((cropId: string | undefined) => void) | undefined;
+  onPickProduce?: ((product: ProductStock | undefined) => void) | undefined;
+  /** The warehouse the split form edits (undefined = the default for every warehouse, BR-166). */
+  splitWarehouseId?: string | undefined;
+  onSelectSplitWarehouse?: ((warehouseId: string | undefined) => void) | undefined;
+  /** Saves the form for the picked warehouse, and for the picked produce when there is one. */
+  onUpdateSplit?: ((draft: AllocationSplitDraft, product: ProductStock | undefined, onDone: () => void) => void) | undefined;
+  isSavingSplit?: boolean | undefined;
 }
 
 /** The design's six channels, in its order, with their split-form labels. */
@@ -75,6 +83,9 @@ const SALES_CHANNEL_CARDS: readonly { key: AllocationSplitChannel; labelKey: Tra
   { key: 'b2b', labelKey: 'inventory.allocation.channel.b2b', borderColor: adminColors.danger.border },
 ];
 
+/** The split form offers every warehouse plus the default, whatever the dashboard is narrowed to. */
+const ALL_WAREHOUSES = { warehouseId: undefined };
+
 const NO_SPLIT: AllocationSplitView = {
   figures: {
     online: ADMIN_NO_VALUE,
@@ -86,6 +97,14 @@ const NO_SPLIT: AllocationSplitView = {
   },
   total: ADMIN_NO_VALUE,
 };
+
+/** 100%, in hundredths of a percent. */
+const FULL_SPLIT_HUNDREDTHS = 10_000;
+
+/** The design's form fields that are BR-12 buckets; HORECA and B2B are not. */
+function bucketOf(channel: AllocationSplitChannel): AllocationSplitBucket | undefined {
+  return channel === 'horeca' || channel === 'b2b' ? undefined : channel;
+}
 
 function produceSplitLine(figures: AllocationSplitFigures): string {
   return t('inventory.allocation.produceSplit', {
@@ -231,6 +250,11 @@ export function StockAllocationDashboardScreen({
   warehouseRows = [],
   produce = [],
   onPickProduce,
+  warehouseOptions,
+  splitWarehouseId,
+  onSelectSplitWarehouse,
+  onUpdateSplit,
+  isSavingSplit = false,
 }: StockAllocationDashboardScreenProps) {
   // Stock counts (BR-107) are shown only with inventory.stock_verification.perform (availability.ts).
   const canVerify = isAreaAvailable('stockCounts', can);
@@ -246,100 +270,36 @@ export function StockAllocationDashboardScreen({
     const needle = produceQuery.trim().toLowerCase();
     return needle === '' ? produce : produce.filter((p) => produceLabel(p).toLowerCase().includes(needle));
   }, [produce, produceQuery]);
-  const splitWarehouseName = scope.warehouseName ?? warehouseRows[0]?.name ?? ADMIN_NO_VALUE;
+  const splitWarehouseName =
+    splitWarehouseId === undefined
+      ? t('inventory.allocation.allWarehouses')
+      : warehouseOptions?.find((option) => option.warehouseId === splitWarehouseId)?.warehouseName ?? ADMIN_NO_VALUE;
 
-  // Local editable values for Set Channel Split
-  const [splitValues, setSplitValues] = useState<Record<AllocationSplitChannel, string>>({
-    online: '30',
-    liveMarket: '30',
-    horeca: '10',
-    b2b: '10',
-    reserve: '10',
-    buffer: '10',
-  });
+  // The form text; it follows the configured split whenever that (re)loads or another target is picked.
+  const [splitValues, setSplitValues] = useState<AllocationSplitDraft>(() => splitDraftOf(splitConfig));
+  const [produceSplitValues, setProduceSplitValues] = useState<AllocationSplitDraft>(() => splitDraftOf(produceSplitConfig));
+  React.useEffect(() => setSplitValues(splitDraftOf(splitConfig)), [splitConfig]);
+  React.useEffect(() => setProduceSplitValues(splitDraftOf(produceSplitConfig)), [produceSplitConfig]);
 
-  // Local editable values for Override Split by Produce
-  const [produceSplitValues, setProduceSplitValues] = useState<Record<AllocationSplitChannel, string>>({
-    online: '30',
-    liveMarket: '30',
-    horeca: '10',
-    b2b: '10',
-    reserve: '10',
-    buffer: '10',
-  });
-
-  // Sync from splitConfig when it arrives
-  React.useEffect(() => {
-    if (splitConfig?.figures) {
-      setSplitValues({
-        online: splitConfig.figures.online !== ADMIN_NO_VALUE ? splitConfig.figures.online.replace('%', '').trim() : '30',
-        liveMarket: splitConfig.figures.liveMarket !== ADMIN_NO_VALUE ? splitConfig.figures.liveMarket.replace('%', '').trim() : '30',
-        horeca: splitConfig.figures.horeca !== ADMIN_NO_VALUE ? splitConfig.figures.horeca.replace('%', '').trim() : '10',
-        b2b: splitConfig.figures.b2b !== ADMIN_NO_VALUE ? splitConfig.figures.b2b.replace('%', '').trim() : '10',
-        reserve: splitConfig.figures.reserve !== ADMIN_NO_VALUE ? splitConfig.figures.reserve.replace('%', '').trim() : '10',
-        buffer: splitConfig.figures.buffer !== ADMIN_NO_VALUE ? splitConfig.figures.buffer.replace('%', '').trim() : '10',
-      });
-    }
-  }, [splitConfig]);
-
-  // Sync from produceSplitConfig when picked produce changes
-  React.useEffect(() => {
-    if (produceSplitConfig?.figures) {
-      setProduceSplitValues({
-        online: produceSplitConfig.figures.online !== ADMIN_NO_VALUE ? produceSplitConfig.figures.online.replace('%', '').trim() : '30',
-        liveMarket: produceSplitConfig.figures.liveMarket !== ADMIN_NO_VALUE ? produceSplitConfig.figures.liveMarket.replace('%', '').trim() : '30',
-        horeca: produceSplitConfig.figures.horeca !== ADMIN_NO_VALUE ? produceSplitConfig.figures.horeca.replace('%', '').trim() : '10',
-        b2b: produceSplitConfig.figures.b2b !== ADMIN_NO_VALUE ? produceSplitConfig.figures.b2b.replace('%', '').trim() : '10',
-        reserve: produceSplitConfig.figures.reserve !== ADMIN_NO_VALUE ? produceSplitConfig.figures.reserve.replace('%', '').trim() : '10',
-        buffer: produceSplitConfig.figures.buffer !== ADMIN_NO_VALUE ? produceSplitConfig.figures.buffer.replace('%', '').trim() : '10',
-      });
-    }
-  }, [produceSplitConfig]);
-
-  const totalSplitPercent = useMemo(() => {
-    return Object.values(splitValues).reduce((sum, v) => sum + (parseInt(v, 10) || 0), 0);
-  }, [splitValues]);
-
-  const totalProduceSplitPercent = useMemo(() => {
-    return Object.values(produceSplitValues).reduce((sum, v) => sum + (parseInt(v, 10) || 0), 0);
-  }, [produceSplitValues]);
-
-  const handleSaveChannelSplit = () => {
-    if (totalSplitPercent !== 100) {
-      Alert.alert(t('inventory.allocation.splitTitle'), `Total percentage must equal 100%. Current total is ${totalSplitPercent}%.`);
+  const saveSplit = (draft: AllocationSplitDraft, product: ProductStock | undefined, backTo: SplitSubView) => {
+    const title = t(product === undefined ? 'inventory.allocation.splitTitle' : 'inventory.allocation.overrideTitle');
+    if (splitDraftTotalHundredths(draft) !== FULL_SPLIT_HUNDREDTHS) {
+      Alert.alert(title, t('inventory.allocation.save.notFull', { total: splitDraftTotalLabel(draft) }));
       return;
     }
+    // The new split applies to stock received from today on, so it is confirmed first.
     Alert.alert(
-      t('inventory.allocation.splitTitle'),
-      `Channel split updated to Online ${splitValues.online}%, Live ${splitValues.liveMarket}%, HORECA ${splitValues.horeca}%, B2B ${splitValues.b2b}%, Reserve ${splitValues.reserve}%, Buffer ${splitValues.buffer}%.`,
-      [{ text: 'OK', onPress: () => setSubView('dashboard') }]
+      title,
+      t('inventory.allocation.save.confirm', {
+        name: product === undefined ? splitWarehouseName : `${produceLabel(product)} · ${splitWarehouseName}`,
+      }),
+      [
+        { text: t('inventory.allocation.save.cancel'), style: 'cancel' },
+        { text: t('inventory.allocation.saveSplit'), onPress: () => onUpdateSplit?.(draft, product, () => setSubView(backTo)) },
+      ],
     );
   };
-
-  const handleResetChannelSplit = () => {
-    if (splitConfig?.figures) {
-      setSplitValues({
-        online: splitConfig.figures.online !== ADMIN_NO_VALUE ? splitConfig.figures.online.replace('%', '').trim() : '30',
-        liveMarket: splitConfig.figures.liveMarket !== ADMIN_NO_VALUE ? splitConfig.figures.liveMarket.replace('%', '').trim() : '30',
-        horeca: splitConfig.figures.horeca !== ADMIN_NO_VALUE ? splitConfig.figures.horeca.replace('%', '').trim() : '10',
-        b2b: splitConfig.figures.b2b !== ADMIN_NO_VALUE ? splitConfig.figures.b2b.replace('%', '').trim() : '10',
-        reserve: splitConfig.figures.reserve !== ADMIN_NO_VALUE ? splitConfig.figures.reserve.replace('%', '').trim() : '10',
-        buffer: splitConfig.figures.buffer !== ADMIN_NO_VALUE ? splitConfig.figures.buffer.replace('%', '').trim() : '10',
-      });
-    }
-  };
-
-  const handleSaveProduceOverride = () => {
-    if (totalProduceSplitPercent !== 100) {
-      Alert.alert(t('inventory.allocation.overrideTitle'), `Total percentage must equal 100%. Current total is ${totalProduceSplitPercent}%.`);
-      return;
-    }
-    Alert.alert(
-      t('inventory.allocation.overrideTitle'),
-      `Produce override split updated successfully.`,
-      [{ text: 'OK', onPress: () => setSubView('adjustProduce') }]
-    );
-  };
+  const saveDisabled = !canEditSplit || isSavingSplit || onUpdateSplit === undefined;
 
   const splitBar = (
     <View style={styles.multiSplitBar}>
@@ -380,46 +340,60 @@ export function StockAllocationDashboardScreen({
   );
 
   const renderSplitFormFields = (
-    currentValues: Record<AllocationSplitChannel, string>,
-    onValueChange: (key: AllocationSplitChannel, val: string) => void,
+    currentValues: AllocationSplitDraft,
+    onValueChange: (key: AllocationSplitBucket, val: string) => void,
   ) => (
     <>
       <Text style={styles.formFieldLabel}>{t('inventory.allocation.selectWarehouse')}</Text>
-      <TouchableOpacity
-        style={styles.dropdownInputRow}
-        activeOpacity={0.75}
-        accessibilityRole="button"
-        accessibilityLabel={t('inventory.allocation.selectWarehouse')}
-      >
-        <Text style={styles.dropdownInputText}>{splitWarehouseName}</Text>
-        <ChevronDownIcon size={18} color={adminColors.muted} />
-      </TouchableOpacity>
+      <WarehouseSelector
+        scope={ALL_WAREHOUSES}
+        options={warehouseOptions}
+        selectedId={splitWarehouseId}
+        onSelect={(id) => onSelectSplitWarehouse?.(id)}
+        renderTrigger={(open) => (
+          <TouchableOpacity
+            style={styles.dropdownInputRow}
+            activeOpacity={0.75}
+            onPress={open}
+            accessibilityRole="button"
+            accessibilityLabel={t('inventory.allocation.selectWarehouse')}
+          >
+            <Text style={styles.dropdownInputText}>{splitWarehouseName}</Text>
+            <ChevronDownIcon size={18} color={adminColors.muted} />
+          </TouchableOpacity>
+        )}
+      />
 
-      {SPLIT_FIELDS.map((field) => (
-        <View key={field.key} style={styles.channelInputWrap}>
-          <Text style={styles.formFieldLabel}>{t(field.labelKey)}</Text>
-          <View style={styles.stepperInputRow}>
-            <TextInput
-              style={styles.stepperTextInput}
-              value={currentValues[field.key]}
-              editable={canEditSplit}
-              keyboardType="numeric"
-              onChangeText={(text) => onValueChange(field.key, text.replace(/[^0-9]/g, ''))}
-            />
-            <View style={{ flexDirection: 'column' }}>
-              <TouchableOpacity
-                onPress={() => {
-                  const num = parseInt(currentValues[field.key] || '0', 10);
-                  onValueChange(field.key, String(Math.min(100, num + 1)));
+      {SPLIT_FIELDS.map((field) => {
+        const bucket = bucketOf(field.key);
+        return (
+          <View key={field.key} style={styles.channelInputWrap}>
+            <Text style={styles.formFieldLabel}>{t(field.labelKey)}</Text>
+            <View style={styles.stepperInputRow}>
+              <TextInput
+                style={styles.stepperTextInput}
+                value={bucket === undefined ? ADMIN_NO_VALUE : currentValues[bucket]}
+                editable={canEditSplit && bucket !== undefined}
+                keyboardType="numeric"
+                onChangeText={(text) => {
+                  if (bucket !== undefined) onValueChange(bucket, text.replace(/[^0-9.]/g, ''));
                 }}
-                hitSlop={{ top: 4, bottom: 2, left: 6, right: 6 }}
-              >
-                <StepperArrowsIcon />
-              </TouchableOpacity>
+              />
+              {bucket === undefined ? null : (
+                <TouchableOpacity
+                  onPress={() => {
+                    const num = parseInt(currentValues[bucket] || '0', 10);
+                    onValueChange(bucket, String(Math.min(100, num + 1)));
+                  }}
+                  hitSlop={{ top: 4, bottom: 2, left: 6, right: 6 }}
+                >
+                  <StepperArrowsIcon />
+                </TouchableOpacity>
+              )}
             </View>
           </View>
-        </View>
-      ))}
+        );
+      })}
     </>
   );
 
@@ -458,7 +432,7 @@ export function StockAllocationDashboardScreen({
           {subHeader(t('inventory.allocation.setSplitTitle'), 'dashboard')}
           <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
             <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>{t('inventory.allocation.splitTitleFor', { name: splitWarehouseName })}</Text>
+              <Text style={[styles.sectionTitle, styles.sectionTitleShrink]}>{t('inventory.allocation.splitTitleFor', { name: splitWarehouseName })}</Text>
               <Text style={styles.sectionSubtitle}>{t('inventory.allocation.splitSubtitle')}</Text>
             </View>
             {splitBar}
@@ -466,16 +440,16 @@ export function StockAllocationDashboardScreen({
             <View style={styles.formCard}>
               {renderSplitFormFields(splitValues, (key, val) => setSplitValues((p) => ({ ...p, [key]: val })))}
               <TouchableOpacity
-                style={[styles.saveChannelBtn, !canEditSplit && styles.disabledBtn]}
-                disabled={!canEditSplit}
-                onPress={handleSaveChannelSplit}
+                style={[styles.saveChannelBtn, saveDisabled && styles.disabledBtn]}
+                disabled={saveDisabled}
+                onPress={() => saveSplit(splitValues, undefined, 'dashboard')}
                 accessibilityRole="button"
               >
                 <Text style={styles.saveChannelBtnText}>{t('inventory.allocation.saveSplit')}</Text>
               </TouchableOpacity>
             </View>
 
-            {totalRow(`${totalSplitPercent}%`)}
+            {totalRow(splitDraftTotalLabel(splitValues))}
 
             <View style={styles.adjustSectionWrap}>
               <Text style={styles.adjustSectionTitle}>{t('inventory.allocation.adjustOptional')}</Text>
@@ -495,15 +469,15 @@ export function StockAllocationDashboardScreen({
               <TouchableOpacity
                 style={[styles.splitResetBtn, !canEditSplit && styles.disabledBtn]}
                 disabled={!canEditSplit}
-                onPress={handleResetChannelSplit}
+                onPress={() => setSplitValues(splitDraftOf(splitConfig))}
                 accessibilityRole="button"
               >
                 <Text style={styles.splitResetBtnText}>{t('inventory.allocation.reset')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.splitConfirmBtn, !canEditSplit && styles.disabledBtn]}
-                disabled={!canEditSplit}
-                onPress={handleSaveChannelSplit}
+                style={[styles.splitConfirmBtn, saveDisabled && styles.disabledBtn]}
+                disabled={saveDisabled}
+                onPress={() => saveSplit(splitValues, undefined, 'dashboard')}
                 accessibilityRole="button"
               >
                 <Text style={styles.splitConfirmBtnText}>{t('inventory.allocation.confirmUpdate')}</Text>
@@ -558,7 +532,7 @@ export function StockAllocationDashboardScreen({
                     style={styles.overrideSplitBtn}
                     onPress={() => {
                       setPickedProduceKey(p.key);
-                      onPickProduce?.(p.cropId);
+                      onPickProduce?.(p);
                       setSubView('overrideSplit');
                     }}
                     activeOpacity={0.8}
@@ -611,13 +585,13 @@ export function StockAllocationDashboardScreen({
               {renderSplitFormFields(produceSplitValues, (key, val) => setProduceSplitValues((p) => ({ ...p, [key]: val })))}
             </View>
 
-            {totalRow(`${totalProduceSplitPercent}%`)}
+            {totalRow(splitDraftTotalLabel(produceSplitValues))}
 
             <View style={styles.splitBottomActions}>
               <TouchableOpacity
-                style={[styles.splitConfirmBtn, !canEditSplit && styles.disabledBtn]}
-                disabled={!canEditSplit}
-                onPress={handleSaveProduceOverride}
+                style={[styles.splitConfirmBtn, (saveDisabled || pickedProduce === undefined) && styles.disabledBtn]}
+                disabled={saveDisabled || pickedProduce === undefined}
+                onPress={() => saveSplit(produceSplitValues, pickedProduce, 'adjustProduce')}
                 accessibilityRole="button"
               >
                 <Text style={styles.splitConfirmBtnText}>{t('inventory.allocation.saveOverride')}</Text>
@@ -1078,6 +1052,8 @@ const styles = StyleSheet.create({
   headerBackBtn: { padding: adminSpacing.xs, alignItems: 'center', justifyContent: 'center' },
   headerBannerTitle: { ...adminType.title, color: adminColors.onBrand },
   subViewSpacer: { height: adminSpacing.pageMargin },
+  /** A long warehouse name wraps instead of touching the caption beside it. */
+  sectionTitleShrink: { flexShrink: 1, marginRight: adminSpacing.sm },
   disabledBtn: { opacity: 0.5 },
   formCard: {
     backgroundColor: adminColors.card,

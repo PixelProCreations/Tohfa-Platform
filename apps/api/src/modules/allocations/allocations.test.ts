@@ -376,6 +376,26 @@ describe('AllocationsService (Unit & Business Rules S-27)', () => {
       expect(repo.allocationRows).toHaveLength(4);
     });
 
+    it('BR-166b: a new batch asks for the split of its own warehouse, crop and grade', async () => {
+      const asked: unknown[][] = [];
+      class RecordingRepo extends MockAllocationsRepo {
+        override async getEffectivePercentages(...args: unknown[]): Promise<EffectivePercentage[]> {
+          asked.push(args.slice(1));
+          return super.getEffectivePercentages(args[0], args[1] as string, args[2] as string);
+        }
+      }
+      const { service } = createTestService(new RecordingRepo());
+      await service.allocateBatch({
+        batchId: IDS.batch1,
+        warehouseId: IDS.warehouseOoty,
+        cropId: IDS.cropCarrot,
+        grade: 'GRADE_2',
+        qtyReceivedKg: '100.000',
+        receivedOn: '2026-12-29',
+      });
+      expect(asked).toEqual([['2026-12-29', IDS.cropCarrot, IDS.warehouseOoty, 'GRADE_2']]);
+    });
+
     it('BR-12c: allocation split uses integer grams without float truncation on 2.3 kg, 33.3 kg, 4.35 kg (P0-13)', async () => {
       class Live70Repo extends MockAllocationsRepo {
         override async getEffectivePercentages(): Promise<EffectivePercentage[]> {

@@ -41,7 +41,8 @@ export type TohfaSubFlow = TohfaSubFlowTarget & { from?: TohfaSubFlow | undefine
 type TohfaSubFlowTarget =
   | { kind: 'farmers'; entry: FarmersFlowEntry }
   | { kind: 'pricing' }
-  | { kind: 'notifications' }
+  /** `from` = the flow whose bell opened it; back returns there. */
+  | { kind: 'notifications'; from?: TohfaSubFlow | undefined }
   | { kind: 'settings' }
   | { kind: 'transfers' }
   | { kind: 'wallet' }
@@ -83,10 +84,18 @@ type TohfaSubFlowTarget =
   | { kind: 'horeca' }
   /** Finance hub opened on one of its sub-screens (Home "Purchases and payouts" -> dues & payouts). */
   | { kind: 'financeHub'; screen: FinanceSubScreen }
-  /** Community & Knowledge Management (More). */
+  /** The activity log (auditlog.view); Home's Recent activity opens this. */
+  | { kind: 'activityLog' }
+  /** Farmer disputes (screens/disputes/DisputesFlow); the More menu's Disputes row (dispute.farmer.mediate) opens this. */
+  | { kind: 'disputes' }
+  /** Community & Knowledge (screens/community); More's Community row (farmer.learning.view). */
   | { kind: 'community' }
-  /** Farmer disputes mediation (More). */
-  | { kind: 'disputes' };
+  /** Zones (screens/zones); More's Zones row (zone.view, writes need zone.manage). */
+  | { kind: 'zones' }
+  /** Market open / close and its schedule; More's Market row (market.schedule.manage). */
+  | { kind: 'market' }
+  /** Approval inbox and the item a row opens; More's Approval Inbox row (admin.approvals.view). */
+  | { kind: 'approvals' };
 
 export interface TohfaShellState {
   tab: TohfaShellTab;

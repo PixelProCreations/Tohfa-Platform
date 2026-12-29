@@ -18,6 +18,7 @@ import { t } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import { useWarehouseOptions } from '../warehouse/shared/useWarehouseOptions';
+import { useFlowBack } from '../warehouse/useFlowBack';
 
 const PALETTE = {
   pageBg:           adminColors.canvas,
@@ -59,6 +60,12 @@ export interface AnnouncementsScreenProps {
 
 export function AnnouncementsScreen({ onBack }: AnnouncementsScreenProps) {
   const [isCreating, setIsCreating] = useState(false);
+  // Android Back closes the form first; from the list it falls through to the host.
+  useFlowBack(() => {
+    if (!isCreating) return false;
+    setIsCreating(false);
+    return true;
+  });
   const announcementsQuery = useAdminQuery(
     ['admin', 'announcements', 'list'],
     (signal) => listAdminAnnouncements({ limit: 20 }, signal),

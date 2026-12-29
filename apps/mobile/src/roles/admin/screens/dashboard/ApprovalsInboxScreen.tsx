@@ -70,7 +70,8 @@ export interface ApprovalsInboxScreenProps {
   onSelectApproval: (item: ApprovalItem) => void;
 }
 
-const MODULE = 'saApprovals';
+/** Query module of the inbox's reads; ApprovalsFlow refreshes it when an item closes. */
+export const APPROVALS_INBOX_MODULE = 'saApprovals';
 const PAGE_SIZE = 100;
 const HOUR_MS = 60 * 60 * 1000;
 const HOURS_PER_DAY = 24;
@@ -258,37 +259,37 @@ function useInboxData(can: Can | undefined): InboxData {
   const namesOn = has('warehouse.all.view') && (transfersOn || stockOn);
 
   const transfers = useAdminQuery(
-    adminKeys.scoped(MODULE, undefined, { resource: 'transfers' }),
+    adminKeys.scoped(APPROVALS_INBOX_MODULE, undefined, { resource: 'transfers' }),
     (signal) => listWarehouseTransfers({ status: 'PENDING_APPROVAL', page: 1, pageSize: TRANSFER_LIST_MAX_PAGE_SIZE }, signal),
     { enabled: transfersOn },
   );
   const promotions = useAdminQuery(
-    adminKeys.scoped(MODULE, undefined, { resource: 'promotions' }),
+    adminKeys.scoped(APPROVALS_INBOX_MODULE, undefined, { resource: 'promotions' }),
     (signal) => listPromotionRequests({ status: 'PENDING', limit: PAGE_SIZE }, signal),
     { enabled: promotionsOn },
   );
   const adjustments = useAdminQuery(
-    adminKeys.scoped(MODULE, undefined, { resource: 'adjustments' }),
+    adminKeys.scoped(APPROVALS_INBOX_MODULE, undefined, { resource: 'adjustments' }),
     (signal) => listStockAdjustments({ status: 'PENDING', page: 1, pageSize: PAGE_SIZE }, signal),
     { enabled: stockOn },
   );
   const applications = useAdminQuery(
-    adminKeys.scoped(MODULE, undefined, { resource: 'applications' }),
+    adminKeys.scoped(APPROVALS_INBOX_MODULE, undefined, { resource: 'applications' }),
     (signal) => listFarmerApplications({ status: 'SUBMITTED', limit: PAGE_SIZE }, signal),
     { enabled: applicationsOn },
   );
   const listings = useAdminQuery(
-    adminKeys.scoped(MODULE, undefined, { resource: 'listings' }),
+    adminKeys.scoped(APPROVALS_INBOX_MODULE, undefined, { resource: 'listings' }),
     (signal) => listAdminListings({ status: 'PENDING_APPROVAL', limit: PAGE_SIZE }, signal),
     { enabled: listingsOn },
   );
   const payouts = useAdminQuery(
-    adminKeys.scoped(MODULE, undefined, { resource: 'payouts' }),
+    adminKeys.scoped(APPROVALS_INBOX_MODULE, undefined, { resource: 'payouts' }),
     (signal) => listPayouts({ status: PAYOUT_AWAITING_STATUS, limit: PAGE_SIZE }, signal),
     { enabled: payoutsOn },
   );
   const warehouses = useAdminQuery(
-    adminKeys.scoped(MODULE, undefined, { resource: 'warehouses' }),
+    adminKeys.scoped(APPROVALS_INBOX_MODULE, undefined, { resource: 'warehouses' }),
     (signal) => listAllWarehouses({}, signal),
     { enabled: namesOn },
   );
@@ -329,7 +330,6 @@ function useInboxData(can: Can | undefined): InboxData {
 export function ApprovalsInboxScreen({ can, onBack, onSelectApproval }: ApprovalsInboxScreenProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<ApprovalFilter>('All');
-  const [chipsOpen, setChipsOpen] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const data = useInboxData(can);
 
@@ -339,7 +339,7 @@ export function ApprovalsInboxScreen({ can, onBack, onSelectApproval }: Approval
   const filteredItems = applyFilters(data.items, selectedFilter, searchQuery);
   const filtersActive = selectedFilter !== 'All' || searchQuery.trim() !== '';
 
-  // The count line steps through "All" and each kind that currently has rows.
+  // The filter button and the count line step through "All" and each kind that currently has rows.
   const cycle = (): void => {
     const kinds = Array.from(new Set(data.items.map((i) => i.type)));
     const order: ApprovalFilter[] = ['All', ...kinds];
@@ -432,45 +432,42 @@ export function ApprovalsInboxScreen({ can, onBack, onSelectApproval }: Approval
           </View>
           <TouchableOpacity
             testID="saApprovals.filter"
-            style={[styles.filterBtn, (chipsOpen || selectedFilter !== 'All') && styles.filterBtnActive]}
+            style={[styles.filterBtn, selectedFilter !== 'All' && styles.filterBtnActive]}
             activeOpacity={0.7}
-            onPress={() => setChipsOpen((open) => !open)}
+            onPress={cycle}
             accessibilityRole="button"
             accessibilityLabel={t('saApprovals.filter')}
-            accessibilityState={{ expanded: chipsOpen }}
           >
             <FilterSlidersIcon size={ICON_SIZE} color={adminColors.brand} />
           </TouchableOpacity>
         </View>
 
         {/* Type chips with counts */}
-        {chipsOpen ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.chipScroll}
-            contentContainerStyle={styles.chipRow}
-            testID="saApprovals.chips"
-          >
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.chipScroll}
+          contentContainerStyle={styles.chipRow}
+          testID="saApprovals.chips"
+        >
+          <FilterChip
+            id="All"
+            label={t('saApprovals.filterAll')}
+            count={searched.length}
+            active={selectedFilter === 'All'}
+            onPress={() => setSelectedFilter('All')}
+          />
+          {counts.map((c) => (
             <FilterChip
-              id="All"
-              label={t('saApprovals.filterAll')}
-              count={searched.length}
-              active={selectedFilter === 'All'}
-              onPress={() => setSelectedFilter('All')}
+              key={c.type}
+              id={c.type}
+              label={t(TYPE_LABEL[c.type])}
+              count={c.count}
+              active={selectedFilter === c.type}
+              onPress={() => setSelectedFilter(c.type)}
             />
-            {counts.map((c) => (
-              <FilterChip
-                key={c.type}
-                id={c.type}
-                label={t(TYPE_LABEL[c.type])}
-                count={c.count}
-                active={selectedFilter === c.type}
-                onPress={() => setSelectedFilter(c.type)}
-              />
-            ))}
-          </ScrollView>
-        ) : null}
+          ))}
+        </ScrollView>
 
         {/* Count line (tap steps through the kinds) + clear */}
         <View style={styles.filterCountRow}>

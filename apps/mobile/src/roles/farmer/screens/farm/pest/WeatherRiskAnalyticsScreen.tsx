@@ -13,6 +13,7 @@ import { authPalette as P, typography } from '../../../theme';
 import { t } from '../../../../../i18n/farmer';
 import { formatErrorMessage } from '../../../../../shell/api/client';
 import { getFarms } from '../../../api/farms';
+import { defaultSoilFarmId } from '../soil/soilFarmChoice';
 import {
   getPestAnalyticsSummary,
   listWeatherRiskNotes,
@@ -48,10 +49,9 @@ function InfoCircleIcon({ size = 15, color = P.twGray500 }: { size?: number; col
 
 export interface WeatherRiskAnalyticsScreenProps {
   /**
-   * Threaded down from PestManagementScreen when reached via the hub; resolved
-   * locally (first farm, via `getFarms()`) when this screen is opened directly --
-   * same fallback PestManagementScreen and PestLibraryScreen use, since nothing in
-   * App.tsx passes a farmId to the standalone `WeatherRiskAnalytics` route today.
+   * The farm chosen on the Pest Management hub. Opened directly (no farmId) the
+   * screen uses the primary farm, else the first -- the soil hub's rule
+   * (soil/soilFarmChoice.ts), same as PestManagementScreen and PestLibraryScreen.
    */
   farmId?: string | undefined;
   onBack?: () => void;
@@ -75,7 +75,7 @@ export function WeatherRiskAnalyticsScreen({
         let fid = farmId;
         if (!fid) {
           const farms = await getFarms();
-          fid = farms[0]?.id;
+          fid = defaultSoilFarmId(farms) || undefined;
         }
         const [noteItems, summaryResult] = await Promise.all([
           listWeatherRiskNotes(),

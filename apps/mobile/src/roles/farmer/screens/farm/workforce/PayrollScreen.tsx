@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ScrollView,
   StatusBar,
@@ -11,8 +11,9 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { EmptyState, Skeleton, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
 import { format as formatMoney, fromPaise } from '@tohfa/shared-types';
 import { t } from '../../../../../i18n/farmer';
-import { authPalette as P, colors, typography } from '../../../theme';
+import { authPalette as P, colors, MIN_TOUCH_TARGET, spacing, typography } from '../../../theme';
 import { formatErrorMessage } from '../../../../../shell/api/client';
+import { createIdempotencyKeyCache, newIdempotencyKey } from '../../../../../shell/api/idempotency';
 import { getFarms } from '../../../api/farms';
 import {
   createMyWorkerPayout,
@@ -20,10 +21,21 @@ import {
   listMyWorkerAttendance,
   listMyWorkerPayouts,
   listMyWorkers,
+  type PaymentMethod,
   type PayrollSummaryItem,
   type Worker,
+  type WorkerAdvance,
   type WorkerPayout,
 } from '../../../api/workforce';
+import { AdvanceSheet } from './AdvanceSheet';
+import { MonthStepper } from './MonthStepper';
+import { currentYearMonth, formatIsoDay, monthNameOf, periodBounds } from './payrollPeriod';
+
+/** How the farmer says they paid; the order the confirmation offers them. */
+const PAYMENT_METHODS: readonly PaymentMethod[] = ['cash', 'upi', 'bank_transfer'];
+function isPaymentMethod(value: string): value is PaymentMethod {
+  return (PAYMENT_METHODS as readonly string[]).includes(value);
+}
 
 // ── SVG Icons ────────────────────────────────────────────────────────────────
 
@@ -61,39 +73,8 @@ function CheckmarkCircleIcon({ size = 13, color = colors.brandGreen }: { size?: 
 }
 
 // ── Period helpers ───────────────────────────────────────────────────────────
-
-const MONTHS_FULL = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-] as const;
-
-/** `YYYY-MM` for "this month", the period `getMyWorkforcePayrollSummary` expects. */
-function currentYearMonth(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
-function periodLabel(period: string): string {
-  const parts = period.split('-');
-  const y = parts[0];
-  const m = parts[1];
-  const idx = m ? parseInt(m, 10) - 1 : NaN;
-  return y && MONTHS_FULL[idx] ? `${MONTHS_FULL[idx]} ${y}` : period;
-}
-
-/** `YYYY-MM` -> that month's first/last calendar day as `YYYY-MM-DD`, the
- * `periodStart`/`periodEnd` a payout is recorded against. */
-function periodBounds(period: string): { start: string; end: string } {
-  const parts = period.split('-');
-  const year = Number(parts[0]);
-  const month = Number(parts[1]); // 1-indexed
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const lastDay = new Date(year, month, 0).getDate();
-  return {
-    start: `${year}-${pad(month)}-01`,
-    end: `${year}-${pad(month)}-${pad(lastDay)}`,
-  };
-}
+// currentYearMonth / periodBounds / month names live in ./payrollPeriod, shared
+// with WorkerDetailScreen.
 
 function formatShortDate(iso: string): string {
   const d = new Date(iso);
@@ -203,13 +184,23 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
     };
   }, [farmId]);
 
-  const period = currentYearMonth();
+  // The pay month on screen, `YYYY-MM`. Opens on this month; MonthStepper lets
+  // the farmer step back to past months and forward again up to this month.
+  // Everything below (summary, attendance, payout lookup, "mark as paid"
+  // bounds) is for this month.
+  const [period, setPeriod] = useState(currentYearMonth);
   const [rows, setRows] = useState<WorkerPayrollRow[]>([]);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
 
+  // Stepping through months quickly starts several loads; only the latest may
+  // fill the screen, so an older month's answer never shows under a newer label.
+  const loadSeq = useRef(0);
+
   const loadPayroll = useCallback(async () => {
     if (!resolvedFarmId) return;
+    const seq = ++loadSeq.current;
+    const isLatest = () => seq === loadSeq.current;
     setDataLoading(true);
     setDataError(null);
     try {
@@ -256,11 +247,16 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
               const match: WorkerPayout | undefined = payouts.find(
                 (p) => p.periodStart === start && p.periodEnd === end,
               );
-              paidDetails = match
-                ? `Paid via ${match.paymentMethod === 'upi' ? 'UPI' : match.paymentMethod === 'bank_transfer' ? 'Bank transfer' : 'Cash'} · ${formatShortDate(match.paidAt)}`
-                : 'Paid';
+              const method = match && isPaymentMethod(match.paymentMethod) ? match.paymentMethod : null;
+              paidDetails =
+                match && method
+                  ? t('farmer.workforce.payroll.paidVia', {
+                      method: t(`farmer.workforce.payroll.methodName.${method}`),
+                      date: formatShortDate(match.paidAt),
+                    })
+                  : t('farmer.workforce.payroll.paidNoDetail');
             } catch {
-              paidDetails = 'Paid';
+              paidDetails = t('farmer.workforce.payroll.paidNoDetail');
             }
           }
 
@@ -279,11 +275,12 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
           };
         }),
       );
+      if (!isLatest()) return;
       setRows(built.map((r, idx) => ({ ...r, avatar: AVATAR_PALETTE[idx % AVATAR_PALETTE.length]! })));
     } catch (err) {
-      setDataError(formatErrorMessage(err, 'Could not load payroll.'));
+      if (isLatest()) setDataError(formatErrorMessage(err, t('farmer.workforce.payroll.loadFailed')));
     } finally {
-      setDataLoading(false);
+      if (isLatest()) setDataLoading(false);
     }
   }, [resolvedFarmId, period]);
 
@@ -293,16 +290,59 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
 
   const [payingId, setPayingId] = useState<string | null>(null);
 
+  // One Idempotency-Key per payment (farm, worker, period, amount, method). The
+  // server requires a UUIDv4. A retry of the same payment -- after a timeout or
+  // a dropped connection, when the first attempt may already have been
+  // recorded -- must replay the SAME key so it is recorded once. The key is
+  // dropped once the server has confirmed the payment.
+  const payoutKeys = useRef(new Map<string, string>());
+  const payoutKeyFor = (fingerprint: string): string => {
+    const existing = payoutKeys.current.get(fingerprint);
+    if (existing) return existing;
+    const key = newIdempotencyKey();
+    payoutKeys.current.set(fingerprint, key);
+    return key;
+  };
+
+  // ── Salary advances ── The worker whose advances sheet is open, if any. The
+  // sheet is only mounted while open, so it loads the worker's advances then.
+  const [advanceFor, setAdvanceFor] = useState<{ workerId: string; name: string } | null>(null);
+  // One Idempotency-Key per advance, kept here (not in the sheet) so retrying
+  // the same advance after a failure -- even after closing and reopening the
+  // sheet -- replays the same key; it is dropped once the server confirms.
+  const [advanceKeys] = useState(() => createIdempotencyKeyCache());
+
+  // The app does not move money for an advance either: the farmer gave it in
+  // person, the server only records it. The new net comes from the server.
+  const handleAdvanceRecorded = (advance: WorkerAdvance) => {
+    const name = advanceFor?.name ?? '';
+    setAdvanceFor(null);
+    appAlert(
+      t('farmer.workforce.advances.recordedTitle'),
+      t('farmer.workforce.advances.recordedMessage', {
+        amount: formatMoney(fromPaise(advance.amountPaise)),
+        name,
+        date: formatIsoDay(advance.givenOn),
+      }),
+      undefined,
+      { tone: 'success' },
+    );
+    void loadPayroll();
+  };
+
   const pendingTotal = rows.filter((r) => r.paidStatus === 'pending').reduce((sum, r) => sum + r.netPayablePaise, 0);
   const totalPayable = rows.reduce((sum, r) => sum + r.netPayablePaise, 0);
   const paidCount = rows.filter((r) => r.paidStatus === 'paid').length;
 
-  const submitPayout = async (row: WorkerPayrollRow) => {
+  // The app does not move money: the farmer pays the worker themselves and this
+  // only RECORDS that they did, with the method they say they used. Nothing here
+  // may say a payment was sent.
+  const submitPayout = async (row: WorkerPayrollRow, paymentMethod: PaymentMethod) => {
     if (!resolvedFarmId) return;
     setPayingId(row.workerId);
     try {
       const { start, end } = periodBounds(period);
-      const idempotencyKey = `payout-${row.workerId}-${Date.now()}`;
+      const fingerprint = [resolvedFarmId, row.workerId, start, end, row.netPayablePaise, paymentMethod].join('|');
       await createMyWorkerPayout(
         resolvedFarmId,
         row.workerId,
@@ -310,21 +350,28 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
           periodStart: start,
           periodEnd: end,
           amountPaise: row.netPayablePaise,
-          paymentMethod: 'upi',
+          paymentMethod,
         },
-        idempotencyKey,
+        payoutKeyFor(fingerprint),
       );
-      appAlert('Payment Successful', `Payout of ${formatPaiseFull(row.netPayablePaise)} recorded for ${row.name}.`, undefined, {
-        tone: 'success',
-      });
+      payoutKeys.current.delete(fingerprint);
+      appAlert(
+        t('farmer.workforce.payroll.recordedTitle'),
+        t('farmer.workforce.payroll.recordedMessage', { amount: formatPaiseFull(row.netPayablePaise), name: row.name }),
+        undefined,
+        { tone: 'success' },
+      );
       await loadPayroll();
     } catch (err) {
       // The backend rejects an overpayment (422) and a duplicate payout for
       // the same period (409) -- both land here as a real error, not a
       // silent success like the old mock assumed.
-      appAlert('Payout Failed', formatErrorMessage(err, 'Could not record this payout. Please try again.'), undefined, {
-        tone: 'error',
-      });
+      appAlert(
+        t('farmer.workforce.payroll.recordFailedTitle'),
+        formatErrorMessage(err, t('farmer.workforce.payroll.recordFailedMessage')),
+        undefined,
+        { tone: 'error' },
+      );
     } finally {
       setPayingId(null);
     }
@@ -332,11 +379,14 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
 
   const handlePayout = (row: WorkerPayrollRow) => {
     appAlert(
-      'Process Payout',
-      `Confirm payout of ${formatPaiseFull(row.netPayablePaise)} to ${row.name}?`,
+      t('farmer.workforce.payroll.confirmTitle'),
+      t('farmer.workforce.payroll.confirmMessage', { amount: formatPaiseFull(row.netPayablePaise), name: row.name }),
       [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Pay via UPI', onPress: () => void submitPayout(row) },
+        { text: t('farmer.workforce.payroll.cancel'), style: 'cancel' },
+        ...PAYMENT_METHODS.map((method) => ({
+          text: t(`farmer.workforce.payroll.method.${method}`),
+          onPress: () => void submitPayout(row, method),
+        })),
       ],
       { tone: 'warning' },
     );
@@ -378,7 +428,6 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
 
           <View style={styles.headerTitles}>
             <Text style={styles.headerTitle}>Payroll</Text>
-            <Text style={styles.headerSubtitle}>{periodLabel(period)}</Text>
           </View>
         </View>
 
@@ -387,6 +436,10 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
+          {/* The month (was a fixed subtitle under the title): shown even while
+              a month loads or fails, so the farmer can always step away. */}
+          {contextError ? null : <MonthStepper period={period} onChange={setPeriod} testIDPrefix="payroll.month" />}
+
           {showError ? (
             <Text style={styles.loadErrorText}>{showError}</Text>
           ) : showSkeleton ? (
@@ -399,7 +452,9 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
             <>
               {/* ── Total Payable Banner Card ── */}
               <View style={styles.totalPayableCard}>
-                <Text style={styles.totalPayableLabel}>Total payable · {periodLabel(period).split(' ')[0]}</Text>
+                <Text style={styles.totalPayableLabel}>
+                  {t('farmer.workforce.payroll.totalPayable', { month: monthNameOf(period) })}
+                </Text>
                 <Text style={styles.totalPayableAmount}>{formatPaiseFull(totalPayable)}</Text>
 
                 {/* 3-column stats bar */}
@@ -483,7 +538,7 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
 
                           {worker.advancesPaise > 0 && (
                             <View style={styles.financeRow}>
-                              <Text style={styles.financeLabel}>Advance taken</Text>
+                              <Text style={styles.financeLabel}>{t('farmer.workforce.payroll.advanceTaken')}</Text>
                               <Text style={styles.financeValueRed}>- {formatPaiseFull(worker.advancesPaise)}</Text>
                             </View>
                           )}
@@ -500,13 +555,15 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
                             activeOpacity={0.85}
                             disabled={payingId === worker.workerId}
                             accessibilityRole="button"
-                            accessibilityLabel={`Pay out ${formatPaiseFull(worker.netPayablePaise)}`}
+                            accessibilityLabel={t('farmer.workforce.payroll.markPaid', {
+                              amount: formatPaiseFull(worker.netPayablePaise),
+                            })}
                           >
                             <BanknoteCashIcon size={18} color={P.white} />
                             <Text style={styles.payoutButtonText}>
                               {payingId === worker.workerId
-                                ? 'Processing…'
-                                : `Pay out ${formatPaiseFull(worker.netPayablePaise)}`}
+                                ? t('farmer.workforce.payroll.saving')
+                                : t('farmer.workforce.payroll.markPaid', { amount: formatPaiseFull(worker.netPayablePaise) })}
                             </Text>
                           </TouchableOpacity>
                         </View>
@@ -522,6 +579,17 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
                           </View>
                         </View>
                       )}
+
+                      {/* Salary advances: see the worker's advances and record a new one. */}
+                      <TouchableOpacity
+                        testID={`payroll.advances.open:${worker.workerId}`}
+                        style={styles.advancesLink}
+                        onPress={() => setAdvanceFor({ workerId: worker.workerId, name: worker.name })}
+                        activeOpacity={0.7}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.advancesLinkText}>{t('farmer.workforce.advances.open')}</Text>
+                      </TouchableOpacity>
                     </View>
                   ))}
                 </View>
@@ -530,6 +598,17 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
           )}
         </ScrollView>
       </View>
+
+      {advanceFor && resolvedFarmId ? (
+        <AdvanceSheet
+          farmId={resolvedFarmId}
+          workerId={advanceFor.workerId}
+          workerName={advanceFor.name}
+          keyCache={advanceKeys}
+          onClose={() => setAdvanceFor(null)}
+          onRecorded={handleAdvanceRecorded}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -577,11 +656,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: P.nearBlack,
     letterSpacing: -0.2,
-  },
-  headerSubtitle: {
-    fontSize: typography.body,
-    color: P.twGray500,
-    marginTop: 1,
   },
   scrollView: {
     flex: 1,
@@ -794,6 +868,18 @@ const styles = StyleSheet.create({
 
   paidSection: {
     paddingVertical: 2,
+  },
+  advancesLink: {
+    alignSelf: 'center',
+    justifyContent: 'center',
+    minHeight: MIN_TOUCH_TARGET,
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.md,
+  },
+  advancesLinkText: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.brandGreen,
   },
   netPaidRow: {
     flexDirection: 'row',

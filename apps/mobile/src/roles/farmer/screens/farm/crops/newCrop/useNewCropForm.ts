@@ -1,7 +1,8 @@
 import { useMemo, useReducer } from 'react';
-import type { CropMasterResponse, SeedQuantityUnit } from '../../../../api/crops';
+import { fromPaise } from '@tohfa/shared-types';
+import type { CropMasterResponse, FarmCropResponse, SeedQuantityUnit } from '../../../../api/crops';
 import type { DiaryPlot } from '../../../../api/farmDiary';
-import { formatDisplayDate, parseDisplayDate, type UiGrade } from './constants';
+import { formatDisplayDate, GRADE_FROM_API, isoToDisplayDate, parseDisplayDate, type UiGrade } from './constants';
 import { suggestHarvestDate } from './harvestSuggestion';
 
 export type DateField = 'plantation' | 'harvest';
@@ -38,7 +39,11 @@ export interface NewCropFormState {
    */
   harvestDateEdited: boolean;
   expectedQtyKg: string;
-  expectedGrade: UiGrade;
+  /**
+   * Always set when creating (starts at Grade A). Null only when editing a crop
+   * saved without a grade: no button is shown as chosen, and none is invented.
+   */
+  expectedGrade: UiGrade | null;
 
   // Submit state
   isSubmitting: boolean;
@@ -64,6 +69,7 @@ export type NewCropFormPatch = Partial<NewCropFormState>;
 export type NewCropAction =
   | { type: 'set'; patch: NewCropFormPatch }
   | { type: 'optionsLoaded'; plots: DiaryPlot[]; crops: CropMasterResponse[] }
+  | { type: 'editLoaded'; plots: DiaryPlot[]; crops: CropMasterResponse[]; farmCrop: FarmCropResponse }
   | { type: 'selectCrop'; crop: CropMasterResponse }
   | { type: 'selectZone'; plot: DiaryPlot }
   | { type: 'openCalendar'; field: DateField }
@@ -154,6 +160,36 @@ export function newCropReducer(state: NewCropFormState, action: NewCropAction): 
       }
       return withSuggestedHarvest(next);
     }
+    case 'editLoaded': {
+      // Editing: every field comes from the saved crop, nothing from the create
+      // defaults. Zone and crop type are shown but cannot change (the server's
+      // update body has no plotId / cropMasterId).
+      const row = action.farmCrop;
+      const plot = action.plots.find((p) => p.id === row.plotId);
+      const plantationDate = isoToDisplayDate(row.plantedOn);
+      const expectedHarvestDate = isoToDisplayDate(row.expectedHarvestOn);
+      return {
+        ...state,
+        plots: action.plots,
+        cropMasterList: action.crops,
+        selectedPlotId: row.plotId,
+        selectedZone: plot?.name ?? '',
+        areaAcres: plot ? areaText(plot) : '',
+        selectedCropMasterId: row.cropMasterId,
+        cropName: row.cropName,
+        seedVariety: row.seedVariety ?? '',
+        seedCompany: row.seedCompany ?? '',
+        quantityUsed: row.seedQuantity !== null ? String(row.seedQuantity) : '',
+        quantityUnit: row.seedQuantityUnit ?? state.quantityUnit,
+        costRs: row.seedCostPaise !== null ? fromPaise(row.seedCostPaise) : '',
+        plantationDate,
+        expectedHarvestDate,
+        // A saved harvest date is the farmer's own: a later planting-date change must not overwrite it.
+        harvestDateEdited: expectedHarvestDate !== '',
+        expectedQtyKg: row.expectedYieldKg !== null ? String(row.expectedYieldKg) : '',
+        expectedGrade: row.expectedGrade !== null ? GRADE_FROM_API[row.expectedGrade] : null,
+      };
+    }
     case 'selectCrop':
       return withSuggestedHarvest({
         ...state,
@@ -216,7 +252,12 @@ export interface NewCropFormApi {
   confirmDate: () => void;
 }
 
-export function useNewCropForm(): NewCropFormApi {
+/** The screen's own extra: filling the form from a saved crop (the steps never need it). */
+export interface NewCropScreenFormApi extends NewCropFormApi {
+  editLoaded: (plots: DiaryPlot[], crops: CropMasterResponse[], farmCrop: FarmCropResponse) => void;
+}
+
+export function useNewCropForm(): NewCropScreenFormApi {
   const [state, dispatch] = useReducer(newCropReducer, undefined, initialNewCropState);
   // dispatch is referentially stable, so the action creators are too; callers
   // can safely close over them in a mount-only effect / useCallback([]).
@@ -225,6 +266,8 @@ export function useNewCropForm(): NewCropFormApi {
       set: (patch: NewCropFormPatch) => dispatch({ type: 'set', patch }),
       optionsLoaded: (plots: DiaryPlot[], crops: CropMasterResponse[]) =>
         dispatch({ type: 'optionsLoaded', plots, crops }),
+      editLoaded: (plots: DiaryPlot[], crops: CropMasterResponse[], farmCrop: FarmCropResponse) =>
+        dispatch({ type: 'editLoaded', plots, crops, farmCrop }),
       selectCrop: (crop: CropMasterResponse) => dispatch({ type: 'selectCrop', crop }),
       selectZone: (plot: DiaryPlot) => dispatch({ type: 'selectZone', plot }),
       openCalendar: (field: DateField) => dispatch({ type: 'openCalendar', field }),

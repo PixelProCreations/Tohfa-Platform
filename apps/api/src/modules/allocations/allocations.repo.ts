@@ -307,7 +307,7 @@ export const allocationsRepo: AllocationsRepo = {
             WHERE warehouse_id IS NOT DISTINCT FROM $1
               AND crop_id IS NOT DISTINCT FROM $2
               AND grade IS NOT DISTINCT FROM $3
-              AND effective_from <= CURRENT_DATE
+              AND effective_from <= (now() AT TIME ZONE 'Asia/Kolkata')::date
             ORDER BY effective_from DESC
             LIMIT 1
          )

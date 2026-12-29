@@ -32,6 +32,7 @@
   "customer.contact.related.other": "மற்றவை",
   "customer.contact.selectOrder": "ஆர்டரைத் தேர்ந்தெடுக்கவும்",
   "customer.contact.selectOrderA11y": "ஆர்டரைத் தேர்வுசெய்",
+  "customer.contact.chooseOrderPlaceholder": "ஆர்டரைத் தேர்வு செய்ய தட்டவும்",
   "customer.contact.selectOrderModal": "ஒரு ஆர்டரைத் தேர்வு செய்யவும்",
   "customer.contact.ordersLoading": "ஆர்டர்கள் ஏற்றப்படுகின்றன...",
   "customer.contact.ordersError": "ஆர்டர்களை ஏற்ற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.",

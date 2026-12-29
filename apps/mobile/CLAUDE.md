@@ -26,14 +26,14 @@ because that file already owns the real, working Splash → Welcome → Login �
 and it hands off to `src/roles/customer/CustomerMainApp.tsx` once login resolves the account as a
 customer. Read `index.js`'s own docblock before touching boot order.
 
-## Known transitional state — two systems are mid-migration, not finished
+## Known transitional state — auth is mid-migration
 
-Both of these are real, deliberate, and currently live side by side with an unwired replacement.
+The auth screens are live side by side with an unwired replacement.
 Don't "clean this up" as a drive-by; a cutover touches the app's real entry point and deserves
 its own reviewed change.
 
 **Auth.** The screens that actually run today are `roles/farmer/App.tsx`'s hand-rolled
-`useState<ScreenName>` switcher — that is what `index.js` boots. A separate, better-tested
+`ScreenName` switcher (state in `hooks/useNavigationState.ts`) — that is what `index.js` boots. A separate, better-tested
 shared auth state machine already exists at `src/shell/auth/session.ts` (pure state, no React,
 fully unit-testable) plus `src/shell/auth/RootShell.tsx` (a bare login/OTP/role-select shell that
 takes a role's app as a `RoleApp` prop). Its own docblocks say it is intended as the future single
@@ -42,20 +42,21 @@ task touches login, OTP, or role-selection behavior, check whether it needs to c
 `session.ts` too (it mirrors a server condition verbatim in `requiresRoleSelection` — see the
 comment there before editing either side) rather than only in the farmer switcher.
 
-**i18n.** Same shape. `src/roles/farmer/i18n/index.ts` and `src/roles/customer/i18n/index.ts`
-are the original per-role, byte-identical, dependency-free `t()` runtimes, and one of them is
-what's actually rendered today — `roles/farmer/App.tsx` imports its own `./i18n`. A merged engine
-already exists at `src/i18n/runtime.ts` (+ `src/i18n/farmer.ts`, `customer.ts`, `errors.*.json`),
-which de-duplicates the *logic* while deliberately keeping *catalogue data* split per role — see
-`runtime.ts`'s docblock for why a single shared JSON file would leak both roles' strings into
-both bundles via Metro's import graph. **Nothing imports `src/i18n/{runtime,farmer,customer}.ts`
-yet.** Treat it like `session.ts`: the intended future, not the current behavior.
+**i18n.** This cutover is done. The farmer and customer screens import `t()` from `src/i18n/farmer.ts`
+and `src/i18n/customer.ts`, both built on `src/i18n/runtime.ts`; their catalogues are
+`src/i18n/{farmer,customer}*.json`. The old `src/roles/{farmer,customer}/i18n/` folders are gone.
+Admin screens keep their own catalogues in `src/roles/admin/i18n/`. Catalogue data stays split per
+role on purpose, see `runtime.ts`'s docblock.
 
 ## Cross-role import boundary
 
 Enforced by `src/tests/cross_role_import_guard.test.ts` — run it before assuming a change that
 touches more than one role is safe:
 
+- **The code breaks this today (checked 2026-12-26):** three of the guard's tests fail.
+  `roles/farmer/App.tsx` imports many admin screens, and `roles/customer/components/` and
+  `roles/admin/components/` exist. The rules below are still the rules: add no new violations, and
+  do not weaken the test. Moving or allowing the existing ones is an open decision.
 - A role directory may not import another role's code, with exactly one sanctioned bridge:
   `roles/farmer/App.tsx` → `roles/customer/CustomerMainApp.tsx`. Anything else crossing role
   lines is a violation to fix, not a pattern to copy.
@@ -80,8 +81,8 @@ touches more than one role is safe:
   `@tohfa/design-tokens`, via `@tohfa/mobile-ui`'s `buildThemeForRole` (used by the shared shell)
   or a role's own `theme/` wrapper (used by that role's screens today).
 - Every user-facing string is a translation key — `t('listing.create.title')`, never inline
-  text. Which `t()` implementation backs a given screen depends on which side of the transitional
-  state above that screen is on; don't assume it's the merged one.
+  text. Import `t` from the catalogue of the role
+  you are working in (see i18n above).
 - Money is the `Money` branded type from `@tohfa/shared-types` everywhere on this app too —
   cart totals, wallet balances, listing prices — never a float, even for display-only formatting.
 - Business thresholds (caps, windows, split percentages) are not mobile-side constants; fetch

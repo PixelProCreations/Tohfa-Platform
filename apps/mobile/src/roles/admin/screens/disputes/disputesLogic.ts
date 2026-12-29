@@ -1,251 +1,307 @@
 /**
- * Pure rules of the admin Disputes screens. No React import, so plain-Node
- * vitest covers them (../../tests/disputes_logic.test.ts).
+ * Pure decisions behind the admin disputes screens (no react-native import, so
+ * plain-Node vitest covers them: tests/disputes_logic.test.ts).
  *
- * Allowed actions: the API service (disputes.service.ts mediate) maps each
- * action to a status but does NOT check the current one; any action is
- * accepted from any status. The client therefore offers the transitions the
- * product intends, and never more:
- *   OPEN            -> start_mediation, resolve, escalate, dismiss
- *   UNDER_MEDIATION -> resolve, escalate, dismiss
- *   RESOLVED / ESCALATED / DISMISSED (and anything unknown) -> nothing
- * This is a display decision only; the server stays the authority (and is the
- * place the guard is missing — reported as a spec gap).
- *
- * Validation mirrors disputes.schema.ts: the summary is trimmed and 3..2000
- * characters; the amount matches /^[0-9]{1,10}(\.[0-9]{1,2})?$/ and is turned
- * into a Money string through integer paise, never a float.
+ * BR-331 as the app applies it. The server checks all of it again (root
+ * CLAUDE.md 2.1); this only decides what is worth drawing, so an admin is not
+ * offered a step the server will refuse.
+ *   - Access is by rbac.json code only, never a role name; a missing `can`
+ *     denies everything.
+ *   - Steps: OPEN -> start mediation, escalate, dismiss; UNDER_MEDIATION ->
+ *     resolve, escalate, dismiss; ESCALATED -> resolve, dismiss and only with
+ *     dispute.farmer.settle; RESOLVED and DISMISSED are final.
+ *   - Money: a settlement amount only with resolve, only for a settle holder,
+ *     only when there is a positive claim, never above it. A typed amount goes
+ *     through parseRupeesToPaise -> fromPaise, never a float (root CLAUDE.md 2.2).
  */
-import { isMoney, parseMoney, toPaise, type Money } from '@tohfa/shared-types';
+import { fromPaise, toPaise, type Money } from '@tohfa/shared-types';
+import { ApiError, NetworkError } from '../../../../shell/api/client';
 import {
   DISPUTE_NOTE_MAX,
-  DISPUTE_STATUSES,
-  MEDIATION_SUMMARY_MAX,
-  MEDIATION_SUMMARY_MIN,
-  type DisputeDetailDto,
-  type DisputeDto,
+  DISPUTE_SUMMARY_MAX,
+  DISPUTE_SUMMARY_MIN,
+  isDisputeStatus,
+  type DisputeDetailView,
+  type DisputeNoteBody,
+  type DisputeRow,
   type DisputeStatus,
+  type ListAdminDisputesParams,
   type MediateDisputeBody,
   type MediationAction,
 } from '../../api/disputes';
-import { t, type TranslationKey } from '../../i18n';
-import { formatPaise } from '../../money/paise';
+import { parseRupeesToPaise } from '../../money/paise';
 import type { Can } from '../../permissions/can';
-import { formatAdminDay } from '../../utils/datetime';
 
-/** docs/rbac.json: list, detail, mediate and notes all require it. */
-export const DISPUTES_PERMISSION = 'dispute.farmer.mediate';
+export const DISPUTE_CODES = {
+  /** List, read, add a note and take the steps (BR-331). */
+  mediate: 'dispute.farmer.mediate',
+  /** Pay a settlement, and decide an escalated dispute (BR-331d/e). */
+  settle: 'dispute.farmer.settle',
+} as const;
 
-export function disputesAllowed(can: Can): boolean {
-  return can(DISPUTES_PERMISSION);
+export interface DisputeAccess {
+  mediate: boolean;
+  settle: boolean;
 }
 
-export type DisputeFilter = 'ALL' | DisputeStatus;
-export const DISPUTE_FILTERS: readonly DisputeFilter[] = ['ALL', ...DISPUTE_STATUSES];
-
-export function filterToStatus(filter: DisputeFilter): DisputeStatus | undefined {
-  return filter === 'ALL' ? undefined : filter;
+export function disputeAccess(can: Can | undefined): DisputeAccess {
+  const has = (code: string) => typeof can === 'function' && can(code);
+  return { mediate: has(DISPUTE_CODES.mediate), settle: has(DISPUTE_CODES.settle) };
 }
 
-const ACTIONS_BY_STATUS: Readonly<Record<string, readonly MediationAction[]>> = {
-  OPEN: ['start_mediation', 'resolve', 'escalate', 'dismiss'],
+/** BR-331 rule 3: the steps each status allows (the server's ALLOWED_ACTIONS). */
+export const DISPUTE_STEPS: Readonly<Record<DisputeStatus, readonly MediationAction[]>> = {
+  OPEN: ['start_mediation', 'escalate', 'dismiss'],
   UNDER_MEDIATION: ['resolve', 'escalate', 'dismiss'],
+  ESCALATED: ['resolve', 'dismiss'],
+  RESOLVED: [],
+  DISMISSED: [],
 };
 
-export function allowedActions(status: string): MediationAction[] {
-  return [...(ACTIONS_BY_STATUS[status] ?? [])];
+/** The statuses still waiting for a decision: what Home counts as an open dispute. */
+export const OPEN_STATUSES: readonly DisputeStatus[] = ['OPEN', 'UNDER_MEDIATION', 'ESCALATED'];
+
+/** The steps to offer: none without mediate, none on an escalated dispute without settle, none on an unknown status. */
+export function allowedActions(status: string, access: DisputeAccess): MediationAction[] {
+  if (!access.mediate || !isDisputeStatus(status)) return [];
+  if (status === 'ESCALATED' && !access.settle) return [];
+  return [...DISPUTE_STEPS[status]];
 }
 
-function isKnownStatus(status: string): status is DisputeStatus {
-  return (DISPUTE_STATUSES as readonly string[]).includes(status);
+/** True when the dispute is escalated and the caller cannot decide it (the detail says who can). */
+export function escalatedNeedsSettle(status: string, access: DisputeAccess): boolean {
+  return access.mediate && !access.settle && status === 'ESCALATED';
 }
 
-export function statusLabel(status: string): string {
-  return isKnownStatus(status) ? t(`disputes.status.${status}` as TranslationKey) : status;
+/** The server takes a note on a dispute in any status. */
+export function canAddNote(access: DisputeAccess): boolean {
+  return access.mediate;
 }
 
-export type DisputeTone = 'success' | 'warning' | 'info' | 'danger' | undefined;
-
-/** AdminStatusBadge tone; undefined is the neutral badge. */
-export function statusTone(status: string): DisputeTone {
-  switch (status) {
-    case 'RESOLVED':
-      return 'success';
-    case 'OPEN':
-    case 'UNDER_MEDIATION':
-      return 'warning';
-    case 'ESCALATED':
-      return 'info';
-    default:
-      return undefined;
-  }
+/** BR-331e/f: the amount field exists only for a settle holder, on a dispute with a positive claim. */
+export function showsAmountField(access: DisputeAccess, claim: Money | null): boolean {
+  return access.settle && claim !== null && toPaise(claim) > 0;
 }
 
-export function actionLabelKey(action: MediationAction): TranslationKey {
-  return `disputes.action.${action}` as TranslationKey;
+export interface DecisionDraft {
+  summary: string;
+  amount: string;
 }
 
-export type FieldCheck<T> = { ok: true; value: T } | { ok: false; error: TranslationKey };
-
-export function validateSummary(raw: string): FieldCheck<string> {
-  const value = raw.trim();
-  if (value === '') return { ok: false, error: 'disputes.validation.summaryRequired' };
-  if (value.length < MEDIATION_SUMMARY_MIN) return { ok: false, error: 'disputes.validation.summaryTooShort' };
-  if (value.length > MEDIATION_SUMMARY_MAX) return { ok: false, error: 'disputes.validation.summaryTooLong' };
-  return { ok: true, value };
+export interface DecisionContext {
+  claim: Money | null;
+  access: DisputeAccess;
 }
 
-/** disputes.schema.ts moneyInput: unsigned, at most 10 integer digits and 2 decimals. */
-const AMOUNT_RE = /^[0-9]{1,10}(\.[0-9]{1,2})?$/;
-
-/** Blank is "no amount" (undefined); anything else must be a well-formed amount. */
-export function validateAmount(raw: string): FieldCheck<Money | undefined> {
-  const value = raw.trim();
-  if (value === '') return { ok: true, value: undefined };
-  if (!AMOUNT_RE.test(value)) return { ok: false, error: 'disputes.validation.amountInvalid' };
-  return { ok: true, value: parseMoney(value) };
-}
-
-export function validateNote(raw: string): FieldCheck<string> {
-  const value = raw.trim();
-  if (value === '') return { ok: false, error: 'disputes.validation.noteRequired' };
-  if (value.length > DISPUTE_NOTE_MAX) return { ok: false, error: 'disputes.validation.noteTooLong' };
-  return { ok: true, value };
-}
-
-export type MediationDraftCheck =
+export type DecisionCheck =
   | { ok: true; body: MediateDisputeBody }
-  | { ok: false; summaryError?: TranslationKey | undefined; amountError?: TranslationKey | undefined };
+  | { ok: false; errors: { summary?: true; amount?: 'invalid' | 'overClaim' } };
 
-/** The request body for one sheet submit, or the field errors to show. Only resolve carries an amount. */
-export function validateMediationDraft(action: MediationAction, summary: string, amount: string): MediationDraftCheck {
-  const s = validateSummary(summary);
-  const a = action === 'resolve' ? validateAmount(amount) : ({ ok: true, value: undefined } as const);
-  if (!s.ok || !a.ok) {
-    const out: { ok: false; summaryError?: TranslationKey; amountError?: TranslationKey } = { ok: false };
-    if (!s.ok) out.summaryError = s.error;
-    if (!a.ok) out.amountError = a.error;
-    return out;
+/**
+ * The mediate body for one step, or what is wrong with the draft. An amount is
+ * read only where the field is shown (resolve + showsAmountField): anything
+ * typed elsewhere is never sent. An empty amount resolves without a payment.
+ */
+export function validateDecision(action: MediationAction, draft: DecisionDraft, ctx: DecisionContext): DecisionCheck {
+  if (action === 'start_mediation') return { ok: true, body: { action } };
+
+  const errors: { summary?: true; amount?: 'invalid' | 'overClaim' } = {};
+  const summary = draft.summary.trim();
+  if (summary.length < DISPUTE_SUMMARY_MIN || summary.length > DISPUTE_SUMMARY_MAX) errors.summary = true;
+
+  let amount: Money | undefined;
+  const typed = draft.amount.trim();
+  if (action === 'resolve' && showsAmountField(ctx.access, ctx.claim) && typed !== '' && ctx.claim !== null) {
+    const paise = parseRupeesToPaise(typed);
+    if (paise === null || paise <= 0) errors.amount = 'invalid';
+    else if (paise > toPaise(ctx.claim)) errors.amount = 'overClaim';
+    else amount = fromPaise(paise);
   }
-  const body: MediateDisputeBody = { action, resolutionSummary: s.value };
-  if (a.value !== undefined) body.resolutionAmount = a.value;
+
+  if (errors.summary || errors.amount) return { ok: false, errors };
+  const body: MediateDisputeBody = { action, resolutionSummary: summary };
+  if (amount !== undefined) body.resolutionAmount = amount;
   return { ok: true, body };
 }
 
-function text(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
-}
-
-/** "₹1,250.50" from an API Money string; null for a missing or malformed value (the screen's dash). */
-export function moneyDisplay(value: unknown): string | null {
-  if (typeof value !== 'string' || !isMoney(value)) return null;
-  return formatPaise(toPaise(parseMoney(value)));
-}
-
-function dayDisplay(iso: unknown): string | null {
-  return typeof iso === 'string' ? text(formatAdminDay(iso)) : null;
-}
-
-/** One list card. null = the API did not send it (render the dash). */
-export interface DisputeRow {
-  id: string;
-  reference: string;
-  subject: string;
-  farmerName: string | null;
-  status: string;
-  statusLabel: string;
-  tone: DisputeTone;
-  raisedOn: string | null;
-  claim: string | null;
-}
-
-export function toDisputeRow(dto: DisputeDto): DisputeRow {
-  return {
-    id: dto.id,
-    reference: text(dto.disputeNumber) ?? dto.id,
-    subject: text(dto.subject) ?? '',
-    farmerName: text(dto.farmerName),
-    status: dto.status,
-    statusLabel: statusLabel(dto.status),
-    tone: statusTone(dto.status),
-    raisedOn: dayDisplay(dto.createdAt),
-    claim: moneyDisplay(dto.claimAmount),
-  };
-}
-
-export type DetailLineId =
-  | 'farmer'
-  | 'raised'
-  | 'claimAmount'
-  | 'purchaseOrder'
-  | 'order'
-  | 'evidence'
-  | 'resolutionAmount'
-  | 'resolutionSummary'
-  | 'mediatedAt';
-
-export interface DetailLine {
-  id: DetailLineId;
-  label: TranslationKey;
-  /** null = the dash. */
-  value: string | null;
-}
-
-export interface NoteView {
-  id: string;
-  /** The author's name, else their role code: never an invented name. */
-  author: string;
-  date: string | null;
-  isInternal: boolean;
+export interface NoteDraft {
   text: string;
+  internal: boolean;
 }
 
-export interface DisputeDetailView {
-  row: DisputeRow;
-  description: string;
-  lines: DetailLine[];
-  notes: NoteView[];
-  actions: MediationAction[];
+export type NoteCheck = { ok: true; body: DisputeNoteBody } | { ok: false };
+
+export function validateNote(draft: NoteDraft): NoteCheck {
+  const note = draft.text.trim();
+  if (note.length < 1 || note.length > DISPUTE_NOTE_MAX) return { ok: false };
+  return { ok: true, body: { note, isInternal: draft.internal } };
 }
 
-export function toDisputeDetailView(dto: DisputeDetailDto): DisputeDetailView {
-  const lines: DetailLine[] = [
-    { id: 'farmer', label: 'disputes.detail.farmer', value: text(dto.farmerName) },
-    { id: 'raised', label: 'disputes.detail.raised', value: dayDisplay(dto.createdAt) },
-    { id: 'claimAmount', label: 'disputes.detail.claimAmount', value: moneyDisplay(dto.claimAmount) },
-  ];
-  const po = text(dto.purchaseOrderId);
-  if (po !== null) lines.push({ id: 'purchaseOrder', label: 'disputes.detail.purchaseOrder', value: po });
-  const order = text(dto.orderId);
-  if (order !== null) lines.push({ id: 'order', label: 'disputes.detail.order', value: order });
-  const evidence = Array.isArray(dto.evidenceUrls) ? dto.evidenceUrls.length : 0;
-  if (evidence > 0) {
-    lines.push({ id: 'evidence', label: 'disputes.detail.evidence', value: t('disputes.detail.evidenceCount', { count: evidence }) });
-  }
-  const resolutionAmount = moneyDisplay(dto.resolutionAmount);
-  if (resolutionAmount !== null) {
-    lines.push({ id: 'resolutionAmount', label: 'disputes.detail.resolutionAmount', value: resolutionAmount });
-  }
-  const summary = text(dto.resolutionSummary);
-  if (summary !== null) lines.push({ id: 'resolutionSummary', label: 'disputes.detail.resolutionSummary', value: summary });
-  const mediatedAt = dayDisplay(dto.mediatedAt);
-  if (mediatedAt !== null) lines.push({ id: 'mediatedAt', label: 'disputes.detail.mediatedAt', value: mediatedAt });
+// ─── Filter: only what GET /admin/disputes can filter by ─────────────────────
 
-  const notes = [...(Array.isArray(dto.notes) ? dto.notes : [])]
-    .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
-    .map<NoteView>((n) => ({
-      id: n.id,
-      author: text(n.authorName) ?? n.authorRole,
-      date: dayDisplay(n.createdAt),
-      isInternal: n.isInternal,
-      text: n.note,
-    }));
+/** Status and a created-date range. (farmerId is also a filter, but needs a farmer picker the design has not got.) */
+export interface DisputeFilters {
+  status: DisputeStatus | null;
+  /** YYYY-MM-DD. */
+  from: string | null;
+  /** YYYY-MM-DD. */
+  to: string | null;
+}
 
-  return {
-    row: toDisputeRow(dto),
-    description: text(dto.description) ?? '',
-    lines,
-    notes,
-    actions: allowedActions(dto.status),
+export const EMPTY_FILTERS: DisputeFilters = { status: null, from: null, to: null };
+
+export interface FilterDraft {
+  status: DisputeStatus | null;
+  from: string;
+  to: string;
+}
+
+export type FilterCheck = { ok: true; filters: DisputeFilters } | { ok: false; errors: { from?: true; to?: true; range?: true } };
+
+const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** A real day of the calendar written YYYY-MM-DD (the API's `format: date`). */
+export function isCalendarDay(value: string): boolean {
+  const m = DATE_RE.exec(value);
+  if (m === null) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d;
+}
+
+export function validateFilterDraft(draft: FilterDraft): FilterCheck {
+  const from = draft.from.trim();
+  const to = draft.to.trim();
+  const errors: { from?: true; to?: true; range?: true } = {};
+  if (from !== '' && !isCalendarDay(from)) errors.from = true;
+  if (to !== '' && !isCalendarDay(to)) errors.to = true;
+  if (!errors.from && !errors.to && from !== '' && to !== '' && from > to) errors.range = true;
+  if (errors.from || errors.to || errors.range) return { ok: false, errors };
+  return { ok: true, filters: { status: draft.status, from: from === '' ? null : from, to: to === '' ? null : to } };
+}
+
+export function activeFilterCount(filters: DisputeFilters): number {
+  return [filters.status, filters.from, filters.to].filter((v) => v !== null).length;
+}
+
+/** The list request's filter params; unset ones are left out. */
+export function filterQuery(filters: DisputeFilters): Pick<ListAdminDisputesParams, 'status' | 'from' | 'to'> {
+  const q: Pick<ListAdminDisputesParams, 'status' | 'from' | 'to'> = {};
+  if (filters.status !== null) q.status = filters.status;
+  if (filters.from !== null) q.from = filters.from;
+  if (filters.to !== null) q.to = filters.to;
+  return q;
+}
+
+// ─── Timeline: what the API holds, nothing more ─────────────────────────────
+
+/**
+ * The API has no status history (a later phase adds a table), so the timeline
+ * is the created date, every note, and the latest decision only.
+ */
+export type TimelineEntry =
+  | { kind: 'created'; at: string | null }
+  | { kind: 'note'; at: string | null; id: string; note: string; authorName: string | null; authorRole: string; internal: boolean }
+  | { kind: 'decision'; at: string | null; status: string; summary: string | null; amount: Money | null };
+
+function instant(at: string | null): number {
+  if (at === null) return Number.POSITIVE_INFINITY;
+  const ms = Date.parse(at);
+  return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms;
+}
+
+export function disputeTimeline(detail: DisputeDetailView): TimelineEntry[] {
+  const entries: TimelineEntry[] = [{ kind: 'created', at: detail.createdAt }];
+  for (const n of detail.notes) {
+    entries.push({ kind: 'note', at: n.createdAt, id: n.id, note: n.note, authorName: n.authorName, authorRole: n.authorRole, internal: n.internal });
+  }
+  if (detail.status !== 'OPEN' || detail.mediatedAt !== null) {
+    entries.push({ kind: 'decision', at: detail.mediatedAt, status: detail.status, summary: detail.summary, amount: detail.settled });
+  }
+  // Stable sort: equal or missing times keep the order above (an undated entry goes last).
+  return entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => instant(a.entry.at) - instant(b.entry.at) || a.index - b.index)
+    .map(({ entry }) => entry);
+}
+
+// ─── Errors ─────────────────────────────────────────────────────────────────
+
+export type DisputeErrorKind = 'ownDispute' | 'forbidden' | 'notFound' | 'invalidStep' | 'keyReused' | 'validation' | 'network' | 'other';
+
+export function disputeErrorKind(err: unknown): DisputeErrorKind | null {
+  if (err === null || err === undefined) return null;
+  if (err instanceof ApiError) {
+    switch (err.problem.code) {
+      case 'SELF_APPROVAL_FORBIDDEN':
+        return 'ownDispute';
+      case 'FORBIDDEN':
+        return 'forbidden';
+      case 'NOT_FOUND':
+        return 'notFound';
+      case 'INVALID_STATE_TRANSITION':
+        return 'invalidStep';
+      case 'IDEMPOTENCY_KEY_REUSED':
+        return 'keyReused';
+      default:
+        if (err.status === 422) return 'validation';
+        if (err.status === 403) return 'forbidden';
+        if (err.status === 404) return 'notFound';
+        if (err.status === 409) return 'invalidStep';
+        return 'other';
+    }
+  }
+  if (err instanceof NetworkError) return 'network';
+  return 'other';
+}
+
+/** 403, 404 and 409 mean the dispute (or the caller's view of it) changed: re-read it. */
+export function disputeErrorNeedsRefresh(err: unknown): boolean {
+  const kind = disputeErrorKind(err);
+  return kind === 'ownDispute' || kind === 'forbidden' || kind === 'notFound' || kind === 'invalidStep' || kind === 'keyReused';
+}
+
+// ─── Home: open disputes ────────────────────────────────────────────────────
+
+export interface ListState {
+  items: readonly DisputeRow[];
+  hasMore: boolean;
+  isLoading: boolean;
+  error: unknown;
+}
+
+export interface OpenDisputeSummary {
+  /** Exact, or null (the dash) while loading, after a failure, or with pages not loaded. */
+  count: number | null;
+  /** The newest open dispute loaded (by created date). */
+  newest: DisputeRow | undefined;
+  state: 'loading' | 'error' | 'more' | 'empty' | 'ok';
+}
+
+/** One list per open status (OPEN_STATUSES). The API has no total, so a count is exact only when every list is whole. */
+export function openDisputeSummary(lists: readonly ListState[]): OpenDisputeSummary {
+  const items = lists.flatMap((l) => l.items);
+  // An undated row ranks below every dated one; on a tie the first loaded wins.
+  const createdMs = (row: DisputeRow) => {
+    const ms = instant(row.createdAt);
+    return ms === Number.POSITIVE_INFINITY ? Number.NEGATIVE_INFINITY : ms;
   };
+  let newest: DisputeRow | undefined;
+  for (const row of items) {
+    if (newest === undefined || createdMs(row) > createdMs(newest)) newest = row;
+  }
+  const loading = lists.some((l) => l.isLoading);
+  const failed = lists.some((l) => l.error !== null && l.error !== undefined);
+  const more = lists.some((l) => l.hasMore);
+  const count = loading || failed || more ? null : items.length;
+  const state: OpenDisputeSummary['state'] = loading
+    ? 'loading'
+    : failed
+      ? 'error'
+      : newest !== undefined
+        ? 'ok'
+        : more
+          ? 'more'
+          : 'empty';
+  return { count, newest, state };
 }

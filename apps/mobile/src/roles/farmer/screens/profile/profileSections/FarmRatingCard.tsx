@@ -82,11 +82,10 @@ export function FarmRatingCard({
         </View>
       </View>
 
-      {/* Rating Category Progress Bars -- first 5 of the 10 canonical
-              categories, each with its own "not yet rated" state when the
-              server hasn't scored it yet. */}
+      {/* Rating Category Progress Bars -- all 10 canonical categories, each with
+              its own "not yet rated" state when the server hasn't scored it yet. */}
       <View style={styles.ratingBarsList}>
-        {ratingView.modules.slice(0, 5).map((mod) => (
+        {ratingView.modules.map((mod) => (
           <RatingBarItem key={mod.categoryCode} mod={mod} />
         ))}
       </View>

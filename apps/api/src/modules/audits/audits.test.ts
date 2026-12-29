@@ -419,6 +419,9 @@ function createFakeWorld(): FakeWorld {
         redFlaggedFarmers: 0,
         openMajorFindings: 0,
         scheduledThisQuarter: 0,
+        scheduledAudits: 0,
+        inProgressAudits: 0,
+        completedAudits: 0,
       };
     },
     complianceFarmers: async (_tx, args) => {

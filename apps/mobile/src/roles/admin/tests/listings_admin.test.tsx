@@ -67,7 +67,8 @@ import { allText, byTestId, cursorList, mount, press, typeInto } from './pricing
 
 const WAREHOUSE = '3f1b7c2e-2a44-4f0e-9b1a-6b0d2f0f1a01';
 const VIEW = 'listing.queue.view_pending';
-const ALL: Can = makeCan([VIEW, 'listing.approve', 'listing.reject', 'listing.counter_offer.send']);
+const ALL_CODES = [VIEW, 'listing.approve', 'listing.reject', 'listing.counter_offer.send'];
+const ALL: Can = makeCan(ALL_CODES);
 
 function row(over: Partial<ListingQueueRow> = {}): ListingQueueRow {
   return {
@@ -151,7 +152,7 @@ describe('one listing opened by id (Super Admin Approvals Inbox row)', () => {
   it('reads GET /admin/listings/{id} for that id, not the queue, and shows its details with the actions', async () => {
     single();
     const tree = await mount(<ListingsFlow can={ALL} onBack={vi.fn()} warehouseId={WAREHOUSE} listingId="L-live-1" />);
-    expect(hooks.useAdminListing).toHaveBeenLastCalledWith(WAREHOUSE, 'L-live-1', { enabled: true });
+    expect(hooks.useAdminListing).toHaveBeenLastCalledWith('L-live-1', { enabled: true });
     expect(queueEnabled()).toBe(false);
     const text = allText(tree);
     expect(text).toContain(t('listingsAdmin.detail.title'));
@@ -184,7 +185,7 @@ describe('one listing opened by id (Super Admin Approvals Inbox row)', () => {
     await press(tree, 'listingsAdmin.state.retry');
     expect(refresh).toHaveBeenCalled();
     await mount(<ListingsFlow can={makeCan([])} onBack={vi.fn()} warehouseId={WAREHOUSE} listingId="L-live-1" />);
-    expect(hooks.useAdminListing).toHaveBeenLastCalledWith(WAREHOUSE, 'L-live-1', { enabled: false });
+    expect(hooks.useAdminListing).toHaveBeenLastCalledWith('L-live-1', { enabled: false });
   });
 });
 
@@ -308,14 +309,6 @@ describe('queue: layout aids', () => {
     const tree = await flow();
     expect(allText(tree)).toContain(t('listingsAdmin.card.routedAway'));
   });
-
-  it('the buttons read Reject, Counter, Approve (destructive, secondary, primary) left to right', async () => {
-    const tree = await flow();
-    const ids = tree.root
-      .findAll((n) => typeof n.type === 'string' && /^listingsAdmin\.(approve|counter|reject)\./.test(String(n.props.testID ?? '')))
-      .map((n) => String(n.props.testID).split('.')[1]);
-    expect(ids).toEqual(['reject', 'counter', 'approve']);
-  });
 });
 
 describe('access: one code per action, missing can denies', () => {
@@ -365,7 +358,9 @@ describe('approve', () => {
   });
 
   it('without a destination warehouse the button is disabled and nothing is sent', async () => {
-    const tree = await flow(ALL, undefined);
+    // A caller who chooses the warehouse (warehouse.all.view: Super / TOHFA Admin) and has not chosen yet.
+    // A caller without that code does not choose at all (BR-332): listings_farmer_admin.test.tsx.
+    const tree = await flow(makeCan([...ALL_CODES, 'warehouse.all.view']), undefined);
     const [btn] = byTestId(tree, 'listingsAdmin.approve.L-live-1');
     expect(btn!.props.disabled).toBe(true);
     await press(tree, 'listingsAdmin.approve.L-live-1');

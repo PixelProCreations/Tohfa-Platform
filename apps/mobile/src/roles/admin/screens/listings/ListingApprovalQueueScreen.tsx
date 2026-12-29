@@ -4,102 +4,123 @@
  * GET /admin/listings queue. Same look: round back button, title, "N listings
  * awaiting review", grade tabs, cards with Approve / Counter / Reject.
  *
- * Live, not fixtures: rows come from useListingQueue (PENDING_APPROVAL only).
- * The grade tabs filter the rows loaded so far (the API has no grade filter);
- * scrolling near the end loads the next page.
+ * Live, not fixtures: rows come from useListingQueue. The grade tabs filter
+ * the rows loaded so far (the API has no grade filter); scrolling near the end
+ * loads the next page. Two views on the same tab style: listings awaiting
+ * review (PENDING_APPROVAL) and countered ones (COUNTER_OFFERED, offer
+ * embedded), which otherwise drop out of the queue. With `focus` the screen
+ * shows the one listing the host opened (GET /admin/listings/{id}), with its
+ * reference, status, submitted date and rounds under the card. Grade tabs carry
+ * the count of loaded rows; pulling down re-reads what is shown.
  *
- * Writes: Approve sends at once (as the design's card did) with the host's
- * warehouse as the purchase-order destination; Reject and Counter open a sheet
- * for the fields the spec requires. A success toast is raised only from the
- * write's onDone (after the server answered); a failure shows its
- * adminErrorKey string.
+ * Destination (BR-332, listingsLogic approveDestinationMode): a host-given
+ * warehouse is used as is; a caller with `warehouse.all.view` picks one here
+ * (nothing preselected: a wrong default would route the goods wrong); a caller
+ * without it does not choose: no warehouseId is sent and the card says where
+ * it goes, read-only.
+ *
+ * Writes: Approve sends at once for a plain pending listing (as the design's
+ * card did); a listing under negotiation is confirmed first with the terms the
+ * server applies (BR-332). Reject and Counter open a sheet for the fields the
+ * spec requires. A success toast is raised only from the write's onDone; a
+ * failure shows its adminErrorKey string plus what it means for the listing,
+ * and a failure that means the listing changed (own listing routed away,
+ * gone, already decided) re-reads the list.
  *
  * Not in the design and added only as required states: loading, error (tap to
- * retry), empty, no access, and the action error banner. UI polish: the title
- * sits in the header beside a 44dp back button, grade tabs carry their row
- * counts, pull-to-refresh reloads the queue (or the one listing), and the
- * single-listing details panel shows the status as a toned badge.
+ * retry), empty, no access, and the action error banner.
  */
-import React, { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  BackHandler,
-  RefreshControl,
-  ScrollView,
-  Text,
-  TouchableOpacity,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { BackHandler, RefreshControl, ScrollView, Text, TouchableOpacity, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Icon, SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
 import { adminErrorKey } from '../../api/errors';
-import { QUEUE_STATUS, type AdminListingDto, type ListingQueueRow } from '../../api/listings';
+import type { AdminListingDto, ListingQueueRow } from '../../api/listings';
 import { useWarehouseOptions } from '../warehouse/shared/useWarehouseOptions';
-import { useAdminListing, useApproveListing, useListingQueue, useRejectListing, useSendCounterOffer } from '../../api/listingsHooks';
-import { BuildingWarehouseIcon } from '../../components/AdminIcons';
+import { useApproveListing, useListingQueue, useRejectListing, useSendCounterOffer } from '../../api/listingsHooks';
 import { AdminStatusBadge } from '../../components/AdminStatusBadge';
 import type { ToastData } from '../../components/TohfaToast';
 import { t } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import { adminColors, adminSpacing } from '../../theme';
-import { CounterSheet, RejectSheet } from './ListingActionSheets';
+import { ApproveSheet, CounterSheet, RejectSheet } from './ListingActionSheets';
+import { ZoneDestinationText } from './ListingDestination';
 import { ListingQueueCard } from './ListingQueueCard';
-import { approvedToast, counterSentToast, gradeLabel, rejectedToast } from './listingsLabels';
 import {
-  approveBody,
+  approvedToast,
+  counterSentToast,
+  gradeLabel,
+  listingErrorHint,
+  listingErrorNeedsRefresh,
+  listingErrorText,
+  rejectedToast,
+  viewLabel,
+} from './listingsLabels';
+import {
+  approvalTerms,
+  approveBodyFor,
+  approveDestinationMode,
   countByGrade,
   filterByGrade,
   GRADE_TABS,
   listingAccess,
   listingDetailLines,
   listingStatusTone,
+  LISTING_VIEWS,
+  needsApproveConfirm,
+  VIEW_STATUS,
   type GradeTab,
+  type ListingView,
 } from './listingsLogic';
 import { styles } from './listingsStyles';
 
 /** How close to the bottom (px) a scroll must get before the next page loads. Layout only. */
 const LOAD_MORE_EDGE = adminSpacing.modalGap * 2;
-/** Icon size inside 44dp controls. Layout only. */
-const ICON = adminSpacing.lg + adminSpacing.xs;
+
+/** One listing the host opened (ListingsFlow reads it with useAdminListing). */
+export interface FocusedListing {
+  row: ListingQueueRow | undefined;
+  /** The listing as sent, for the details panel under the card. */
+  dto?: AdminListingDto | undefined;
+  isLoading: boolean;
+  /** A pull-to-refresh reload in flight. */
+  isRefreshing?: boolean | undefined;
+  error: unknown;
+  refresh: () => void;
+}
 
 export interface ListingApprovalQueueScreenProps {
   can: Can;
   onBack: () => void;
   warehouseId?: string | undefined;
   showToast: (toast: ToastData) => void;
-  /**
-   * Open on this one listing (GET /admin/listings/{id}) instead of the queue:
-   * the Super Admin Approvals Inbox row. Same card, same Approve / Counter /
-   * Reject, plus the listing's reference, status and submitted date.
-   */
-  focusListingId?: string | undefined;
+  /** The view to open on. Default: awaiting review. */
+  initialView?: ListingView | undefined;
+  /** Show only this listing (no view or grade tabs). */
+  focus?: FocusedListing | undefined;
 }
 
-type Sheet = { kind: 'reject'; row: ListingQueueRow } | { kind: 'counter'; row: ListingQueueRow } | null;
+type Sheet = { kind: 'reject' | 'counter' | 'approve'; row: ListingQueueRow } | null;
 
-function errorText(err: unknown): string | null {
-  return err === null || err === undefined ? null : t(adminErrorKey(err));
-}
-
-export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast, focusListingId }: ListingApprovalQueueScreenProps) {
+export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast, initialView, focus }: ListingApprovalQueueScreenProps) {
   const access = listingAccess(can);
+  const focused = focus !== undefined;
+  const [view, setView] = useState<ListingView>(initialView ?? 'pending');
   const [grade, setGrade] = useState<GradeTab>('ALL');
   const [sheet, setSheet] = useState<Sheet>(null);
 
-  const focused = focusListingId !== undefined;
-  const list = useListingQueue(warehouseId, { enabled: access.view && !focused });
-  const single = useAdminListing(warehouseId, focusListingId, { enabled: access.view });
+  const list = useListingQueue(warehouseId, { enabled: access.view && !focused, status: VIEW_STATUS[view] });
   const approve = useApproveListing({ enabled: access.approve });
   const reject = useRejectListing({ enabled: access.reject });
   const counter = useSendCounterOffer({ enabled: access.counter });
   const busy = approve.isPending || reject.isPending || counter.isPending;
-  // POST /approve requires a destination warehouse. A caller with one (Sub admin) passes it in; Super Admin and
-  // TOHFA Admin have none, so they pick it here (nothing is preselected: a wrong default would route the goods wrong).
-  const needsPicker = warehouseId === undefined && access.approve;
-  const warehouses = useWarehouseOptions({ enabled: needsPicker && can('warehouse.all.view') });
+
+  const mode = approveDestinationMode(can, warehouseId);
+  const needsPicker = mode === 'picker' && access.approve;
+  const warehouses = useWarehouseOptions({ enabled: needsPicker });
   const [pickedWarehouse, setPickedWarehouse] = useState<string | undefined>(undefined);
-  const destination = approveBody(warehouseId ?? pickedWarehouse);
+  const destination = approveBodyFor(mode, warehouseId ?? pickedWarehouse);
+  const destinationText = (row: ListingQueueRow, testID?: string) =>
+    mode === 'zone' ? <ZoneDestinationText can={can} zoneId={row.zoneId} testID={testID} /> : null;
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -110,20 +131,43 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
     return () => sub.remove();
   }, [sheet, onBack]);
 
-  const rows = !access.view
+  // A refusal that means the listing changed on the server (BR-29 routed to
+  // another admin, out of zone / gone, already decided) re-reads what is shown.
+  const refreshShown = focused ? focus.refresh : list.refresh;
+  const refreshRef = useRef(refreshShown);
+  refreshRef.current = refreshShown;
+  useEffect(() => {
+    if ([approve.error, reject.error, counter.error].some(listingErrorNeedsRefresh)) refreshRef.current();
+  }, [approve.error, reject.error, counter.error]);
+
+  const rows: ListingQueueRow[] = !access.view
     ? []
     : focused
-      ? single.row === undefined
+      ? focus.row === undefined
         ? []
-        : [single.row]
+        : [focus.row]
       : filterByGrade(list.items, grade);
+
+  const counts = countByGrade(list.items);
+  const refreshing = focused ? focus.isRefreshing === true : list.isRefreshing;
+
+  const sendApprove = (row: ListingQueueRow) => {
+    if (destination === null) return;
+    approve.run(row.id, destination, () => {
+      approve.finish();
+      setSheet(null);
+      showToast(approvedToast(row.cropName));
+    });
+  };
 
   const onApprove = (row: ListingQueueRow) => {
     if (destination === null || busy) return;
-    approve.run(row.id, destination, () => {
+    if (needsApproveConfirm(row)) {
       approve.finish();
-      showToast(approvedToast(row.cropName));
-    });
+      setSheet({ kind: 'approve', row });
+    } else {
+      sendApprove(row);
+    }
   };
 
   const openSheet = (next: Exclude<Sheet, null>) => {
@@ -135,20 +179,27 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
   const closeSheet = () => {
     if (sheet?.kind === 'reject') reject.finish();
     if (sheet?.kind === 'counter') counter.finish();
+    if (sheet?.kind === 'approve') approve.finish();
     setSheet(null);
   };
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (focused) return;
     const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
-    if (!focused && list.hasMore && layoutMeasurement.height + contentOffset.y >= contentSize.height - LOAD_MORE_EDGE) list.loadMore();
+    if (list.hasMore && layoutMeasurement.height + contentOffset.y >= contentSize.height - LOAD_MORE_EDGE) list.loadMore();
   };
 
-  const approveError = errorText(approve.error);
+  // Shown in the sheet instead while the approve confirmation is open.
+  const approveError = sheet?.kind === 'approve' ? null : listingErrorText(approve.error);
+  const approveHint = listingErrorHint(approve.error);
 
-  const counts = countByGrade(list.items);
-  const refreshing = focused ? single.isRefreshing === true : list.isRefreshing;
-  const onRefresh = focused ? single.refresh : list.refresh;
-  const showPicker = needsPicker && (!focused || single.row?.status === QUEUE_STATUS);
+  const subtitle = focused
+    ? t('listingsAdmin.subtitle.single')
+    : view === 'countered'
+      ? t('listingsAdmin.subtitle.countered', { count: rows.length })
+      : rows.length === 1
+        ? t('listingsAdmin.subtitle.one')
+        : t('listingsAdmin.subtitle.other', { count: rows.length });
 
   return (
     <SafeAreaView style={styles.root}>
@@ -163,22 +214,8 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
           accessibilityLabel={t('listingsAdmin.back')}
           testID="listingsAdmin.back"
         >
-          <Icon name="arrow_back" size={ICON} color={adminColors.ink} />
+          <Icon name="chevron_right" size={20} color={adminColors.ink} style={styles.backIcon} />
         </TouchableOpacity>
-        <View style={styles.headerText}>
-          <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
-            {t(focused ? 'listingsAdmin.detail.title' : 'listingsAdmin.title')}
-          </Text>
-          {focused ? (
-            <Text style={styles.subtitle} numberOfLines={1} testID="listingsAdmin.detail.reference">
-              {single.dto?.listingNumber ?? t('listingsAdmin.noValue')}
-            </Text>
-          ) : (
-            <Text style={styles.subtitle} numberOfLines={1}>
-              {rows.length === 1 ? t('listingsAdmin.subtitle.one') : t('listingsAdmin.subtitle.other', { count: rows.length })}
-            </Text>
-          )}
-        </View>
       </View>
 
       <ScrollView
@@ -186,55 +223,70 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
         contentContainerStyle={styles.scrollContent}
         onScroll={onScroll}
         scrollEventThrottle={200}
-        keyboardShouldPersistTaps="handled"
         refreshControl={
           access.view ? (
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[adminColors.brand]} tintColor={adminColors.brand} />
+            <RefreshControl refreshing={refreshing} onRefresh={refreshShown} colors={[adminColors.brand]} tintColor={adminColors.brand} />
           ) : undefined
         }
         testID="listingsAdmin.scroll"
       >
-        {focused || !access.view ? null : (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabsContainer} style={styles.tabsScroll}>
-            {GRADE_TABS.map((tab) => {
-              const isActive = grade === tab;
-              return (
-                <TouchableOpacity
-                  key={tab}
-                  onPress={() => setGrade(tab)}
-                  style={[styles.tab, isActive && styles.tabActive]}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: isActive }}
-                  testID={`listingsAdmin.tab.${tab}`}
-                >
-                  <Text style={[styles.tabText, isActive && styles.tabTextActive]}>{gradeLabel(tab)}</Text>
-                  <View style={[styles.tabCount, isActive && styles.tabCountActive]}>
-                    <Text style={[styles.tabCountText, isActive && styles.tabCountTextActive]}>{counts[tab]}</Text>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+        <Text style={styles.title}>{t('listingsAdmin.title')}</Text>
+        <Text style={styles.subtitle}>{subtitle}</Text>
+
+        {focused ? null : (
+          <>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabsContainer} style={styles.tabsScroll}>
+              {LISTING_VIEWS.map((v) => {
+                const isActive = view === v;
+                return (
+                  <TouchableOpacity
+                    key={v}
+                    onPress={() => setView(v)}
+                    style={[styles.tab, isActive && styles.tabActive]}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isActive }}
+                    testID={`listingsAdmin.view.${v}`}
+                  >
+                    <Text style={[styles.tabText, isActive && styles.tabTextActive]}>{viewLabel(v)}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabsContainer} style={styles.tabsScroll}>
+              {GRADE_TABS.map((tab) => {
+                const isActive = grade === tab;
+                return (
+                  <TouchableOpacity
+                    key={tab}
+                    onPress={() => setGrade(tab)}
+                    style={[styles.tab, styles.gradeTab, isActive && styles.tabActive]}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isActive }}
+                    testID={`listingsAdmin.tab.${tab}`}
+                  >
+                    <Text style={[styles.tabText, isActive && styles.tabTextActive]}>{gradeLabel(tab)}</Text>
+                    <View style={[styles.tabCount, isActive && styles.tabCountActive]}>
+                      <Text style={[styles.tabCountText, isActive && styles.tabCountTextActive]}>{counts[tab]}</Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </>
         )}
 
-        {showPicker ? (
-          <View style={styles.deliverToCard} testID="listingsAdmin.deliverTo">
-            <View style={styles.deliverToHead}>
-              <BuildingWarehouseIcon size={ICON} color={adminColors.brandDeep} />
-              <Text style={styles.deliverToLabel}>{t('listingsAdmin.deliverTo')}</Text>
-            </View>
+        {needsPicker ? (
+          <View testID="listingsAdmin.deliverTo">
+            <Text style={styles.deliverToLabel}>{t('listingsAdmin.deliverTo')}</Text>
             {warehouses.options.length === 0 ? (
               <Text style={styles.deliverToHint}>
                 {warehouses.isLoading ? t('listingsAdmin.deliverToLoading') : t('listingsAdmin.deliverToNone')}
               </Text>
             ) : (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.deliverToTabsContainer}
-                style={styles.deliverToTabs}
-              >
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabsContainer} style={styles.tabsScroll}>
                 {warehouses.options.map((w) => {
                   const isActive = pickedWarehouse === w.warehouseId;
                   return (
@@ -247,7 +299,6 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
                       accessibilityState={{ selected: isActive }}
                       testID={`listingsAdmin.deliverTo.${w.warehouseCode}`}
                     >
-                      {isActive ? <Icon name="check" size={ICON - adminSpacing.xs} color={adminColors.onBrand} /> : null}
                       <Text style={[styles.tabText, isActive && styles.tabTextActive]}>{w.warehouseName}</Text>
                     </TouchableOpacity>
                   );
@@ -261,18 +312,19 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
         ) : null}
 
         {approveError === null ? null : (
-          <View style={styles.errorBanner} testID="listingsAdmin.actionError" accessibilityRole="alert">
-            <Icon name="error_outline" size={ICON} color={adminColors.danger.text} />
+          <View style={styles.errorBanner} testID="listingsAdmin.actionError">
             <Text style={styles.errorText}>{approveError}</Text>
+            {approveHint === null ? null : <Text style={styles.errorText}>{approveHint}</Text>}
           </View>
         )}
 
         <QueueBody
           viewAllowed={access.view}
-          isLoading={focused ? single.isLoading : list.isLoading}
-          error={focused ? single.error : list.error}
+          isLoading={focused ? focus.isLoading : list.isLoading}
+          error={focused ? focus.error : list.error}
           isEmpty={rows.length === 0}
-          onRetry={focused ? single.refresh : list.refresh}
+          emptyText={view === 'countered' && !focused ? t('listingsAdmin.state.emptyCountered') : t('listingsAdmin.state.empty')}
+          onRetry={refreshShown}
         >
           <View style={styles.listingList}>
             {rows.map((row) => (
@@ -285,18 +337,35 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
                 onApprove={onApprove}
                 onCounter={(r) => openSheet({ kind: 'counter', row: r })}
                 onReject={(r) => openSheet({ kind: 'reject', row: r })}
+                destination={destinationText(row, `listingsAdmin.destination.${row.id}`)}
               />
             ))}
           </View>
-          {focused && single.dto !== undefined ? <ListingDetailLines dto={single.dto} /> : null}
+          {focused && focus.dto !== undefined ? <ListingDetailLines dto={focus.dto} /> : null}
         </QueueBody>
+
+        <View style={styles.bottomSpacer} />
       </ScrollView>
+
+      {sheet?.kind === 'approve' ? (
+        <ApproveSheet
+          row={sheet.row}
+          terms={approvalTerms(sheet.row, new Date())}
+          destination={destinationText(sheet.row)}
+          isPending={approve.isPending}
+          errorText={listingErrorText(approve.error)}
+          errorHint={approveHint}
+          onCancel={closeSheet}
+          onConfirm={() => sendApprove(sheet.row)}
+        />
+      ) : null}
 
       {sheet?.kind === 'reject' ? (
         <RejectSheet
           row={sheet.row}
           isPending={reject.isPending}
-          errorText={errorText(reject.error)}
+          errorText={listingErrorText(reject.error)}
+          errorHint={listingErrorHint(reject.error)}
           onCancel={closeSheet}
           onConfirm={(body) =>
             reject.run(sheet.row.id, body, () => {
@@ -312,7 +381,8 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
         <CounterSheet
           row={sheet.row}
           isPending={counter.isPending}
-          errorText={errorText(counter.error)}
+          errorText={listingErrorText(counter.error)}
+          errorHint={listingErrorHint(counter.error)}
           onCancel={closeSheet}
           onConfirm={(body) =>
             counter.run(sheet.row.id, body, () => {
@@ -332,51 +402,37 @@ interface QueueBodyProps {
   isLoading: boolean;
   error: unknown;
   isEmpty: boolean;
+  emptyText: string;
   onRetry: () => void;
   children: React.ReactNode;
 }
 
-function QueueBody({ viewAllowed, isLoading, error, isEmpty, onRetry, children }: QueueBodyProps) {
-  if (!viewAllowed) return <StateBox icon="lock" text={t('listingsAdmin.state.noAccess')} />;
-  if (isLoading) {
-    return (
-      <View style={styles.stateBox} accessibilityRole="progressbar">
-        <ActivityIndicator size="large" color={adminColors.brand} />
-        <Text style={styles.stateText}>{t('listingsAdmin.state.loading')}</Text>
-      </View>
-    );
-  }
+function QueueBody({ viewAllowed, isLoading, error, isEmpty, emptyText, onRetry, children }: QueueBodyProps) {
+  if (!viewAllowed) return <StateBox text={t('listingsAdmin.state.noAccess')} />;
+  if (isLoading) return <StateBox text={t('listingsAdmin.state.loading')} />;
   if (error !== null && error !== undefined && isEmpty) {
     return (
-      <TouchableOpacity
-        onPress={onRetry}
-        activeOpacity={0.8}
-        accessibilityRole="button"
-        accessibilityHint={t('listingsAdmin.state.retry')}
-        testID="listingsAdmin.state.retry"
-      >
-        <StateBox icon="error_outline" tone="error" text={t(adminErrorKey(error))}>
-          <View style={styles.stateRetry}>
-            <Text style={styles.stateRetryText}>{t('listingsAdmin.state.tryAgain')}</Text>
-          </View>
-        </StateBox>
+      <TouchableOpacity onPress={onRetry} activeOpacity={0.7} accessibilityRole="button" testID="listingsAdmin.state.retry">
+        <StateBox text={t(adminErrorKey(error))} detail={listingErrorHint(error)} hint={t('listingsAdmin.state.retry')} />
       </TouchableOpacity>
     );
   }
-  if (isEmpty) return <StateBox icon="inbox" text={t('listingsAdmin.state.empty')} />;
+  if (isEmpty) return <StateBox text={emptyText} />;
   return <>{children}</>;
 }
 
 /** The single-listing view's extra lines: what the queue card does not show. A value the API did not send is the dash. */
 function ListingDetailLines({ dto }: { dto: AdminListingDto }) {
-  const lines = listingDetailLines(dto, new Date());
   const tone = listingStatusTone(dto.status);
   return (
     <View style={styles.detailBox} testID="listingsAdmin.detail.lines">
       <Text style={styles.detailHeading} accessibilityRole="header">
-        {t('listingsAdmin.detail.section')}
+        {t('listingsAdmin.detail.title')}
       </Text>
-      {lines.map((line) => (
+      <Text style={styles.detailReference} testID="listingsAdmin.detail.reference">
+        {dto.listingNumber ?? t('listingsAdmin.noValue')}
+      </Text>
+      {listingDetailLines(dto, new Date()).map((line) => (
         <View key={line.id} style={styles.detailRow} testID={`listingsAdmin.detail.${line.id}`}>
           <Text style={styles.detailLabel}>{t(line.label)}</Text>
           {line.id === 'status' ? (
@@ -390,15 +446,12 @@ function ListingDetailLines({ dto }: { dto: AdminListingDto }) {
   );
 }
 
-function StateBox({ icon, text, tone, children }: { icon: string; text: string; tone?: 'error'; children?: React.ReactNode }) {
-  const isError = tone === 'error';
+function StateBox({ text, detail, hint }: { text: string; detail?: string | null; hint?: string }) {
   return (
-    <View style={[styles.stateBox, isError && styles.stateBoxError]}>
-      <View style={[styles.stateIcon, isError && styles.stateIconError]}>
-        <Icon name={icon} size={ICON + adminSpacing.sm} color={isError ? adminColors.danger.text : adminColors.brand} />
-      </View>
+    <View style={styles.stateBox}>
       <Text style={styles.stateText}>{text}</Text>
-      {children}
+      {detail === null || detail === undefined ? null : <Text style={styles.stateText}>{detail}</Text>}
+      {hint === undefined ? null : <Text style={styles.stateRetry}>{hint}</Text>}
     </View>
   );
 }

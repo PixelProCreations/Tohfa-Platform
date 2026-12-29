@@ -289,7 +289,9 @@ function useInvalidateAfterPayment() {
   return {
     onSuccess: (outcome: { order: Order } | Order) => {
       const order = 'order' in outcome ? outcome.order : outcome;
-      qc.setQueryData(orderQueryKeys.detail(order.id), order);
+      qc.setQueryData<Order>(orderQueryKeys.detail(order.id), (prev) =>
+        'items' in order && Array.isArray(order.items) ? order : prev ? { ...prev, status: order.status } : prev,
+      );
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: cartQueryKeys.cart });

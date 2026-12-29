@@ -3,8 +3,8 @@
  * mobile-ui SafeAreaView and ScreenStatusBar (kept exactly as Dev's screens
  * use them; the design had reverted them to react-native's), the design's
  * orange header banner, and a scroll body with optional pull to refresh.
- * Dev's three pricing screens had no Android BackHandler, so none is added;
- * the host's back handling is unchanged.
+ * Android Back is not handled here: PricingFlow wraps its screens in BackPage,
+ * which calls the shown screen's own onBack.
  */
 import React from 'react';
 import { RefreshControl, ScrollView, Text, TouchableOpacity, View } from 'react-native';

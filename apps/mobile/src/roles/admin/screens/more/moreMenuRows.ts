@@ -31,6 +31,9 @@ export type MoreRowId =
   | 'staff'
   | 'admin_accounts'
   | 'community'
+  | 'zones'
+  | 'market'
+  | 'approvals'
   | 'switch_role'
   | 'notifications'
   | 'settings'
@@ -98,6 +101,9 @@ export const MORE_ROWS: readonly MoreRowDef[] = [
   // admin role; GET /admin/accounts accepts it (any-of with admin.staff.list_view).
   { id: 'admin_accounts', labelKey: 'moreMenu.row.admin_accounts', gate: code('role.definition.view'), group: 'people' },
   { id: 'community', labelKey: 'moreMenu.row.community', gate: code('farmer.learning.view'), group: 'people' },
+  { id: 'zones', labelKey: 'moreMenu.row.zones', gate: code('zone.view'), group: 'farmProduce' },
+  { id: 'market', labelKey: 'moreMenu.row.market', gate: code('market.schedule.manage'), group: 'farmProduce' },
+  { id: 'approvals', labelKey: 'moreMenu.row.approvals', gate: code('admin.approvals.view'), group: 'system' },
   { id: 'switch_role', labelKey: 'moreMenu.row.switch_role', gate: { kind: 'switchRole' }, group: 'system' },
   { id: 'notifications', labelKey: 'moreMenu.row.notifications', gate: code('notification.own.view'), group: 'system' },
   { id: 'settings', labelKey: 'moreMenu.row.settings', gate: { kind: 'always' }, group: 'system' },

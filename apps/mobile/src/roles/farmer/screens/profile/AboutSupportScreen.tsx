@@ -12,6 +12,7 @@ import { SafeAreaView, ScreenStatusBar, appAlert } from '@tohfa/mobile-ui';
 import { authPalette as P, MIN_TOUCH_TARGET, radius, spacing, typography, weights } from '../../theme';
 import { getLocale, t } from '../../../../i18n/farmer';
 import { fetchSupportHelpline, SUPPORT_HELPLINE_FALLBACK } from '../../api/supportTickets';
+import { AppFeedbackCard } from './support/AppFeedbackCard';
 import {
   ChevronDownSvg,
   ChevronRightSvg,
@@ -207,6 +208,10 @@ export function AboutSupportScreen({
           </View>
           <ChevronRightSvg size={20} color={P.twGray500} />
         </TouchableOpacity>
+
+        {/* App feedback (BR-60: sent as a support ticket) */}
+        <Text style={styles.sectionHeading}>{t('farmer.support.feedback.section')}</Text>
+        <AppFeedbackCard />
 
         {/* Need Immediate Help */}
         <View style={styles.callBanner}>

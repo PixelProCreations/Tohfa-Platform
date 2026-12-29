@@ -32,6 +32,7 @@
   "customer.contact.related.other": "Other",
   "customer.contact.selectOrder": "Select Order",
   "customer.contact.selectOrderA11y": "Select order",
+  "customer.contact.chooseOrderPlaceholder": "Tap to choose an order",
   "customer.contact.selectOrderModal": "Choose an Order",
   "customer.contact.ordersLoading": "Loading orders...",
   "customer.contact.ordersError": "Couldn't load orders. Tap to retry.",

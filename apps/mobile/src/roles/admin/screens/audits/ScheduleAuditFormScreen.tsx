@@ -1,7 +1,7 @@
 /**
  * Schedule Audit form, ported from origin/Superadmin-main.
  *
- * Without `initialAuditId` it schedules a new INTERNAL audit through
+ * Without `initialAuditId` it schedules a new INTERNAL or EXTERNAL audit through
  * POST /admin/audits; with one it loads GET /admin/audits/{id} and saves the
  * changed fields through PATCH /admin/audits/{id} (SCHEDULED audits only; the
  * farmer and the audit type never change). Both need audit.schedule.
@@ -14,7 +14,8 @@
  * Farmer options come from the farmer directory (GET /admin/farmers) and farm
  * options from that farmer's land locations (GET /admin/farmers/{id}); both
  * need farmer.profile.view_all and are fetched only while their picker is
- * open. Save Draft hands the current form to the host (`onSaveDraft`); the API
+ * open. Auditor options are the active admin accounts (./AuditorOptions.tsx).
+ * Save Draft hands the current form to the host (`onSaveDraft`); the API
  * keeps no drafts, and `initialDraft` restores one.
  */
 import React, { useEffect, useRef, useState } from 'react';
@@ -38,7 +39,9 @@ import { makeCan, type Can } from '../../permissions/can';
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
+import { AuditorOptions, canListAuditors } from './AuditorOptions';
 import {
+  AGENCY_NAME_MAX,
   auditorFieldValue,
   buildCreateBody,
   buildUpdateBody,
@@ -202,7 +205,9 @@ export function ScheduleAuditFormScreen({
   const submitEnabled = isEditable && !isPending && (!isEdit || audit !== undefined);
   const farmerPickable = isEditable && !isEdit && canListFarmers;
   const farmPickable = isEditable && canListFarmers && draft.farmerId !== null;
-  const auditorPickable = isEditable && draft.auditType === 'INTERNAL';
+  const isExternal = draft.auditType === 'EXTERNAL';
+  const auditorsListable = canListAuditors(can);
+  const auditorPickable = isEditable && !isExternal && auditorsListable;
 
   const update = (patch: Partial<ScheduleAuditDraft>) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -272,6 +277,29 @@ export function ScheduleAuditFormScreen({
               </View>
             </View>
 
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>{t('auditFlow.form.type')}</Text>
+              <View style={styles.typeRow}>
+                {(['INTERNAL', 'EXTERNAL'] as const).map((type) => {
+                  const active = draft.auditType === type;
+                  return (
+                    <TouchableOpacity
+                      key={type}
+                      testID={`scheduleForm.type.${type}`}
+                      style={[styles.typeChip, active && styles.typeChipActive]}
+                      onPress={() => update({ auditType: type })}
+                      disabled={!isEditable || isEdit}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active, disabled: !isEditable || isEdit }}
+                    >
+                      <Text style={[styles.typeChipText, active && styles.typeChipTextActive]}>{t(`auditFlow.type.${type}`)}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
             <View style={styles.twoColRow}>
               <View style={styles.colHalf}>
                 <Text style={styles.fieldLabel}>{ts('admin.audits.form.field.date')}</Text>
@@ -315,6 +343,7 @@ export function ScheduleAuditFormScreen({
             <View style={styles.fieldGroup}>
               <Text style={styles.fieldLabel}>{ts('admin.audits.form.field.farmer')}</Text>
               <TouchableOpacity
+                testID="scheduleForm.farmer"
                 style={[styles.dropdownPicker, !farmerPickable && styles.disabled]}
                 onPress={() => setPicker('farmer')}
                 disabled={!farmerPickable}
@@ -330,6 +359,7 @@ export function ScheduleAuditFormScreen({
             <View style={styles.fieldGroup}>
               <Text style={styles.fieldLabel}>{ts('admin.audits.form.field.farm')}</Text>
               <TouchableOpacity
+                testID="scheduleForm.farm"
                 style={[styles.dropdownPicker, !farmPickable && styles.disabled]}
                 onPress={() => setPicker('farm')}
                 disabled={!farmPickable}
@@ -346,20 +376,38 @@ export function ScheduleAuditFormScreen({
             {/* ── 3 · Auditor assignment ── */}
             <Text style={styles.sectionHeaderTitle}>{ts('admin.audits.form.section.auditor')}</Text>
 
-            <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>{ts('admin.audits.form.field.auditor')}</Text>
-              <TouchableOpacity
-                style={[styles.dropdownPicker, !auditorPickable && styles.disabled]}
-                onPress={() => setPicker('auditor')}
-                disabled={!auditorPickable}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.dropdownPickerText} numberOfLines={1}>
-                  {auditorFieldValue(audit, draft)}
-                </Text>
-                <ChevronDownIcon />
-              </TouchableOpacity>
-            </View>
+            {isExternal ? (
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>{t('auditFlow.form.agency')}</Text>
+                <TextInput
+                  testID="scheduleForm.agency"
+                  style={styles.textInput}
+                  value={draft.externalAgencyName}
+                  onChangeText={(v) => update({ externalAgencyName: v })}
+                  editable={isEditable}
+                  maxLength={AGENCY_NAME_MAX}
+                  placeholder={t('auditFlow.form.agencyPlaceholder')}
+                  placeholderTextColor={adminColors.placeholder}
+                />
+              </View>
+            ) : (
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>{ts('admin.audits.form.field.auditor')}</Text>
+                <TouchableOpacity
+                  testID="scheduleForm.auditor"
+                  style={[styles.dropdownPicker, !auditorPickable && styles.disabled]}
+                  onPress={() => setPicker('auditor')}
+                  disabled={!auditorPickable}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.dropdownPickerText} numberOfLines={1}>
+                    {auditorFieldValue(audit, draft)}
+                  </Text>
+                  <ChevronDownIcon />
+                </TouchableOpacity>
+                {isEditable && !auditorsListable ? <Text style={styles.fieldHint}>{t('auditFlow.auditor.noAccess')}</Text> : null}
+              </View>
+            )}
 
             {formError !== null ? <Text style={styles.errorText}>{formError}</Text> : null}
           </View>
@@ -412,9 +460,12 @@ export function ScheduleAuditFormScreen({
               />
             ) : null}
             {picker === 'auditor' ? (
-              <ScrollView style={styles.modalListScroll}>
-                <OptionRow label={ADMIN_NO_VALUE} />
-              </ScrollView>
+              <AuditorOptions
+                onSelect={(auditor) => {
+                  update({ auditorUserId: auditor.id, auditorLabel: auditor.label });
+                  setPicker(null);
+                }}
+              />
             ) : null}
 
             <TouchableOpacity style={styles.modalCloseBtn} onPress={() => setPicker(null)} activeOpacity={0.7}>
@@ -617,6 +668,30 @@ const styles = StyleSheet.create({
     ...adminType.sectionHead,
     color: adminColors.ink,
     marginBottom: adminSpacing.md,
+  },
+  typeRow: {
+    flexDirection: 'row',
+    columnGap: adminSpacing.sm,
+  },
+  typeChip: {
+    flex: 1,
+    height: CONTROL_HEIGHT,
+    borderRadius: adminRadius.md,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  typeChipActive: {
+    borderColor: adminColors.brand,
+    backgroundColor: adminColors.brandTint,
+  },
+  typeChipText: {
+    ...adminType.body,
+    color: adminColors.ink,
+  },
+  typeChipTextActive: {
+    color: adminColors.brandDeep,
   },
   modalListScroll: {
     marginBottom: adminSpacing.md,

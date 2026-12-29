@@ -32,8 +32,8 @@ listingsRouter.post(
 );
 
 // 1b. Crops the caller grows, for the Create Listing picker (BR-253). Guarded by the create
-// permission: it exists only to feed listing creation. No `/:id` GET exists on this router, so
-// the literal path cannot be shadowed.
+// permission: it exists only to feed listing creation. Declared before `GET /:id`, which would
+// otherwise shadow the literal path.
 listingsRouter.get(
   '/growable-crops',
   requireAuth,
@@ -54,6 +54,19 @@ listingsRouter.get(
     const query = listListingsQuery.parse(req.query);
     const result = await listingsService.listMyListings(req.actor!, req.scope!, query);
     res.json(result);
+  }),
+);
+
+// 2b. One of the caller's own listings, with its delivery token (BR-335)
+listingsRouter.get(
+  '/:id',
+  requireAuth,
+  requirePermission('listing.view_own'),
+  asyncHandler(async (req, res) => {
+    // Set before the read, so no shared cache keeps the token or the 404.
+    res.set('Cache-Control', 'no-store');
+    const { id } = listingIdParam.parse(req.params);
+    res.json(await listingsService.getMyListing(req.actor!, id));
   }),
 );
 

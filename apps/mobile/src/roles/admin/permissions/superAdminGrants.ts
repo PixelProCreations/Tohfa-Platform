@@ -65,6 +65,7 @@ export const SUPER_ADMIN_PERMISSIONS: readonly string[] = [
   'customer.wallet.view',
   'daily_tips.manage',
   'dispute.farmer.mediate',
+  'dispute.farmer.settle',
   'farmer.account.disable',
   'farmer.account.reactivate',
   'farmer.application.approve',

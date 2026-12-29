@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import {
   ScrollView,
   StyleSheet,
@@ -113,9 +112,8 @@ import { InputsPestManagementFlow } from '../inputs';
 import { CommunityKnowledgeFlow } from '../community';
 import { AdminZoneManagementScreen } from '../zones';
 import { AdminAccountsFlow } from './admin-accounts/AdminAccountsFlow';
-import { ApprovalsInboxScreen, type ApprovalItem } from './ApprovalsInboxScreen';
+import { ApprovalsFlow } from './ApprovalsFlow';
 import { ApprovalDetailPayoutScreen } from './ApprovalDetailPayoutScreen';
-import { ApprovalDetailHost } from './ApprovalDetailHost';
 import { WorkQueueScreen } from '../work-queue/WorkQueueScreen';
 import { AlertThresholdsScreen } from './AlertThresholdsScreen';
 import { ComplianceTierThresholdsScreen, type AlertThresholdData } from './ComplianceTierThresholdsScreen';
@@ -143,17 +141,7 @@ import { ReportsScreen } from '../warehouse/reports/ReportsScreen';
 import { ProfileFlow } from '../warehouse/profile-settings/ProfileFlow';
 import type { ProfileRoute } from '../warehouse/profile-settings/types';
 import { AdminOperationsOverviewScreen } from './AdminOperationsOverviewScreen';
-import { AddWarehouseProfileScreen } from './AddWarehouseProfileScreen';
-
-/** ApprovalsInboxScreen's query module: refreshed when a detail opened from it returns. */
-const SA_APPROVALS_MODULE = 'saApprovals';
-
-const SUPER_ADMIN_WAREHOUSE_OPTIONS: readonly WarehouseScope[] = [
-  { warehouseId: 'WH-MAIN', warehouseName: 'Ooty (WH-MAIN)' },
-  { warehouseId: 'WH-COON', warehouseName: 'Coonoor (WH-SUB1)' },
-  { warehouseId: 'WH-KOT', warehouseName: 'Kotagiri (WH-SUB2)' },
-  { warehouseId: 'WH-GUD', warehouseName: 'Gudalur Market (WH-SUB3)' },
-];
+import { BackPage } from '../warehouse/BackPage';
 
 const WEATHER_HUB_COORDS = [
   { id: 'WH-MAIN', label: 'Ooty Hub', latitude: 11.4102, longitude: 76.695 },
@@ -187,9 +175,6 @@ export function SuperAdminDashboardScreen({
   // /auth/me is retried and, if it still fails, said out loud with a Retry (never a silent deny-all).
   const { user, status: meStatus, retry: retryMe } = useAdminMe<UserMe>(fetchMe);
   const [selectedPayoutId, setSelectedPayoutId] = useState<string | undefined>(undefined);
-  // The Approvals Inbox row whose detail is open (sub-screen 'approval_detail').
-  const [selectedApproval, setSelectedApproval] = useState<Pick<ApprovalItem, 'id' | 'type'> | null>(null);
-  const queryClient = useQueryClient();
   // Set when the Market Control card opens the schedule screen to edit a grouped row.
   const [scheduleEdit, setScheduleEdit] = useState<UpcomingScheduleGroup | undefined>(undefined);
 
@@ -199,7 +184,6 @@ export function SuperAdminDashboardScreen({
     | 'fair_price_ceiling'
     | 'retail_pricing'
     | 'approval_inbox'
-    | 'approval_detail'
     | 'approval_payout_detail'
     | 'transfers_flow'
     | 'work_queue'
@@ -275,7 +259,7 @@ export function SuperAdminDashboardScreen({
   );
 
   const [warehouseModule, setWarehouseModule] = useState<
-    'admin' | 'transfers' | 'inventory' | 'staff' | 'add_profile'
+    'admin' | 'transfers' | 'inventory' | 'staff'
   >('admin');
   const [inventoryInitialScreen, setInventoryInitialScreen] = useState<string>('M3S01');
   const [inventoryScope, setInventoryScope] = useState<WarehouseScope>({
@@ -421,34 +405,41 @@ export function SuperAdminDashboardScreen({
 
   if (activeSubScreen === 'switch_dashboard') {
     return (
-      <DashboardSwitcherScreen
-        can={activeCan}
-        onBack={() => setActiveSubScreen(null)}
-        onSelect={(target) => {
-          setActiveSubScreen(null);
-          setViewAs(target);
-        }}
-      />
+      <BackPage>
+        <DashboardSwitcherScreen
+          can={activeCan}
+          onBack={() => setActiveSubScreen(null)}
+          onSelect={(target) => {
+            setActiveSubScreen(null);
+            setViewAs(target);
+          }}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'notifications') {
     return (
-      <NotificationsFlow
-        scope={{}}
-        can={activeCan}
-        onBack={() => setActiveSubScreen(null)}
-      />
+      <BackPage>
+        <NotificationsFlow
+          scope={{}}
+          can={activeCan}
+          onBack={() => setActiveSubScreen(null)}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'pricing_flow') {
     return (
-      <PricingFlow
-        can={activeCan}
-        onBack={() => setActiveSubScreen(null)}
-        onNavigateToListingApproval={() => setActiveSubScreen('listings')}
-      />
+      <BackPage>
+        <PricingFlow
+          can={activeCan}
+          onBack={() => setActiveSubScreen(null)}
+          onNavigateToListingApproval={() => setActiveSubScreen('listings')}
+          onOpenNotifications={() => setActiveSubScreen('notifications')}
+        />
+      </BackPage>
     );
   }
 
@@ -456,71 +447,123 @@ export function SuperAdminDashboardScreen({
   // queue its label names (it used to open the Work Queue task list). No
   // warehouseId: Super Admin sees every warehouse, as on the Tohfa host.
   if (activeSubScreen === 'listings') {
-    return <ListingsFlow can={activeCan} onBack={() => setActiveSubScreen('pricing_flow')} />;
+    return (
+      <BackPage>
+        <ListingsFlow can={activeCan} onBack={() => setActiveSubScreen('pricing_flow')} />
+      </BackPage>
+    );
   }
 
   if (activeSubScreen === 'community') {
-    return <CommunityKnowledgeFlow can={activeCan} onBack={() => setActiveSubScreen(null)} />;
+    return (
+      <BackPage>
+        <CommunityKnowledgeFlow can={activeCan} onBack={() => setActiveSubScreen(null)} />
+      </BackPage>
+    );
   }
 
   if (activeSubScreen === 'zone_management') {
-    return <AdminZoneManagementScreen onBack={() => setActiveSubScreen(null)} />;
+    return (
+      <BackPage>
+        <AdminZoneManagementScreen can={adminCan} onBack={() => setActiveSubScreen(null)} />
+      </BackPage>
+    );
   }
 
   if (activeSubScreen === 'produce_control') {
-    return <ProduceControlFlow can={activeCan} onBack={() => setActiveSubScreen(null)} />;
+    return (
+      <BackPage>
+        <ProduceControlFlow can={activeCan} onBack={() => setActiveSubScreen(null)} />
+      </BackPage>
+    );
   }
 
   if (activeSubScreen === 'inputs_pest') {
-    return <InputsPestManagementFlow can={activeCan} onBack={() => setActiveSubScreen(null)} />;
+    return (
+      <BackPage>
+        <InputsPestManagementFlow can={activeCan} onBack={() => setActiveSubScreen(null)} />
+      </BackPage>
+    );
   }
 
   if (activeSubScreen === 'purchase_orders') {
-    return <PurchaseSalesOrdersScreen can={activeCan} onBack={() => setActiveSubScreen(null)} />;
+    return (
+      <BackPage>
+        <PurchaseSalesOrdersScreen can={activeCan} onBack={() => setActiveSubScreen(null)} />
+      </BackPage>
+    );
   }
 
   if (activeSubScreen === 'audit_management') {
-    return <AuditManagementFlow can={activeCan} onBack={() => setActiveSubScreen(null)} />;
+    return (
+      <BackPage>
+        <AuditManagementFlow can={activeCan} onBack={() => setActiveSubScreen(null)} />
+      </BackPage>
+    );
   }
 
   if (activeSubScreen === 'customers') {
-    return <CustomersManagementFlow can={activeCan} onBack={() => setActiveSubScreen(null)} />;
+    return (
+      <BackPage>
+        <CustomersManagementFlow can={activeCan} onBack={() => setActiveSubScreen(null)} />
+      </BackPage>
+    );
   }
 
   if (activeSubScreen === 'orders') {
-    return <OrdersFlow scope={allWarehouses} can={activeCan} onBack={() => setActiveSubScreen(null)} />;
+    return (
+      <BackPage>
+        <OrdersFlow scope={allWarehouses} can={activeCan} onBack={() => setActiveSubScreen(null)} />
+      </BackPage>
+    );
   }
 
   if (activeSubScreen === 'allocation') {
-    return <InventoryFlow scope={allWarehouses} can={activeCan} initialScreen="M3S07" onBack={() => setActiveSubScreen(null)} />;
+    return (
+      <BackPage>
+        <InventoryFlow scope={allWarehouses} can={activeCan} initialScreen="M3S07" onBack={() => setActiveSubScreen(null)} />
+      </BackPage>
+    );
   }
 
   if (activeSubScreen === 'transfers_flow') {
-    return <TransfersFlow scope={allWarehouses} can={activeCan} onBack={() => setActiveSubScreen(null)} />;
+    return (
+      <BackPage>
+        <TransfersFlow scope={allWarehouses} can={activeCan} onBack={() => setActiveSubScreen(null)} />
+      </BackPage>
+    );
   }
 
   if (activeSubScreen === 'staff') {
-    return <StaffFlow scope={allWarehouses} can={activeCan} initialScreen="Staff" onBack={() => setActiveSubScreen(null)} />;
+    return (
+      <BackPage>
+        <StaffFlow scope={allWarehouses} can={activeCan} initialScreen="Staff" onBack={() => setActiveSubScreen(null)} />
+      </BackPage>
+    );
   }
 
   if (activeSubScreen === 'reports') {
     return (
       <View style={{ flex: 1 }}>
-        <ReportsScreen
-          scope={allWarehouses}
-          can={adminCan}
-          canExport={true}
-          onNavigateToNotifications={() => setActiveSubScreen('notifications')}
-          onBack={() => setActiveSubScreen(null)}
-        />
-        <View style={{ display: 'none' }}>
-          <AdminReportsMainScreen
+        <BackPage>
+          <ReportsScreen
+            scope={allWarehouses}
+            can={adminCan}
+            canExport={true}
+            onNavigateToNotifications={() => setActiveSubScreen('notifications')}
             onBack={() => setActiveSubScreen(null)}
-            onOpenPLReport={() => {}}
-            onOpenFarmerPerformanceReport={() => {}}
-            onOpenWarehouseOpsReport={() => {}}
-            onOpenAnalyticsDashboard={() => {}}
           />
+        </BackPage>
+        <View style={{ display: 'none' }}>
+          <BackPage>
+            <AdminReportsMainScreen
+              onBack={() => setActiveSubScreen(null)}
+              onOpenPLReport={() => {}}
+              onOpenFarmerPerformanceReport={() => {}}
+              onOpenWarehouseOpsReport={() => {}}
+              onOpenAnalyticsDashboard={() => {}}
+            />
+          </BackPage>
         </View>
       </View>
     );
@@ -528,88 +571,122 @@ export function SuperAdminDashboardScreen({
 
   if (activeSubScreen === 'reports_main') {
     if (activeReportsSub === 'analytics') {
-      return <AnalyticsDashboardScreen onBack={() => setActiveReportsSub(null)} />;
+      return (
+        <BackPage>
+          <AnalyticsDashboardScreen onBack={() => setActiveReportsSub(null)} />
+        </BackPage>
+      );
     }
     if (activeReportsSub === 'pl') {
-      return <PLStatementScreen onBack={() => setActiveReportsSub(null)} />;
+      return (
+        <BackPage>
+          <PLStatementScreen onBack={() => setActiveReportsSub(null)} />
+        </BackPage>
+      );
     }
     if (activeReportsSub === 'farmerPerformance') {
-      return <FarmerPerformanceReportScreen onBack={() => setActiveReportsSub(null)} />;
+      return (
+        <BackPage>
+          <FarmerPerformanceReportScreen onBack={() => setActiveReportsSub(null)} />
+        </BackPage>
+      );
     }
     if (activeReportsSub === 'warehouseOps') {
-      return <WarehouseOpsReportScreen onBack={() => setActiveReportsSub(null)} />;
+      return (
+        <BackPage>
+          <WarehouseOpsReportScreen onBack={() => setActiveReportsSub(null)} />
+        </BackPage>
+      );
     }
     if (activeReportsSub === 'allRecent') {
       return (
-        <AllRecentReportsScreen
-          onBack={() => setActiveReportsSub(null)}
-          onOpenPLReport={() => setActiveReportsSub('pl')}
-          onOpenFarmerPerformanceReport={() => setActiveReportsSub('farmerPerformance')}
-          onOpenWarehouseOpsReport={() => setActiveReportsSub('warehouseOps')}
-        />
+        <BackPage>
+          <AllRecentReportsScreen
+            onBack={() => setActiveReportsSub(null)}
+            onOpenPLReport={() => setActiveReportsSub('pl')}
+            onOpenFarmerPerformanceReport={() => setActiveReportsSub('farmerPerformance')}
+            onOpenWarehouseOpsReport={() => setActiveReportsSub('warehouseOps')}
+          />
+        </BackPage>
       );
     }
     if (activeReportsSub === 'builder') {
       return (
-        <ReportBuilderScreen
-          onBack={() => setActiveReportsSub(null)}
-          onGenerate={(type) => {
-            if (type === 'pl') setActiveReportsSub('pl');
-            else if (type === 'farmer') setActiveReportsSub('farmerPerformance');
-            else if (type === 'warehouse') setActiveReportsSub('warehouseOps');
-          }}
-        />
+        <BackPage>
+          <ReportBuilderScreen
+            onBack={() => setActiveReportsSub(null)}
+            onGenerate={(type) => {
+              if (type === 'pl') setActiveReportsSub('pl');
+              else if (type === 'farmer') setActiveReportsSub('farmerPerformance');
+              else if (type === 'warehouse') setActiveReportsSub('warehouseOps');
+            }}
+          />
+        </BackPage>
       );
     }
     if (activeReportsSub === 'alerts') {
-      return <SystemAlertsScreen onBack={() => setActiveReportsSub(null)} />;
+      return (
+        <BackPage>
+          <SystemAlertsScreen onBack={() => setActiveReportsSub(null)} />
+        </BackPage>
+      );
     }
     if (activeReportsSub === 'announcements') {
-      return <AnnouncementsScreen onBack={() => setActiveReportsSub(null)} />;
+      return (
+        <BackPage>
+          <AnnouncementsScreen onBack={() => setActiveReportsSub(null)} />
+        </BackPage>
+      );
     }
     if (activeReportsSub === 'operational') {
       return (
-        <ReportsScreen
-          scope={allWarehouses}
-          can={adminCan}
-          canExport={true}
-          onNavigateToNotifications={() => setActiveSubScreen('notifications')}
-          onBack={() => setActiveReportsSub(null)}
-        />
+        <BackPage>
+          <ReportsScreen
+            scope={allWarehouses}
+            can={adminCan}
+            canExport={true}
+            onNavigateToNotifications={() => setActiveSubScreen('notifications')}
+            onBack={() => setActiveReportsSub(null)}
+          />
+        </BackPage>
       );
     }
 
     return (
-      <AdminReportsMainScreen
-        onBack={() => {
-          setActiveReportsSub(null);
-          setActiveSubScreen(null);
-        }}
-        onOpenPLReport={() => setActiveReportsSub('pl')}
-        onOpenFarmerPerformanceReport={() => setActiveReportsSub('farmerPerformance')}
-        onOpenWarehouseOpsReport={() => setActiveReportsSub('warehouseOps')}
-        onOpenAnalyticsDashboard={() => setActiveReportsSub('analytics')}
-        onOpenOperationalReports={() => setActiveSubScreen('reports')}
-        onOpenReportBuilder={() => setActiveReportsSub('builder')}
-        onOpenAllRecentReports={() => setActiveReportsSub('allRecent')}
-        onOpenSystemAlerts={() => setActiveReportsSub('alerts')}
-        onOpenAnnouncements={() => setActiveReportsSub('announcements')}
-      />
+      <BackPage>
+        <AdminReportsMainScreen
+          onBack={() => {
+            setActiveReportsSub(null);
+            setActiveSubScreen(null);
+          }}
+          onOpenPLReport={() => setActiveReportsSub('pl')}
+          onOpenFarmerPerformanceReport={() => setActiveReportsSub('farmerPerformance')}
+          onOpenWarehouseOpsReport={() => setActiveReportsSub('warehouseOps')}
+          onOpenAnalyticsDashboard={() => setActiveReportsSub('analytics')}
+          onOpenOperationalReports={() => setActiveSubScreen('reports')}
+          onOpenReportBuilder={() => setActiveReportsSub('builder')}
+          onOpenAllRecentReports={() => setActiveReportsSub('allRecent')}
+          onOpenSystemAlerts={() => setActiveReportsSub('alerts')}
+          onOpenAnnouncements={() => setActiveReportsSub('announcements')}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'settings') {
     return (
-      <ProfileFlow
-        scope={allWarehouses}
-        can={adminCan}
-        role="SUPER_ADMIN"
-        subtitle="Super Admin · All Warehouses"
-        initialScreen={profileInitialScreen}
-        onBack={() => setActiveSubScreen(null)}
-        onLogout={onSignOut}
-        onSwitchRole={onSwitchRole}
-      />
+      <BackPage>
+        <ProfileFlow
+          scope={allWarehouses}
+          can={adminCan}
+          role="SUPER_ADMIN"
+          subtitle="Super Admin · All Warehouses"
+          initialScreen={profileInitialScreen}
+          onBack={() => setActiveSubScreen(null)}
+          onLogout={onSignOut}
+          onSwitchRole={onSwitchRole}
+        />
+      </BackPage>
     );
   }
 
@@ -633,231 +710,240 @@ export function SuperAdminDashboardScreen({
 
   if (activeSubScreen === 'manage_admins' || activeSubScreen === 'create_admin' || activeSubScreen === 'admin_activity') {
     return (
-      <AdminAccountsFlow
-        can={activeCan}
-        initialScreen={activeSubScreen === 'create_admin' ? 'create' : activeSubScreen === 'admin_activity' ? 'activity' : 'directory'}
-        onBack={() => setActiveSubScreen(null)}
-      />
+      <BackPage>
+        <AdminAccountsFlow
+          can={activeCan}
+          initialScreen={activeSubScreen === 'create_admin' ? 'create' : activeSubScreen === 'admin_activity' ? 'activity' : 'directory'}
+          onBack={() => setActiveSubScreen(null)}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'approval_inbox') {
     return (
-      <ApprovalsInboxScreen
-        can={adminCan}
-        onBack={() => setActiveSubScreen(null)}
-        onSelectApproval={(item) => {
-          // Every row type opens its entity's detail (ApprovalDetailHost), not only payouts.
-          setSelectedApproval({ id: item.id, type: item.type });
-          setActiveSubScreen('approval_detail');
-        }}
-      />
-    );
-  }
-
-  if (activeSubScreen === 'approval_detail' && selectedApproval !== null) {
-    return (
-      <ApprovalDetailHost
-        item={selectedApproval}
-        can={adminCan}
-        scope={allWarehouses}
-        onBack={() => {
-          // A decision there changes what is pending; the inbox's own reads are cached for minutes.
-          void queryClient.invalidateQueries({ queryKey: adminKeys.module(SA_APPROVALS_MODULE) });
-          setSelectedApproval(null);
-          setActiveSubScreen('approval_inbox');
-        }}
-      />
+      <BackPage>
+        <ApprovalsFlow can={adminCan} onBack={() => setActiveSubScreen(null)} />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'approval_payout_detail') {
     return (
-      <ApprovalDetailPayoutScreen
-        payoutId={selectedPayoutId ?? undefined}
-        can={adminCan}
-        onBack={() => setActiveSubScreen('finance_business_overview')}
-        onDecided={() => setActiveSubScreen('finance_business_overview')}
-      />
+      <BackPage>
+        <ApprovalDetailPayoutScreen
+          payoutId={selectedPayoutId ?? undefined}
+          can={adminCan}
+          onBack={() => setActiveSubScreen('finance_business_overview')}
+          onDecided={() => setActiveSubScreen('finance_business_overview')}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'work_queue') {
     return (
-      <WorkQueueScreen
-        can={adminCan}
-        onBack={() => setActiveSubScreen(null)}
-        onOpenOrders={() => setActiveSubScreen('orders')}
-        onOpenReceiving={() => setActiveSubScreen('purchase_orders')}
-        onOpenReturns={() => setActiveSubScreen('finance_flow')}
-      />
+      <BackPage>
+        <WorkQueueScreen
+          can={adminCan}
+          onBack={() => setActiveSubScreen(null)}
+          onOpenOrders={() => setActiveSubScreen('orders')}
+          onOpenReceiving={() => setActiveSubScreen('purchase_orders')}
+          onOpenReturns={() => setActiveSubScreen('finance_flow')}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'alert_thresholds') {
     return (
-      <AlertThresholdsScreen
-        can={adminCan}
-        onBack={() => setActiveSubScreen(null)}
-        onAddThreshold={() => {
-          setSelectedThresholdData(undefined);
-          setActiveSubScreen('compliance_tier_thresholds');
-        }}
-        onEditThreshold={(item) => {
-          setSelectedThresholdData(item);
-          setActiveSubScreen('compliance_tier_thresholds');
-        }}
-      />
+      <BackPage>
+        <AlertThresholdsScreen
+          can={adminCan}
+          onBack={() => setActiveSubScreen(null)}
+          onAddThreshold={() => {
+            setSelectedThresholdData(undefined);
+            setActiveSubScreen('compliance_tier_thresholds');
+          }}
+          onEditThreshold={(item) => {
+            setSelectedThresholdData(item);
+            setActiveSubScreen('compliance_tier_thresholds');
+          }}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'compliance_tier_thresholds') {
     return (
-      <ComplianceTierThresholdsScreen
-        initialData={selectedThresholdData}
-        can={adminCan}
-        onBack={() => setActiveSubScreen('alert_thresholds')}
-        onSave={() => setActiveSubScreen('alert_thresholds')}
-      />
+      <BackPage>
+        <ComplianceTierThresholdsScreen
+          initialData={selectedThresholdData}
+          can={adminCan}
+          onBack={() => setActiveSubScreen('alert_thresholds')}
+          onSave={() => setActiveSubScreen('alert_thresholds')}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'fair_price_ceiling') {
     return (
-      <FairPriceCeilingScreen
-        can={adminCan}
-        onBack={() => setActiveSubScreen(null)}
-        onNavigateToRetailPricing={() => setActiveSubScreen('retail_pricing')}
-        onNavigateToHistory={() => setActiveSubScreen('pricing_flow')}
-        onBulkUpdate={() => setActiveSubScreen('bulk_price_update')}
-        onUpdatePrice={(selection) => {
-          setSelectedFairPrice(selection && 'cropId' in selection ? selection : undefined);
-          setActiveSubScreen('update_fair_price');
-        }}
-      />
+      <BackPage>
+        <FairPriceCeilingScreen
+          can={adminCan}
+          onBack={() => setActiveSubScreen(null)}
+          onNavigateToRetailPricing={() => setActiveSubScreen('retail_pricing')}
+          onNavigateToHistory={() => setActiveSubScreen('pricing_flow')}
+          onBulkUpdate={() => setActiveSubScreen('bulk_price_update')}
+          onUpdatePrice={(selection) => {
+            setSelectedFairPrice(selection && 'cropId' in selection ? selection : undefined);
+            setActiveSubScreen('update_fair_price');
+          }}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'update_fair_price') {
     return (
-      <UpdateFairPriceScreen
-        can={adminCan}
-        selection={selectedFairPrice}
-        onBack={() => setActiveSubScreen('fair_price_ceiling')}
-        onSaved={() => setActiveSubScreen('fair_price_ceiling')}
-      />
+      <BackPage>
+        <UpdateFairPriceScreen
+          can={adminCan}
+          selection={selectedFairPrice}
+          onBack={() => setActiveSubScreen('fair_price_ceiling')}
+          onSaved={() => setActiveSubScreen('fair_price_ceiling')}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'bulk_price_update') {
     return (
-      <BulkPriceUpdateScreen
-        can={adminCan}
-        onBack={() => setActiveSubScreen('fair_price_ceiling')}
-        onApplied={() => setActiveSubScreen('fair_price_ceiling')}
-      />
+      <BackPage>
+        <BulkPriceUpdateScreen
+          can={adminCan}
+          onBack={() => setActiveSubScreen('fair_price_ceiling')}
+          onApplied={() => setActiveSubScreen('fair_price_ceiling')}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'retail_pricing') {
     return (
-      <RetailPricingScreen
-        can={adminCan}
-        onBack={() => setActiveSubScreen(null)}
-        onEditRetailPrice={(row) => {
-          setSelectedRetailRow(row);
-          setActiveSubScreen('edit_retail_price');
-        }}
-        onCreateRetailPrice={() => {
-          setSelectedRetailRow(undefined);
-          setActiveSubScreen('edit_retail_price');
-        }}
-      />
+      <BackPage>
+        <RetailPricingScreen
+          can={adminCan}
+          onBack={() => setActiveSubScreen(null)}
+          onEditRetailPrice={(row) => {
+            setSelectedRetailRow(row);
+            setActiveSubScreen('edit_retail_price');
+          }}
+          onCreateRetailPrice={() => {
+            setSelectedRetailRow(undefined);
+            setActiveSubScreen('edit_retail_price');
+          }}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'edit_retail_price') {
     return (
-      <EditRetailPriceScreen
-        can={adminCan}
-        row={selectedRetailRow}
-        onBack={() => setActiveSubScreen('retail_pricing')}
-        onSaveSuccess={() => setActiveSubScreen('retail_pricing')}
-      />
+      <BackPage>
+        <EditRetailPriceScreen
+          can={adminCan}
+          row={selectedRetailRow}
+          onBack={() => setActiveSubScreen('retail_pricing')}
+          onSaveSuccess={() => setActiveSubScreen('retail_pricing')}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'schedule_market') {
     return (
-      <ScheduleMarketOpenCloseScreen
-        can={activeCan}
-        initialMode={scheduleEdit?.mode === 'CLOSE' ? 'close' : 'open'}
-        initialDate={scheduleEdit?.scheduleDate}
-        initialTime={scheduleEdit?.scheduleTime}
-        initialRepeat={scheduleEdit?.repeatRule}
-        initialNotes={scheduleEdit?.notes ?? undefined}
-        replaceMembers={scheduleEdit?.members}
-        onBack={() => {
-          setScheduleEdit(undefined);
-          setActiveSubScreen(null);
-        }}
-      />
+      <BackPage>
+        <ScheduleMarketOpenCloseScreen
+          can={activeCan}
+          initialMode={scheduleEdit?.mode === 'CLOSE' ? 'close' : 'open'}
+          initialDate={scheduleEdit?.scheduleDate}
+          initialTime={scheduleEdit?.scheduleTime}
+          initialRepeat={scheduleEdit?.repeatRule}
+          initialNotes={scheduleEdit?.notes ?? undefined}
+          replaceMembers={scheduleEdit?.members}
+          onBack={() => {
+            setScheduleEdit(undefined);
+            setActiveSubScreen(null);
+          }}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'payout_processing') {
     return (
-      <PayoutProcessingScreen
-        onBack={() => setActiveSubScreen(null)}
-      />
+      <BackPage>
+        <PayoutProcessingScreen
+          onBack={() => setActiveSubScreen(null)}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'finance_flow') {
     return (
-      <FinanceManagementFlow
-        role="SUPER_ADMIN"
-        can={adminCan}
-        onBack={() => setActiveSubScreen(null)}
-      />
+      <BackPage>
+        <FinanceManagementFlow
+          can={adminCan}
+          onBack={() => setActiveSubScreen(null)}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'profit_loss') {
     return (
-      <ProfitLossScreen
-        can={adminCan}
-        onBack={() => setActiveSubScreen(null)}
-      />
+      <BackPage>
+        <ProfitLossScreen
+          can={adminCan}
+          onBack={() => setActiveSubScreen(null)}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'payment_methods') {
     return (
-      <PaymentMethodsScreen
-        can={adminCan}
-        onBack={() => setActiveSubScreen(null)}
-      />
+      <BackPage>
+        <PaymentMethodsScreen
+          can={adminCan}
+          onBack={() => setActiveSubScreen(null)}
+        />
+      </BackPage>
     );
   }
 
   if (activeSubScreen === 'finance_business_overview') {
     return (
-      <FinanceBusinessOverviewScreen
-        can={adminCan}
-        onBack={() => setActiveSubScreen(null)}
-        onSelectPayout={(payoutId) => {
-          setSelectedPayoutId(payoutId);
-          setActiveSubScreen('approval_payout_detail');
-        }}
-        onNavigateSubScreen={(sub) => {
-          if (sub === 'payout_processing') setActiveSubScreen('payout_processing');
-          else if (sub === 'reports_main') setActiveSubScreen('reports_main');
-          else if (sub === 'finance_flow') setActiveSubScreen('finance_flow');
-          else if (sub === 'payment_methods') setActiveSubScreen('payment_methods');
-          else if (sub === 'pl_statement') setActiveSubScreen('profit_loss');
-        }}
-      />
+      <BackPage>
+        <FinanceBusinessOverviewScreen
+          can={adminCan}
+          onBack={() => setActiveSubScreen(null)}
+          onSelectPayout={(payoutId) => {
+            setSelectedPayoutId(payoutId);
+            setActiveSubScreen('approval_payout_detail');
+          }}
+          onNavigateSubScreen={(sub) => {
+            if (sub === 'payout_processing') setActiveSubScreen('payout_processing');
+            else if (sub === 'reports_main') setActiveSubScreen('reports_main');
+            else if (sub === 'finance_flow') setActiveSubScreen('finance_flow');
+            else if (sub === 'payment_methods') setActiveSubScreen('payment_methods');
+            else if (sub === 'pl_statement') setActiveSubScreen('profit_loss');
+          }}
+        />
+      </BackPage>
     );
   }
 
@@ -869,25 +955,27 @@ export function SuperAdminDashboardScreen({
       <SafeAreaView style={styles.container}>
         <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
         <View style={styles.tabContainer}>
-          <FarmerManagementFlow
-            can={adminCan}
-            role="SUPER_ADMIN"
-            initialTab={farmerInitialTab}
-            userScope={farmerUserScope}
-            onBack={() => setActiveTab('Overview')}
-            onSubViewChange={setFarmerSubView}
-            onOpenApprovalInbox={() => setActiveSubScreen('approval_inbox')}
-            onNavigateTab={(tab: string) => {
-              if (tab === 'Dashboard' || tab === 'Home') setActiveTab('Overview');
-              else if (tab === 'Farmers') {
-                setFarmerInitialTab('farmers');
-                setFarmerSubView('overview');
-                setActiveTab('Farmers');
-              }
-              else if (tab === 'Reports') setActiveSubScreen('reports_main');
-              else if (tab === 'Profile') setActiveTab('Menu');
-            }}
-          />
+          <BackPage>
+            <FarmerManagementFlow
+              can={adminCan}
+              role="SUPER_ADMIN"
+              initialTab={farmerInitialTab}
+              userScope={farmerUserScope}
+              onBack={() => setActiveTab('Overview')}
+              onSubViewChange={setFarmerSubView}
+              onOpenApprovalInbox={() => setActiveSubScreen('approval_inbox')}
+              onNavigateTab={(tab: string) => {
+                if (tab === 'Dashboard' || tab === 'Home') setActiveTab('Overview');
+                else if (tab === 'Farmers') {
+                  setFarmerInitialTab('farmers');
+                  setFarmerSubView('overview');
+                  setActiveTab('Farmers');
+                }
+                else if (tab === 'Reports') setActiveSubScreen('reports_main');
+                else if (tab === 'Profile') setActiveTab('Menu');
+              }}
+            />
+          </BackPage>
         </View>
         {farmerSubView === 'overview' ? renderBottomTabBar(activeTab, handleSelectTab) : null}
       </SafeAreaView>
@@ -901,11 +989,13 @@ export function SuperAdminDashboardScreen({
         <SafeAreaView style={styles.container}>
           <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
           <View style={styles.tabContainer}>
-            <TransfersFlow
-              scope={allWarehouses}
-              can={activeCan}
-              onBack={() => setWarehouseModule('admin')}
-            />
+            <BackPage>
+              <TransfersFlow
+                scope={allWarehouses}
+                can={activeCan}
+                onBack={() => setWarehouseModule('admin')}
+              />
+            </BackPage>
           </View>
         </SafeAreaView>
       );
@@ -915,13 +1005,15 @@ export function SuperAdminDashboardScreen({
         <SafeAreaView style={styles.container}>
           <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
           <View style={styles.tabContainer}>
-            <InventoryFlow
-              scope={inventoryScope}
-              can={activeCan}
-              initialScreen={inventoryInitialScreen}
-              warehouseOptions={SUPER_ADMIN_WAREHOUSE_OPTIONS}
-              onBack={() => setWarehouseModule('admin')}
-            />
+            <BackPage>
+              <InventoryFlow
+                scope={inventoryScope}
+                can={activeCan}
+                initialScreen={inventoryInitialScreen}
+                onInitiateTransfer={() => setWarehouseModule('transfers')}
+                onBack={() => setWarehouseModule('admin')}
+              />
+            </BackPage>
           </View>
         </SafeAreaView>
       );
@@ -931,26 +1023,15 @@ export function SuperAdminDashboardScreen({
         <SafeAreaView style={styles.container}>
           <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
           <View style={styles.tabContainer}>
-            <StaffFlow
-              scope={allWarehouses}
-              can={activeCan}
-              role="SUPER_ADMIN"
-              initialScreen="Staff"
-              onBack={() => setWarehouseModule('admin')}
-            />
-          </View>
-        </SafeAreaView>
-      );
-    }
-    if (warehouseModule === 'add_profile') {
-      return (
-        <SafeAreaView style={styles.container}>
-          <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
-          <View style={styles.tabContainer}>
-            <AddWarehouseProfileScreen
-              onBack={() => setWarehouseModule('admin')}
-              onSuccess={() => setWarehouseModule('admin')}
-            />
+            <BackPage>
+              <StaffFlow
+                scope={allWarehouses}
+                can={activeCan}
+                role="SUPER_ADMIN"
+                initialScreen="Staff"
+                onBack={() => setWarehouseModule('admin')}
+              />
+            </BackPage>
           </View>
         </SafeAreaView>
       );
@@ -960,36 +1041,37 @@ export function SuperAdminDashboardScreen({
       <SafeAreaView style={styles.container}>
         <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
         <View style={styles.tabContainer}>
-          <AdminOperationsOverviewScreen
-            initialViewMode="warehouses"
-            can={activeCan}
-            onBack={() => setActiveTab('Overview')}
-            onPlusAction={() => setWarehouseModule('add_profile')}
-            onNavigateToStockLedger={(whId) => {
-              setInventoryScope(whId ? { warehouseId: whId } : allWarehouses);
-              setInventoryInitialScreen('M3S07');
-              setWarehouseModule('inventory');
-            }}
-            onNavigateToStockVerification={(whId) => {
-              setInventoryScope(whId ? { warehouseId: whId } : allWarehouses);
-              setInventoryInitialScreen('M3S10');
-              setWarehouseModule('inventory');
-            }}
-            onNavigateToTransfers={() => {
-              setWarehouseModule('transfers');
-            }}
-            onSelectWarehouse={(whId) => {
-              setInventoryScope(whId ? { warehouseId: whId } : allWarehouses);
-              setInventoryInitialScreen('M3S01');
-              setWarehouseModule('inventory');
-            }}
-            onExportReports={() => {
-              setActiveSubScreen('reports_main');
-            }}
-            onNotifications={() => {
-              setActiveSubScreen('notifications');
-            }}
-          />
+          <BackPage>
+            <AdminOperationsOverviewScreen
+              initialViewMode="warehouses"
+              can={activeCan}
+              onBack={() => setActiveTab('Overview')}
+              onNavigateToStockLedger={(whId) => {
+                setInventoryScope(whId ? { warehouseId: whId } : allWarehouses);
+                setInventoryInitialScreen('M3S07');
+                setWarehouseModule('inventory');
+              }}
+              onNavigateToStockVerification={(whId) => {
+                setInventoryScope(whId ? { warehouseId: whId } : allWarehouses);
+                setInventoryInitialScreen('M3S10');
+                setWarehouseModule('inventory');
+              }}
+              onNavigateToTransfers={() => {
+                setWarehouseModule('transfers');
+              }}
+              onSelectWarehouse={(whId) => {
+                setInventoryScope(whId ? { warehouseId: whId } : allWarehouses);
+                setInventoryInitialScreen('M3S01');
+                setWarehouseModule('inventory');
+              }}
+              onExportReports={() => {
+                setActiveSubScreen('reports_main');
+              }}
+              onNotifications={() => {
+                setActiveSubScreen('notifications');
+              }}
+            />
+          </BackPage>
         </View>
         {warehouseModule === 'admin' ? renderBottomTabBar(activeTab, handleSelectTab) : null}
       </SafeAreaView>
@@ -1002,16 +1084,17 @@ export function SuperAdminDashboardScreen({
       <SafeAreaView style={styles.container}>
         <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
         <View style={styles.tabContainer}>
-          <FinanceManagementFlow
-            role="SUPER_ADMIN"
-            can={adminCan}
-            showBackButton={true}
-            onBack={() => setActiveTab('Overview')}
-            onTabChange={(tab) => {
-              setActiveTab(tab as any);
-            }}
-            onSubScreenChange={setFinanceSubScreen}
-          />
+          <BackPage>
+            <FinanceManagementFlow
+              can={adminCan}
+              showBackButton={true}
+              onBack={() => setActiveTab('Overview')}
+              onTabChange={(tab) => {
+                setActiveTab(tab as any);
+              }}
+              onSubScreenChange={setFinanceSubScreen}
+            />
+          </BackPage>
         </View>
         {financeSubScreen === 'overview' ? renderBottomTabBar(activeTab, handleSelectTab) : null}
       </SafeAreaView>
@@ -1024,30 +1107,32 @@ export function SuperAdminDashboardScreen({
       <SafeAreaView style={styles.container}>
         <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
         <View style={styles.tabContainer}>
-          <SuperAdminMoreScreen
-            can={adminCan}
-            onBack={() => setActiveTab('Overview')}
-            onNavigateProduce={() => setActiveSubScreen('produce_control')}
-            onNavigateAudit={() => setActiveSubScreen('audit_management')}
-            {...(onNavigate ? { onNavigateInputsPest: () => setActiveSubScreen('inputs_pest') } : {})}
-            onNavigateMarketPricing={() => setActiveSubScreen('pricing_flow')}
-            onNavigatePurchases={() => setActiveSubScreen('purchase_orders')}
-            onNavigateAllocation={() => setActiveSubScreen('allocation')}
-            onNavigateSalesOrders={() => setActiveSubScreen('orders')}
-            onNavigateCustomers={() => setActiveSubScreen('customers')}
-            onNavigateStaff={() => setActiveSubScreen('staff')}
-            onNavigateAdminAccounts={() => setActiveSubScreen('manage_admins')}
-            {...(onNavigate ? { onNavigateCommunity: () => setActiveSubScreen('community') } : {})}
-            {...(onNavigate ? { onNavigateZoneManagement: () => setActiveSubScreen('zone_management') } : {})}
-            onNavigateNotifications={() => setActiveSubScreen('notifications')}
-            onNavigateReports={() => setActiveSubScreen('reports')}
-            onNavigateSettings={() => {
-              setProfileInitialScreen('Settings');
-              setActiveSubScreen('settings');
-            }}
-            onLogout={onSignOut}
-            onSwitchDashboard={() => setActiveSubScreen('switch_dashboard')}
-          />
+          <BackPage>
+            <SuperAdminMoreScreen
+              can={adminCan}
+              onBack={() => setActiveTab('Overview')}
+              onNavigateProduce={() => setActiveSubScreen('produce_control')}
+              onNavigateAudit={() => setActiveSubScreen('audit_management')}
+              {...(onNavigate ? { onNavigateInputsPest: () => setActiveSubScreen('inputs_pest') } : {})}
+              onNavigateMarketPricing={() => setActiveSubScreen('pricing_flow')}
+              onNavigatePurchases={() => setActiveSubScreen('purchase_orders')}
+              onNavigateAllocation={() => setActiveSubScreen('allocation')}
+              onNavigateSalesOrders={() => setActiveSubScreen('orders')}
+              onNavigateCustomers={() => setActiveSubScreen('customers')}
+              onNavigateStaff={() => setActiveSubScreen('staff')}
+              onNavigateAdminAccounts={() => setActiveSubScreen('manage_admins')}
+              {...(onNavigate ? { onNavigateCommunity: () => setActiveSubScreen('community') } : {})}
+              {...(onNavigate ? { onNavigateZoneManagement: () => setActiveSubScreen('zone_management') } : {})}
+              onNavigateNotifications={() => setActiveSubScreen('notifications')}
+              onNavigateReports={() => setActiveSubScreen('reports')}
+              onNavigateSettings={() => {
+                setProfileInitialScreen('Settings');
+                setActiveSubScreen('settings');
+              }}
+              onLogout={onSignOut}
+              onSwitchDashboard={() => setActiveSubScreen('switch_dashboard')}
+            />
+          </BackPage>
         </View>
         {renderBottomTabBar(activeTab, handleSelectTab)}
       </SafeAreaView>

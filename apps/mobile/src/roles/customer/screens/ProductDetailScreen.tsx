@@ -24,7 +24,8 @@ import Svg, { Path, Circle } from 'react-native-svg';
 import { ApiError } from '../../../shell/api/client';
 import { t, type TranslationKey } from '../../../i18n/customer';
 import { gradeLabel, useProductDetail, useProductReviews, type Product, type ProductVariant, type SellableGrade } from '../api/catalog';
-import { useAddToCart } from '../api/cart';
+import { useAddToCart, type Cart } from '../api/cart';
+import { checkoutDraftStore } from '../state/checkoutDraft';
 import { useToggleWishlist, useWishlistKeys } from '../api/wishlist';
 import { mapProblem } from '../api/problem';
 import { canStepDown, canStepUp, clampKg, formatKg, formatRupees, multiplyMoney, qtyToGrams, stepKg } from '../utils/money';
@@ -142,16 +143,15 @@ export function ProductDetailScreen({ productId, grade: initialGrade, onGoBack, 
     }
   };
 
-  const addCurrent = async (): Promise<boolean> => {
-    if (!product || !selectedGrade) return false;
+  const addCurrent = async (): Promise<Cart | null> => {
+    if (!product || !selectedGrade) return null;
     try {
-      await addToCart.mutateAsync({ productId: product.id, grade: selectedGrade, qtyKg: qty });
-      return true;
+      return await addToCart.mutateAsync({ productId: product.id, grade: selectedGrade, qtyKg: qty });
     } catch (err) {
       const p = mapProblem(err);
       if (!p.silent) setMessage(p.message);
       if (err instanceof ApiError && err.status === 404) void detail.refetch();
-      return false;
+      return null;
     }
   };
 
@@ -165,9 +165,15 @@ export function ProductDetailScreen({ productId, grade: initialGrade, onGoBack, 
   const handleBuyNow = async () => {
     setBusy('buy');
     setMessage(null);
-    const ok = await addCurrent();
+    const cart = await addCurrent();
     setBusy(null);
-    if (ok) onNavigate?.('Checkout');
+    if (cart) {
+      const existing = checkoutDraftStore.get().draft;
+      if (cart.warehouseId && (!existing || existing.warehouseId !== cart.warehouseId)) {
+        checkoutDraftStore.setDraft({ fulfillmentType: 'WAREHOUSE_PICKUP', warehouseId: cart.warehouseId });
+      }
+      onNavigate?.('Checkout');
+    }
   };
 
   const topBar = (

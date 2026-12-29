@@ -7,11 +7,14 @@ import {
   View,
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { t } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import { adminColors, adminSpacing, adminType } from '../../theme';
 import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
+import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { categoryScoreRows, dayOnly, orDash, statusLabel } from './auditDetailsRecordsFormat';
+import { useAuditDetail } from './useAuditsData';
 import {
   AUDIT_REPORT_PREVIEW_KEY,
   AUDIT_REPORT_PREVIEW_KEYS,
@@ -41,7 +44,6 @@ export interface AuditDetailRecordScreenProps {
   date?: string;
   auditor?: string;
   type?: string;
-  score?: string;
   /** A FarmerAuditHistoryScreen row: its `id` is the COMPLETED audit's id, which the report Preview fetches. */
   record?: any;
   /** The signed-in admin's permission check; the report Preview needs audit.report.generate. Omitted: the server decides. */
@@ -79,39 +81,13 @@ function CheckmarkIcon() {
   );
 }
 
-function PhotoMockIcon() {
-  return (
-    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-      <Rect x="3" y="3" width="18" height="18" rx="3" stroke="#8E3314" strokeWidth="1.8" />
-      <Circle cx="8.5" cy="8.5" r="1.5" fill="#8E3314" />
-      <Path
-        d="M21 15l-5-5L5 21"
-        stroke="#8E3314"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-const CRITERIA_BREAKDOWN = [
-  { name: 'Soil Nutrition & Organic Matter', score: 8, max: 10, note: 'Optimal humus layer, pH 6.8' },
-  { name: 'Water Preservation & Irrigation', score: 7, max: 10, note: 'Micro-drip lines in 95% working order' },
-  { name: 'Pest & Biocontrol Practices', score: 8, max: 10, note: 'Zero synthetic residues detected' },
-  { name: 'Crop Biodiversity & Cover', score: 7, max: 10, note: 'Legume border crops maintained' },
-  { name: 'Field Record Book Keeping', score: 8, max: 10, note: 'Digital harvest dates accurately synced' },
-  { name: 'Prior Year Compliance History', score: 8, max: 10, note: 'No pending corrective notices' },
-];
-
 export function AuditDetailRecordScreen({
-  farmerName = '—',
-  farmId = '—',
-  quarterTitle = 'Q2 2026 Audit — 754/1000',
-  date = 'Jun 10, 2026',
-  auditor = 'AgriCert Co.',
-  type = 'External',
-  score = '754 / 1000',
+  farmerName = ADMIN_NO_VALUE,
+  farmId = ADMIN_NO_VALUE,
+  quarterTitle = ADMIN_NO_VALUE,
+  date = ADMIN_NO_VALUE,
+  auditor = ADMIN_NO_VALUE,
+  type = ADMIN_NO_VALUE,
   record,
   can,
   onBack,
@@ -127,6 +103,14 @@ export function AuditDetailRecordScreen({
     typeof recordId === 'string' ? recordId : undefined,
     can ? can('audit.report.generate') : true,
   );
+  // The stored audit behind the row: its zone, status, total and category scores.
+  const detail = useAuditDetail(typeof recordId === 'string' && can?.('audit.view') === true ? recordId : undefined);
+  const audit = detail.data;
+  const scoreRows = categoryScoreRows(audit);
+  const totalText =
+    typeof audit?.totalScore === 'number'
+      ? t('farmerDetail.rating.categoryScore', { score: audit.totalScore, max: audit.maxScore })
+      : ADMIN_NO_VALUE;
   const preview = useAdminDocumentPreview();
   const reportTitle = t(AUDIT_REPORT_PREVIEW_KEYS.title);
 
@@ -168,11 +152,11 @@ export function AuditDetailRecordScreen({
           <View style={styles.cardHeader}>
             <View>
               <Text style={styles.farmerName}>{farmerName}</Text>
-              <Text style={styles.farmId}>Farm {farmId} · Zone A</Text>
+              <Text style={styles.farmId}>Farm {farmId} · {orDash(audit?.zoneName)}</Text>
             </View>
             <View style={styles.badgePass}>
-              <CheckmarkIcon />
-              <Text style={styles.badgePassText}>Verified</Text>
+              {audit?.status === 'COMPLETED' ? <CheckmarkIcon /> : null}
+              <Text style={styles.badgePassText}>{statusLabel(audit?.status)}</Text>
             </View>
           </View>
 
@@ -181,11 +165,11 @@ export function AuditDetailRecordScreen({
           <View style={styles.metaGrid}>
             <View style={styles.metaCell}>
               <Text style={styles.metaKey}>Evaluation Date</Text>
-              <Text style={styles.metaVal}>{date}</Text>
+              <Text style={styles.metaVal}>{audit?.completedAt ? dayOnly(audit.completedAt) : date}</Text>
             </View>
             <View style={styles.metaCell}>
               <Text style={styles.metaKey}>Audit Category</Text>
-              <Text style={styles.metaVal}>{type} Certified</Text>
+              <Text style={styles.metaVal}>{type}</Text>
             </View>
             <View style={styles.metaCell}>
               <Text style={styles.metaKey}>Inspector Name</Text>
@@ -193,7 +177,7 @@ export function AuditDetailRecordScreen({
             </View>
             <View style={styles.metaCell}>
               <Text style={styles.metaKey}>Overall Result</Text>
-              <Text style={[styles.metaVal, { color: PALETTE.greenText }]}>{score}</Text>
+              <Text style={[styles.metaVal, { color: PALETTE.greenText }]}>{totalText}</Text>
             </View>
           </View>
         </View>
@@ -201,15 +185,21 @@ export function AuditDetailRecordScreen({
         {/* Category Breakdown */}
         <Text style={styles.sectionTitle}>Category Score Breakdown</Text>
         <View style={styles.criteriaCard}>
-          {CRITERIA_BREAKDOWN.map((item, idx) => {
-            const pct = (item.score / item.max) * 100;
-            const isLast = idx === CRITERIA_BREAKDOWN.length - 1;
+          {scoreRows.length === 0 ? (
+            <Text style={[styles.criterionNote, styles.criterionItem]}>
+              {t(detail.isError ? 'moduleWiring.audit.scoresFailed' : 'moduleWiring.audit.noScores')}
+            </Text>
+          ) : null}
+          {scoreRows.map((item, idx) => {
+            const raw = audit?.categoryScores[idx];
+            const pct = typeof raw?.score === 'number' && raw.maxScore > 0 ? (raw.score / raw.maxScore) * 100 : 0;
+            const isLast = idx === scoreRows.length - 1;
 
             return (
-              <View key={item.name} style={[styles.criterionItem, !isLast && styles.criterionBorder]}>
+              <View key={item.id} style={[styles.criterionItem, !isLast && styles.criterionBorder]}>
                 <View style={styles.criterionHeader}>
-                  <Text style={styles.criterionName}>{item.name}</Text>
-                  <Text style={styles.criterionScore}>{item.score} / {item.max}</Text>
+                  <Text style={styles.criterionName}>{item.label}</Text>
+                  <Text style={styles.criterionScore}>{item.score}</Text>
                 </View>
 
                 {/* Progress bar */}
@@ -217,30 +207,15 @@ export function AuditDetailRecordScreen({
                   <View style={[styles.progressBar, { width: `${pct}%` }]} />
                 </View>
 
-                <Text style={styles.criterionNote}>Remark: {item.note}</Text>
+                <Text style={styles.criterionNote}>{t('moduleWiring.audit.remark', { remark: item.remarks })}</Text>
               </View>
             );
           })}
         </View>
 
-        {/* Photographic Evidence Section */}
+        {/* Audits store no photos (docs/openapi.yaml AuditDetail), so the section says so. */}
         <Text style={styles.sectionTitle}>Inspector Field Attachments</Text>
-        <View style={styles.photosRow}>
-          <View style={styles.photoCard}>
-            <View style={styles.photoPlaceholder}>
-              <PhotoMockIcon />
-            </View>
-            <Text style={styles.photoCaption}>Plot A - Soil Profile</Text>
-            <Text style={styles.photoDate}>Captured {date}</Text>
-          </View>
-          <View style={styles.photoCard}>
-            <View style={styles.photoPlaceholder}>
-              <PhotoMockIcon />
-            </View>
-            <Text style={styles.photoCaption}>Drip Line Pressure Check</Text>
-            <Text style={styles.photoDate}>Captured {date}</Text>
-          </View>
-        </View>
+        <Text style={styles.criterionNote}>{t('moduleWiring.audit.noPhotos')}</Text>
 
         <View style={{ height: 16 }} />
 
@@ -448,38 +423,6 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
   },
 
-  // Photos
-  photosRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 20,
-  },
-  photoCard: {
-    flex: 1,
-    backgroundColor: PALETTE.cardBg,
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: PALETTE.border,
-  },
-  photoPlaceholder: {
-    height: 80,
-    backgroundColor: '#FAF0EB',
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
-  },
-  photoCaption: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: PALETTE.ink,
-  },
-  photoDate: {
-    fontSize: 10.5,
-    color: PALETTE.labelMuted,
-    marginTop: 2,
-  },
 
   // CTA
   exportBtn: {

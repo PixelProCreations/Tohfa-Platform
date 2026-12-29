@@ -29,10 +29,21 @@ vi.mock('react-native', () => ({
   View: 'View',
 }));
 
-vi.mock('@tohfa/mobile-ui', () => ({
-  SafeAreaView: 'SafeAreaView',
-  ScreenStatusBar: 'ScreenStatusBar',
-}));
+vi.mock('@tohfa/mobile-ui', async () => {
+  const { createElement } = await import('react');
+  return {
+    SafeAreaView: 'SafeAreaView',
+    ScreenStatusBar: 'ScreenStatusBar',
+    // AsyncStates builds its theme and its empty state from these.
+    buildThemeForRole: () => ({}),
+    ThemeProvider: ({ children }: { children?: unknown }) => children,
+    EmptyState: ({ title }: { title?: string }) => createElement('Text', null, title),
+    SkeletonScreen: 'ActivityIndicator',
+    DocumentPreviewButton: 'DocumentPreviewButton',
+    Icon: 'Icon',
+    useDocumentPreview: () => ({ open: vi.fn(), openingKey: null, viewer: null }),
+  };
+});
 
 vi.mock('react-native-svg', () => ({
   default: 'Svg',
@@ -295,7 +306,7 @@ describe('AuditReportsTierConfigScreen', () => {
 });
 
 describe('AuditReportHistoryScreen', () => {
-  it('renders report history cards with em-dash values and filter modal', () => {
+  it('BR-336: says there is no report history, because the API lists none', () => {
     const can = makeCan(['audit.view']);
     let tree!: renderer.ReactTestRenderer;
     act(() => {
@@ -309,8 +320,8 @@ describe('AuditReportHistoryScreen', () => {
       .map((t) => [t.props.children].flat().join(''));
 
     expect(texts).toContain('Report History');
-    expect(texts).toContain('Audit Summary Report');
-    expect(texts).toContain('Generated —');
+    expect(texts).toContain('No report history');
+    expect(texts).not.toContain('Audit Summary Report');
   });
 });
 
