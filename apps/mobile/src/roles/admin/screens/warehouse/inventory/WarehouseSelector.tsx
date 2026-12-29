@@ -47,9 +47,11 @@ export interface WarehouseSelectorProps {
   /** Selected warehouseId; undefined = all warehouses. */
   selectedId: string | undefined;
   onSelect: (warehouseId: string | undefined) => void;
+  /** Draws the button that opens the list; the header pill when absent. */
+  renderTrigger?: ((open: () => void, selectedName: string) => React.ReactNode) | undefined;
 }
 
-export function WarehouseSelector({ scope, options = [], selectedId, onSelect }: WarehouseSelectorProps) {
+export function WarehouseSelector({ scope, options = [], selectedId, onSelect, renderTrigger }: WarehouseSelectorProps) {
   if (scope.warehouseId !== undefined) return null;
   const [showModal, setShowModal] = useState(false);
 
@@ -60,17 +62,21 @@ export function WarehouseSelector({ scope, options = [], selectedId, onSelect }:
 
   return (
     <>
-      <TouchableOpacity
-        style={styles.dropdownBtn}
-        activeOpacity={0.8}
-        onPress={() => setShowModal(true)}
-      >
-        <BuildingWarehouseIcon color={adminColors.onBrand} />
-        <Text style={styles.dropdownBtnText}>
-          {selectedId ? selectedName : 'All Warehouses'}
-        </Text>
-        <ChevronDownSmallIcon />
-      </TouchableOpacity>
+      {renderTrigger !== undefined ? (
+        renderTrigger(() => setShowModal(true), selectedName)
+      ) : (
+        <TouchableOpacity
+          style={styles.dropdownBtn}
+          activeOpacity={0.8}
+          onPress={() => setShowModal(true)}
+        >
+          <BuildingWarehouseIcon color={adminColors.onBrand} />
+          <Text style={styles.dropdownBtnText}>
+            {selectedId ? selectedName : 'All Warehouses'}
+          </Text>
+          <ChevronDownSmallIcon />
+        </TouchableOpacity>
+      )}
 
       <Modal
         visible={showModal}

@@ -135,6 +135,7 @@ import {
   adminPhaseSubtitle,
   adminWeatherDisplay,
 } from './superAdminHomeFigures';
+import { BackPage } from '../warehouse/BackPage';
 
 // ─── Design Tokens (TOHFA Admin App Design System) ───────────────────────────
 const PALETTE = {
@@ -339,7 +340,8 @@ interface SubWarehouseAdminDashboardScreenProps {
   /** docs/rbac.json permission check for the signed-in admin (roles/admin/permissions/can.ts). */
   can: PermissionCheck;
   onSignOut: () => void;
-  onNavigate?: (screen: string, params?: any) => void;
+  /** `fromTab` is the tab the page was opened from, so the host can return to it. */
+  onNavigate?: (screen: string, params: any, fromTab: SubWHTab) => void;
   onBack?: () => void;
   initialShowOrders?: boolean;
   initialOrdersScreen?: string;
@@ -1004,7 +1006,7 @@ export function SubWarehouseAdminDashboardScreen({
   scope,
   can,
   onSignOut,
-  onNavigate,
+  onNavigate: onNavigateOut,
   onBack,
   initialShowOrders = false,
   initialOrdersScreen = 'M5S01',
@@ -1030,6 +1032,10 @@ export function SubWarehouseAdminDashboardScreen({
     }
   }, [initialShowRecentActivity, can]);
   const [activeTab, setActiveTab] = useState<SubWHTab>(initialTab || 'Home');
+  const onNavigate =
+    onNavigateOut === undefined
+      ? undefined
+      : (screen: string, params?: any) => onNavigateOut(screen, params, activeTab);
   // Farmers Management (Module 1), opened from the Home "Farmers" tile; the More row opens it inside MoreScreen.
   const [showFarmersFlow, setShowFarmersFlow] = useState(false);
   // The Receiving tab: ReceivingFlow (dashboard, shipments, search & filters,
@@ -1292,35 +1298,39 @@ export function SubWarehouseAdminDashboardScreen({
 
   if (showFarmersFlow && canOpenFarmers(can)) {
     return (
-      <FarmerManagementFlow
-        can={can}
-        role="SUB_WH_ADMIN"
-        userScope={scope.warehouseId ? { warehouseId: scope.warehouseId } : undefined}
-        onBack={() => setShowFarmersFlow(false)}
-      />
+      <BackPage>
+        <FarmerManagementFlow
+          can={can}
+          role="SUB_WH_ADMIN"
+          userScope={scope.warehouseId ? { warehouseId: scope.warehouseId } : undefined}
+          onBack={() => setShowFarmersFlow(false)}
+        />
+      </BackPage>
     );
   }
 
   if (taskOrderNo !== null) {
     // Order detail of a HomeFlow order task; back returns to the task list.
     return (
-      <OrdersModule
-        scope={scope}
-        can={can}
-        initialScreen="M5S04"
-        initialParams={{ orderId: taskOrderNo }}
-        onBack={() => setTaskOrderNo(null)}
-        onTabChange={(tab) => {
-          setTaskOrderNo(null);
-          setHomeEntry(null);
-          setActiveTab(tab);
-        }}
-        onNavigateToOperationalIssues={isAreaAvailable('operationalIssues', can) ? () => {
-          setTaskOrderNo(null);
-          setHomeEntry(null);
-          setStorageEntry({ screen: 'OperationalIssues' });
-        } : undefined}
-      />
+      <BackPage>
+        <OrdersModule
+          scope={scope}
+          can={can}
+          initialScreen="M5S04"
+          initialParams={{ orderId: taskOrderNo }}
+          onBack={() => setTaskOrderNo(null)}
+          onTabChange={(tab) => {
+            setTaskOrderNo(null);
+            setHomeEntry(null);
+            setActiveTab(tab);
+          }}
+          onNavigateToOperationalIssues={isAreaAvailable('operationalIssues', can) ? () => {
+            setTaskOrderNo(null);
+            setHomeEntry(null);
+            setStorageEntry({ screen: 'OperationalIssues' });
+          } : undefined}
+        />
+      </BackPage>
     );
   }
 
@@ -1329,73 +1339,77 @@ export function SubWarehouseAdminDashboardScreen({
       // The old SubWarehouseExpenseRecordScreen duplicated this record with an
       // 'Approve / Review' button; no rbac code grants expense approval, so the
       // shared read-only ExpenseDetailScreen is shown instead (FINAL_LIST #35).
-      <ExpenseDetailScreen scope={scope} can={can} onBack={() => setShowExpenseRecord(false)} />
+      <BackPage>
+        <ExpenseDetailScreen scope={scope} can={can} onBack={() => setShowExpenseRecord(false)} />
+      </BackPage>
     );
   }
 
   if (notificationsEntry !== null) {
     return (
-      <NotificationsFlow
-        scope={scope}
-        can={can}
-        initialScreen={notificationsEntry.screen}
-        initialParams={notificationsEntry.params}
-        onBack={() => setNotificationsEntry(null)}
-        onTabChange={(tab) => {
-          setNotificationsEntry(null);
-          if (tab === 'Receiving') {
-            setActiveTab('Receiving');
-            openReceiving();
-          } else if (tab === 'Inventory') {
-            setInventoryInitialScreen('M3S01');
-            setInventoryInitialParams(null);
-            setActiveTab('Inventory');
-          } else {
-            setActiveTab(tab);
-          }
-        }}
-        onOpenTarget={(target) => {
-          setNotificationsEntry(null);
-          setReturnToNotificationsOnBack(true);
-          if (target === 'ReviewReceiving') {
-            // The one-page review had no API: pick the order to receive instead.
-            setReturnToNotificationsOnBack(false);
-            openReceiving('Shipments');
-          } else if (target === 'Receiving') {
-            openReceiving();
-          } else if (target === 'Stock') {
-            setInventoryInitialScreen('M3S02');
-            setInventoryInitialParams(null);
-            setActiveTab('Inventory');
-          } else if (target === 'Orders') {
-            setOrdersInitialScreen('M5S01');
-            setShowOrdersModule(true);
-          } else if (target === 'Wallet') {
-            setShowWalletOperations(true);
-          } else {
-            openReturns('ReturnsIssues');
-          }
-        }}
-        onOpenAlertRecord={(alert) => {
-          // Coming back from the record reopens the alerts, not the list.
-          setNotificationsEntry({ screen: 'ApprovalAlerts' });
-          if (alert.record === 'ExpenseRecord') {
-            setShowExpenseRecord(true);
-          } else if (alert.record === 'GoodsReceipt') {
-            // The alert carries no receipt id: open the live Receiving History.
+      <BackPage>
+        <NotificationsFlow
+          scope={scope}
+          can={can}
+          initialScreen={notificationsEntry.screen}
+          initialParams={notificationsEntry.params}
+          onBack={() => setNotificationsEntry(null)}
+          onTabChange={(tab) => {
             setNotificationsEntry(null);
-            openReceiving('History');
-          } else if (alert.record === 'LowStock') {
+            if (tab === 'Receiving') {
+              setActiveTab('Receiving');
+              openReceiving();
+            } else if (tab === 'Inventory') {
+              setInventoryInitialScreen('M3S01');
+              setInventoryInitialParams(null);
+              setActiveTab('Inventory');
+            } else {
+              setActiveTab(tab);
+            }
+          }}
+          onOpenTarget={(target) => {
             setNotificationsEntry(null);
-            setInventoryInitialScreen('M3S09');
-            setInventoryInitialParams(null);
-            setActiveTab('Inventory');
-          } else if (alert.record === 'Transfer' && isAreaAvailable('interWarehouseTransfers', can)) {
-            // App.tsx opens the shared TransfersFlow on the Sub scope (incoming only).
-            onNavigate?.('InterWarehouseTransfer', { transferScope: 'sub' });
-          }
-        }}
-      />
+            setReturnToNotificationsOnBack(true);
+            if (target === 'ReviewReceiving') {
+              // The one-page review had no API: pick the order to receive instead.
+              setReturnToNotificationsOnBack(false);
+              openReceiving('Shipments');
+            } else if (target === 'Receiving') {
+              openReceiving();
+            } else if (target === 'Stock') {
+              setInventoryInitialScreen('M3S02');
+              setInventoryInitialParams(null);
+              setActiveTab('Inventory');
+            } else if (target === 'Orders') {
+              setOrdersInitialScreen('M5S01');
+              setShowOrdersModule(true);
+            } else if (target === 'Wallet') {
+              setShowWalletOperations(true);
+            } else {
+              openReturns('ReturnsIssues');
+            }
+          }}
+          onOpenAlertRecord={(alert) => {
+            // Coming back from the record reopens the alerts, not the list.
+            setNotificationsEntry({ screen: 'ApprovalAlerts' });
+            if (alert.record === 'ExpenseRecord') {
+              setShowExpenseRecord(true);
+            } else if (alert.record === 'GoodsReceipt') {
+              // The alert carries no receipt id: open the live Receiving History.
+              setNotificationsEntry(null);
+              openReceiving('History');
+            } else if (alert.record === 'LowStock') {
+              setNotificationsEntry(null);
+              setInventoryInitialScreen('M3S09');
+              setInventoryInitialParams(null);
+              setActiveTab('Inventory');
+            } else if (alert.record === 'Transfer' && isAreaAvailable('interWarehouseTransfers', can)) {
+              // App.tsx opens the shared TransfersFlow on the Sub scope (incoming only).
+              onNavigate?.('InterWarehouseTransfer', { transferScope: 'sub' });
+            }
+          }}
+        />
+      </BackPage>
     );
   }
 
@@ -1403,38 +1417,40 @@ export function SubWarehouseAdminDashboardScreen({
     // Shared HomeFlow (W4 dashboard part 2): Warehouse Snapshot and the task screens, scope-locked
     // to this warehouse. The order-detail early return above sits on top of it (taskOrderNo).
     return (
-      <HomeFlow
-        scope={scope}
-        can={can}
-        initialScreen={homeEntry.screen}
-        initialParams={homeEntry.params}
-        onBack={() => setHomeEntry(null)}
-        onTabChange={(tab) => {
-          setHomeEntry(null);
-          setActiveTab(tab);
-        }}
-        onOpenTarget={(target, ref) => {
-          if (target === 'OrderDetail') {
-            // Keep the flow open underneath: back from the order returns to the tasks.
-            setTaskOrderNo(ref ?? '');
-            return;
-          }
-          setHomeEntry(null);
-          if (target === 'Inventory') {
-            setInventoryInitialScreen('M3S01');
-            setInventoryInitialParams(null);
-            setActiveTab('Inventory');
-          } else if (target === 'ReceivingDashboard') {
-            openReceiving();
-          } else if (target === 'Orders') {
-            setOrdersInitialScreen('M5S01');
-            setOrdersInitialParams(null);
-            setShowOrdersModule(true);
-          } else if (target === 'Operations') {
-            setStorageEntry({ screen: 'Operations' });
-          }
-        }}
-      />
+      <BackPage>
+        <HomeFlow
+          scope={scope}
+          can={can}
+          initialScreen={homeEntry.screen}
+          initialParams={homeEntry.params}
+          onBack={() => setHomeEntry(null)}
+          onTabChange={(tab) => {
+            setHomeEntry(null);
+            setActiveTab(tab);
+          }}
+          onOpenTarget={(target, ref) => {
+            if (target === 'OrderDetail') {
+              // Keep the flow open underneath: back from the order returns to the tasks.
+              setTaskOrderNo(ref ?? '');
+              return;
+            }
+            setHomeEntry(null);
+            if (target === 'Inventory') {
+              setInventoryInitialScreen('M3S01');
+              setInventoryInitialParams(null);
+              setActiveTab('Inventory');
+            } else if (target === 'ReceivingDashboard') {
+              openReceiving();
+            } else if (target === 'Orders') {
+              setOrdersInitialScreen('M5S01');
+              setOrdersInitialParams(null);
+              setShowOrdersModule(true);
+            } else if (target === 'Operations') {
+              setStorageEntry({ screen: 'Operations' });
+            }
+          }}
+        />
+      </BackPage>
     );
   }
 
@@ -1448,23 +1464,25 @@ export function SubWarehouseAdminDashboardScreen({
     return (
       // Shared storage-ops location detail (W4, M4-S04), scope-locked to this
       // warehouse; View Stock needs inventory.batch.view (SUB own).
-      <StorageFlow
-        scope={scope}
-        can={can}
-        initialScreen="StorageLocationDetail"
-        initialParams={{ locationId: selectedStorageLocationId }}
-        onBack={() => {
-          // Back from detail → go back to Storage Info list
-          setSelectedStorageLocationId(null);
-          setShowStorageInfo(true);
-        }}
-        onViewStock={openStock}
-        onViewProductDetail={openStock}
-        onTabChange={(tab) => {
-          setSelectedStorageLocationId(null);
-          setActiveTab(tab);
-        }}
-      />
+      <BackPage>
+        <StorageFlow
+          scope={scope}
+          can={can}
+          initialScreen="StorageLocationDetail"
+          initialParams={{ locationId: selectedStorageLocationId }}
+          onBack={() => {
+            // Back from detail → go back to Storage Info list
+            setSelectedStorageLocationId(null);
+            setShowStorageInfo(true);
+          }}
+          onViewStock={openStock}
+          onViewProductDetail={openStock}
+          onTabChange={(tab) => {
+            setSelectedStorageLocationId(null);
+            setActiveTab(tab);
+          }}
+        />
+      </BackPage>
     );
   }
 
@@ -1472,24 +1490,26 @@ export function SubWarehouseAdminDashboardScreen({
     // Storage Information lives in the shared profile-settings area (W4 part B);
     // the location detail stays here (selectedStorageLocationId, above).
     return (
-      <ProfileFlow
-        scope={scope}
-        can={can}
-        initialScreen="StorageInfo"
-        onBack={() => {
-          // Back from Storage List → go back to Profile or Operations
-          setShowStorageInfo(false);
-          if (!showProfile) setStorageEntry({ screen: 'Operations' });
-        }}
-        onTabChange={(tab) => {
-          setShowStorageInfo(false);
-          setActiveTab(tab);
-        }}
-        onSelectStorageLocation={(id) => {
-          setShowStorageInfo(false);
-          setSelectedStorageLocationId(id);
-        }}
-      />
+      <BackPage>
+        <ProfileFlow
+          scope={scope}
+          can={can}
+          initialScreen="StorageInfo"
+          onBack={() => {
+            // Back from Storage List → go back to Profile or Operations
+            setShowStorageInfo(false);
+            if (!showProfile) setStorageEntry({ screen: 'Operations' });
+          }}
+          onTabChange={(tab) => {
+            setShowStorageInfo(false);
+            setActiveTab(tab);
+          }}
+          onSelectStorageLocation={(id) => {
+            setShowStorageInfo(false);
+            setSelectedStorageLocationId(id);
+          }}
+        />
+      </BackPage>
     );
   }
 
@@ -1547,204 +1567,220 @@ export function SubWarehouseAdminDashboardScreen({
       // Shared storage-ops flow (W4, M4 parts A and B), scope-locked to this warehouse:
       // the Warehouse Operations hub, capacity, activity and operational issues.
       // Capacity is view-only (SUB has no warehouse.capacity.set, so no Manage Capacity Limits).
-      <StorageFlow
-        scope={scope}
-        can={can}
-        initialScreen={storageEntry.screen}
-        initialParams={storageEntry.params}
-        onBack={() => {
-          // Back from the hub (or an entry opened from Home) closes the flow; a
-          // module opened directly returns to the hub, as the old screens did.
-          const close = storageEntry.closeOnBack === true || storageEntry.screen === 'Operations';
-          setStorageEntry(close ? null : { screen: 'Operations' });
-        }}
-        onOpenNotifications={() => {
-          setStorageEntry(null);
-          if (onNavigate) {
-            onNavigate('SubWarehouseNotifications');
-          } else {
-            setShowNotifications(true);
-          }
-        }}
-        onOpenModule={(module) => {
-          // Activity records / Today tiles owned by modules outside storage-ops.
-          setStorageEntry(null);
-          openModule(module);
-        }}
-        onTabChange={(tab) => {
-          setStorageEntry(null);
-          setActiveTab(tab);
-        }}
-        onViewStock={() => {
-          setStorageEntry(null);
-          setSelectedStorageLocationId(null);
-          setShowStorageInfo(false);
-          setInventoryInitialScreen('M3S02');
-          setActiveTab('Inventory');
-        }}
-        onViewProductDetail={() => {
-          setStorageEntry(null);
-          setSelectedStorageLocationId(null);
-          setShowStorageInfo(false);
-          setInventoryInitialScreen('M3S02');
-          setActiveTab('Inventory');
-        }}
-      />
+      <BackPage>
+        <StorageFlow
+          scope={scope}
+          can={can}
+          initialScreen={storageEntry.screen}
+          initialParams={storageEntry.params}
+          onBack={() => {
+            // Back from the hub (or an entry opened from Home) closes the flow; a
+            // module opened directly returns to the hub, as the old screens did.
+            const close = storageEntry.closeOnBack === true || storageEntry.screen === 'Operations';
+            setStorageEntry(close ? null : { screen: 'Operations' });
+          }}
+          onOpenNotifications={() => {
+            setStorageEntry(null);
+            if (onNavigate) {
+              onNavigate('SubWarehouseNotifications');
+            } else {
+              setShowNotifications(true);
+            }
+          }}
+          onOpenModule={(module) => {
+            // Activity records / Today tiles owned by modules outside storage-ops.
+            setStorageEntry(null);
+            openModule(module);
+          }}
+          onTabChange={(tab) => {
+            setStorageEntry(null);
+            setActiveTab(tab);
+          }}
+          onViewStock={() => {
+            setStorageEntry(null);
+            setSelectedStorageLocationId(null);
+            setShowStorageInfo(false);
+            setInventoryInitialScreen('M3S02');
+            setActiveTab('Inventory');
+          }}
+          onViewProductDetail={() => {
+            setStorageEntry(null);
+            setSelectedStorageLocationId(null);
+            setShowStorageInfo(false);
+            setInventoryInitialScreen('M3S02');
+            setActiveTab('Inventory');
+          }}
+        />
+      </BackPage>
     );
   }
 
   if (showTodayOverview) {
     return (
-      <SubWarehouseTodayOverviewView
-        onBack={() => setShowTodayOverview(false)}
-        onOpenReceiving={() => {
-          setShowTodayOverview(false);
-          openReceiving();
-        }}
-        onOpenOrders={() => {
-          setShowTodayOverview(false);
-          setShowOrdersModule(true);
-        }}
-        onOpenInventory={() => {
-          setShowTodayOverview(false);
-          setInventoryInitialScreen('M3S01');
-          setActiveTab('Inventory');
-        }}
-        onOpenSales={() => {
-          setShowTodayOverview(false);
-          setShowSalesScreen(true);
-        }}
-        onOpenCash={() => {
-          setShowTodayOverview(false);
-          setShowCashTopUp(true);
-        }}
-        taskCounts={taskSummary === undefined ? undefined : taskCounts}
-        warehouseId={scope.warehouseId}
-        salesRevenueText={salesRevenueText}
-        salesTxnCountText={salesTxnCountText}
-        cashTopUpText={cashTopUpText}
-        warehouseLabel={warehouseLabel}
-      />
+      <BackPage>
+        <SubWarehouseTodayOverviewView
+          onBack={() => setShowTodayOverview(false)}
+          onOpenReceiving={() => {
+            setShowTodayOverview(false);
+            openReceiving();
+          }}
+          onOpenOrders={() => {
+            setShowTodayOverview(false);
+            setShowOrdersModule(true);
+          }}
+          onOpenInventory={() => {
+            setShowTodayOverview(false);
+            setInventoryInitialScreen('M3S01');
+            setActiveTab('Inventory');
+          }}
+          onOpenSales={() => {
+            setShowTodayOverview(false);
+            setShowSalesScreen(true);
+          }}
+          onOpenCash={() => {
+            setShowTodayOverview(false);
+            setShowCashTopUp(true);
+          }}
+          taskCounts={taskSummary === undefined ? undefined : taskCounts}
+          warehouseId={scope.warehouseId}
+          salesRevenueText={salesRevenueText}
+          salesTxnCountText={salesTxnCountText}
+          cashTopUpText={cashTopUpText}
+          warehouseLabel={warehouseLabel}
+        />
+      </BackPage>
     );
   }
 
   if (showRecentActivity) {
     return (
-      <SubWarehouseRecentActivityView
-        warehouseId={scope.warehouseId}
-        onBack={() => setShowRecentActivity(false)}
-      />
+      <BackPage>
+        <SubWarehouseRecentActivityView
+          warehouseId={scope.warehouseId}
+          onBack={() => setShowRecentActivity(false)}
+        />
+      </BackPage>
     );
   }
 
   if (showProfile) {
     return (
-      <ProfileFlow
-        scope={scope}
-        can={can}
-        initialScreen={profileInitialScreen}
-        onBack={() => setShowProfile(false)}
-        onLogout={onSignOut}
-        onTabChange={(tab) => {
-          setShowProfile(false);
-          setActiveTab(tab);
-        }}
-        onSelectStorageLocation={(id) => {
-          setShowProfile(false);
-          setSelectedStorageLocationId(id);
-        }}
-      />
+      <BackPage>
+        <ProfileFlow
+          scope={scope}
+          can={can}
+          initialScreen={profileInitialScreen}
+          onBack={() => setShowProfile(false)}
+          onLogout={onSignOut}
+          onTabChange={(tab) => {
+            setShowProfile(false);
+            setActiveTab(tab);
+          }}
+          onSelectStorageLocation={(id) => {
+            setShowProfile(false);
+            setSelectedStorageLocationId(id);
+          }}
+        />
+      </BackPage>
     );
   }
 
   if (showAdminAccounts) {
     return (
-      <AdminAccountsFlow
-        can={can}
-        onBack={() => {
-          setShowAdminAccounts(false);
-          setActiveTab('More');
-        }}
-        initialScreen="directory"
-      />
+      <BackPage>
+        <AdminAccountsFlow
+          can={can}
+          onBack={() => {
+            setShowAdminAccounts(false);
+            setActiveTab('More');
+          }}
+          initialScreen="directory"
+        />
+      </BackPage>
     );
   }
 
   if (showReportsScreen) {
     return (
-      <ReportsScreen
-        scope={scope}
-        can={can}
-        canExport={can('report.export.file')}
-        onBack={() => {
-          setShowReportsScreen(false);
-          setActiveTab('More');
-        }}
-        onTabChange={(tab) => {
-          setShowReportsScreen(false);
-          setActiveTab(tab);
-        }}
-        onNavigateToNotifications={() => {
-          setShowReportsScreen(false);
-          if (onNavigate) {
-            onNavigate('SubWarehouseNotifications');
-          } else {
-            setShowNotifications(true);
-          }
-        }}
-      />
+      <BackPage>
+        <ReportsScreen
+          scope={scope}
+          can={can}
+          canExport={can('report.export.file')}
+          onBack={() => {
+            setShowReportsScreen(false);
+            setActiveTab('More');
+          }}
+          onTabChange={(tab) => {
+            setShowReportsScreen(false);
+            setActiveTab(tab);
+          }}
+          onNavigateToNotifications={() => {
+            setShowReportsScreen(false);
+            if (onNavigate) {
+              onNavigate('SubWarehouseNotifications');
+            } else {
+              setShowNotifications(true);
+            }
+          }}
+        />
+      </BackPage>
     );
   }
 
   if (showSalesScreen) {
     return (
       // The shared direct sales flow (admin/screens/warehouse/sales-direct).
-      <SalesFlow
-        scope={scope}
-        can={can}
-        onBack={() => {
-          setShowSalesScreen(false);
-          setActiveTab('More');
-        }}
-        onTabChange={(tab) => {
-          setShowSalesScreen(false);
-          setActiveTab(tab);
-        }}
-        onNavigateToNotifications={() => {
-          setShowSalesScreen(false);
-          if (onNavigate) {
-            onNavigate('SubWarehouseNotifications');
-          } else {
-            setShowNotifications(true);
+      <BackPage>
+        <SalesFlow
+          scope={scope}
+          can={can}
+          onBack={() => {
+            setShowSalesScreen(false);
+            setActiveTab('More');
+          }}
+          onTabChange={(tab) => {
+            setShowSalesScreen(false);
+            setActiveTab(tab);
+          }}
+          onNavigateToNotifications={() => {
+            setShowSalesScreen(false);
+            if (onNavigate) {
+              onNavigate('SubWarehouseNotifications');
+            } else {
+              setShowNotifications(true);
+            }
+          }}
+          onNavigateToNeedsAttention={
+            onNavigate
+              ? (category) => {
+                  setShowSalesScreen(false);
+                  onNavigate('SubWarehouseNeedsAttention', category ? { category } : undefined);
+                }
+              : undefined
           }
-        }}
-        onNavigateToNeedsAttention={
-          onNavigate
-            ? (category) => {
-                setShowSalesScreen(false);
-                onNavigate('SubWarehouseNeedsAttention', category ? { category } : undefined);
-              }
-            : undefined
-        }
-      />
+        />
+      </BackPage>
     );
   }
 
   if (showCashTopUp) {
     // Cash top-up wizard of the shared wallet flow (admin/screens/warehouse/wallet-cashtopup).
     return (
-      <WalletFlow
-        scope={scope}
-        can={can}
-        initialScreen="CashTopUp"
-        // No customer is preselected from Home (the old selectedCustomer was never set).
-        initialParams={walletParamsForCustomer(undefined)}
-        onBack={() => setShowCashTopUp(false)}
-        onTabChange={(tab) => {
-          setShowCashTopUp(false);
-          setActiveTab(tab);
-        }}
-      />
+      <BackPage>
+        <WalletFlow
+          scope={scope}
+          can={can}
+          initialScreen="CashTopUp"
+          // No customer is preselected from Home (the old selectedCustomer was never set).
+          initialParams={walletParamsForCustomer(undefined)}
+          onBack={() => setShowCashTopUp(false)}
+          onTabChange={(tab) => {
+            setShowCashTopUp(false);
+            setActiveTab(tab);
+          }}
+        />
+      </BackPage>
     );
   }
 
@@ -1754,95 +1790,97 @@ export function SubWarehouseAdminDashboardScreen({
     // Wallet, cash top-up, new sale, order detail and the RMA open inside the
     // flow, so back returns to the customer screen that opened them.
     return (
-      <CustomersFlow
-        scope={scope}
-        can={can}
-        initialScreen={customersEntry.screen}
-        initialParams={customersEntry.params}
-        onBack={() => {
-          const fromOrders = customersEntry.screen === 'CustomerOrders';
-          setCustomersEntry(null);
-          if (customersEntry.screen === 'CustomersList') {
-            setActiveTab('More');
-          } else if (fromOrders && returnToNotificationsOnBack) {
-            setReturnToNotificationsOnBack(false);
-            setShowNotifications(true);
-          }
-        }}
-        onTabChange={(tab) => {
-          setCustomersEntry(null);
-          setActiveTab(tab);
-        }}
-        onNavigateToNotifications={() => {
-          if (onNavigate) onNavigate('SubWarehouseNotifications');
-          else setShowNotifications(true);
-        }}
-        renderExternalScreen={(target, p, nav) => {
-          const c = p.customer;
-          if (target === 'CustomerWallet' || target === 'CashTopUp') {
-            // The shared wallet flow, opened on the customer's wallet or cash
-            // top-up; back from its first screen returns to the customer screen.
-            return (
-              <WalletFlow
-                scope={scope}
-                can={can}
-                initialScreen={target}
-                initialParams={walletParamsForCustomer(c)}
-                onBack={nav.back}
-                onTabChange={(tab) => {
-                  setCustomersEntry(null);
-                  setActiveTab(tab);
-                }}
-              />
-            );
-          }
-          if (target === 'NewSale') {
-            return (
-              <SalesFlow
-                scope={scope}
-                can={can}
-                initialScreen="NewSale"
-                initialParams={{ customerName: c?.name, customerCode: c?.code }}
-                onBack={nav.back}
-              />
-            );
-          }
-          if (target === 'OrderDetail') {
-            return (
-              <OrdersModule
-                scope={scope}
-                can={can}
-                initialScreen="M5S04"
-                initialParams={{ orderId: p.orderId, customerName: c?.name }}
-                onBack={nav.back}
-                onTabChange={(tab) => {
-                  setCustomersEntry(null);
-                  setActiveTab(tab);
-                }}
-                onNavigateToOperationalIssues={isAreaAvailable('operationalIssues', can) ? () => {
-                  setCustomersEntry(null);
-                  setStorageEntry({ screen: 'OperationalIssues' });
-                } : undefined}
-              />
-            );
-          }
-          if (target === 'RmaDetail') {
-            return (
-              <CustomerIssueRmaFlow
-                scope={scope}
-                can={can}
-                params={p}
-                onBack={nav.back}
-                onTabChange={(tab) => {
-                  setCustomersEntry(null);
-                  setActiveTab(tab);
-                }}
-              />
-            );
-          }
-          return null;
-        }}
-      />
+      <BackPage>
+        <CustomersFlow
+          scope={scope}
+          can={can}
+          initialScreen={customersEntry.screen}
+          initialParams={customersEntry.params}
+          onBack={() => {
+            const fromOrders = customersEntry.screen === 'CustomerOrders';
+            setCustomersEntry(null);
+            if (customersEntry.screen === 'CustomersList') {
+              setActiveTab('More');
+            } else if (fromOrders && returnToNotificationsOnBack) {
+              setReturnToNotificationsOnBack(false);
+              setShowNotifications(true);
+            }
+          }}
+          onTabChange={(tab) => {
+            setCustomersEntry(null);
+            setActiveTab(tab);
+          }}
+          onNavigateToNotifications={() => {
+            if (onNavigate) onNavigate('SubWarehouseNotifications');
+            else setShowNotifications(true);
+          }}
+          renderExternalScreen={(target, p, nav) => {
+            const c = p.customer;
+            if (target === 'CustomerWallet' || target === 'CashTopUp') {
+              // The shared wallet flow, opened on the customer's wallet or cash
+              // top-up; back from its first screen returns to the customer screen.
+              return (
+                <WalletFlow
+                  scope={scope}
+                  can={can}
+                  initialScreen={target}
+                  initialParams={walletParamsForCustomer(c)}
+                  onBack={nav.back}
+                  onTabChange={(tab) => {
+                    setCustomersEntry(null);
+                    setActiveTab(tab);
+                  }}
+                />
+              );
+            }
+            if (target === 'NewSale') {
+              return (
+                <SalesFlow
+                  scope={scope}
+                  can={can}
+                  initialScreen="NewSale"
+                  initialParams={{ customerName: c?.name, customerCode: c?.code }}
+                  onBack={nav.back}
+                />
+              );
+            }
+            if (target === 'OrderDetail') {
+              return (
+                <OrdersModule
+                  scope={scope}
+                  can={can}
+                  initialScreen="M5S04"
+                  initialParams={{ orderId: p.orderId, customerName: c?.name }}
+                  onBack={nav.back}
+                  onTabChange={(tab) => {
+                    setCustomersEntry(null);
+                    setActiveTab(tab);
+                  }}
+                  onNavigateToOperationalIssues={isAreaAvailable('operationalIssues', can) ? () => {
+                    setCustomersEntry(null);
+                    setStorageEntry({ screen: 'OperationalIssues' });
+                  } : undefined}
+                />
+              );
+            }
+            if (target === 'RmaDetail') {
+              return (
+                <CustomerIssueRmaFlow
+                  scope={scope}
+                  can={can}
+                  params={p}
+                  onBack={nav.back}
+                  onTabChange={(tab) => {
+                    setCustomersEntry(null);
+                    setActiveTab(tab);
+                  }}
+                />
+              );
+            }
+            return null;
+          }}
+        />
+      </BackPage>
     );
   }
 
@@ -1850,22 +1888,24 @@ export function SubWarehouseAdminDashboardScreen({
     // The billing & invoice screens and their navigator live in
     // admin/screens/warehouse/billing-invoices (shared with the Main shell).
     return (
-      <BillingFlow
-        scope={scope}
-        can={can}
-        onBack={() => {
-          setShowBilling(false);
-          setActiveTab('More');
-        }}
-        onTabChange={(tab) => {
-          setShowBilling(false);
-          setActiveTab(tab);
-        }}
-        onNavigateToNotifications={() => {
-          if (onNavigate) onNavigate('SubWarehouseNotifications');
-          else setShowNotifications(true);
-        }}
-      />
+      <BackPage>
+        <BillingFlow
+          scope={scope}
+          can={can}
+          onBack={() => {
+            setShowBilling(false);
+            setActiveTab('More');
+          }}
+          onTabChange={(tab) => {
+            setShowBilling(false);
+            setActiveTab(tab);
+          }}
+          onNavigateToNotifications={() => {
+            if (onNavigate) onNavigate('SubWarehouseNotifications');
+            else setShowNotifications(true);
+          }}
+        />
+      </BackPage>
     );
   }
 
@@ -1873,39 +1913,41 @@ export function SubWarehouseAdminDashboardScreen({
     // The wallet hub and every wallet / cash top-up screen behind it are the
     // shared WalletFlow (admin/screens/warehouse/wallet-cashtopup).
     return (
-      <WalletFlow
-        scope={scope}
-        can={can}
-        onBack={() => {
-          setShowWalletOperations(false);
-          if (returnToNotificationsOnBack) {
-            setReturnToNotificationsOnBack(false);
-            setShowNotifications(true);
-          } else {
-            setActiveTab('More');
-          }
-        }}
-        onTabChange={(tab) => {
-          setShowWalletOperations(false);
-          setActiveTab(tab);
-        }}
-        onNavigateToNotifications={() => {
-          setShowWalletOperations(false);
-          if (onNavigate) {
-            onNavigate('SubWarehouseNotifications');
-          } else {
-            setShowNotifications(true);
-          }
-        }}
-        onNavigateToProfile={() => {
-          setShowWalletOperations(false);
-          if (onNavigate) {
-            onNavigate('SubWarehouseProfile');
-          } else {
-            setShowProfile(true);
-          }
-        }}
-      />
+      <BackPage>
+        <WalletFlow
+          scope={scope}
+          can={can}
+          onBack={() => {
+            setShowWalletOperations(false);
+            if (returnToNotificationsOnBack) {
+              setReturnToNotificationsOnBack(false);
+              setShowNotifications(true);
+            } else {
+              setActiveTab('More');
+            }
+          }}
+          onTabChange={(tab) => {
+            setShowWalletOperations(false);
+            setActiveTab(tab);
+          }}
+          onNavigateToNotifications={() => {
+            setShowWalletOperations(false);
+            if (onNavigate) {
+              onNavigate('SubWarehouseNotifications');
+            } else {
+              setShowNotifications(true);
+            }
+          }}
+          onNavigateToProfile={() => {
+            setShowWalletOperations(false);
+            if (onNavigate) {
+              onNavigate('SubWarehouseProfile');
+            } else {
+              setShowProfile(true);
+            }
+          }}
+        />
+      </BackPage>
     );
   }
 
@@ -1913,32 +1955,34 @@ export function SubWarehouseAdminDashboardScreen({
     // The RMA screens and their navigator live in admin/screens/warehouse/returns-rma
     // (shared with the Main shell); this only passes the Sub scope through.
     return (
-      <ReturnsFlow
-        scope={scope}
-        can={can}
-        initialScreen={returnsEntry.screen}
-        initialParams={returnsEntry.params}
-        initialBackStack={returnsEntry.backStack}
-        onBack={() => {
-          setReturnsEntry(null);
-          if (returnToNotificationsOnBack) {
-            setReturnToNotificationsOnBack(false);
-            setShowNotifications(true);
-          }
-        }}
-        onTabChange={(tab) => {
-          setReturnsEntry(null);
-          setActiveTab(tab);
-        }}
-        onNavigateToNotifications={() => {
-          setReturnsEntry(null);
-          if (onNavigate) {
-            onNavigate('SubWarehouseNotifications');
-          } else {
-            setShowNotifications(true);
-          }
-        }}
-      />
+      <BackPage>
+        <ReturnsFlow
+          scope={scope}
+          can={can}
+          initialScreen={returnsEntry.screen}
+          initialParams={returnsEntry.params}
+          initialBackStack={returnsEntry.backStack}
+          onBack={() => {
+            setReturnsEntry(null);
+            if (returnToNotificationsOnBack) {
+              setReturnToNotificationsOnBack(false);
+              setShowNotifications(true);
+            }
+          }}
+          onTabChange={(tab) => {
+            setReturnsEntry(null);
+            setActiveTab(tab);
+          }}
+          onNavigateToNotifications={() => {
+            setReturnsEntry(null);
+            if (onNavigate) {
+              onNavigate('SubWarehouseNotifications');
+            } else {
+              setShowNotifications(true);
+            }
+          }}
+        />
+      </BackPage>
     );
   }
 
@@ -1947,60 +1991,66 @@ export function SubWarehouseAdminDashboardScreen({
       // Shared staff & attendance flow (W4, M14), scope-locked to this warehouse.
       // Roster on admin.staff.list_view, attendance on admin.staff.attendance.view / .mark (SUB own,
       // today only: BR-84); StaffFlow and the screens check each code, the server confines the warehouse.
-      <StaffFlow
-        scope={scope}
-        can={can}
-        initialScreen={staffEntry.screen}
-        initialParams={{ attendanceFilter: staffEntry.filter }}
-        onBack={() => setStaffEntry(null)}
-        onTabChange={(tab) => {
-          setStaffEntry(null);
-          setActiveTab(tab);
-        }}
-        onAssignDelivery={() => {
-          setStaffEntry(null);
-          setOrdersInitialScreen('M5S02');
-          setOrdersInitialParams({ fulfillment: 'Delivery' });
-          setShowOrdersModule(true);
-        }}
-      />
+      <BackPage>
+        <StaffFlow
+          scope={scope}
+          can={can}
+          initialScreen={staffEntry.screen}
+          initialParams={{ attendanceFilter: staffEntry.filter }}
+          onBack={() => setStaffEntry(null)}
+          onTabChange={(tab) => {
+            setStaffEntry(null);
+            setActiveTab(tab);
+          }}
+          onAssignDelivery={() => {
+            setStaffEntry(null);
+            setOrdersInitialScreen('M5S02');
+            setOrdersInitialParams({ fulfillment: 'Delivery' });
+            setShowOrdersModule(true);
+          }}
+        />
+      </BackPage>
     );
   }
 
   if (showFinanceScreen) {
     return (
       // Shared finance flow (W4), scope-locked to this warehouse.
-      <FinanceFlow
-        scope={scope}
-        can={can}
-        onBack={() => {
-          setShowFinanceScreen(false);
-          setActiveTab('More');
-        }}
-        onTabChange={(tab) => {
-          setShowFinanceScreen(false);
-          setActiveTab(tab);
-        }}
-        onOpenWallet={() => {
-          setShowFinanceScreen(false);
-          setShowWalletOperations(true);
-        }}
-      />
+      <BackPage>
+        <FinanceFlow
+          scope={scope}
+          can={can}
+          onBack={() => {
+            setShowFinanceScreen(false);
+            setActiveTab('More');
+          }}
+          onTabChange={(tab) => {
+            setShowFinanceScreen(false);
+            setActiveTab(tab);
+          }}
+          onOpenWallet={() => {
+            setShowFinanceScreen(false);
+            setShowWalletOperations(true);
+          }}
+        />
+      </BackPage>
     );
   }
 
   if (showSettingsScreen) {
     return (
-      <ProfileFlow
-        scope={scope}
-        can={can}
-        initialScreen="Settings"
-        onBack={() => {
-          setShowSettingsScreen(false);
-          setActiveTab('More');
-        }}
-        onLogout={onSignOut}
-      />
+      <BackPage>
+        <ProfileFlow
+          scope={scope}
+          can={can}
+          initialScreen="Settings"
+          onBack={() => {
+            setShowSettingsScreen(false);
+            setActiveTab('More');
+          }}
+          onLogout={onSignOut}
+        />
+      </BackPage>
     );
   }
 
@@ -2579,177 +2629,185 @@ export function SubWarehouseAdminDashboardScreen({
 
         {/* ─── Receiving Tab: the shared receiving flow (W4) ─── */}
         {activeTab === 'Receiving' && !showOrdersModule && (
-          <ReceivingFlow
-            scope={scope}
-            can={can}
-            initialScreen={receivingEntry.screen}
-            initialParams={receivingEntry.params}
-            receiverName={userName}
-            onBack={() => {
-              setActiveTab('Home');
-              setReceivingEntry({ screen: 'Dashboard' });
-            }}
-            onTabChange={(tab) => {
-              if (tab === 'Receiving') openReceiving();
-              else setActiveTab(tab);
-            }}
-            unreadNotifications={unreadNotifCount}
-            onOpenNotifications={() => setShowNotifications(true)}
-            onOpenOperationalIssues={
-              isAreaAvailable('operationalIssues', can) ? () => setStorageEntry({ screen: 'OperationalIssues' }) : undefined
-            }
-            onViewBatch={(batchId) => {
-              setInventoryInitialScreen('M3S05');
-              setInventoryInitialParams({ batchId });
-              setActiveTab('Inventory');
-            }}
-          />
+          <BackPage>
+            <ReceivingFlow
+              scope={scope}
+              can={can}
+              initialScreen={receivingEntry.screen}
+              initialParams={receivingEntry.params}
+              receiverName={userName}
+              onBack={() => {
+                setActiveTab('Home');
+                setReceivingEntry({ screen: 'Dashboard' });
+              }}
+              onTabChange={(tab) => {
+                if (tab === 'Receiving') openReceiving();
+                else setActiveTab(tab);
+              }}
+              unreadNotifications={unreadNotifCount}
+              onOpenNotifications={() => setShowNotifications(true)}
+              onOpenOperationalIssues={
+                isAreaAvailable('operationalIssues', can) ? () => setStorageEntry({ screen: 'OperationalIssues' }) : undefined
+              }
+              onViewBatch={(batchId) => {
+                setInventoryInitialScreen('M3S05');
+                setInventoryInitialParams({ batchId });
+                setActiveTab('Inventory');
+              }}
+            />
+          </BackPage>
         )}
 
         {/* ─── Inventory Tab ─── */}
         {activeTab === 'Inventory' && !showOrdersModule && (
-          <InventoryModule
-            scope={scope}
-            can={can}
-            initialScreen={inventoryInitialScreen}
-            initialParams={inventoryInitialParams}
-            onBack={() => {
-              setInventoryInitialScreen(undefined);
-              if (returnToNotificationsOnBack) {
+          <BackPage>
+            <InventoryModule
+              scope={scope}
+              can={can}
+              initialScreen={inventoryInitialScreen}
+              initialParams={inventoryInitialParams}
+              onBack={() => {
+                setInventoryInitialScreen(undefined);
+                if (returnToNotificationsOnBack) {
+                  setReturnToNotificationsOnBack(false);
+                  setShowNotifications(true);
+                } else if (initialInventoryScreen && onBack) {
+                  onBack();
+                } else {
+                  setActiveTab('Home');
+                }
+              }}
+              onTabChange={(tab) => {
+                setInventoryInitialScreen(undefined);
                 setReturnToNotificationsOnBack(false);
-                setShowNotifications(true);
-              } else if (initialInventoryScreen && onBack) {
-                onBack();
-              } else {
-                setActiveTab('Home');
-              }
-            }}
-            onTabChange={(tab) => {
-              setInventoryInitialScreen(undefined);
-              setReturnToNotificationsOnBack(false);
-              setActiveTab(tab);
-            }}
-          />
+                setActiveTab(tab);
+              }}
+            />
+          </BackPage>
         )}
 
         {/* ─── Orders Module ─── */}
         {showOrdersModule && (
-          <OrdersModule
-            key={`orders-${ordersInitialScreen}-${ordersInitialParams?.fulfillment ?? ''}`}
-            scope={scope}
-            can={can}
-            initialScreen={ordersInitialScreen}
-            initialParams={ordersInitialParams}
-            onBack={() => {
-              setShowOrdersModule(false);
-              setOrdersInitialScreen('M5S01');
-              setOrdersInitialParams(null);
-              if (returnToNotificationsOnBack) {
+          <BackPage>
+            <OrdersModule
+              key={`orders-${ordersInitialScreen}-${ordersInitialParams?.fulfillment ?? ''}`}
+              scope={scope}
+              can={can}
+              initialScreen={ordersInitialScreen}
+              initialParams={ordersInitialParams}
+              onBack={() => {
+                setShowOrdersModule(false);
+                setOrdersInitialScreen('M5S01');
+                setOrdersInitialParams(null);
+                if (returnToNotificationsOnBack) {
+                  setReturnToNotificationsOnBack(false);
+                  setShowNotifications(true);
+                } else if (onBack) {
+                  onBack();
+                }
+              }}
+              onTabChange={(tab) => {
+                setShowOrdersModule(false);
+                setOrdersInitialScreen('M5S01');
+                setOrdersInitialParams(null);
                 setReturnToNotificationsOnBack(false);
-                setShowNotifications(true);
-              } else if (onBack) {
-                onBack();
-              }
-            }}
-            onTabChange={(tab) => {
-              setShowOrdersModule(false);
-              setOrdersInitialScreen('M5S01');
-              setOrdersInitialParams(null);
-              setReturnToNotificationsOnBack(false);
-              setActiveTab(tab);
-            }}
-            onNavigateToOperationalIssues={isAreaAvailable('operationalIssues', can) ? () => {
-              setShowOrdersModule(false);
-              setStorageEntry({ screen: 'OperationalIssues' });
-            } : undefined}
-          />
+                setActiveTab(tab);
+              }}
+              onNavigateToOperationalIssues={isAreaAvailable('operationalIssues', can) ? () => {
+                setShowOrdersModule(false);
+                setStorageEntry({ screen: 'OperationalIssues' });
+              } : undefined}
+            />
+          </BackPage>
         )}
 
         {/* ─── More Modules Directory Tab (Modules 5 to 16) ─── */}
         {activeTab === 'More' && !showOrdersModule && (
-          <MoreScreen
-            scope={scope}
-            can={can}
-            onBack={() => setActiveTab('Home')}
-            onNavigateToDashboard={() => setActiveTab('Home')}
-            onTabChange={(tab) => {
-              if (tab === 'More') return;
-              navigateTo(tab);
-            }}
-            onNavigateToNotifications={() => {
-              if (onNavigate) onNavigate('SubWarehouseNotifications');
-              else setShowNotifications(true);
-            }}
-            onNavigateToProfile={() => {
-              if (onNavigate) {
-                onNavigate('SubWarehouseProfile');
-              } else {
-                setProfileInitialScreen('WarehouseProfile');
-                setShowProfile(true);
-              }
-            }}
-            onNavigateToWallet={() => {
-              if (onNavigate) onNavigate('WarehouseWalletOperations');
-              else setShowWalletOperations(true);
-            }}
-            onNavigateToOrders={() => {
-              setShowOrdersModule(true);
-            }}
-            onNavigateToSales={() => {
-              if (onNavigate) onNavigate('SubWarehouseSales');
-              else setShowSalesScreen(true);
-            }}
-            onNavigateToReports={() => {
-              setShowReportsScreen(true);
-            }}
-            onNavigateToReturns={() => {
-              if (onNavigate) onNavigate('SubWarehouseReturnsIssues');
-              else openReturns('ReturnsIssues');
-            }}
-            onNavigateToReturnHistory={() => {
-              if (onNavigate) onNavigate('SubWarehouseReturnHistory');
-              else openReturns('ReturnHistory');
-            }}
-            onNavigateToCustomers={() => {
-              if (onNavigate) onNavigate('SubWarehouseCustomerList');
-              else openCustomers('CustomersList');
-            }}
-            onNavigateToBilling={() => {
-              if (onNavigate) onNavigate('SubWarehouseBillingHub');
-              else setShowBilling(true);
-            }}
-            onNavigateToStaff={isAreaAvailable('staff', can) ? () => {
-              if (onNavigate) onNavigate('SubWarehouseStaff');
-              else setStaffEntry({ screen: 'Staff' });
-            } : undefined}
-            onNavigateToAdminAccounts={can('role.definition.view') ? () => setShowAdminAccounts(true) : undefined}
-            onNavigateToAttendance={isAreaAvailable('staff', can) ? () => {
-              if (onNavigate) onNavigate('SubWarehouseTodayAttendance');
-              else setStaffEntry({ screen: 'Attendance', filter: 'All' });
-            } : undefined}
-            onNavigateToFinance={() => {
-              if (onNavigate) onNavigate('SubWarehouseFinance');
-              else setShowFinanceScreen(true);
-            }}
-            onNavigateToWarehouseOperations={() => {
-              setStorageEntry({ screen: 'Operations' });
-            }}
-            onNavigateToStorageLocations={() => {
-              setShowStorageInfo(true);
-            }}
-            onNavigateToReceiveGoods={() => {
-              openReceiving('Shipments');
-            }}
-            onNavigateToStockVerification={isAreaAvailable('stockCounts', can) ? () => {
-              setInventoryInitialScreen('M3S10');
-              setActiveTab('Inventory');
-            } : undefined}
-            onNavigateToSettings={() => {
-              if (onNavigate) onNavigate('SubWarehouseSettings');
-              else setShowSettingsScreen(true);
-            }}
-            onLogout={onSignOut}
-          />
+          <BackPage>
+            <MoreScreen
+              scope={scope}
+              can={can}
+              onBack={() => setActiveTab('Home')}
+              onNavigateToDashboard={() => setActiveTab('Home')}
+              onTabChange={(tab) => {
+                if (tab === 'More') return;
+                navigateTo(tab);
+              }}
+              onNavigateToNotifications={() => {
+                if (onNavigate) onNavigate('SubWarehouseNotifications');
+                else setShowNotifications(true);
+              }}
+              onNavigateToProfile={() => {
+                if (onNavigate) {
+                  onNavigate('SubWarehouseProfile');
+                } else {
+                  setProfileInitialScreen('WarehouseProfile');
+                  setShowProfile(true);
+                }
+              }}
+              onNavigateToWallet={() => {
+                if (onNavigate) onNavigate('WarehouseWalletOperations');
+                else setShowWalletOperations(true);
+              }}
+              onNavigateToOrders={() => {
+                setShowOrdersModule(true);
+              }}
+              onNavigateToSales={() => {
+                if (onNavigate) onNavigate('SubWarehouseSales');
+                else setShowSalesScreen(true);
+              }}
+              onNavigateToReports={() => {
+                setShowReportsScreen(true);
+              }}
+              onNavigateToReturns={() => {
+                if (onNavigate) onNavigate('SubWarehouseReturnsIssues');
+                else openReturns('ReturnsIssues');
+              }}
+              onNavigateToReturnHistory={() => {
+                if (onNavigate) onNavigate('SubWarehouseReturnHistory');
+                else openReturns('ReturnHistory');
+              }}
+              onNavigateToCustomers={() => {
+                if (onNavigate) onNavigate('SubWarehouseCustomerList');
+                else openCustomers('CustomersList');
+              }}
+              onNavigateToBilling={() => {
+                if (onNavigate) onNavigate('SubWarehouseBillingHub');
+                else setShowBilling(true);
+              }}
+              onNavigateToStaff={isAreaAvailable('staff', can) ? () => {
+                if (onNavigate) onNavigate('SubWarehouseStaff');
+                else setStaffEntry({ screen: 'Staff' });
+              } : undefined}
+              onNavigateToAdminAccounts={can('role.definition.view') ? () => setShowAdminAccounts(true) : undefined}
+              onNavigateToAttendance={isAreaAvailable('staff', can) ? () => {
+                if (onNavigate) onNavigate('SubWarehouseTodayAttendance');
+                else setStaffEntry({ screen: 'Attendance', filter: 'All' });
+              } : undefined}
+              onNavigateToFinance={() => {
+                if (onNavigate) onNavigate('SubWarehouseFinance');
+                else setShowFinanceScreen(true);
+              }}
+              onNavigateToWarehouseOperations={() => {
+                setStorageEntry({ screen: 'Operations' });
+              }}
+              onNavigateToStorageLocations={() => {
+                setShowStorageInfo(true);
+              }}
+              onNavigateToReceiveGoods={() => {
+                openReceiving('Shipments');
+              }}
+              onNavigateToStockVerification={isAreaAvailable('stockCounts', can) ? () => {
+                setInventoryInitialScreen('M3S10');
+                setActiveTab('Inventory');
+              } : undefined}
+              onNavigateToSettings={() => {
+                if (onNavigate) onNavigate('SubWarehouseSettings');
+                else setShowSettingsScreen(true);
+              }}
+              onLogout={onSignOut}
+            />
+          </BackPage>
         )}
       </View>
 

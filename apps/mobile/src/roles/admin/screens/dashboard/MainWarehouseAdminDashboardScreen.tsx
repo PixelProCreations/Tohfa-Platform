@@ -121,6 +121,8 @@ import {
   adminPhaseSubtitle,
   adminWeatherDisplay,
 } from './superAdminHomeFigures';
+import { HardwareBack } from '../warehouse/BackPage';
+import { mainShellBack } from './mainShellBack';
 
 /**
  * Receiving tab entry keys. Every key except the transfer ones opens the
@@ -687,6 +689,8 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
   // The warehouse the detail / settings / ledger views open on, and the storage
   // location opened from the list: nothing until the admin picks one.
   const [detailWarehouseId, setDetailWarehouseId] = useState<string | undefined>(undefined);
+  /** The warehouse the stock list opens on (undefined = the consolidated table). */
+  const [stockWarehouseId, setStockWarehouseId] = useState<string | undefined>(undefined);
   // The warehouse Warehouse Detail's "Open Operations" asked the Operations hub to open on;
   // undefined = the hub's own pick. Dropped once the admin is back on a tab root (see below).
   const [operationsWarehouseId, setOperationsWarehouseId] = useState<string | undefined>(undefined);
@@ -773,6 +777,10 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
   const ledgerParams = useMemo(
     () => (detailWarehouse === undefined ? null : { warehouseName: detailWarehouse.name }),
     [detailWarehouse],
+  );
+  const stockParams = useMemo(
+    () => (stockWarehouseId === undefined ? null : { view: 'warehouse', warehouseId: stockWarehouseId }),
+    [stockWarehouseId],
   );
   const batchDetailParams = useMemo(
     () => (receivingBatchId === undefined ? null : { batchId: receivingBatchId }),
@@ -1095,6 +1103,22 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
     }
   };
 
+  // Android Back: the open flow goes first (it registers above HardwareBack), then the shell.
+  const onPhoneBack = (): boolean => {
+    const action = mainShellBack({
+      activeTab,
+      subViewOpen: whSubView !== 'overview',
+      morePageOpen: moreSubScreen !== null,
+      receivingSubViewOpen: receivingSubView !== 'dashboard',
+    });
+    if (action === null) return false;
+    if (action === 'closeSubView') goBackWh();
+    else if (action === 'closeMorePage') setMoreSubScreen(null);
+    else if (action === 'receivingDashboard') setReceivingSubView('dashboard');
+    else setActiveTab('Home');
+    return true;
+  };
+
   const handleMoreTabChange = (tab: MainWHTab) => {
     setActiveTab(tab);
     setWhSubView('overview');
@@ -1171,9 +1195,15 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
     }
   };
   /** Inventory tab overview taps -> this shell's sub-views and tabs. */
+  /** A Warehouse Overview row: the stock list of that warehouse. */
+  const openWarehouseStock = (warehouseId: string) => {
+    setStockWarehouseId(warehouseId);
+    navigateWh('inventory_stock');
+  };
   const openInventoryTarget = (target: MainInventoryTarget) => {
     switch (target) {
       case 'stockList':
+        setStockWarehouseId(undefined);
         navigateWh('inventory_stock');
         return;
       case 'allocation':
@@ -2441,6 +2471,7 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
 
   return (
     <SafeAreaView style={styles.root}>
+      <HardwareBack onBack={onPhoneBack} />
       <ScreenStatusBar barStyle="light-content" backgroundColor={PALETTE.headerBg} />
 
       <View style={{ flex: 1 }}>
@@ -2935,10 +2966,7 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
               </View>
             }
             onOpen={openInventoryTarget}
-            onOpenWarehouse={(warehouseId) => {
-              setDetailWarehouseId(warehouseId);
-              navigateWh('stock_ledger');
-            }}
+            onOpenWarehouse={openWarehouseStock}
             extraPendingRows={[
               {
                 // Main-only: returns waiting for approval, from the task summary (GET /admin/tasks/summary).
@@ -3258,7 +3286,13 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
                 can={can}
                 initialScreen={INVENTORY_ENTRY[whSubView]}
                 initialParams={
-                  whSubView === 'stock_ledger' ? ledgerParams : whSubView === 'inventory_batch_detail' ? batchDetailParams : null
+                  whSubView === 'stock_ledger'
+                    ? ledgerParams
+                    : whSubView === 'inventory_stock'
+                      ? stockParams
+                      : whSubView === 'inventory_batch_detail'
+                        ? batchDetailParams
+                        : null
                 }
                 warehouseOptions={warehouseOptions}
                 onBack={goBackWh}

@@ -20,6 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 vi.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
   Alert: { alert: vi.fn() },
+  BackHandler: { addEventListener: vi.fn(() => ({ remove: () => undefined })) },
   Modal: 'Modal',
   Platform: { OS: 'android', select: (o: Record<string, unknown>) => o['android'] ?? o['default'] },
   SafeAreaView: 'SafeAreaView',

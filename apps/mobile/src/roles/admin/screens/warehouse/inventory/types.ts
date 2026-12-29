@@ -218,6 +218,12 @@ export interface AllocationSplitView {
   total: string;
 }
 
+/** The buckets the split form edits: the four BR-12 ones. HORECA and B2B have no bucket (BR-13). */
+export type AllocationSplitBucket = Exclude<AllocationChannelKey, 'unknown'>;
+
+/** The split form's text per bucket, without the percent sign; '' = not known. */
+export type AllocationSplitDraft = Record<AllocationSplitBucket, string>;
+
 /** One row of the 'Warehouse allocation' table: each channel's share of that warehouse's allocated stock. */
 export interface WarehouseAllocationRow {
   warehouseId: string;

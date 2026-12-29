@@ -584,6 +584,8 @@ export function ProfileFlow({
   // Hardware back walks the flow's own stack.
   // Always handled: at the root back() hands over to the host through onBack.
   useFlowBack(() => {
+    // System Settings walks its own screens (BackPage inside it).
+    if (current === 'SystemSettings') return false;
     back();
     return true;
   });

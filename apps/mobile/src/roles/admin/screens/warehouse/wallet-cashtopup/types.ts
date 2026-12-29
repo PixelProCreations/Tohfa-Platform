@@ -118,6 +118,9 @@ export interface TopUpHistoryRow {
   customerId: string;
   fiscalTag: string;
   amount: string;
+  /** Balances around the top-up, from the ledger row; undefined when it carried no readable one. */
+  previousBalance?: string | undefined;
+  newBalance?: string | undefined;
   date: string;
   time: string;
   status: TopUpStatus;
