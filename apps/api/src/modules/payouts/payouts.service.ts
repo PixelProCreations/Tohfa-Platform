@@ -8,7 +8,7 @@ import { beginIdempotent, idempotencyStore, requireIdempotencyKey, type Idempote
 import { writeAuditLog } from '../../audit/auditLog.js';
 import { eventBus } from '../../events/bus.js';
 import { logger } from '../../logger.js';
-import { payoutsRepo, type PayoutRepo, type PayoutRow } from './payouts.repo.js';
+import { failureReasonOf, payoutsRepo, type PayoutRepo, type PayoutRow } from './payouts.repo.js';
 import type {
   PayoutDue,
   PayoutDuesTotals,
@@ -26,6 +26,8 @@ import type {
   ListPayoutsQuery,
   ListPayoutsResponse,
   PayoutDetailResponse,
+  ListMyPayoutsQuery,
+  ListMyPayoutsResponse,
 } from './payouts.schema.js';
 
 // ---------------------------------------------------------------------------
@@ -100,6 +102,9 @@ export interface PayoutsService {
     scope: ResolvedScope,
     payoutId: string,
   ): Promise<PayoutDetailResponse>;
+
+  /** BR-356: the caller's own payouts. */
+  listMyPayouts(scope: ResolvedScope, query: ListMyPayoutsQuery): Promise<ListMyPayoutsResponse>;
 }
 
 // ---------------------------------------------------------------------------
@@ -127,7 +132,7 @@ function toResponse(
         ? approvals[approvals.length - 1]!.approved_at.toISOString()
         : null,
     gatewayPayoutId: payout.gateway_payout_id ?? null,
-    failureReason: payout.failure_reason ?? null,
+    failureReason: failureReasonOf(payout),
     rejectedBy: payout.rejected_by ?? null,
     rejectedAt: payout.rejected_at ? new Date(payout.rejected_at).toISOString() : null,
     rejectionReason: payout.rejection_reason ?? null,
@@ -1006,6 +1011,15 @@ export function createPayoutsService(
         throw new AppError('NOT_FOUND', { detail: `Payout ${payoutId} not found.` });
       }
       return detail;
+    },
+
+    async listMyPayouts(scope, query): Promise<ListMyPayoutsResponse> {
+      // BR-356a: fail closed, as for earnings (BR-354e). The farmer id is the lookup key and comes
+      // from the scope only, so no request can name another farmer.
+      if (!scope.farmerId) {
+        throw new AppError('NOT_FOUND', { detail: 'No farmer payouts are available for the current actor.' });
+      }
+      return repo.listFarmerPayouts(db, scope.farmerId, query);
     },
   };
 }

@@ -7372,6 +7372,22 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Test contract.** `BR-355` in `apps/api/src/modules/daily-tips/daily-tips.test.ts` (unit, in-memory repo and storage: farmer sees only active tips, at most 10, allow-listed fields; only `daily_tips.manage` can mutate (router gate 401/403 for every other role) and sign `DAILY_TIP_IMAGE`; the photo is stored by upload id and refused when it is not the caller's own, the wrong purpose, not an image or not uploaded; EXIF stripped; 404 for unknown id; audit row per mutation inside the transaction) and `daily_tips.manage` rows in `apps/api/src/rbac/rbac.test.ts`. No PostgreSQL test yet.
 
+### BR-356 — A failed payout says why it failed, to the admin and to its farmer; the failure reason, the rejection reason and an approval note are never mixed up
+
+| | |
+|---|---|
+| **Source** | Added 2026-12-29, spec-gap addition, not yet owner-reviewed. Team request: a FAILED payout must show its failure reason to both the farmer and the admin. Before this no endpoint let a farmer read a payout at all. Builds on BR-31 (approvals) and BR-234 (rejection). |
+| **Status** | DERIVED (spec-gap addition) |
+| **Layer** | `GET /admin/payouts/{id}` (`payout.view`) and `GET /farmers/me/payouts` (`payout.view_own`, new code: FARMER `own`, every other role `none`), `apps/api/src/modules/payouts/`. Mobile: the farmer Payout History and Payout Detail screens, the admin payout detail and payout approval detail |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Own payouts only (`BR-356a`).** The farmer list is keyed on the farmer id of the resolved scope, never on a request parameter. A scope with no farmer id gets 404 `NOT_FOUND`.
+2. **Failure reason (`BR-356b`).** `failureReason` is `payouts.failure_reason` while `status = 'FAILED'` and `null` for every other status.
+3. **Rejection reason (`BR-356c`).** `rejectionReason` is `payouts.rejection_reason` and nothing else. An approval note is never shown as a reason, and the farmer never receives approval notes, approvers or the initiator.
+
+**Test contract.** `BR-31` / `BR-356` in `payouts/payouts.repo.test.ts` (admin detail), `payouts/farmer-payouts.test.ts` (scope, route gate; PostgreSQL, rolled back: own rows, reasons, paging), `payout.view_own` rows in `rbac.test.ts`, and on mobile `payout_history_honest.test.tsx`, `r14_payout_detail.test.tsx`, `approval_payout_model.test.ts`.
+
 ---
 
 ## Open contradictions — DO NOT GUESS

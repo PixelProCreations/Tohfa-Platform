@@ -39,4 +39,23 @@ describe('BR-31: payout detail rejection reason', () => {
     );
     expect(detail?.rejectionReason).toBe('Bank details wrong');
   });
+
+  it('BR-31: a FAILED payout shows its failure reason to the admin, separate from the rejection reason', async () => {
+    const detail = await payoutsRepo.getPayoutDetail(
+      detailDb({ ...basePayout, status: 'FAILED', failure_reason: 'Gateway settlement failed' }, approvalWithNote),
+      'p1',
+    );
+    expect(detail?.failureReason).toBe('Gateway settlement failed');
+    expect(detail?.rejectionReason).toBeNull();
+  });
+
+  it('BR-31: a payout that is not FAILED has a null failure reason, even when an old one is stored', async () => {
+    for (const status of ['REQUESTED', 'PENDING_APPROVAL', 'APPROVED', 'PROCESSING', 'PAID', 'REVERSED', 'REJECTED']) {
+      const detail = await payoutsRepo.getPayoutDetail(
+        detailDb({ ...basePayout, status, failure_reason: 'Gateway settlement failed' }, approvalWithNote),
+        'p1',
+      );
+      expect(detail?.failureReason, status).toBeNull();
+    }
+  });
 });

@@ -649,6 +649,26 @@ const GRANT_CASES: readonly GrantCase[] = [
     because: 'Farmer Admin has no fiscal tag authority.',
   },
 
+  // --- Own payouts (BR-356): farmer only. ---
+  {
+    permission: 'payout.view_own',
+    role: RoleCode.FARMER,
+    expected: ScopeLevel.OWN,
+    because: 'A farmer may see their own payouts and why one failed (BR-356).',
+  },
+  {
+    permission: 'payout.view_own',
+    role: RoleCode.CUSTOMER,
+    expected: ScopeLevel.NONE,
+    because: 'A customer never sees farmer payouts (BR-16, BR-36).',
+  },
+  {
+    permission: 'payout.view_own',
+    role: RoleCode.SUPER_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'Own-data only; admins read payouts through payout.view.',
+  },
+
   // --- Farmer earnings summary (BR-354): own PAID payouts, farmer only. ---
   {
     permission: 'farmer.earnings.view_own',

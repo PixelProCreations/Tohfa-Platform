@@ -291,6 +291,43 @@ export interface PayoutDetailResponse extends PayoutListItem {
   calculationReference: string;
   approvalStatus: string;
   approver: string | null;
+  /** Why an admin rejected the payout. Never an approval note and never a gateway failure (BR-31, BR-356). */
   rejectionReason: string | null;
+  /** Why the transfer failed; set only while the status is FAILED (BR-356). */
+  failureReason: string | null;
   auditTrail: PayoutAuditEvent[];
+}
+
+// ---------------------------------------------------------------------------
+// GET /farmers/me/payouts (BR-356)
+// ---------------------------------------------------------------------------
+
+export const listMyPayoutsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional().default(20),
+  cursor: z
+    .string()
+    .max(512)
+    .refine((raw) => decodeKeysetCursor(CURSOR_TAGS.farmerPayouts, raw) !== null, { message: 'Invalid cursor.' })
+    .optional(),
+});
+export type ListMyPayoutsQuery = z.infer<typeof listMyPayoutsQuerySchema>;
+
+/** What a farmer sees of their own payout: an allow-list, so no approver, initiator or approval note. */
+export interface FarmerPayout {
+  id: string;
+  payoutNumber: string;
+  amount: string;
+  status: PayoutStatus;
+  mode: string | null;
+  accountLast4: string | null;
+  requestedAt: string;
+  paidAt: string | null;
+  bankReference: string | null;
+  failureReason: string | null;
+  rejectionReason: string | null;
+}
+
+export interface ListMyPayoutsResponse {
+  items: FarmerPayout[];
+  page: { nextCursor: string | null; hasMore: boolean };
 }

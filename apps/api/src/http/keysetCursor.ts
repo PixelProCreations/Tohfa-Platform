@@ -72,6 +72,7 @@ export const CURSOR_TAGS = {
   produceEvents: 'pce',
   farmerApplications: 'fa',
   adminPayouts: 'apo',
+  farmerPayouts: 'fpo',
   adminAccounts: 'adm',
   adminAnnouncements: 'ann',
   pricingFair: 'pf',

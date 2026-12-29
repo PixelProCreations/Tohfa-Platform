@@ -89,6 +89,7 @@ import {
 import { adminDeliverySlotsRouter } from './modules/orders/delivery-slots.routes.js';
 import { adminDeliveryPartnersRouter } from './modules/delivery-partners/delivery-partners.routes.js';
 import {
+  farmerPayoutsRouter,
   payoutDuesRouter,
   payoutsRouter,
 } from './modules/payouts/payouts.routes.js';
@@ -319,6 +320,7 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/farmers/me/audits', router: farmerAuditsRouter },
   { prefix: '/v1/farmers/me/weather', router: weatherFarmerRouter },
   { prefix: '/v1/farmers/me/earnings', router: farmerEarningsRouter },
+  { prefix: '/v1/farmers/me/payouts', router: farmerPayoutsRouter },
   { prefix: '/v1/farmers/me/market-status', router: farmerMarketRouter },
   { prefix: '/v1/admin/weather', router: weatherAdminRouter },
   { prefix: '/v1/farmers/me/diary', router: farmDiaryRouter },

@@ -14,6 +14,8 @@ import type {
   PayoutDetailResponse,
   PayoutLinkedItem,
   PayoutAuditEvent,
+  ListMyPayoutsQuery,
+  ListMyPayoutsResponse,
 } from './payouts.schema.js';
 
 // ---------------------------------------------------------------------------
@@ -197,6 +199,18 @@ export interface PayoutRepo {
     db: Executor,
     payoutId: string,
   ): Promise<PayoutDetailResponse | null>;
+
+  /** BR-356: one farmer's own payouts, newest first. `farmerId` comes from the resolved scope. */
+  listFarmerPayouts(
+    db: Executor,
+    farmerId: string,
+    query: ListMyPayoutsQuery,
+  ): Promise<ListMyPayoutsResponse>;
+}
+
+/** BR-356: a failure reason belongs to a FAILED payout only; one left over from before is not shown. */
+export function failureReasonOf(row: { status: string; failure_reason: string | null }): string | null {
+  return row.status === 'FAILED' ? (row.failure_reason ?? null) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -917,7 +931,8 @@ export const payoutsRepo: PayoutRepo = {
     else if (row.status === 'PAID') approvalStatus = 'Paid';
     else if (row.status === 'REJECTED') approvalStatus = 'Rejected';
 
-    // Only the rejection field: an approval note or a gateway failure reason is not why a payout was rejected.
+    // Only the rejection field: an approval note is not why a payout was rejected, and a gateway
+    // failure has its own field (failureReason).
     const rejectionReason = row.rejection_reason ?? null;
 
     return {
@@ -960,7 +975,79 @@ export const payoutsRepo: PayoutRepo = {
       approvalStatus,
       approver: approverName,
       rejectionReason,
+      failureReason: failureReasonOf(row),
       auditTrail,
+    };
+  },
+
+  async listFarmerPayouts(db, farmerId, query): Promise<ListMyPayoutsResponse> {
+    const params: unknown[] = [farmerId];
+    let after = '';
+    if (query.cursor !== undefined && query.cursor.length > 0) {
+      const key = requireKeysetCursor(CURSOR_TAGS.farmerPayouts, query.cursor);
+      params.push(key.ts, key.id);
+      after = 'AND (p.created_at, p.id) < ($2::timestamptz, $3::uuid)';
+    }
+    params.push(query.limit + 1);
+
+    const result = await db.query<{
+      id: string;
+      payout_number: string;
+      amount: string;
+      status: string;
+      mode: string | null;
+      account_last4: string | null;
+      created_at: Date;
+      paid_at: Date | null;
+      bank_reference: string | null;
+      failure_reason: string | null;
+      rejection_reason: string | null;
+      cursor_ts: string;
+    }>(
+      `SELECT p.id,
+              p.payout_number,
+              p.amount::text,
+              p.status,
+              p.mode,
+              fba.account_number_last4 AS account_last4,
+              p.created_at,
+              p.paid_at,
+              p.bank_reference,
+              p.failure_reason,
+              p.rejection_reason,
+              ${MICRO_TS_SQL('p.created_at')} AS cursor_ts
+         FROM payouts p
+         LEFT JOIN farmer_bank_accounts fba ON fba.id = p.bank_account_id
+        WHERE p.farmer_id = $1 ${after}
+        ORDER BY p.created_at DESC, p.id DESC
+        LIMIT $${params.length}`,
+      params,
+    );
+
+    const hasMore = result.rows.length > query.limit;
+    const rows = hasMore ? result.rows.slice(0, query.limit) : result.rows;
+    const last = rows[rows.length - 1];
+    return {
+      items: rows.map((row) => ({
+        id: row.id,
+        payoutNumber: row.payout_number,
+        amount: row.amount,
+        status: row.status as PayoutDetailResponse['status'],
+        mode: row.mode,
+        accountLast4: row.account_last4?.trim() || null,
+        requestedAt: new Date(row.created_at).toISOString(),
+        paidAt: row.paid_at ? new Date(row.paid_at).toISOString() : null,
+        bankReference: row.bank_reference,
+        failureReason: failureReasonOf(row),
+        rejectionReason: row.rejection_reason,
+      })),
+      page: {
+        nextCursor:
+          hasMore && last !== undefined
+            ? encodeKeysetCursor(CURSOR_TAGS.farmerPayouts, { ts: last.cursor_ts, id: last.id })
+            : null,
+        hasMore,
+      },
     };
   },
 } as PayoutRepo & { _getApprovals(db: Executor, payoutId: string): Promise<PayoutApprovalRow[]> };

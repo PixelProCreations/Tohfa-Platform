@@ -3426,6 +3426,42 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /farmers/me/payouts:
+    get:
+      tags: [Payouts & Invoices]
+      operationId: listMyFarmerPayouts
+      summary: Own payouts
+      description: |
+        The caller's own payouts, newest first (BR-356, spec-gap addition 2026-12-29, not yet
+        owner-reviewed). A `FAILED` payout carries `failureReason`; a `REJECTED` one carries
+        `rejectionReason`. Approvers, the initiator and approval notes are never sent.
+
+        The farmer id comes from the resolved scope only (BR-36). A caller whose scope has no
+        farmer id gets 404.
+      x-permission: payout.view_own
+      x-business-rules: [BR-356, BR-31]
+      parameters:
+        - $ref: '#/components/parameters/CursorParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: One page of the caller's payouts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/FarmerPayout' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /farmers/me/weather:
     get:
       tags: [Farmer Profile & Certifications]
@@ -28877,7 +28913,7 @@ components:
 
     PayoutStatus:
       type: string
-      enum: [REQUESTED, PENDING_APPROVAL, APPROVED, PROCESSING, PAID, FAILED, REVERSED]
+      enum: [REQUESTED, PENDING_APPROVAL, APPROVED, PROCESSING, PAID, FAILED, REVERSED, REJECTED]
 
     FulfillmentType:
       type: string
@@ -37233,6 +37269,24 @@ components:
         requestedAt: { type: string, format: date-time }
         requestedBy: { type: string }
 
+    FarmerPayout:
+      type: object
+      description: A farmer's view of their own payout (BR-356).
+      required: [id, payoutNumber, amount, status, mode, accountLast4, requestedAt, paidAt, bankReference, failureReason, rejectionReason]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        payoutNumber: { type: string }
+        amount: { $ref: '#/components/schemas/Money' }
+        status: { $ref: '#/components/schemas/PayoutStatus' }
+        mode: { type: [string, 'null'], enum: [UPI, IMPS, NEFT, null] }
+        accountLast4: { type: [string, 'null'], description: Last four digits of the destination bank account. }
+        requestedAt: { type: string, format: date-time }
+        paidAt: { type: [string, 'null'], format: date-time }
+        bankReference: { type: [string, 'null'], description: Bank transfer reference (UTR) recorded when marked PAID (BR-250). }
+        failureReason: { type: [string, 'null'], description: Why the transfer failed. Set only while `status` is `FAILED`. }
+        rejectionReason: { type: [string, 'null'], description: Why an admin rejected the payout. Never an approval note. }
+
     PayoutDetail:
       type: object
       required: [id, payoutNumber, farmerId, farmerName, amount, status, requestedAt, requestedBy, requiresDualApproval, approvals, items]
@@ -37284,7 +37338,8 @@ components:
         calculationReference: { type: string }
         approvalStatus: { type: string, description: Display label of the status (server English, not localised). }
         approver: { type: [string, 'null'], description: Name of the latest approver or releaser. }
-        rejectionReason: { type: [string, 'null'] }
+        rejectionReason: { type: [string, 'null'], description: Why an admin rejected the payout. Never an approval note (BR-356). }
+        failureReason: { type: [string, 'null'], description: Why the transfer failed. Set only while `status` is `FAILED` (BR-356). }
         items:
           type: array
           description: The goods receipts this payout pays (the implementation's field name; previously documented as `lineItems`).
