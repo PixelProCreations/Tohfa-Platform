@@ -1,8 +1,9 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { RoleCode, ScopeLevel } from '@tohfa/shared-types';
 import type { Executor } from '../../db/pool.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { pool } from '../../db/pool.js';
+import { defaultBlobStorage } from '../../storage/blobStorage.js';
 import { aScope, databaseReady, describeIfDatabase, IDS, newId } from '../../test/factories.js';
 import type {
   AttachmentRow,
@@ -560,6 +561,50 @@ describe('Support Tickets (BR-60)', () => {
     expect(state.tickets.get(tHigh.id)?.priority).toBe('HIGH');
   });
 
+  describe('BR-60m: attachment read links are minted fresh, never stored', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('BR-60m: every read signs a new link for the stored key and no link is persisted on the ticket', async () => {
+      let n = 0;
+      const sign = vi
+        .spyOn(defaultBlobStorage, 'generateReadUrl')
+        .mockImplementation(async (key) => `https://signed.test/${key}?sig=${++n}`);
+      const { service, state } = createTestContext();
+      const farmerUserId = newId();
+      const uploadId = newId();
+      state.uploads.set(uploadId, {
+        id: uploadId,
+        storage_key: `issue_photo/${uploadId}.png`,
+        mime_type: 'image/png',
+        size_bytes: '1024',
+        uploaded_by: farmerUserId,
+      });
+      const scope = farmerScope(FARMER_A, farmerUserId);
+
+      const { ticket } = await service.createTicket(
+        scope,
+        createSupportTicketBody.parse({
+          categoryCode: 'PAYMENTS',
+          subject: 'Slip',
+          description: 'See photo.',
+          attachments: [{ uploadId }],
+        }),
+      );
+
+      // Only the object key is stored; the legacy URL column stays empty.
+      expect(state.tickets.get(ticket.id)?.attachment_url).toBeNull();
+      expect(state.attachments[0]?.storage_key).toBe(`issue_photo/${uploadId}.png`);
+
+      const first = await service.getMyTicket(scope, ticket.id);
+      const second = await service.getMyTicket(scope, ticket.id);
+      const u1 = first.ticket.attachments[0]?.fileUrl;
+      const u2 = second.ticket.attachments[0]?.fileUrl;
+      expect(u1).toMatch(/^https:\/\/signed\.test\/issue_photo\//);
+      expect(u2).not.toBe(u1);
+      expect(sign).toHaveBeenCalled();
+    });
+  });
+
   it('BR-60k: attaches up to 5 ISSUE_PHOTO files owned by the farmer and rejects non-owned or oversized uploads', async () => {
     const { service, state } = createTestContext();
     const farmerUserId = newId();
@@ -739,6 +784,45 @@ describe('Support Tickets (BR-60)', () => {
     expect(audits.length).toBeGreaterThanOrEqual(5);
     expect(JSON.stringify(audits)).not.toContain(secret);
     expect(JSON.stringify(audits)).toContain('messageLength');
+  });
+
+  it('BR-60i: the audit image reports hasAttachment for an uploaded file (only its storage key is stored)', async () => {
+    const { service, state, audits } = createTestContext();
+    const farmerUserId = newId();
+    const uploadId = newId();
+    state.uploads.set(uploadId, {
+      id: uploadId,
+      storage_key: `issue_photo/${uploadId}.png`,
+      mime_type: 'image/png',
+      size_bytes: '1024',
+      uploaded_by: farmerUserId,
+    });
+    const scope = farmerScope(FARMER_A, farmerUserId);
+    const flags = (action: string) =>
+      audits
+        .filter((a) => a.includes(action))
+        .flatMap((a) => a.filter((p): p is string => typeof p === 'string' && p.includes('hasAttachment')))
+        .map((p) => (JSON.parse(p) as { hasAttachment: boolean }).hasAttachment);
+
+    const { ticket } = await service.createTicket(
+      scope,
+      createSupportTicketBody.parse({
+        categoryCode: 'PAYMENTS',
+        subject: 'Slip',
+        description: 'See photo.',
+        attachments: [{ uploadId }],
+      }),
+    );
+    expect(state.tickets.get(ticket.id)?.attachment_url).toBeNull();
+    expect(flags('support_ticket.create')).toEqual([true]);
+
+    await service.closeMyTicket(scope, ticket.id);
+    expect(flags('support_ticket.close')).toEqual([true, true]);
+
+    const plain = await service.createTicket(scope, { categoryCode: 'PAYMENTS', subject: 'No file', description: 'Text only.' });
+    await service.addMyTicketMessage(scope, plain.ticket.id, { message: 'still no file' });
+    expect(flags('support_ticket.create')).toEqual([true, false]);
+    expect(flags('support_ticket.message_add')).toEqual([false]);
   });
 
   it('BR-60j: enforces max lengths on free text (description, message, reason, category code)', () => {

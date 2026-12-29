@@ -917,7 +917,8 @@ export const payoutsRepo: PayoutRepo = {
     else if (row.status === 'PAID') approvalStatus = 'Paid';
     else if (row.status === 'REJECTED') approvalStatus = 'Rejected';
 
-    const rejectionReason = row.rejection_reason ?? row.failure_reason ?? approvalsRes.rows.find((a) => a.note)?.note ?? null;
+    // Only the rejection field: an approval note or a gateway failure reason is not why a payout was rejected.
+    const rejectionReason = row.rejection_reason ?? null;
 
     return {
       id: row.id,

@@ -57,23 +57,26 @@ function mapCategory(row: CategoryRow): SupportTicketCategoryResponse {
 
 const ALLOWED_ATTACHMENT_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
 
-function mapAttachment(row: AttachmentRow): SupportTicketAttachmentResponse {
+/** A read link lives minutes, so it is minted per response from the stored key and never saved. */
+const ATTACHMENT_READ_LINK_MINUTES = 15;
+
+async function mapAttachment(row: AttachmentRow): Promise<SupportTicketAttachmentResponse> {
   return {
     id: row.id,
     uploadId: row.upload_id,
     fileName: row.file_name,
     mimeType: row.mime_type,
     sizeBytes: Number(row.size_bytes),
-    fileUrl: defaultBlobStorage.getPublicUrl(row.storage_key),
+    fileUrl: await defaultBlobStorage.generateReadUrl(row.storage_key, ATTACHMENT_READ_LINK_MINUTES),
     createdAt: typeof row.created_at === 'string' ? row.created_at : new Date(row.created_at).toISOString(),
   };
 }
 
-function groupTicketAttachments(rows: AttachmentRow[]) {
+async function groupTicketAttachments(rows: AttachmentRow[]) {
   const byTicket = new Map<string, SupportTicketAttachmentResponse[]>();
   const byMessage = new Map<string, SupportTicketAttachmentResponse[]>();
   for (const row of rows) {
-    const mapped = mapAttachment(row);
+    const mapped = await mapAttachment(row);
     if (row.message_id === null) {
       const list = byTicket.get(row.ticket_id) ?? [];
       list.push(mapped);
@@ -96,7 +99,7 @@ function mapTicket(row: TicketRow, attachments: SupportTicketAttachmentResponse[
     categoryCode: row.category_code,
     subject: row.subject,
     description: row.description,
-    attachmentUrl: row.attachment_url,
+    attachmentUrl: row.attachment_url ?? attachments[0]?.fileUrl ?? null,
     attachments,
     status: row.status,
     priority: row.priority,
@@ -116,7 +119,7 @@ function mapMessage(row: MessageRow, attachments: SupportTicketAttachmentRespons
     senderUserId: row.sender_user_id,
     senderRole: row.sender_role,
     message: row.message,
-    attachmentUrl: row.attachment_url,
+    attachmentUrl: row.attachment_url ?? attachments[0]?.fileUrl ?? null,
     attachments,
     createdAt: row.created_at,
   };
@@ -162,7 +165,11 @@ type TicketAuditImage = {
   hasAttachment: boolean;
 };
 
-function ticketAuditImage(row: TicketRow): TicketAuditImage {
+/**
+ * Uploaded files live in support_ticket_attachments (only their storage key is kept); the legacy
+ * attachment_url column is empty for them, so the audit image takes both into account.
+ */
+function ticketAuditImage(row: TicketRow, hasUploadedAttachment: boolean): TicketAuditImage {
   return {
     id: row.id,
     ticketNumber: row.ticket_number,
@@ -174,17 +181,17 @@ function ticketAuditImage(row: TicketRow): TicketAuditImage {
     closedAt: row.closed_at,
     subjectLength: row.subject.length,
     descriptionLength: row.description.length,
-    hasAttachment: row.attachment_url !== null,
+    hasAttachment: row.attachment_url !== null || hasUploadedAttachment,
   };
 }
 
-function messageAuditImage(row: MessageRow) {
+function messageAuditImage(row: MessageRow, hasUploadedAttachment: boolean) {
   return {
     id: row.id,
     ticketId: row.ticket_id,
     senderRole: row.sender_role,
     messageLength: row.message.length,
-    hasAttachment: row.attachment_url !== null,
+    hasAttachment: row.attachment_url !== null || hasUploadedAttachment,
   };
 }
 
@@ -265,7 +272,6 @@ export class SupportTicketsService {
         fileName: item.fileName ?? path.basename(upload.storage_key),
         mimeType: upload.mime_type,
         sizeBytes,
-        fileUrl: defaultBlobStorage.getPublicUrl(upload.storage_key),
       };
     });
   }
@@ -285,7 +291,7 @@ export class SupportTicketsService {
         uploadedBy: userId,
         items: resolved,
       });
-      return inserted.map(mapAttachment);
+      return await Promise.all(inserted.map(mapAttachment));
     } catch (err) {
       if (isUniqueViolation(err)) {
         throw new AppError('CONFLICT', {
@@ -294,6 +300,12 @@ export class SupportTicketsService {
       }
       throw err;
     }
+  }
+
+  /** A ticket-level upload (not one on a reply) counts as the ticket's attachment in its audit image. */
+  private async ticketHasUploadedAttachment(tx: Executor, ticketId: string): Promise<boolean> {
+    const rows = await this.deps.repo.findAttachmentsByTicketIds(tx, [ticketId]);
+    return rows.some((a) => a.message_id === null);
   }
 
   // ── Categories ─────────────────────────────────────────────────────────────
@@ -310,7 +322,7 @@ export class SupportTicketsService {
     }
 
     const { rows, total, counts } = await this.deps.repo.findTicketsByFarmer(this.deps.db, farmerId, query);
-    const { byTicket } = groupTicketAttachments(
+    const { byTicket } = await groupTicketAttachments(
       await this.deps.repo.findAttachmentsByTicketIds(this.deps.db, rows.map((r) => r.id)),
     );
     return {
@@ -339,7 +351,7 @@ export class SupportTicketsService {
       const resolved = await this.resolveUploadAttachments(tx, scope.userId, body.attachments ?? []);
       const createPayload: CreateSupportTicketBody = {
         ...body,
-        attachmentUrl: body.attachmentUrl ?? resolved[0]?.fileUrl ?? null,
+        attachmentUrl: body.attachmentUrl ?? null,
       };
       const created = await this.deps.repo.createTicket(tx, farmerId, createPayload);
       const attachments = await this.persistAttachments(tx, created.id, null, scope.userId, resolved);
@@ -358,7 +370,7 @@ export class SupportTicketsService {
         actionCode: 'support_ticket.create',
         entityType: 'support_ticket',
         entityId: created.id,
-        after: ticketAuditImage(created),
+        after: ticketAuditImage(created, attachments.length > 0),
       });
 
       return {
@@ -383,7 +395,7 @@ export class SupportTicketsService {
       this.deps.repo.findMessagesByTicket(this.deps.db, id),
       this.deps.repo.findAttachmentsByTicketIds(this.deps.db, [id]),
     ]);
-    const { byTicket, byMessage } = groupTicketAttachments(attachmentRows);
+    const { byTicket, byMessage } = await groupTicketAttachments(attachmentRows);
     return {
       ticket: mapFarmerTicket(ticket, byTicket.get(id) ?? []),
       messages: messages.map((m) => mapFarmerMessage(m, byMessage.get(m.id) ?? [])),
@@ -414,7 +426,7 @@ export class SupportTicketsService {
         senderUserId: scope.userId,
         senderRole: scope.roleCode,
         message: body.message,
-        attachmentUrl: body.attachmentUrl ?? resolved[0]?.fileUrl ?? null,
+        attachmentUrl: body.attachmentUrl ?? null,
       });
       const attachments = await this.persistAttachments(tx, ticketId, msg.id, scope.userId, resolved);
       await this.deps.repo.touchTicket(tx, ticketId);
@@ -425,7 +437,7 @@ export class SupportTicketsService {
         actionCode: 'support_ticket.message_add',
         entityType: 'support_ticket_message',
         entityId: msg.id,
-        after: messageAuditImage(msg),
+        after: messageAuditImage(msg, attachments.length > 0),
       });
 
       return mapFarmerMessage(msg, attachments);
@@ -469,8 +481,9 @@ export class SupportTicketsService {
         reason: 'Closed by farmer',
       });
 
-      const before = ticketAuditImage(ticket);
-      const after = ticketAuditImage(updated);
+      const hasUploaded = await this.ticketHasUploadedAttachment(tx, id);
+      const before = ticketAuditImage(ticket, hasUploaded);
+      const after = ticketAuditImage(updated, hasUploaded);
       await writeAuditLog(tx, {
         actorId: scope.userId,
         actorRole: scope.roleCode,
@@ -486,7 +499,7 @@ export class SupportTicketsService {
         this.deps.repo.findMessagesByTicket(tx, id),
         this.deps.repo.findAttachmentsByTicketIds(tx, [id]),
       ]);
-      const { byTicket, byMessage } = groupTicketAttachments(attachmentRows);
+      const { byTicket, byMessage } = await groupTicketAttachments(attachmentRows);
       return {
         ticket: mapFarmerTicket(updated, byTicket.get(id) ?? []),
         messages: messages.map((m) => mapFarmerMessage(m, byMessage.get(m.id) ?? [])),
@@ -497,7 +510,7 @@ export class SupportTicketsService {
   // ── Admin Methods ──────────────────────────────────────────────────────────
   async listAllTickets(_scope: ResolvedScope, query: ListAdminTicketsQuery) {
     const { rows, total } = await this.deps.repo.findAllTickets(this.deps.db, query);
-    const { byTicket } = groupTicketAttachments(
+    const { byTicket } = await groupTicketAttachments(
       await this.deps.repo.findAttachmentsByTicketIds(this.deps.db, rows.map((r) => r.id)),
     );
     return {
@@ -519,7 +532,7 @@ export class SupportTicketsService {
       this.deps.repo.findStatusHistoryByTicket(this.deps.db, id),
       this.deps.repo.findAttachmentsByTicketIds(this.deps.db, [id]),
     ]);
-    const { byTicket, byMessage } = groupTicketAttachments(attachmentRows);
+    const { byTicket, byMessage } = await groupTicketAttachments(attachmentRows);
 
     return {
       ticket: mapTicket(ticket, byTicket.get(id) ?? []),
@@ -545,7 +558,7 @@ export class SupportTicketsService {
         senderUserId: scope.userId,
         senderRole: scope.roleCode,
         message: body.message,
-        attachmentUrl: body.attachmentUrl ?? resolved[0]?.fileUrl ?? null,
+        attachmentUrl: body.attachmentUrl ?? null,
       });
       const attachments = await this.persistAttachments(tx, ticketId, msg.id, scope.userId, resolved);
       await this.deps.repo.touchTicket(tx, ticketId);
@@ -556,7 +569,7 @@ export class SupportTicketsService {
         actionCode: 'support_ticket.message_add',
         entityType: 'support_ticket_message',
         entityId: msg.id,
-        after: messageAuditImage(msg),
+        after: messageAuditImage(msg, attachments.length > 0),
       });
 
       return mapMessage(msg, attachments);
@@ -597,8 +610,9 @@ export class SupportTicketsService {
         reason: body.reason ?? null,
       });
 
-      const before = ticketAuditImage(ticket);
-      const after = ticketAuditImage(updated);
+      const hasUploaded = await this.ticketHasUploadedAttachment(tx, id);
+      const before = ticketAuditImage(ticket, hasUploaded);
+      const after = ticketAuditImage(updated, hasUploaded);
       await writeAuditLog(tx, {
         actorId: scope.userId,
         actorRole: scope.roleCode,
@@ -615,7 +629,7 @@ export class SupportTicketsService {
         this.deps.repo.findStatusHistoryByTicket(tx, id),
         this.deps.repo.findAttachmentsByTicketIds(tx, [id]),
       ]);
-      const { byTicket, byMessage } = groupTicketAttachments(attachmentRows);
+      const { byTicket, byMessage } = await groupTicketAttachments(attachmentRows);
 
       return {
         ticket: mapTicket(updated, byTicket.get(id) ?? []),
@@ -657,8 +671,9 @@ export class SupportTicketsService {
         throw ticketNotFound();
       }
 
-      const before = ticketAuditImage(ticket);
-      const after = ticketAuditImage(updated);
+      const hasUploaded = await this.ticketHasUploadedAttachment(tx, id);
+      const before = ticketAuditImage(ticket, hasUploaded);
+      const after = ticketAuditImage(updated, hasUploaded);
       await writeAuditLog(tx, {
         actorId: scope.userId,
         actorRole: scope.roleCode,
@@ -675,7 +690,7 @@ export class SupportTicketsService {
         this.deps.repo.findStatusHistoryByTicket(tx, id),
         this.deps.repo.findAttachmentsByTicketIds(tx, [id]),
       ]);
-      const { byTicket, byMessage } = groupTicketAttachments(attachmentRows);
+      const { byTicket, byMessage } = await groupTicketAttachments(attachmentRows);
 
       return {
         ticket: mapTicket(updated, byTicket.get(id) ?? []),

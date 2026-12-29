@@ -444,15 +444,15 @@ export function createOrderPaymentService(opts: {
         // release what is left of the hold and mark the payment REFUND_DUE for a person.
         if (!(err instanceof AppError && err.code === 'STOCK_UNAVAILABLE')) throw err;
         logger.error({ orderId: input.orderId, gatewayPaymentId: input.gatewayPaymentId }, 'gateway capture: stock unavailable; order cancelled, payment REFUND_DUE');
-        await runTx(async (tx) => {
+        const cancelled = await runTx(async (tx) => {
           const order = await repo.lockOrder(tx, input.orderId);
-          if (!order || order.status !== 'PENDING_PAYMENT') return;
-          await service.cancelPendingInTx(tx, order, {
+          if (!order || order.status !== 'PENDING_PAYMENT') return false;
+          if (!(await service.cancelPendingInTx(tx, order, {
             userId: input.actorUserId,
             role: input.actorUserId === null ? 'SYSTEM_BOT' : RoleCode.CUSTOMER,
             actionCode: 'order.payment.stock_unavailable',
             reason: 'Stock no longer available when the payment was captured',
-          });
+          }))) return false;
           await repo.markPaymentCaptured(tx, {
             orderId: order.id,
             gatewayPaymentId: input.gatewayPaymentId,
@@ -462,7 +462,11 @@ export function createOrderPaymentService(opts: {
           });
           await repo.markOrderRefundDue(tx, order.id);
           await auditRefundDue(tx, { ...order, status: 'CANCELLED' }, input, 'stock unavailable at capture');
+          return true;
         });
+        // Only a call that really cancelled the order may tell the customer so: a rival capture or
+        // cancel can have won the lock, and "cancelled" after "confirmed" is a lie.
+        if (!cancelled) return { kind: 'already' };
         await events.publish('order.cancelled', input.orderId, { cancelledBy: 'STOCK_UNAVAILABLE' });
         return { kind: 'refund_due' };
       }

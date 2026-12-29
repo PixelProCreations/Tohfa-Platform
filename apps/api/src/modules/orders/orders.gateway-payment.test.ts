@@ -61,6 +61,8 @@ function world(opts: {
   fetched?: Partial<PaymentCapturedPayload> | null | 'throw';
   gatewayFails?: boolean;
   stockFailsOnConvert?: boolean;
+  /** Runs just before the stock failure is thrown (a rival confirm winning the race). */
+  beforeStockFail?: (orders: Map<string, { record: OrderRecord }>) => void;
   now?: Date;
 } = {}) {
   let clock = opts.now ?? new Date('2026-12-15T10:00:00.000Z');
@@ -125,6 +127,7 @@ function world(opts: {
     },
     async convertAllocationsAndAppendStockLedger(_db: unknown, lines: CartCheckoutItem[], orderId: string) {
       if (opts.stockFailsOnConvert) {
+        opts.beforeStockFail?.(orders as never);
         throw new AppError('STOCK_UNAVAILABLE', { detail: 'gone' });
       }
       writes.push(`convert:${orderId}:${lines.length}`);
@@ -508,6 +511,23 @@ describe('BR-316: POST /orders/{id}/payment/verify confirms through the one conf
     expect(stored.paymentStatus).toBe('REFUND_DUE');
     expect(w.writes).toContain(`hold.released:${order.id}`);
     expect(w.published).toEqual([['order.cancelled', order.id, { cancelledBy: 'STOCK_UNAVAILABLE' }]]);
+  });
+});
+
+describe('BR-316: order.cancelled is published only when the call really cancelled the order', () => {
+  it('BR-316: a stock failure that loses the race to a confirmation publishes no order.cancelled and leaves the order CONFIRMED', async () => {
+    const w = world({
+      stockFailsOnConvert: true,
+      beforeStockFail: (orders) => {
+        for (const o of orders.values()) { o.record.status = 'CONFIRMED'; o.record.paymentStatus = 'PAID'; }
+      },
+    });
+    const order = await placePending(w);
+    const gid = order.payment!.gatewayOrderId;
+    const result = await w.service.verifyPayment(w.actor, aScope(), order.id, { razorpayOrderId: gid, razorpayPaymentId: 'pay_r', razorpaySignature: sign(gid, 'pay_r') });
+    expect(w.published.filter((e) => e[0] === 'order.cancelled')).toEqual([]);
+    expect(w.orders.get(order.id)!.record.status).toBe('CONFIRMED');
+    expect(result).toBeDefined();
   });
 });
 
