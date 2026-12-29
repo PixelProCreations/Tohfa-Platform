@@ -359,10 +359,10 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
   });
 
   describe('S-50: Push Transports & Deep Link Registry', () => {
-    it('all 17 notification types have table-driven deep link resolvers', () => {
+    it('all 23 notification types have table-driven deep link resolvers', () => {
       // One resolver per mapped event; the count is the real map size, so a new event without a
       // resolver fails here instead of being skipped.
-      expect(Object.keys(EVENT_TEMPLATE_MAP)).toHaveLength(17);
+      expect(Object.keys(EVENT_TEMPLATE_MAP)).toHaveLength(23);
       for (const [eventName, templateCode] of Object.entries(EVENT_TEMPLATE_MAP)) {
         const link = resolveDeepLink(templateCode, {
           orderId: 'ORD-1',

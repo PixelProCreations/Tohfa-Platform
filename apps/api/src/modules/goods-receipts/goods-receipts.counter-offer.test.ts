@@ -858,6 +858,8 @@ describeIfDatabase('BR-350: counter-offer notifications through the real subscri
       issuedBy: IDS.userSuperAdmin,
       tag: TAG,
     });
+    // BR-332 / BR-334: an admin counter-offer needs a zone linked to an active warehouse.
+    await db.query(`UPDATE farmers SET zone_id = (SELECT id FROM zones WHERE code = 'ZONE-OOTY') WHERE id = $1`, [lot.farmerId]);
     listingIds.push(lot.listingId);
     farmerUserIds.push(lot.farmerUserId);
     return lot;
