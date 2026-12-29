@@ -17,8 +17,10 @@ import { listAdminWalletTransactions } from '../../../api/walletAdmin';
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
 import { AdminErrorState } from '../shared/AsyncStates';
-import { WALLET_WAREHOUSES, sampleProcessedBy, warehouseNameOf } from './fixtures';
-import { toTopUpHistoryRow } from './mappers';
+import { istToday } from '../finance-expenses/mappers';
+import { ADMIN_NO_VALUE } from '../../../utils/noValue';
+import { useWalletWarehouseScopes } from './useWalletData';
+import { toTopUpHistoryRow, topUpHistoryKpis } from './mappers';
 import type { TopUpHistoryRow, TopUpStatus, WalletTransactionRecord, WarehouseScope, WarehouseScreenBaseProps } from './types';
 import {
   EmptyState,
@@ -52,38 +54,41 @@ const STATUS_TONE: Record<TopUpStatus, 'success' | 'warning' | 'danger'> = {
   Failed: 'danger',
 };
 
-/** The history row as a top-up record for the details screen (mock balances). */
-export function toTopUpRecord(row: TopUpHistoryRow, scope: WarehouseScope): WalletTransactionRecord {
+/** The history row as a top-up record for the details screen; what the row does not carry stays out. */
+export function toTopUpRecord(row: TopUpHistoryRow, warehouseName: string | undefined): WalletTransactionRecord {
   return {
     customerName: row.customerName,
     customerId: row.customerId,
-    previousBalance: '₹2,500',
+    previousBalance: row.previousBalance,
     amount: row.amount,
-    newBalance: '₹4,500',
+    newBalance: row.newBalance,
     transactionId: row.id,
     status: row.status,
     type: 'Cash Top-Up',
     fiscalCashTag: row.fiscalTag,
     dateTime: `${row.date}, ${row.time}`,
-    processedBy: sampleProcessedBy(scope),
     createdAt: `${row.date}, ${row.time}`,
     warehouseId: row.warehouseId,
-    warehouseName: warehouseNameOf(row.warehouseId),
+    warehouseName,
   };
 }
 
 export function TopUpHistoryScreen({
   scope,
+  can,
   onBack,
   onTabChange,
   rows: rowsOverride,
-  warehouseOptions = WALLET_WAREHOUSES,
+  warehouseOptions: warehouseOptionsOverride,
   onSelectTransaction,
 }: TopUpHistoryScreenProps) {
   const [search, setSearch] = useState('');
   const [itemsCount, setItemsCount] = useState(PAGE);
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<string | undefined>(undefined);
   const allWarehouses = isAllWarehouses(scope);
+  // The live list (warehouse uuids, as the rows carry); a sample code would name and match nothing.
+  const liveWarehouses = useWalletWarehouseScopes(scope, can);
+  const warehouseOptions = warehouseOptionsOverride ?? liveWarehouses;
 
   // All top-ups (cash + digital). The server scopes the ledger to the caller (BR-30).
   const history = useAdminQuery(
@@ -92,6 +97,7 @@ export function TopUpHistoryScreen({
     { enabled: rowsOverride === undefined },
   );
   const liveRows = useMemo(() => history.data?.items.map(toTopUpHistoryRow), [history.data]);
+  const kpis = topUpHistoryKpis(history.data?.items, Boolean(history.data?.page.nextCursor), istToday(), scope.warehouseId);
   // No sample fallback: a pending or failed read shows its own state below, never invented rows.
   const rows: readonly TopUpHistoryRow[] = rowsOverride ?? liveRows ?? [];
   const isLoading = rowsOverride === undefined && history.isPending;
@@ -100,7 +106,7 @@ export function TopUpHistoryScreen({
   const isLive = rowsOverride === undefined && liveRows !== undefined;
 
   const warehouseLabelOf = (warehouseId: string): string =>
-    warehouseOptions.find((w) => w.warehouseId === warehouseId)?.warehouseName ?? warehouseNameOf(warehouseId);
+    warehouseOptions.find((w) => w.warehouseId === warehouseId)?.warehouseName ?? ADMIN_NO_VALUE;
 
   const scoped = useMemo(() => {
     const rowScope: WarehouseScope = isLive ? { ...scope, warehouseCode: undefined } : scope;
@@ -156,9 +162,9 @@ export function TopUpHistoryScreen({
         ) : (
           <KpiRow
             items={[
-              { value: '24', label: 'TODAY' },
-              { value: '186', label: 'THIS MONTH' },
-              { value: '₹1,42,500', label: 'CASH COLLECTED' },
+              { value: kpis.today, label: 'TODAY' },
+              { value: kpis.thisMonth, label: 'THIS MONTH' },
+              { value: kpis.cashCollected, label: 'CASH COLLECTED' },
             ]}
           />
         )}
@@ -182,7 +188,7 @@ export function TopUpHistoryScreen({
             <TouchableOpacity
               key={row.id}
               style={styles.rowCard}
-              onPress={() => onSelectTransaction(toTopUpRecord(row, scope))}
+              onPress={() => onSelectTransaction(toTopUpRecord(row, warehouseOptions.find((w) => w.warehouseId === row.warehouseId)?.warehouseName))}
               activeOpacity={0.75}
               accessibilityRole="button"
             >

@@ -22,7 +22,7 @@ import {
 } from './animalForm/model';
 import { styles } from './animalForm/styles';
 import { useAnimalForm } from './animalForm/useAnimalForm';
-import { useDatePicker } from './animalForm/useDatePicker';
+import { applyAnimalDate, useDatePicker } from './animalForm/useDatePicker';
 import { validateAnimalText } from './animalForm/validation';
 
 // The form-data contract lives with the shared form; re-exported here because
@@ -161,7 +161,7 @@ export function RegisterAnimalScreen({
         <SubmitBar label={af('register.submit')} isSubmitting={state.isSubmitting} onPress={() => void handleSave()} />
 
         <AnimalOptionPickers form={form} variant="register" />
-        <DatePickerModal picker={datePicker} onApply={setField} />
+        <DatePickerModal picker={datePicker} onApply={(field, value) => applyAnimalDate(setField, field, value)} />
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

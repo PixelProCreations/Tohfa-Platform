@@ -5704,6 +5704,14 @@ paths:
         computed at read time (BR-41c), never subtracted from a stored
         balance. A farm or worker id that does not exist, or belongs to
         another farmer, 404s rather than 403 (BR-36).
+
+        The optional `Idempotency-Key` header (BR-41f) makes a retry safe: the
+        same key with an identical request returns the original advance; with a
+        different request it is 409 `IDEMPOTENCY_KEY_REUSED`. A key that is not a
+        UUID is 400. Without it each request records an advance.
+
+        The amount has no limit against the worker's pay. A `givenOn` after today
+        (Asia/Kolkata) is 422 `VALIDATION_FAILED` (BR-41g).
       x-permission: farmer.workforce.manage_own
       x-business-rules: [BR-36, BR-41]
       parameters:
@@ -5714,6 +5722,11 @@ paths:
         - name: workerId
           in: path
           required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Client-generated UUID, one per advance (BR-41f).
           schema: { type: string, format: uuid }
       requestBody:
         required: true
@@ -5733,6 +5746,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -7328,6 +7342,84 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AuditDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/audits/{id}/inspection:
+    get:
+      tags: [Audits]
+      operationId: getAuditInspection
+      summary: Read the 12 inspection steps and the farm data they show
+      description: |
+        BR-336. All 12 steps with their state, version and who saved them, the list of
+        unfinished steps (a warning only: completing still needs the ten scores and
+        nothing else), and the audited farm's own data the steps choose from. Step 12 is
+        the score sheet of `PUT /admin/audits/{id}/scores`; its `missingFields` are the
+        categories without a score. Same scope as `GET /admin/audits/{id}`: another
+        zone's audit is 404. `context.contact`, `documents`, `certifications` and
+        `soilTests` are null for a role without the permission guarding that data
+        elsewhere (`farmer.profile.view_all`, `farmer.document.view`,
+        `certification.view`, `farmer.soil.view`).
+      x-permission: audit.view
+      x-business-rules: [BR-336, BR-06]
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: The inspection.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditInspection' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/audits/{id}/inspection/steps/{step}:
+    put:
+      tags: [Audits]
+      operationId: saveAuditInspectionStep
+      summary: Save one of inspection steps 1 to 11 as a draft
+      description: |
+        BR-336. Only while the audit is IN_PROGRESS (otherwise 409
+        `INVALID_STATE_TRANSITION`). `data` is the `AuditInspectionStep<n>Data` of the
+        step in the path; every field may be null or omitted. `expectedVersion` is the
+        version the save was based on (0 for a step never saved): if the stored version
+        differs the answer is 409 `CONFLICT` with `meta.currentVersion`, and nothing is
+        written. The same person resending the same content is answered with the stored
+        step. Ids, and a water source, must be the audited farm's own (422
+        `VALIDATION_FAILED`). The farmer's own records are never changed. A Farmer Admin
+        gets 403 (SUPPORT_ONLY). Writes an `audit_log` row (`audit.inspection.save`)
+        naming the changed fields, never their values. Step 12 is saved with
+        `PUT /admin/audits/{id}/scores`.
+      x-permission: audit.conduct
+      x-business-rules: [BR-336]
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+        - name: step
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1, maximum: 11 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuditInspectionStepSave' }
+            example:
+              expectedVersion: 0
+              data: { verificationStatus: VERIFIED, preferredContactMethod: IN_PERSON }
+      responses:
+        '200':
+          description: The saved step.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditInspectionStepSaved' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -14030,6 +14122,36 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
 
   /listings/{id}:
+    get:
+      tags: [Marketing]
+      operationId: getMyListing
+      summary: The farmer's own listing, with its delivery
+      description: |
+        The caller's own listing with `delivery` (BR-335): null until both sides agreed, then the
+        6-digit delivery token, where and until when to bring the goods, and after the quality check
+        what passed and what was rejected. This is the ONLY response that ever carries the token, and
+        only while it can be used. Another farmer's listing is the same 404 as an unknown id. Sent
+        with `Cache-Control: no-store`.
+      x-permission: listing.view_own
+      x-business-rules: [BR-335]
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: The listing.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FarmerListingDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
     patch:
       tags: [Marketing]
       operationId: updateListing
@@ -14155,15 +14277,23 @@ paths:
     post:
       tags: [Marketing]
       operationId: approveListing
-      summary: Approve a listing and raise the purchase order
+      summary: Approve a listing
       description: |
-        Approval accepts the listing at its asking price (or at the accepted counter-offer
-        price) and issues a purchase order to the destination warehouse. A Farmer Admin
+        Approval accepts the listing and stores the agreed price, quantity and destination warehouse
+        with a new delivery token for the farmer (BR-335). It raises NO purchase order: that follows
+        the quality check, for the quantity that passed. So `purchaseOrder` and `purchaseOrderId` are
+        null, except when the approval settles a lot already delivered whose price was renegotiated,
+        or the listing had an order from before BR-335. The token is never returned to an admin.
+        The terms (BR-332) are those of the farmer's own counter-offer when it is
+        the live offer, otherwise the asking terms. An admin offer the farmer has not answered is
+        never used. A farmer counter above the ceiling now in effect is 422 `PRICE_ABOVE_CEILING`.
+        For a Farmer Admin the server sets the destination to the warehouse of the listing's zone,
+        and a listing outside their zone(s) is 404 like an unknown one. A Farmer Admin
         approving their own listing is refused with 403 `SELF_APPROVAL_FORBIDDEN`; the
-        listing is auto-routed to another admin (BR-29). The returned `purchaseOrder` carries
+        listing is auto-routed to another admin (BR-29). A returned `purchaseOrder` carries
         `cropName` (BR-119).
       x-permission: listing.approve
-      x-business-rules: [BR-07, BR-29, BR-119]
+      x-business-rules: [BR-07, BR-29, BR-119, BR-332, BR-335]
       parameters:
         - $ref: '#/components/parameters/IdParam'
         - $ref: '#/components/parameters/IdempotencyKeyHeader'
@@ -14173,9 +14303,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [warehouseId]
               properties:
-                warehouseId: { type: string, format: uuid }
+                warehouseId:
+                  type: string
+                  format: uuid
+                  description: |
+                    Required for every role except Farmer Admin, and must be an existing, active
+                    warehouse. A Farmer Admin may leave it out; any value other than the warehouse
+                    of the listing's zone is 422 (BR-332).
                 expectedDeliveryDate: { type: string, format: date }
                 note: { type: string, maxLength: 500 }
             example:
@@ -14183,15 +14318,19 @@ paths:
               expectedDeliveryDate: '2026-08-22'
       responses:
         '200':
-          description: Approved; the purchase order reference is returned.
+          description: Approved. The order fields are null until the quality check (BR-335).
           content:
             application/json:
               schema:
                 type: object
-                required: [listing, purchaseOrder]
+                required: [listing, purchaseOrder, purchaseOrderId]
                 properties:
                   listing: { $ref: '#/components/schemas/Listing' }
-                  purchaseOrder: { $ref: '#/components/schemas/PurchaseOrder' }
+                  purchaseOrderId: { type: [string, 'null'], format: uuid }
+                  purchaseOrder:
+                    oneOf:
+                      - { $ref: '#/components/schemas/PurchaseOrder' }
+                      - { type: 'null' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403':
           description: Self-approval refused.
@@ -14207,6 +14346,14 @@ paths:
                 traceId: 01J9F1B2C3D4E5F6G7H8J9K2
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: |
+            `VALIDATION_FAILED` (missing Idempotency-Key; `warehouseId` missing, unknown, inactive,
+            or not the listing's zone warehouse), `WAREHOUSE_REQUIRED` (the listing's zone has no
+            active warehouse) or `PRICE_ABOVE_CEILING` (BR-332).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/listings/{id}/reject:
@@ -14216,9 +14363,10 @@ paths:
       summary: Reject a listing
       description: |
         Rejects a pending listing with a reason the farmer sees. A Farmer Admin may not reject
-        their own listing — it is auto-routed to another admin (BR-29).
+        their own listing — it is auto-routed to another admin (BR-29). A listing outside a
+        Farmer Admin's zone(s) is 404 like an unknown one (BR-332).
       x-permission: listing.reject
-      x-business-rules: [BR-29]
+      x-business-rules: [BR-29, BR-332]
       parameters:
         - $ref: '#/components/parameters/IdParam'
         - $ref: '#/components/parameters/IdempotencyKeyHeader'
@@ -14255,9 +14403,13 @@ paths:
         The worked example from the requirements: the farmer lists Grade 1 at INR 100/kg,
         the admin counters INR 75/kg for 75 kg. The farmer has 24 hours to respond
         (BR-10) and the pair may exchange at most 3 rounds (BR-11). A Farmer Admin may
-        not counter their own listing (BR-29).
+        not counter their own listing (BR-29). A listing outside a Farmer Admin's zone(s) is
+        404 like an unknown one (BR-332). Accepting the offer raises the purchase order to the
+        warehouse of the farmer's zone, so when that zone has no active warehouse the offer is
+        refused with 422 `WAREHOUSE_REQUIRED` and nothing is written, for every role. A listing
+        that already has a purchase order (a quality negotiation) is not checked (BR-334).
       x-permission: listing.counter_offer.send
-      x-business-rules: [BR-07, BR-10, BR-11, BR-29]
+      x-business-rules: [BR-07, BR-10, BR-11, BR-29, BR-332, BR-334]
       parameters:
         - $ref: '#/components/parameters/IdParam'
         - $ref: '#/components/parameters/IdempotencyKeyHeader'
@@ -14301,7 +14453,14 @@ paths:
                 detail: This listing has already been countered 3 times; approve or reject it.
                 code: COUNTER_LIMIT_REACHED
                 traceId: 01J9F1B2C3D4E5F6G7H8J9K3
-        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '422':
+          description: |
+            `VALIDATION_FAILED` (body, or missing Idempotency-Key), `PRICE_ABOVE_CEILING` (BR-07) or
+            `WAREHOUSE_REQUIRED` (the farmer's zone has no active warehouse to receive the produce
+            if the offer is accepted, BR-334).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /listings/{id}/counter-offers/{offerId}/accept:
@@ -14315,11 +14474,18 @@ paths:
         as one inventory batch in the same transaction, if it is not stocked yet (BR-106; see
         `createGoodsReceiptCounterOffer`). The response is still the farmer's `Listing`: the batch is
         warehouse data and is read on the goods receipt (`GoodsReceipt.batchId`).
+        Any other admin offer (the listing negotiation) closes the deal: the offer's price and
+        quantity, the warehouse of the farmer's zone (BR-334) and the farmer's delivery token are stored
+        in the same transaction (BR-335). No purchase order is raised; it follows the quality check. If that zone no longer has an active warehouse the accept is 422 `WAREHOUSE_REQUIRED`
+        and nothing is written. Accepting the quality offer on a lot delivered with a
+        token raises its purchase order at the new price for the accepted quantity and stocks it. A
+        listing that already has an order never gets a second one. The response is still the farmer's
+        `Listing`: neither the order nor the token is returned.
         `Idempotency-Key` is required (BR-68): a missing or blank key is 422 `VALIDATION_FAILED`;
         replaying a key with the same request returns the original response and changes nothing
-        again; the same key with a different request is 409 `IDEMPOTENCY_KEY_REUSED`.
+        again (one acceptance); the same key with a different request is 409 `IDEMPOTENCY_KEY_REUSED`.
       x-permission: listing.counter_offer.respond
-      x-business-rules: [BR-10, BR-68, BR-106]
+      x-business-rules: [BR-10, BR-68, BR-106, BR-334, BR-335]
       parameters:
         - $ref: '#/components/parameters/IdParam'
         - $ref: '#/components/parameters/OfferIdParam'
@@ -14334,7 +14500,13 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
-        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '422':
+          description: |
+            `VALIDATION_FAILED` (missing Idempotency-Key) or `WAREHOUSE_REQUIRED` (the farmer's zone
+            has no active warehouse to receive the produce, BR-334).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /listings/{id}/counter-offers/{offerId}/reject:
@@ -14527,7 +14699,9 @@ paths:
         page (200), the same as an unknown warehouse: a cross-scope list is an empty result set,
         never a 403 and never a leak; only a read or write BY ID is 404. Each row carries
         `cropName`, `grade` and `poNumber` of its purchase order and `receivedByName` (BR-119); the
-        quality-check block is on the detail read only.
+        quality-check block is on the detail read only. A receipt recorded on a delivery token has no
+        order until its quality check (BR-335): `purchaseOrderId` is then null, `poNumber` carries the
+        LISTING's number, and `q` finds it by that number.
 
         Search and date range (BR-122, UNCONFIRMED fields): `q` keeps receipts whose GRN number,
         purchase-order number, farmer name or crop name contains it, case-insensitively and literally
@@ -14565,7 +14739,7 @@ paths:
     post:
       tags: [Purchase]
       operationId: createGoodsReceipt
-      summary: Receive goods against a purchase order
+      summary: Receive goods on a delivery token or an existing purchase order
       description: |
         Warehouse-side intake. `acceptedQtyKg + rejectedQtyKg` must not exceed
         `grossQtyKg`. The receipt is created in `AWAITING_QC`; stock only enters the
@@ -14573,6 +14747,14 @@ paths:
         A caller confined to assigned warehouses who names another warehouse, or a purchase order
         destined for another warehouse, gets the same 404 as for an id that does not exist, and
         nothing is written.
+
+        Send EITHER `listingId` with `deliveryToken` (BR-335, every new delivery) OR `purchaseOrderId`
+        (an order that already exists); anything else is 422. The token is used up in the same
+        transaction, under a lock: one token gives one receipt. A token that is wrong, used, expired,
+        of another listing or of another warehouse is always the same 422 `OTP_INVALID`, nothing is
+        written except the count of wrong attempts, and too many of them are 429 `OTP_LOCKED`. The
+        receipt has no order yet (`purchaseOrderId` null); the expected quantity of the short-delivery
+        rule below is then the agreed quantity.
 
         Idempotent (BR-118): the `Idempotency-Key` is claimed before anything is written. A replay
         with the same key and body returns the original status and body and writes nothing (no second
@@ -14606,7 +14788,7 @@ paths:
         response carries signed read URLs in `photos`, never keys. The old `photos` request field
         must be empty.
       x-permission: inventory.goods_receipt.record
-      x-business-rules: [BR-30, BR-37, BR-118, BR-123, BR-321, BR-314]
+      x-business-rules: [BR-30, BR-37, BR-118, BR-123, BR-321, BR-314, BR-335]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKeyHeader' }]
       requestBody:
         required: true
@@ -14631,6 +14813,50 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/goods-receipts/token-lookup:
+    post:
+      tags: [Purchase]
+      operationId: lookupDeliveryToken
+      summary: Open the accepted offer behind a farmer's delivery token
+      description: |
+        The farmer shows a 6-digit token at the warehouse; this returns what the receiving screen needs
+        to take the delivery in (BR-335). A POST so the token never sits in a URL. Reads nothing into
+        use: the token is only used up by `POST /admin/goods-receipts`. Scoped to the caller's
+        warehouses (BR-30). A token that is wrong, used, expired or of another warehouse is always the
+        same 422 `OTP_INVALID`; wrong attempts are counted per admin and answered with 429 `OTP_LOCKED`
+        after `system_config.otp_max_attempts` (BR-32). `warehouseId` narrows the search and is needed
+        only when the same token is open in two warehouses the caller can see (422 on
+        `body.warehouseId`). Sent with `Cache-Control: no-store`; the token is not in the response.
+      x-permission: inventory.goods_receipt.record
+      x-business-rules: [BR-30, BR-32, BR-335]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { type: string, pattern: '^[0-9]{6}$' }
+                warehouseId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The accepted offer.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryTokenLookup' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/goods-receipts/{id}:
@@ -14717,6 +14943,16 @@ paths:
         409 `CONFLICT` and nothing is written. Another warehouse's receipt is the same 404 as
         an id that does not exist, and nothing is written (BR-30).
 
+        Delivery on a token (BR-335): the receipt has no order yet, and this check raises it.
+        `acceptedQtyKg + rejectedQtyKg` must equal `grossQtyKg`, `outcome` must match them, and a
+        rejected quantity needs `rejectionReasonCode` (422 otherwise). In the same transaction the
+        purchase order is created for the accepted quantity at the agreed price, already `RECEIVED`,
+        linked to the receipt, and the listing becomes `FULFILLED`; `purchaseOrder` returns it. With
+        nothing accepted there is no order and no batch: the receipt and the listing are `REJECTED`
+        with the reason code. With `counterOffer` (also needs `inventory.quality.counter_offer`, else
+        403) the farmer is offered that price for the accepted quantity; the order and the batch wait
+        for the agreement, and `counterOffer` returns the offer. The farmer is told the result.
+
         Idempotent (BR-118): the `Idempotency-Key` is claimed before anything is written. A replay
         with the same key and body returns the original status and body and writes nothing (no second
         row, ledger row, history row, audit row or notification); the same key with a different body or
@@ -14741,7 +14977,7 @@ paths:
         carries them as signed URLs in `items[].photos`. The old `items[].photoKeys` request field
         must be empty.
       x-permission: inventory.quality_check.perform
-      x-business-rules: [BR-30, BR-37, BR-12, BR-106, BR-118, BR-120, BR-125, BR-314]
+      x-business-rules: [BR-30, BR-37, BR-12, BR-106, BR-118, BR-120, BR-125, BR-314, BR-335]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
         - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
@@ -14782,6 +15018,16 @@ paths:
                   batch:
                     oneOf:
                       - { $ref: '#/components/schemas/Batch' }
+                      - { type: 'null' }
+                  purchaseOrder:
+                    description: 'BR-335: only on a token delivery; the order raised for the accepted quantity, else null.'
+                    oneOf:
+                      - { $ref: '#/components/schemas/PurchaseOrder' }
+                      - { type: 'null' }
+                  counterOffer:
+                    description: 'BR-335: only on a token delivery; the price offered to the farmer, else null.'
+                    oneOf:
+                      - { $ref: '#/components/schemas/CounterOffer' }
                       - { type: 'null' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -14899,6 +15145,11 @@ paths:
         check, or with no quality check, is not stocked by the accept. What happens next to the receipt
         status, the purchase order and the payout is not specified and is not changed by this endpoint.
 
+        On a token delivery (BR-335) the first offer goes with the quality check itself. This endpoint
+        sends the next round after a refusal, while the receipt is COUNTER_OFFERED and has no order
+        (409 `INVALID_STATE_TRANSITION` otherwise), for exactly the accepted quantity (422). The other two
+        choices then are `buy-at-agreed-price` and `return-to-farmer`; the first one made decides.
+
         Idempotent (BR-118): the `Idempotency-Key` is claimed before anything is written. A replay
         with the same key and body returns the original status and body and writes nothing (no second
         row, ledger row, history row, audit row or notification); the same key with a different body or
@@ -14906,7 +15157,7 @@ paths:
         attempt is not remembered. A replay opens
         no second round and sends no second notification.
       x-permission: inventory.quality.counter_offer
-      x-business-rules: [BR-10, BR-11, BR-30, BR-106, BR-118]
+      x-business-rules: [BR-10, BR-11, BR-30, BR-106, BR-118, BR-335]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
         - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
@@ -14942,6 +15193,82 @@ paths:
                 detail: This lot's listing has no counter-offer rounds left.
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/goods-receipts/{id}/buy-at-agreed-price:
+    post:
+      tags: [Purchase]
+      operationId: buyGoodsReceiptAtAgreedPrice
+      summary: Buy a delivery at the originally agreed price after the farmer refused a lower one
+      description: |
+        BR-335. For a token delivery whose quality counter-offer the farmer refused or let lapse. In
+        one transaction the purchase order is raised for the accepted kilograms at the price agreed
+        before the delivery, linked to the receipt and stocked as one batch, and the listing becomes
+        FULFILLED. Another warehouse's receipt is 404 (BR-30). Idempotent (BR-118).
+      x-permission: inventory.quality.counter_offer
+      x-business-rules: [BR-30, BR-106, BR-118, BR-335]
+      parameters:
+        - { $ref: '#/components/parameters/IdParam' }
+        - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: The purchase order, already RECEIVED.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseOrder' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            `INVALID_STATE_TRANSITION`: no refused price is waiting for a decision (another choice was made,
+            or the farmer still has an open offer). `IDEMPOTENCY_KEY_REUSED`. Nothing is written.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /admin/goods-receipts/{id}/return-to-farmer:
+    post:
+      tags: [Purchase]
+      operationId: returnGoodsReceiptToFarmer
+      summary: Return a delivery to the farmer after they refused a lower price
+      description: |
+        BR-335. The same moment as `buy-at-agreed-price`, the other way out: no purchase order, batch or
+        payout. In one transaction the receipt becomes REJECTED with nothing accepted (its quality check
+        keeps what had passed) and the listing REJECTED with `reasonCode`. The farmer is notified and
+        reads `delivery.status: RETURNED` with the code, never the note. Idempotent (BR-118).
+      x-permission: inventory.quality.counter_offer
+      x-business-rules: [BR-30, BR-118, BR-120, BR-335]
+      parameters:
+        - { $ref: '#/components/parameters/IdParam' }
+        - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GoodsReturnToFarmer' }
+      responses:
+        '200':
+          description: The closed receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GoodsReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            `INVALID_STATE_TRANSITION`: no refused price is waiting for a decision (another choice was made,
+            or the farmer still has an open offer). `IDEMPOTENCY_KEY_REUSED`. Nothing is written.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
 
   /admin/inventory/overview:
     get:
@@ -16523,12 +16850,14 @@ paths:
         a DIRECT counter sale may have drawn it). Insufficient sellable stock, including a
         request within the bucket but above the shelf, returns 409 `STOCK_UNAVAILABLE`;
         exceeding the online allocation for the day returns 409 `INSUFFICIENT_ALLOCATION` (BR-12).
+        An expired batch is never reserved (BR-337). When the stock found is on another batch than the
+        line's own, the whole line moves to it; if that batch cannot cover the line, 409.
         The line is priced at the live retail price, else the live fair-price ceiling; a
         product+grade with neither is not sold and returns 404 `NOT_FOUND` with
         `meta.reason: PRICE_NOT_SET`, reserving and writing nothing (BR-283). 404 because, to the
         customer, it is the same as a delisted product.
       x-permission: cart.manage_own
-      x-business-rules: [BR-12, BR-22, BR-283]
+      x-business-rules: [BR-12, BR-22, BR-283, BR-337, BR-338]
       requestBody:
         required: true
         content:
@@ -16591,7 +16920,7 @@ paths:
         `PAYMENT_GATEWAY_UNAVAILABLE` when the gateway is not configured or refuses; nothing is
         written. `CASH` is 422 `PAYMENT_METHOD_DISABLED` (BR-318). An expired cart lock returns 409
         `CART_LOCK_EXPIRED` (BR-22). Every order supports warehouse pickup (BR-21) and,
-        since the owner decision of 2026-11-16, home delivery (BR-161): `HOME_DELIVERY`/`DELIVERY`
+        while it is switched on, home delivery (BR-161; off since the owner decision of 2026-12-26): `HOME_DELIVERY`/`DELIVERY`
         and `PICKUP`/`WAREHOUSE_PICKUP` are aliases of the stored `DELIVERY`/`PICKUP`, which is what
         responses carry. A delivery order needs the caller's own live address (another
         customer's or a deleted one is 404), a date that is today or later (Asia/Kolkata) and a
@@ -16614,7 +16943,7 @@ paths:
         Money-moving — `Idempotency-Key` required; a replay never writes a second wallet debit (BR-17)
         and issues no second invoice.
       x-permission: order.place
-      x-business-rules: [BR-16, BR-17, BR-20, BR-21, BR-22, BR-98, BR-161, BR-163, BR-200, BR-201, BR-251, BR-315, BR-317, BR-318]
+      x-business-rules: [BR-16, BR-17, BR-20, BR-21, BR-22, BR-98, BR-161, BR-163, BR-200, BR-201, BR-251, BR-315, BR-317, BR-318, BR-337, BR-338]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKeyHeader' }]
       requestBody:
         required: true
@@ -16657,7 +16986,10 @@ paths:
           description: |
             `STOCK_UNAVAILABLE`: the batch behind a cart line no longer holds the reserved quantity,
             e.g. because a DIRECT counter sale drew it (DIRECT sales do not decrement allocations,
-            BR-95k). Nothing is written: no debit, no order, no ledger row. `SLOT_FULL`: the
+            BR-95k), or that batch has passed its expiry date (BR-337). Nothing is written: no debit, no
+            order, no ledger row. `CONFLICT`: another checkout has just placed an order from this cart, or
+            the cart changed while the order was being placed (BR-338); nothing is written.
+            `CART_LOCK_EXPIRED`: the cart's hold ran out (BR-22). `SLOT_FULL`: the
             chosen delivery slot is full or switched off (BR-201); `SLOT_CUTOFF_PASSED`: the slot ordering cutoff (start minus `delivery_slot_cutoff_minutes`) has passed (BR-210); nothing is written.
           content:
             application/problem+json:
@@ -16717,7 +17049,7 @@ paths:
         past date or missing slot, 422 `PAYMENT_METHOD_DISABLED` for CASH (BR-318), 501 delivery disabled, 409 `SLOT_FULL` or `SLOT_CUTOFF_PASSED`),
         except an expired lock is reported as `lockExpired: true` rather than refused.
       x-permission: order.place
-      x-business-rules: [BR-200, BR-201, BR-98, BR-161, BR-187, BR-318]
+      x-business-rules: [BR-200, BR-201, BR-98, BR-161, BR-187, BR-318, BR-337]
       requestBody:
         required: true
         content:
@@ -16733,7 +17065,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: '`SLOT_FULL`: the chosen delivery slot is full or switched off (BR-201). `SLOT_CUTOFF_PASSED`: the slot ordering cutoff has passed (BR-210).'
+          description: '`SLOT_FULL`: the chosen delivery slot is full or switched off (BR-201). `SLOT_CUTOFF_PASSED`: the slot ordering cutoff has passed (BR-210). `STOCK_UNAVAILABLE`: the batch behind a cart line has passed its expiry date (BR-337).'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -17770,14 +18102,15 @@ paths:
         grade: what checkout already set aside for THIS order (its `SALE` stock-ledger rows, net of
         any cancellation or refunded-return restock, BR-249) plus what is free on the shelf now
         (BR-100 effective shelf: `qty_available` of ACTIVE batches less cart holds and pending
-        DIRECT/MARKET sale lines), against what was ordered. Lines of the same crop and grade share
+        DIRECT/MARKET sale lines; unexpired batches only, and for a CONFIRMED order nothing set aside
+        from a batch that has since expired, BR-337), against what was ordered. Lines of the same crop and grade share
         one set-aside and one free shelf, handed out in line order. Every quantity is kg with three
         decimals, computed in integer grams. Any order status answers (a PACKED or later, CANCELLED
         or PENDING_PAYMENT order is not 404); only CONFIRMED orders are counted by the summary's
         `stockShortageOrders`. Out of scope or unknown is the same 404 (BR-30). Read-only, no audit
         row; farm-anonymous (no batch, farmer or farm field, BR-16).
       x-permission: order.list.view_all
-      x-business-rules: [BR-320, BR-100, BR-249, BR-30, BR-16]
+      x-business-rules: [BR-320, BR-337, BR-100, BR-249, BR-30, BR-16]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       responses:
@@ -18953,8 +19286,11 @@ paths:
       tags: [Platform]
       operationId: listAdminDisputes
       summary: List farmer disputes for mediation
-      description: Cursor-paginated disputes filterable by status, farmerId, and date range.
+      description: |
+        Cursor-paginated disputes filterable by status, farmerId, and date range. A Farmer Admin sees
+        only disputes of farmers in their own zone. The caller's own disputes are left out (BR-331).
       x-permission: dispute.farmer.mediate
+      x-business-rules: [BR-331]
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [OPEN, UNDER_MEDIATION, RESOLVED, ESCALATED, DISMISSED] } }
         - { name: farmerId, in: query, schema: { type: string, format: uuid } }
@@ -18978,8 +19314,11 @@ paths:
       tags: [Platform]
       operationId: getAdminDispute
       summary: Dispute detail with mediation timeline
-      description: Returns the dispute record, resolution summary, and all mediation notes including internal notes.
+      description: |
+        Returns the dispute record, resolution summary, and all mediation notes including internal notes.
+        A dispute outside the caller's zone, or raised by the caller, is 404 (BR-331).
       x-permission: dispute.farmer.mediate
+      x-business-rules: [BR-331]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       responses:
@@ -18998,8 +19337,20 @@ paths:
       tags: [Platform]
       operationId: mediateDispute
       summary: Record mediation decision
-      description: Moves dispute status, optionally credits farmer wallet adjustment inside the same transaction, and logs an audit row.
+      description: |
+        Moves the dispute status, optionally credits the farmer's wallet inside the same transaction, and
+        logs an audit row (BR-331).
+
+        Allowed steps: `OPEN` → `start_mediation`, `escalate`, `dismiss`; `UNDER_MEDIATION` → `resolve`,
+        `escalate`, `dismiss`; `ESCALATED` → `resolve`, `dismiss`. Any other step is 409
+        `INVALID_STATE_TRANSITION`. Replaying an `Idempotency-Key` returns the first result; the same key
+        with another dispute or body is 409 `IDEMPOTENCY_KEY_REUSED`.
+
+        403 `FORBIDDEN` when the caller lacks `dispute.farmer.settle` and sends `resolutionAmount` or
+        decides an escalated dispute; 403 `SELF_APPROVAL_FORBIDDEN` on the caller's own dispute. A dispute
+        outside the caller's zone is 404.
       x-permission: dispute.farmer.mediate
+      x-business-rules: [BR-331]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
         - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
@@ -19009,11 +19360,20 @@ paths:
           application/json:
             schema:
               type: object
-              required: [action, resolutionSummary]
+              required: [action]
               properties:
                 action: { type: string, enum: [start_mediation, resolve, escalate, dismiss] }
-                resolutionSummary: { type: string, maxLength: 2000 }
-                resolutionAmount: { $ref: '#/components/schemas/Money' }
+                resolutionSummary:
+                  type: string
+                  minLength: 3
+                  maxLength: 2000
+                  description: Required for every action except `start_mediation` (422 otherwise).
+                resolutionAmount:
+                  allOf:
+                    - { $ref: '#/components/schemas/Money' }
+                  description: >-
+                    Only with `resolve`, and never more than the dispute's `claimAmount`; a dispute with
+                    no claim takes no positive amount (422). Needs `dispute.farmer.settle`.
       responses:
         '200':
           description: Updated dispute detail.
@@ -19023,6 +19383,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -19031,8 +19392,11 @@ paths:
       tags: [Platform]
       operationId: addDisputeNote
       summary: Append a mediation note to a dispute
-      description: Appends an internal or shared note to the dispute timeline and records an audit entry.
+      description: |
+        Appends an internal or shared note to the dispute timeline and records an audit entry. The
+        caller's own dispute is 403 `SELF_APPROVAL_FORBIDDEN`; one outside their zone is 404 (BR-331).
       x-permission: dispute.farmer.mediate
+      x-business-rules: [BR-331]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       requestBody:
@@ -19081,8 +19445,12 @@ paths:
       tags: [Platform]
       operationId: createMyDispute
       summary: Raise a farmer dispute
-      description: Allows an authenticated farmer to raise a dispute regarding a purchase order or settlement.
+      description: |
+        Allows an authenticated farmer to raise a dispute regarding a purchase order or settlement.
+        `purchaseOrderId` must be the farmer's own, and `orderId` must be an order that sold stock from
+        the farmer's batches; otherwise 404 (BR-331).
       x-permission: dispute.farmer.manage_own
+      x-business-rules: [BR-331]
       requestBody:
         required: true
         content:
@@ -19107,6 +19475,7 @@ paths:
               schema: { $ref: '#/components/schemas/DisputeDetail' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -27847,7 +28216,7 @@ components:
         * `COUNTER_OFFER_EXPIRED` — the 24-hour counter-offer window has closed (BR-10).
         * `SELF_APPROVAL_FORBIDDEN` — an actor may not approve their own submission (BR-29, BR-37).
         * `WAREHOUSE_SCOPE_VIOLATION` — a Sub Warehouse Admin reached outside their warehouse (BR-30).
-        * `WAREHOUSE_REQUIRED` — a warehouse-scoped role was created without a warehouse (BR-25).
+        * `WAREHOUSE_REQUIRED` — a warehouse-scoped role was created without a warehouse (BR-25); or a listing's zone has no active warehouse to receive approved or accepted produce (BR-332, BR-334).
         * `WALLET_INSUFFICIENT` — wallet-first checkout needs a top-up (BR-17).
         * `CASH_LIMIT_EXCEEDED` — cash top-up above INR 10,000 (BR-19).
         * `FISCAL_TAG_REQUIRED` — a cash top-up arrived without its fiscal cash tag (BR-18).
@@ -30378,6 +30747,344 @@ components:
         externalAgencyName: { type: string, minLength: 2, maxLength: 200, description: EXTERNAL only. }
         reason: { type: string, maxLength: 500, description: Recorded in the audit_log row. }
 
+    AuditInspectionDocumentRef:
+      type: [object, 'null']
+      description: 'A document already on record for the audited farm.'
+      required: [source, id]
+      additionalProperties: false
+      properties:
+        source: { type: string, enum: [FARMER_DOCUMENT, CERTIFICATION, SOIL_TEST] }
+        id: { type: string, format: uuid }
+
+    AuditInspectionStep1Data:
+      type: object
+      description: 'Farmer contact, as found on the visit. The profile is never changed.'
+      additionalProperties: false
+      properties:
+        phone: { type: [string, 'null'], maxLength: 20 }
+        address: { type: [string, 'null'], maxLength: 500 }
+        preferredContactMethod: { type: [string, 'null'], enum: [PHONE_CALL, IN_PERSON, SMS_WHATSAPP, EMAIL, null] }
+        verificationStatus: { type: [string, 'null'], enum: [VERIFIED, PENDING_OTP, UNREACHABLE, MISMATCH, null] }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+
+    AuditInspectionStep2Data:
+      type: object
+      description: FMB and land.
+      additionalProperties: false
+      properties:
+        surveyReference: { type: [string, 'null'], maxLength: 100 }
+        fmbAvailability: { type: [string, 'null'], enum: [AVAILABLE, NOT_AVAILABLE, EXPIRED, null] }
+        documentLegibility: { type: [string, 'null'], enum: [LEGIBLE, PARTIALLY_LEGIBLE, ILLEGIBLE, null] }
+        boundaryVerification: { type: [string, 'null'], enum: [VERIFIED_SURVEY_STONES, DISPUTED, PENDING_SURVEY, null] }
+        locationVerification: { type: [string, 'null'], enum: [MATCHES_GPS, SLIGHT_DEVIATION, MISMATCH, null] }
+        plotMappingStatus: { type: [string, 'null'], enum: [MAPPED, UNMAPPED, UNDER_REVIEW, null] }
+        landBoundaryStatus: { type: [string, 'null'], enum: [NO_ENCROACHMENT, ENCROACHMENT_REPORTED, BOUNDARY_DISPUTE, null] }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+
+    AuditInspectionStep3Data:
+      type: object
+      description: Farm details.
+      additionalProperties: false
+      properties:
+        farmingType: { type: [string, 'null'], enum: [ORGANIC, CONVENTIONAL, NATURAL_FARMING, IN_CONVERSION, null] }
+        cropIds: { type: array, maxItems: 50, items: { type: string, format: uuid } }
+        plotId: { type: [string, 'null'], format: uuid }
+        waterSource: { type: [string, 'null'], maxLength: 200, description: One of the water sources recorded on the farm. }
+        irrigationType: { type: [string, 'null'], enum: [DRIP, SPRINKLER, FLOOD, RAINFED, null] }
+        recordsAvailability: { type: [string, 'null'], enum: [COMPLETE, PARTIAL, NOT_MAINTAINED, null] }
+        detailsVerification: { type: [string, 'null'], enum: [FULLY_VERIFIED, DISCREPANCY_NOTED, PENDING_DOCUMENTS, null] }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+
+    AuditInspectionStep4Data:
+      type: object
+      description: 'What the auditor saw of each certificate on record. The certificate itself is never changed.'
+      additionalProperties: false
+      properties:
+        certifications:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [certificationId]
+            additionalProperties: false
+            properties:
+              certificationId: { type: string, format: uuid }
+              status: { type: [string, 'null'], enum: [ACTIVE, SUSPENDED, EXPIRED, UNDER_AUDIT, null] }
+              certifiedDate: { type: [string, 'null'], format: date }
+              expiryDate: { type: [string, 'null'], format: date }
+              documentVerification: { type: [string, 'null'], enum: [VERIFIED_VALID, TAMPERED_MISMATCH, PENDING_ISSUANCE, null] }
+              notes: { type: [string, 'null'], maxLength: 2000 }
+
+    AuditInspectionStep5Data:
+      type: object
+      description: Soil report.
+      additionalProperties: false
+      properties:
+        reportAvailability: { type: [string, 'null'], enum: [AVAILABLE, NOT_AVAILABLE, SAMPLE_SENT, null] }
+        soilTestId: { type: [string, 'null'], format: uuid }
+        testDate: { type: [string, 'null'], format: date }
+        laboratoryName: { type: [string, 'null'], maxLength: 200 }
+        plotId: { type: [string, 'null'], format: uuid }
+        verificationStatus: { type: [string, 'null'], enum: [VERIFIED_VALIDATED, PENDING_SECONDARY_REVIEW, DISCREPANCY_FLAGGED, REJECTED_INSUFFICIENT_PARAMETERS, UNVERIFIED, null] }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+
+    AuditInspectionStep6Data:
+      type: object
+      description: Water sources.
+      additionalProperties: false
+      properties:
+        sources:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              waterSource: { type: [string, 'null'], maxLength: 200 }
+              sourceType: { type: [string, 'null'], enum: [OPEN_WELL, BOREWELL, RAINWATER_POND, MUNICIPAL, null] }
+              location: { type: [string, 'null'], maxLength: 300 }
+              purpose: { type: [string, 'null'], enum: [IRRIGATION, IRRIGATION_WASHING, LIVESTOCK_CROPS, null] }
+              verification: { type: [string, 'null'], enum: [VERIFIED_FUNCTIONAL, DRY_INACTIVE, CONTAMINATED, null] }
+              condition: { type: [string, 'null'], enum: [CLEAN_GOOD, TURBID, STAGNANT, null] }
+              testDate: { type: [string, 'null'], format: date }
+              testingMethod: { type: [string, 'null'], enum: [DIGITAL_PH_METER, CHEMICAL_STRIP, LAB_REPORT, null] }
+
+    AuditInspectionPractice:
+      type: object
+      additionalProperties: false
+      properties:
+        result: { type: [string, 'null'], enum: [COMPLIANT, NON_COMPLIANT, NEEDS_IMPROVEMENT, null] }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+        evidence: { $ref: '#/components/schemas/AuditInspectionDocumentRef' }
+
+    AuditInspectionStep7Data:
+      type: object
+      description: Farm practices checklist.
+      additionalProperties: false
+      properties:
+        farmDocumentation: { $ref: '#/components/schemas/AuditInspectionPractice' }
+        organicPractices: { $ref: '#/components/schemas/AuditInspectionPractice' }
+        cropManagement: { $ref: '#/components/schemas/AuditInspectionPractice' }
+        inputUsage: { $ref: '#/components/schemas/AuditInspectionPractice' }
+
+    AuditInspectionStep8Data:
+      type: object
+      description: 'Evidence records. Findings are separate: `POST /admin/audits/{id}/findings`.'
+      additionalProperties: false
+      properties:
+        evidence:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              category: { type: [string, 'null'], enum: [LAND_DOCUMENTS, ORGANIC_CERTIFICATION, SOIL_WATER, PEST_MANAGEMENT, null] }
+              relatedStep: { type: [integer, 'null'], minimum: 1, maximum: 12 }
+              observation: { type: [string, 'null'], maxLength: 2000 }
+              followUp: { type: [string, 'null'], enum: [NONE, SUBMIT_CORRECTED_DOCUMENT, REINSPECT_30_DAYS, null] }
+              recommendationNotes: { type: [string, 'null'], maxLength: 2000 }
+              verificationStatus: { type: [string, 'null'], enum: [VERIFIED_VALID, PENDING_VERIFICATION, REJECTED, null] }
+              missingDocumentReason: { type: [string, 'null'], enum: [NOT_APPLICABLE, FARMER_LOST_ORIGINAL, PENDING_GOVT_ISSUANCE, null] }
+              notes: { type: [string, 'null'], maxLength: 2000 }
+              document: { $ref: '#/components/schemas/AuditInspectionDocumentRef' }
+
+    AuditInspectionStep9Data:
+      type: object
+      description: Assessment.
+      additionalProperties: false
+      properties:
+        overallAssessment: { type: [string, 'null'], enum: [COMPLIANT, MINOR_NON_COMPLIANCES, MAJOR_NON_COMPLIANCES, REJECTED, null] }
+        strengths: { type: [string, 'null'], maxLength: 2000 }
+        followUpRequired: { type: [string, 'null'], enum: ['NO', WITHIN_15_DAYS, WITHIN_30_DAYS, IMMEDIATE, null] }
+        recommendation: { type: [string, 'null'], enum: [CONTINUE_CERTIFICATION, CONDITIONAL_APPROVAL, ESCALATE, null] }
+        remarks: { type: [string, 'null'], maxLength: 2000 }
+
+    AuditInspectionStep10Data:
+      type: object
+      description: Upcoming audit.
+      additionalProperties: false
+      properties:
+        issuingOrganization: { type: [string, 'null'], maxLength: 200 }
+        auditDate: { type: [string, 'null'], format: date }
+        reportExpiryDate: { type: [string, 'null'], format: date }
+        upcomingAuditId: { type: [string, 'null'], format: uuid, description: 'A later, live audit of the same farmer, created by `POST /admin/audits` (BR-03).' }
+        remarks: { type: [string, 'null'], maxLength: 500 }
+
+    AuditInspectionStep11Data:
+      type: object
+      description: 'External audit the farm already has.'
+      additionalProperties: false
+      properties:
+        issuingOrganization: { type: [string, 'null'], maxLength: 200 }
+        auditDate: { type: [string, 'null'], format: date }
+        reportExpiryDate: { type: [string, 'null'], format: date }
+        nextAuditDate: { type: [string, 'null'], format: date }
+        remarks: { type: [string, 'null'], maxLength: 500 }
+
+    AuditInspectionStepData:
+      description: The data of one step; which schema applies follows from the step number.
+      anyOf:
+        - { $ref: '#/components/schemas/AuditInspectionStep1Data' }
+        - { $ref: '#/components/schemas/AuditInspectionStep2Data' }
+        - { $ref: '#/components/schemas/AuditInspectionStep3Data' }
+        - { $ref: '#/components/schemas/AuditInspectionStep4Data' }
+        - { $ref: '#/components/schemas/AuditInspectionStep5Data' }
+        - { $ref: '#/components/schemas/AuditInspectionStep6Data' }
+        - { $ref: '#/components/schemas/AuditInspectionStep7Data' }
+        - { $ref: '#/components/schemas/AuditInspectionStep8Data' }
+        - { $ref: '#/components/schemas/AuditInspectionStep9Data' }
+        - { $ref: '#/components/schemas/AuditInspectionStep10Data' }
+        - { $ref: '#/components/schemas/AuditInspectionStep11Data' }
+
+    AuditInspectionStepSave:
+      type: object
+      required: [expectedVersion, data]
+      additionalProperties: false
+      properties:
+        expectedVersion: { type: integer, minimum: 0 }
+        data: { $ref: '#/components/schemas/AuditInspectionStepData' }
+        reportStorageKey: { type: string, maxLength: 512, description: 'Step 11 only: `storageKey` from `POST /uploads/sign` with purpose `AUDIT_REPORT`, attached to the audit.' }
+
+    AuditInspectionStep:
+      type: object
+      required: [step, state, version, data, missingFields, savedAt, savedByName]
+      properties:
+        step: { type: integer, minimum: 1, maximum: 12 }
+        state: { type: string, enum: [NOT_STARTED, IN_PROGRESS, DONE] }
+        version: { type: integer, minimum: 0, description: 0 until the first save; always 0 for step 12. }
+        data:
+          oneOf:
+            - { $ref: '#/components/schemas/AuditInspectionStepData' }
+            - { type: 'null' }
+        missingFields: { type: array, items: { type: string }, description: Empty required fields. }
+        savedAt: { type: [string, 'null'], format: date-time }
+        savedByName: { type: [string, 'null'] }
+
+    AuditInspectionStepSaved:
+      type: object
+      required: [auditId, status, step, unfinishedSteps]
+      properties:
+        auditId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/AuditStatus' }
+        step: { $ref: '#/components/schemas/AuditInspectionStep' }
+        unfinishedSteps: { type: array, items: { type: integer, minimum: 1, maximum: 12 } }
+
+    AuditInspectionContext:
+      type: object
+      description: 'The audited farm''s own data, read from the existing tables.'
+      required: [zoneName, farmCount, totalAreaAcres, contact, farms, plots, crops, certifications, soilTests, documents, upcomingAudits]
+      properties:
+        zoneName: { type: [string, 'null'] }
+        farmCount: { type: integer }
+        totalAreaAcres: { type: number }
+        contact:
+          type: [object, 'null']
+          required: [phone, address, farmingType]
+          properties:
+            phone: { type: string }
+            address: { type: [string, 'null'] }
+            farmingType: { type: [string, 'null'] }
+        farms:
+          type: array
+          items:
+            type: object
+            required: [id, name, surveyNumber, location, latitude, longitude, areaAcres, waterSources]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              surveyNumber: { type: [string, 'null'] }
+              location: { type: [string, 'null'] }
+              latitude: { type: [number, 'null'] }
+              longitude: { type: [number, 'null'] }
+              areaAcres: { type: [number, 'null'] }
+              waterSources: { type: array, items: { type: string } }
+        plots:
+          type: array
+          items:
+            type: object
+            required: [id, farmId, name, areaAcres, irrigationType]
+            properties:
+              id: { type: string, format: uuid }
+              farmId: { type: string, format: uuid }
+              name: { type: string }
+              areaAcres: { type: [number, 'null'] }
+              irrigationType: { type: [string, 'null'] }
+        crops:
+          type: array
+          items:
+            type: object
+            required: [id, name, nameTa]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              nameTa: { type: [string, 'null'] }
+        certifications:
+          type: [array, 'null']
+          items:
+            type: object
+            required: [id, certType, customTypeName, certNumber, issuingBody, issuedOn, expiresOn, verificationStatus]
+            properties:
+              id: { type: string, format: uuid }
+              certType: { type: string, enum: [PGS, NPOP, OTHER] }
+              customTypeName: { type: [string, 'null'] }
+              certNumber: { type: string }
+              issuingBody: { type: string }
+              issuedOn: { type: string, format: date }
+              expiresOn: { type: string, format: date }
+              verificationStatus: { type: string }
+        soilTests:
+          type: [array, 'null']
+          items:
+            type: object
+            required: [id, plotId, plotName, testDate, nextDueDate, ph, organicCarbonPct, ecDsPerM, tdsPpm, nitrogenKgPerHa, phosphorusKgPerHa, potassiumKgPerHa, hasReport]
+            properties:
+              id: { type: string, format: uuid }
+              plotId: { type: string, format: uuid }
+              plotName: { type: string }
+              testDate: { type: string, format: date }
+              nextDueDate: { type: string, format: date }
+              ph: { type: number }
+              organicCarbonPct: { type: number }
+              ecDsPerM: { type: number }
+              tdsPpm: { type: [number, 'null'] }
+              nitrogenKgPerHa: { type: [number, 'null'] }
+              phosphorusKgPerHa: { type: [number, 'null'] }
+              potassiumKgPerHa: { type: [number, 'null'] }
+              hasReport: { type: boolean }
+        documents:
+          type: [array, 'null']
+          items:
+            type: object
+            required: [id, docType, sizeBytes, uploadedAt]
+            properties:
+              id: { type: string, format: uuid }
+              docType: { type: string }
+              sizeBytes: { type: [number, 'null'] }
+              uploadedAt: { type: string, format: date-time }
+        upcomingAudits:
+          type: array
+          items:
+            type: object
+            required: [id, scheduledFor, auditType]
+            properties:
+              id: { type: string, format: uuid }
+              scheduledFor: { type: string, format: date-time }
+              auditType: { $ref: '#/components/schemas/AuditType' }
+
+    AuditInspection:
+      type: object
+      required: [auditId, status, steps, unfinishedSteps, provisionalTier, context]
+      properties:
+        auditId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/AuditStatus' }
+        steps: { type: array, minItems: 12, maxItems: 12, items: { $ref: '#/components/schemas/AuditInspectionStep' } }
+        unfinishedSteps: { type: array, items: { type: integer, minimum: 1, maximum: 12 } }
+        provisionalTier:
+          type: [string, 'null']
+          description: The tier the ten saved scores fall in (BR-04a); null until all ten are saved.
+        context: { $ref: '#/components/schemas/AuditInspectionContext' }
+
     AuditScoresUpdate:
       type: object
       description: |
@@ -30539,7 +31246,8 @@ components:
           type: object
           required:
             [farmersInScope, compliant, pending, nonCompliant, overdueAudits, farmersWithoutCurrentQuarterAudit,
-             redFlaggedAudits, redFlaggedFarmers, openMajorFindings, scheduledThisQuarter]
+             redFlaggedAudits, redFlaggedFarmers, openMajorFindings, scheduledThisQuarter,
+             scheduledAudits, inProgressAudits, completedAudits]
           properties:
             farmersInScope: { type: integer, minimum: 0 }
             compliant: { type: integer, minimum: 0 }
@@ -30551,6 +31259,9 @@ components:
             redFlaggedFarmers: { type: integer, minimum: 0 }
             openMajorFindings: { type: integer, minimum: 0 }
             scheduledThisQuarter: { type: integer, minimum: 0 }
+            scheduledAudits: { type: integer, minimum: 0, description: SCHEDULED audits in this fiscal year (BR-336). }
+            inProgressAudits: { type: integer, minimum: 0, description: IN_PROGRESS audits in this fiscal year (BR-336). }
+            completedAudits: { type: integer, minimum: 0, description: COMPLETED audits in this fiscal year (BR-336). }
         farmers:
           type: array
           items: { $ref: '#/components/schemas/AuditComplianceFarmer' }
@@ -32101,7 +32812,7 @@ components:
       required: [amountPaise, givenOn]
       properties:
         amountPaise: { type: integer, exclusiveMinimum: 0 }
-        givenOn: { type: string, format: date }
+        givenOn: { type: string, format: date, description: Today or earlier in Asia/Kolkata (BR-41g). }
         notes: { type: string, maxLength: 2000 }
 
     WorkerPayout:
@@ -34490,6 +35201,42 @@ components:
         purchaseOrderId: { type: [string, 'null'], format: uuid }
         createdAt: { type: string, format: date-time }
 
+    FarmerListingDetail:
+      description: '`GET /listings/{id}`: the farmer''s own listing with its delivery (BR-335).'
+      allOf:
+        - $ref: '#/components/schemas/Listing'
+        - type: object
+          required: [delivery]
+          properties:
+            delivery:
+              description: Null until both sides agreed on the listing, and for listings accepted before BR-335.
+              oneOf:
+                - { $ref: '#/components/schemas/FarmerDelivery' }
+                - { type: 'null' }
+
+    FarmerDelivery:
+      type: object
+      additionalProperties: false
+      description: 'BR-335, for the owning farmer only. Quantities and the reason CODE; never an admin''s note.'
+      required: [status, token, expiresAt, warehouseName, agreedQuantityKg, agreedPricePerKg, receivedQtyKg, shortfallQtyKg, shortfallReason, passedQtyKg, rejectedQtyKg, rejectionReasonCode, returnReasonCode]
+      properties:
+        status: { type: string, enum: [AWAITING_DELIVERY, EXPIRED, DELIVERED, CHECKED, RETURNED], description: '`RETURNED`: checked, no price was agreed, and the goods go back to the farmer.' }
+        token: { type: [string, 'null'], pattern: '^[0-9]{6}$', description: Only while `status` is `AWAITING_DELIVERY`. }
+        expiresAt: { type: string, format: date-time, description: The last moment the token is accepted. }
+        warehouseName: { type: string }
+        agreedQuantityKg: { $ref: '#/components/schemas/Quantity' }
+        agreedPricePerKg: { $ref: '#/components/schemas/Money' }
+        receivedQtyKg: { type: [string, 'null'], description: Null until delivered. }
+        shortfallQtyKg: { type: [string, 'null'], description: 'BR-321: null when the delivery was not short.' }
+        shortfallReason:
+          oneOf:
+            - { $ref: '#/components/schemas/ShortfallReason' }
+            - { type: 'null' }
+        passedQtyKg: { type: [string, 'null'], description: Null until checked. }
+        rejectedQtyKg: { type: [string, 'null'], description: Null until checked. }
+        rejectionReasonCode: { type: [string, 'null'], description: 'One of `QcRejectionReasonCode`; null when nothing was rejected.' }
+        returnReasonCode: { type: [string, 'null'], description: 'One of `QcRejectionReasonCode`; only while `status` is `RETURNED`.' }
+
     ListingCreate:
       type: object
       required: [cropId, grade, quantityKg, askingPricePerKg]
@@ -34608,11 +35355,32 @@ components:
             receivedQtyKg: { $ref: '#/components/schemas/Quantity' }
             goodsReceipts: { type: array, items: { $ref: '#/components/schemas/GoodsReceipt' } }
 
+    DeliveryTokenLookup:
+      type: object
+      additionalProperties: false
+      description: 'BR-335: what the receiving screen shows and sends back; never the token.'
+      required: [listingId, listingNumber, warehouseId, warehouseName, farmerName, cropId, cropName, grade, agreedQuantityKg, agreedPricePerKg, expiresAt]
+      properties:
+        listingId: { type: string, format: uuid }
+        listingNumber: { type: string }
+        warehouseId: { type: string, format: uuid }
+        warehouseName: { type: string }
+        farmerName: { type: [string, 'null'] }
+        cropId: { type: string, format: uuid }
+        cropName: { type: string }
+        grade: { $ref: '#/components/schemas/Grade' }
+        agreedQuantityKg: { $ref: '#/components/schemas/Quantity' }
+        agreedPricePerKg: { $ref: '#/components/schemas/Money' }
+        expiresAt: { type: string, format: date-time }
+
     GoodsReceiptCreate:
       type: object
-      required: [purchaseOrderId, warehouseId, grossQtyKg]
+      description: 'Either `purchaseOrderId`, or `listingId` with `deliveryToken` (BR-335); any other combination is 422.'
+      required: [warehouseId, grossQtyKg]
       properties:
-        purchaseOrderId: { type: string, format: uuid }
+        purchaseOrderId: { type: string, format: uuid, description: An order that already exists. }
+        listingId: { type: string, format: uuid, description: 'BR-335: the accepted listing the token opened.' }
+        deliveryToken: { type: string, pattern: '^[0-9]{6}$', description: 'BR-335: the farmer''s token; used up by this receipt.' }
         warehouseId: { type: string, format: uuid }
         grossQtyKg: { $ref: '#/components/schemas/Quantity' }
         vehicleNumber: { type: string, maxLength: 20 }
@@ -34641,7 +35409,9 @@ components:
       properties:
         id: { type: string, format: uuid }
         grnNumber: { type: string, examples: [GRN-2026-008812] }
-        purchaseOrderId: { type: string, format: uuid }
+        purchaseOrderId: { type: [string, 'null'], format: uuid, description: 'BR-335: null on a token delivery until its order is raised.' }
+        listingId: { type: [string, 'null'], format: uuid, description: 'BR-335: the listing of a token delivery; null for a receipt against an existing order.' }
+        listingNumber: { type: [string, 'null'] }
         warehouseId: { type: string, format: uuid }
         grossQtyKg: { $ref: '#/components/schemas/Quantity' }
         acceptedQtyKg: { $ref: '#/components/schemas/Quantity' }
@@ -34653,7 +35423,7 @@ components:
         receivedBy: { type: string, format: uuid }
         receivedByName: { type: [string, 'null'], description: '`users.full_name` of `receivedBy`; null when missing (BR-119). Admin surface only.' }
         receivedAt: { type: string, format: date-time }
-        poNumber: { type: string, description: The purchase order's number. Not on the receipts nested in a purchase-order detail. }
+        poNumber: { type: string, description: The purchase order's number, or the listing's while there is no order (BR-335). Not on the receipts nested in a purchase-order detail. }
         cropName: { type: [string, 'null'], description: '`crop_master.name` of the purchase order''s crop (BR-119).' }
         grade: { $ref: '#/components/schemas/Grade', description: The purchase order's (listed) grade. Not on the receipts nested in a purchase-order detail. }
         batchId: { type: [string, 'null'], format: uuid, description: 'BR-106: the inventory batch this receipt was stocked as; null until accepted goods are stocked.' }
@@ -34681,13 +35451,38 @@ components:
       allOf:
         - $ref: '#/components/schemas/GoodsReceipt'
         - type: object
-          required: [qualityCheck]
+          required: [qualityCheck, priceDecision]
           properties:
             qualityCheck:
               description: The receipt's latest quality check; null when it has not been checked.
               oneOf:
                 - { $ref: '#/components/schemas/QualityCheck' }
                 - { type: 'null' }
+            priceDecision:
+              description: |
+                BR-335: set only while the farmer has refused the new price, or let it lapse, and the
+                admin has not yet bought at the agreed price, sent another offer or returned the goods.
+              oneOf:
+                - { $ref: '#/components/schemas/RefusedPriceDecision' }
+                - { type: 'null' }
+
+    RefusedPriceDecision:
+      type: object
+      additionalProperties: false
+      required: [agreedPricePerKg, offeredPricePerKg, lastOffer, canOfferAgain]
+      properties:
+        agreedPricePerKg: { $ref: '#/components/schemas/Money', description: The price accepted before the delivery. }
+        offeredPricePerKg: { $ref: '#/components/schemas/Money', description: The last price offered. }
+        lastOffer: { type: string, enum: [REJECTED, LAPSED] }
+        canOfferAgain: { type: boolean, description: 'BR-11: false when every round is used.' }
+
+    GoodsReturnToFarmer:
+      type: object
+      additionalProperties: false
+      required: [reasonCode]
+      properties:
+        reasonCode: { $ref: '#/components/schemas/QcRejectionReasonCode' }
+        note: { type: string, minLength: 1, maxLength: 500, description: Internal; never shown to the farmer. }
 
     GoodsReceiptDocument:
       type: object
@@ -34700,12 +35495,15 @@ components:
         grnNumber: { type: string, examples: [GRN-2026-008812] }
         status: { type: string, enum: [AWAITING_QC, ACCEPTED, PARTIALLY_ACCEPTED, REJECTED, COUNTER_OFFERED] }
         purchaseOrder:
-          type: object
-          additionalProperties: false
-          required: [id, poNumber]
-          properties:
-            id: { type: string, format: uuid }
-            poNumber: { type: string }
+          description: 'BR-335: null while the receipt has no order.'
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [id, poNumber]
+              properties:
+                id: { type: string, format: uuid }
+                poNumber: { type: string }
+            - { type: 'null' }
         warehouse:
           type: object
           additionalProperties: false
@@ -34879,6 +35677,14 @@ components:
         storageLocation: { type: string, maxLength: 40, description: 'Copied to the batch the accepted goods are stocked as (BR-106). Free text; when omitted and `storageLocationId` is given, the location''s code is used (BR-125).' }
         storageLocationId: { type: string, format: uuid, description: 'A live, ACTIVE storage location of the receipt''s warehouse (else 422). Stored on the check and linked to the batch, also when a quality counter-offer defers the batch (BR-106, BR-125).' }
         expiryOn: { type: string, format: date, description: 'A real calendar date, else 422. Copied to the batch (BR-106); the batch expiry is null when omitted.' }
+        counterOffer:
+          type: object
+          additionalProperties: false
+          required: [pricePerKg]
+          description: 'BR-335: token deliveries only (422 otherwise): offer the farmer this price for the accepted quantity.'
+          properties:
+            pricePerKg: { $ref: '#/components/schemas/Money' }
+            message: { type: string, maxLength: 500 }
 
     QualityCheckItemCreate:
       type: object

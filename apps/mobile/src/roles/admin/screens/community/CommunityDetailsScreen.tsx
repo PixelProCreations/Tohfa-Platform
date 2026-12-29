@@ -711,7 +711,7 @@ export function CommunityDetailsScreen({
                 <View style={styles.menuDivider} />
                 <Text style={styles.menuNote}>{t('community.gap.community.actions')}</Text>
               </>
-            ) : (
+            ) : canManageLearning(can) ? (
               <>
                 <View style={styles.menuDivider} />
                 <TouchableOpacity
@@ -726,7 +726,7 @@ export function CommunityDetailsScreen({
                   <Text style={styles.menuItemText}>Create post</Text>
                 </TouchableOpacity>
               </>
-            )}
+            ) : null}
           </View>
         </TouchableOpacity>
       </Modal>

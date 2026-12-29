@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { authPalette as P, colors, MIN_TOUCH_TARGET, radius, spacing, typography } from '../../../../theme';
 import { t } from '../../../../../../i18n/farmer';
 import type { InputApplicationsState } from '../../crops/inputApplications';
+import { SoilFarmPickerModal } from '../../soil/SoilFarmPickerModal';
+import type { SoilFarmOption } from '../../soil/soilFarmChoice';
 import {
   ArrowBackIcon,
   BookLibraryIcon,
@@ -17,6 +19,11 @@ import { styles } from './styles';
 
 interface PestHubViewProps {
   onBack?: (() => void) | undefined;
+  /** The farmer's farms; the farm card and picker only appear with 2 or more. */
+  farms: readonly SoilFarmOption[];
+  /** The farm the hub shows (undefined until the farms have loaded). */
+  currentFarm: SoilFarmOption | undefined;
+  onSelectFarm: (farmId: string) => void;
   contextError: string | null;
   contextLoading: boolean;
   activeCount: number;
@@ -35,6 +42,9 @@ interface PestHubViewProps {
 
 export function PestHubView({
   onBack,
+  farms,
+  currentFarm,
+  onSelectFarm,
   contextError,
   contextLoading,
   activeCount,
@@ -50,6 +60,13 @@ export function PestHubView({
 }: PestHubViewProps): React.JSX.Element {
   // Reporting needs the farm/zone context, exactly like the floating Report Detection CTA.
   const reportDisabled = contextLoading || !!contextError;
+  const [farmPickerVisible, setFarmPickerVisible] = useState(false);
+  /** Same rule as the soil hub: with one farm there is nothing to choose. */
+  const canChooseFarm = farms.length > 1 && currentFarm !== undefined;
+  const handleSelectFarm = (farmId: string) => {
+    setFarmPickerVisible(false);
+    onSelectFarm(farmId);
+  };
   return (
     <View style={styles.container}>
       <ScrollView
@@ -85,6 +102,27 @@ export function PestHubView({
           <Text style={styles.hubMainTitle}>{t('farmer.pestManagement.hub.title')}</Text>
           <Text style={styles.hubSubtitle}>{t('farmer.pestManagement.hub.subtitle')}</Text>
         </View>
+
+        {/* Current farm (farmers with 2+ farms only), the soil hub's card and picker.
+            Shown even when this farm's pest data failed to load, so the farmer can
+            still switch farm. Everything below is for this farm. */}
+        {canChooseFarm ? (
+          <TouchableOpacity
+            testID="pestHub.farmChange"
+            style={[styles.featureCard, hub.farmCard]}
+            onPress={() => setFarmPickerVisible(true)}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={t('farmer.soil.farm.changeA11y', { name: currentFarm.name })}
+          >
+            <View style={[styles.featureContent, hub.farmTextGroup]}>
+              <Text style={styles.featureDesc}>{t('farmer.soil.farm.label')}</Text>
+              <Text style={styles.featureTitle}>{currentFarm.name}</Text>
+            </View>
+            <Text style={hub.farmChangeText}>{t('farmer.soil.farm.change')}</Text>
+            <ChevronRightIcon size={18} color={P.twGreen700} />
+          </TouchableOpacity>
+        ) : null}
 
         {/* Primary actions: report a pest (same modal as Report Detection) and log a treatment
             (the old Input Management "Pest Mgmt" card, moved here). */}
@@ -205,6 +243,16 @@ export function PestHubView({
           <Text style={styles.reportCtaText}>{t('farmer.pestManagement.reportDetection')}</Text>
         </TouchableOpacity>
       </View>
+
+      {canChooseFarm ? (
+        <SoilFarmPickerModal
+          visible={farmPickerVisible}
+          farms={farms}
+          selectedId={currentFarm.id}
+          onSelect={handleSelectFarm}
+          onClose={() => setFarmPickerVisible(false)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -231,5 +279,19 @@ const hub = StyleSheet.create({
     fontSize: typography.body,
     fontWeight: '700',
     color: P.white,
+  },
+  // The current-farm card: the hub's own feature-card look (the soil hub's card
+  // is the same shape), with the soil card's "Change farm" link.
+  farmCard: {
+    marginBottom: spacing.lg,
+  },
+  farmTextGroup: {
+    marginRight: spacing.sm,
+  },
+  farmChangeText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.twGreen700,
+    marginRight: spacing.xs,
   },
 });

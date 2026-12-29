@@ -22,6 +22,7 @@
     "db:seed": "tsx src/db/migrate.ts --seed",
     "clean": "rm -rf dist *.tsbuildinfo",
     "db:reset": "tsx src/db/migrate.ts --down --all && tsx src/db/migrate.ts && tsx src/db/migrate.ts --seed",
+    "first-admin": "tsx src/seed/first-admin/cli.ts",
     "seed:demo": "tsx src/seed/demo/cli.ts",
     "seed:crop-details": "tsx src/seed/crop-details/cli.ts",
     "seed:crop-images": "tsx src/seed/crop-images/cli.ts",

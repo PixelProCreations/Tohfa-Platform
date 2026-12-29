@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { parseMoney, type Money } from '@tohfa/shared-types';
 import type { Executor } from '../../db/pool.js';
+import { notExpiredSql } from '../../db/shelfAvailability.js';
 import { AppError } from '../../http/problem.js';
 import { isWarehouseMarketOpen as isEffectiveMarketOpen } from '../warehouses/market-control.js';
 import type {
@@ -33,6 +34,8 @@ export interface CartCheckoutItem {
   lineTotal: string;
   allocationId: string | null;
   batchId: string | null;
+  /** BR-337: the batch behind the line is past its expiry date, so the line cannot be bought. */
+  batchExpired?: boolean;
 }
 
 export interface CartCheckoutRecord {
@@ -119,6 +122,13 @@ export interface OrdersRepo {
     db: Executor,
     customerId: string,
   ): Promise<CartCheckoutRecord | null>;
+
+  /**
+   * BR-338: locks the cart row for the rest of the transaction and reads the cart and its HELD lines
+   * again, whatever the cart's status. Every write that turns a cart into an order, or changes a
+   * cart, takes this lock first, so of two checkouts of one cart the second sees it CONVERTED.
+   */
+  lockCartForCheckout(db: Executor, cartId: string): Promise<CartCheckoutRecord | null>;
 
   generateOrderNumber(db: Executor): Promise<string>;
 
@@ -213,6 +223,46 @@ export interface OrdersRepo {
   ): Promise<{ batchId: string; qtyKg: string }[]>;
 }
 
+interface CartCheckoutRow {
+  id: string;
+  customer_id: string;
+  warehouse_id: string | null;
+  status: string;
+  locked_at: Date | null;
+  locked_until: Date | null;
+}
+
+function toCartCheckoutRecord(cart: CartCheckoutRow, items: CartCheckoutItem[]): CartCheckoutRecord {
+  return {
+    id: cart.id,
+    customerId: cart.customer_id,
+    warehouseId: cart.warehouse_id,
+    status: cart.status,
+    lockedAt: cart.locked_at,
+    lockedUntil: cart.locked_until,
+    items,
+  };
+}
+
+async function cartCheckoutItems(db: Executor, cartId: string): Promise<CartCheckoutItem[]> {
+  const itemsRes = await db.query<CartCheckoutItem>(
+    `SELECT ci.id, ci.cart_id AS "cartId", ci.crop_id AS "productId", cm.name, ci.grade,
+            ci.qty_kg::text AS "qtyKg", ci.unit_price::text AS "unitPrice",
+            ci.line_total::text AS "lineTotal", ci.allocation_id AS "allocationId",
+            a.batch_id AS "batchId",
+            (b.id IS NOT NULL AND NOT ${notExpiredSql('b')}) AS "batchExpired"
+       FROM cart_items ci
+       JOIN crop_master cm ON cm.id = ci.crop_id
+  LEFT JOIN allocations a ON a.id = ci.allocation_id
+  LEFT JOIN inventory_batches b ON b.id = a.batch_id
+      WHERE ci.cart_id = $1
+        AND ci.status = 'HELD'
+      ORDER BY ci.created_at ASC`,
+    [cartId],
+  );
+  return itemsRes.rows;
+}
+
 export const ordersRepo: OrdersRepo = {
   async getDeliveryConfig(db) {
     const res = await db.query<{ key: string; value: unknown }>(
@@ -222,7 +272,8 @@ export const ordersRepo: OrdersRepo = {
 
     let deliveryFee = '40.00' as Money;
     let freeDeliveryThreshold = '500.00' as Money;
-    let homeDeliveryEnabled = true;
+    // BR-21: off unless the setting says on.
+    let homeDeliveryEnabled = false;
     let handlingFee = '0.00' as Money;
 
     for (const row of res.rows) {
@@ -273,14 +324,7 @@ export const ordersRepo: OrdersRepo = {
   },
 
   async findCartForCheckout(db, customerId) {
-    const cartRes = await db.query<{
-      id: string;
-      customer_id: string;
-      warehouse_id: string | null;
-      status: string;
-      locked_at: Date | null;
-      locked_until: Date | null;
-    }>(
+    const cartRes = await db.query<CartCheckoutRow>(
       `SELECT id, customer_id, warehouse_id, status, locked_at, locked_until
          FROM carts
         WHERE customer_id = $1
@@ -293,40 +337,20 @@ export const ordersRepo: OrdersRepo = {
     const cart = cartRes.rows[0];
     if (!cart) return null;
 
-    const itemsRes = await db.query<{
-      id: string;
-      cartId: string;
-      productId: string;
-      name: string;
-      grade: ProduceGrade;
-      qtyKg: string;
-      unitPrice: string;
-      lineTotal: string;
-      allocationId: string | null;
-      batchId: string | null;
-    }>(
-      `SELECT ci.id, ci.cart_id AS "cartId", ci.crop_id AS "productId", cm.name, ci.grade,
-              ci.qty_kg::text AS "qtyKg", ci.unit_price::text AS "unitPrice",
-              ci.line_total::text AS "lineTotal", ci.allocation_id AS "allocationId",
-              a.batch_id AS "batchId"
-         FROM cart_items ci
-         JOIN crop_master cm ON cm.id = ci.crop_id
-    LEFT JOIN allocations a ON a.id = ci.allocation_id
-        WHERE ci.cart_id = $1
-          AND ci.status = 'HELD'
-        ORDER BY ci.created_at ASC`,
-      [cart.id],
-    );
+    return toCartCheckoutRecord(cart, await cartCheckoutItems(db, cart.id));
+  },
 
-    return {
-      id: cart.id,
-      customerId: cart.customer_id,
-      warehouseId: cart.warehouse_id,
-      status: cart.status,
-      lockedAt: cart.locked_at,
-      lockedUntil: cart.locked_until,
-      items: itemsRes.rows,
-    };
+  async lockCartForCheckout(db, cartId) {
+    const res = await db.query<CartCheckoutRow>(
+      `SELECT id, customer_id, warehouse_id, status, locked_at, locked_until
+         FROM carts
+        WHERE id = $1
+          FOR UPDATE`,
+      [cartId],
+    );
+    const cart = res.rows[0];
+    // A second statement, so the lines are what the transaction we may have waited for committed.
+    return cart === undefined ? null : toCartCheckoutRecord(cart, await cartCheckoutItems(db, cart.id));
   },
 
   async generateOrderNumber(db) {

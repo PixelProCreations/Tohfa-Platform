@@ -66,11 +66,13 @@ vi.mock('@tohfa/mobile-ui', () => ({
 const reportForm = vi.hoisted(() => ({ setIsReportModalVisible: vi.fn() }));
 vi.mock('../screens/farm/pest/pestManagement/usePestDetections', () => ({
   usePestDetections: () => ({
+    // One farm: the hub shows no farm card (pest_farm_choice.test.tsx covers 2+ farms).
+    farms: [{ id: 'f0000000-0000-4000-8000-000000000001', name: 'Green Acres', isPrimary: true, village: null, district: null }],
+    currentFarm: { id: 'f0000000-0000-4000-8000-000000000001', name: 'Green Acres', isPrimary: true, village: null, district: null },
     resolvedFarmId: 'f0000000-0000-4000-8000-000000000001',
-    setResolvedFarmId: () => undefined,
-    plotId: '',
-    setPlotId: () => undefined,
-    plotName: '',
+    selectFarm: () => false,
+    farmPlotIds: [],
+    plotNames: {},
     contextLoading: false,
     contextError: null,
     nextTreatmentLabel: null,

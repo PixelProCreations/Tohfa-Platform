@@ -118,6 +118,9 @@ export interface TopUpHistoryRow {
   customerId: string;
   fiscalTag: string;
   amount: string;
+  /** Balances around the top-up, from the ledger row; undefined when it carried no readable one. */
+  previousBalance?: string | undefined;
+  newBalance?: string | undefined;
   date: string;
   time: string;
   status: TopUpStatus;
@@ -140,7 +143,7 @@ export interface AttentionIssue {
   time: string;
   description: string;
   diagnostics: string;
-  primaryAction: string;
+  /** The one place a flag can be worked on; absent when there is none. */
   secondaryAction?: string | undefined;
   /** Sample cards carry a warehouse code; live ones none (the server scopes the list, BR-30). */
   warehouseId?: string | undefined;

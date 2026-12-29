@@ -66,10 +66,10 @@ covered by `apps/api/src/db/poolConfig.test.ts`.
 
 ## Seeds on the shared database
 
-The shared database gets **only `001_reference.sql` and `002_permissions.js`**
-(roles, the four fixed warehouses, categories, grades, `system_config`, and the
+The shared database gets **only `001_reference.sql`, `002_permissions.js` and `005_zones.sql`**
+(roles, zones, the four fixed warehouses, categories, grades, `system_config`, and the
 permission grants projected from `docs/rbac.json`). `pnpm db:seed` runs exactly
-those two, and they are idempotent (a second run leaves identical row counts).
+those three, and they are idempotent (a second run leaves identical row counts).
 
 The older seeds (`003_dev_users.sql`, `004_demo.js`, `005_crop_rotation_seed.sql`,
 `006_pest_library_seed.sql`) are **retired by owner decision**: they do not have
@@ -77,10 +77,13 @@ proper data, and a fresh seed will be written later. Until the files are deleted
 from the tree the runner skips them unless `SEED_DEV_USERS=true`, and refuses
 that flag when `NODE_ENV=production`. Never set it against the shared DB:
 `003` creates SUPER_ADMIN and other admins with the publicly known password
-`Password@123`, and `005` deletes all crop-rotation rows on every run.
+`Password@123`, and `005_crop_rotation_seed` deletes all crop-rotation rows on every run.
 
-**There are no seeded users, so on the shared DB the first admin must be created
-separately.** No mechanism for that exists yet; a fresh seed will be added.
+**There are no seeded users, so on the shared DB the first Super Admin is created
+once, by hand** (BR-28c): put the shared link in the git-ignored `.env.shared`, then
+run `pnpm --filter @tohfa/api first-admin ../../.env.shared` in a terminal. It asks
+for the name, mobile and password (hidden), and refuses if a Super Admin ever
+existed. Every other admin is then created in the app.
 
 ## Tests
 
@@ -97,7 +100,7 @@ pnpm test
 ```
 
 Some tests depend on the retired seeds (the seeded admin accounts, the pest
-catalogue); on a database seeded with only `001` + `002` they fail until a new
+catalogue); on a database seeded with only `001`, `002` and `005_zones` they fail until a new
 seed exists. With `SEED_DEV_USERS=true pnpm db:seed` on a **throwaway** database
 the retired seeds still load. The
 migration-runner integration test creates and drops its own database and skips

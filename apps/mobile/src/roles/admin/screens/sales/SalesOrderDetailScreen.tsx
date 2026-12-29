@@ -15,7 +15,14 @@ import {
   adminSpacing,
   adminType,
 } from '../../theme';
+import { getAdminOrder, type AdminOrderDetailDto } from '../../api/orders';
+import { useAdminQuery } from '../../api/hooks';
+import { adminKeys } from '../../api/queryKeys';
+import { t } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { moneyText } from '../dashboard/saOverviewFormat';
+import { AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
+import { toOrderDetail } from '../warehouse/orders/mappers';
 
 function BackArrowWhiteIcon({ size = 22, color = adminColors.onBrand }: { size?: number; color?: string }) {
   return (
@@ -31,43 +38,18 @@ function BackArrowWhiteIcon({ size = 22, color = adminColors.onBrand }: { size?:
   );
 }
 
-export interface SalesOrderRecord {
-  id: string;
-  soNumber: string;
-  customerName: string;
-  customerId: string;
-  channel: 'Online' | 'Market' | 'B2B' | 'HORECA' | 'Direct';
-  status: 'In fulfilment' | 'Issue' | 'Completed' | 'Pending';
-  itemCount: number;
-  totalPrice: number;
-  paymentStatus: string;
-  warehouse: string;
-  subMeta: string;
-  dateTime: string;
-  paymentRef: string;
-  invoiceRef?: string;
-  itemName: string;
-  itemGrade: string;
-  itemQty: number;
-  itemUnitPrice: number;
-  fulfilledQty: number;
-  remainingQty: number;
-  fulfilmentStatus: string;
-  exceptionNote?: string;
-}
-
 export interface SalesOrderDetailScreenProps {
-  order: SalesOrderRecord;
+  orderId: string;
   onBack: () => void;
 }
 
-export function SalesOrderDetailScreen({
-  order,
-  onBack,
-}: SalesOrderDetailScreenProps) {
-  const isIssue = order.status === 'Issue' || order.fulfilmentStatus === 'Issue';
-  const formattedTotal = `₹${order.totalPrice.toFixed(2)}`;
-
+/** One sales order, read only: GET /admin/orders/{id}. What the API does not send is the dash. */
+export function SalesOrderDetailScreen({ orderId, onBack }: SalesOrderDetailScreenProps) {
+  const query = useAdminQuery(
+    adminKeys.scoped('orders', undefined, { resource: 'salesDetail', id: orderId }),
+    (signal) => getAdminOrder(orderId, signal),
+  );
+  const dto = query.data;
   return (
     <SafeAreaView style={styles.root}>
       <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
@@ -86,7 +68,31 @@ export function SalesOrderDetailScreen({
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Sales details</Text>
       </View>
+      {dto !== undefined ? (
+        <SalesOrderBody dto={dto} />
+      ) : query.isError ? (
+        <AdminErrorState error={query.error} onRetry={() => void query.refetch()} />
+      ) : (
+        <AdminLoadingState variant="detail" screenName="sales-order-detail" />
+      )}
+    </SafeAreaView>
+  );
+}
 
+function SalesOrderBody({ dto }: { dto: AdminOrderDetailDto }) {
+  const order = toOrderDetail(dto, new Date());
+  const statusColor =
+    order.tone === 'danger' ? adminColors.danger.text : order.tone === 'success' ? adminColors.success.text : adminColors.ink;
+  // The API says whether an order is paid, not how much of it: only a paid order has a known amount.
+  const isPaid = dto.paymentStatus === 'PAID';
+  const paymentColor = isPaid ? adminColors.success.text : adminColors.ink;
+  const amountPaid = isPaid ? order.totals.totalLabel : ADMIN_NO_VALUE;
+  const amountPending = isPaid ? moneyText('0.00') : ADMIN_NO_VALUE;
+  const customerCode = dto.buyer.customerCode ?? ADMIN_NO_VALUE;
+  const deliveryDay = order.deliveryDateLabel ?? ADMIN_NO_VALUE;
+  const completed = order.completedLabel ?? 'Not completed';
+
+  return (
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
@@ -97,44 +103,44 @@ export function SalesOrderDetailScreen({
         <View style={styles.card}>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Sales order ID</Text>
-            <Text style={styles.detailValueBold}>{order.soNumber}</Text>
+            <Text style={styles.detailValueBold}>{order.orderNumber}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Channel</Text>
-            <Text style={styles.detailValueBold}>{order.channel}</Text>
+            <Text style={styles.detailValueBold}>{dto.channel}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Order date and time</Text>
-            <Text style={styles.detailValueBold}>{order.dateTime}</Text>
+            <Text style={styles.detailValueBold}>{order.placedLabel || ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Order status</Text>
             <Text
               style={[
                 styles.detailValueBold,
-                isIssue ? { color: adminColors.danger.text } : { color: adminColors.success.text },
+                { color: statusColor },
               ]}
             >
-              {order.status}
+              {order.statusLabel}
             </Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Customer or business</Text>
             <Text style={styles.detailValueBold}>
-              {order.customerName} ({order.customerId})
+              {order.buyerName} ({customerCode})
             </Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Assigned warehouse</Text>
-            <Text style={styles.detailValueBold}>{order.warehouse}</Text>
+            <Text style={styles.detailValueBold}>{order.warehouseName}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Invoice reference</Text>
-            <Text style={styles.detailValueBold}>{order.invoiceRef || ADMIN_NO_VALUE}</Text>
+            <Text style={styles.detailValueBold}>{dto.invoice?.invoiceNumber ?? ADMIN_NO_VALUE}</Text>
           </View>
           <View style={[styles.detailRow, styles.detailRowLast]}>
             <Text style={styles.detailLabel}>Payment reference</Text>
-            <Text style={styles.detailValueBold}>{order.paymentRef}</Text>
+            <Text style={styles.detailValueBold}>{ADMIN_NO_VALUE}</Text>
           </View>
         </View>
 
@@ -143,15 +149,15 @@ export function SalesOrderDetailScreen({
         <View style={styles.card}>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Customer ID</Text>
-            <Text style={styles.detailValueBold}>{order.customerId}</Text>
+            <Text style={styles.detailValueBold}>{customerCode}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Name</Text>
-            <Text style={styles.detailValueBold}>{order.customerName}</Text>
+            <Text style={styles.detailValueBold}>{order.buyerName}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Contact</Text>
-            <Text style={styles.detailValueBold}>{ADMIN_NO_VALUE}</Text>
+            <Text style={styles.detailValueBold}>{order.buyerMobileMasked ?? ADMIN_NO_VALUE}</Text>
           </View>
           <View style={[styles.detailRow, styles.detailRowLast]}>
             <Text style={styles.detailLabel}>Delivery or pickup reference</Text>
@@ -162,19 +168,18 @@ export function SalesOrderDetailScreen({
         {/* ── C · Order items ── */}
         <Text style={[styles.sectionHeading, { marginTop: 20 }]}>C · Order items</Text>
         <View style={[styles.card, { paddingVertical: 12 }]}>
-          <Text style={styles.itemTitle}>
-            {order.itemName} · {order.itemGrade}
-          </Text>
-          <Text style={styles.itemSubtitle}>
-            Quantity {order.itemQty} kg · Unit price ₹{order.itemUnitPrice.toFixed(2)}/kg
-          </Text>
-          <Text style={styles.itemSubtitle}>Line total {formattedTotal}</Text>
-          <Text style={styles.itemSubtitle}>
-            Fulfilled {order.fulfilledQty} kg · Remaining {order.remainingQty} kg
-          </Text>
+          {order.lines.map((line) => (
+            <View key={line.key}>
+              <Text style={styles.itemTitle}>
+                {line.name} · {line.gradeLabel}
+              </Text>
+              <Text style={styles.itemSubtitle}>{line.qtyDetail}</Text>
+              <Text style={styles.itemSubtitle}>Line total {line.lineTotalLabel}</Text>
+            </View>
+          ))}
         </View>
         <Text style={styles.itemFootnote}>
-          Order total {formattedTotal}. Taxes, discounts and fees are shown only where the rules and data exist, and none is recorded on this order.
+          Order total {order.totals.totalLabel} · GST {order.totals.gstLabel} · Delivery {order.totals.deliveryFeeLabel} · Discount {order.totals.discountLabel}
         </Text>
 
         {/* ── D · Payment summary ── */}
@@ -182,25 +187,25 @@ export function SalesOrderDetailScreen({
         <View style={styles.card}>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Payment reference</Text>
-            <Text style={styles.detailValueBold}>{order.paymentRef}</Text>
+            <Text style={styles.detailValueBold}>{ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Method</Text>
-            <Text style={styles.detailValueBold}>Recorded method</Text>
+            <Text style={styles.detailValueBold}>{order.paymentMethodLabel}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Payment status</Text>
-            <Text style={[styles.detailValueBold, { color: adminColors.success.text }]}>
-              {order.paymentStatus}
+            <Text style={[styles.detailValueBold, { color: paymentColor }]}>
+              {order.paymentStatusLabel}
             </Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Amount paid</Text>
-            <Text style={styles.detailValueBold}>{formattedTotal}</Text>
+            <Text style={styles.detailValueBold}>{amountPaid}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Amount pending</Text>
-            <Text style={styles.detailValueBold}>₹0.00</Text>
+            <Text style={styles.detailValueBold}>{amountPending}</Text>
           </View>
           <View style={[styles.detailRow, styles.detailRowLast]}>
             <Text style={styles.detailLabel}>Refund reference</Text>
@@ -208,7 +213,7 @@ export function SalesOrderDetailScreen({
           </View>
         </View>
         <Text style={styles.itemFootnote}>
-          Payment success does not mean the order is fulfilled.
+          Payment success does not mean the order is fulfilled. {t('moduleWiring.sales.paidNote')}
         </Text>
 
         {/* ── E · Fulfilment ── */}
@@ -219,10 +224,10 @@ export function SalesOrderDetailScreen({
             <Text
               style={[
                 styles.detailValueBold,
-                order.fulfilmentStatus === 'Issue' ? { color: adminColors.danger.text } : { color: adminColors.success.text },
+                { color: statusColor },
               ]}
             >
-              {order.fulfilmentStatus}
+              {order.statusLabel}
             </Text>
           </View>
           <View style={styles.detailRow}>
@@ -231,22 +236,24 @@ export function SalesOrderDetailScreen({
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Warehouse</Text>
-            <Text style={styles.detailValueBold}>{order.warehouse}</Text>
+            <Text style={styles.detailValueBold}>{order.warehouseName}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Pickup or delivery</Text>
-            <Text style={styles.detailValueBold}>{ADMIN_NO_VALUE}</Text>
+            <Text style={styles.detailValueBold}>
+              {order.fulfilmentLabel} · {deliveryDay}
+            </Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Completed</Text>
             <Text style={styles.detailValueBold}>
-              {order.fulfilledQty === order.itemQty ? 'Completed' : 'Not completed'}
+              {completed}
             </Text>
           </View>
           <View style={[styles.detailRow, styles.detailRowLast]}>
             <Text style={styles.detailLabel}>Recorded exception</Text>
             <Text style={styles.detailValueBold}>
-              {order.exceptionNote || 'None'}
+              {ADMIN_NO_VALUE}
             </Text>
           </View>
         </View>
@@ -257,18 +264,13 @@ export function SalesOrderDetailScreen({
         {/* ── F · Timeline ── */}
         <Text style={[styles.sectionHeading, { marginTop: 18 }]}>F · Timeline</Text>
         <View style={styles.card}>
-          <View style={styles.timelineItem}>
-            <Text style={styles.timelineMeta}>{order.dateTime.split(',')[0]}, 11:00</Text>
-            <Text style={styles.timelineTitle}>Order confirmed</Text>
-          </View>
-          <View style={styles.timelineItem}>
-            <Text style={styles.timelineMeta}>{order.dateTime.split(',')[0]}, 10:10</Text>
-            <Text style={styles.timelineTitle}>Payment updated: Paid</Text>
-          </View>
-          <View style={[styles.timelineItem, { borderBottomWidth: 0 }]}>
-            <Text style={styles.timelineMeta}>{order.dateTime.split(',')[0]}, 10:00</Text>
-            <Text style={styles.timelineTitle}>Order created</Text>
-          </View>
+          {order.timeline.length === 0 ? <Text style={styles.timelineMeta}>{t('moduleWiring.sales.noHistory')}</Text> : null}
+          {order.timeline.map((entry, index) => (
+            <View key={entry.key} style={[styles.timelineItem, index === order.timeline.length - 1 && { borderBottomWidth: 0 }]}>
+              <Text style={styles.timelineMeta}>{entry.atLabel}</Text>
+              <Text style={styles.timelineTitle}>{entry.label}</Text>
+            </View>
+          ))}
         </View>
 
         {/* ── G · Payment Details ── */}
@@ -276,25 +278,25 @@ export function SalesOrderDetailScreen({
         <View style={styles.card}>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Payment reference</Text>
-            <Text style={styles.detailValueBold}>{order.paymentRef}</Text>
+            <Text style={styles.detailValueBold}>{ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Payment method</Text>
-            <Text style={styles.detailValueBold}>Recorded method</Text>
+            <Text style={styles.detailValueBold}>{order.paymentMethodLabel}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Payment status</Text>
-            <Text style={[styles.detailValueBold, { color: adminColors.success.text }]}>
-              {order.paymentStatus}
+            <Text style={[styles.detailValueBold, { color: paymentColor }]}>
+              {order.paymentStatusLabel}
             </Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Amount paid</Text>
-            <Text style={styles.detailValueBold}>{formattedTotal}</Text>
+            <Text style={styles.detailValueBold}>{amountPaid}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Amount pending</Text>
-            <Text style={styles.detailValueBold}>₹0.00</Text>
+            <Text style={styles.detailValueBold}>{amountPending}</Text>
           </View>
           <View style={[styles.detailRow, styles.detailRowLast]}>
             <Text style={styles.detailLabel}>Refund reference</Text>
@@ -304,7 +306,6 @@ export function SalesOrderDetailScreen({
 
         <View style={{ height: adminSpacing.xxxl }} />
       </ScrollView>
-    </SafeAreaView>
   );
 }
 

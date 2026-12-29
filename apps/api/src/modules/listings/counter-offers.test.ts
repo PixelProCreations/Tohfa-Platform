@@ -210,6 +210,10 @@ function buildRepo(store: Store) {
       return max;
     },
 
+    // BR-332: the listing's zone is served by this warehouse (real SQL: counter-offers-br332.db.test.ts).
+    findUsableZoneWarehouse: async () => '10000000-0000-4000-8000-000000000001',
+    isWarehouseUsable: async () => true,
+
     // These listings are still in the approval phase: no purchase order exists for them.
     hasPurchaseOrder: async () => false,
 
@@ -352,6 +356,17 @@ function buildRepo(store: Store) {
 /** A fresh Idempotency-Key per call: the farmer responses require one (BR-68). */
 const anyKey = (): string => randomUUID();
 
+/** BR-335: no listing here was accepted before; `record` keeps what the service stores. */
+function fakeAcceptances(recorded: Array<Record<string, unknown>> = []) {
+  return {
+    find: async () => null,
+    record: async (_tx: unknown, input: Record<string, unknown>) => {
+      recorded.push(input);
+    },
+    notify: async () => {},
+  };
+}
+
 /** Wrap the in-memory repo in the exact deps the service was built to receive. */
 function createService(store: Store): CounterOffersService {
   const repo = buildRepo(store);
@@ -376,6 +391,7 @@ function createService(store: Store): CounterOffersService {
     createInMemoryIdempotencyStore(),
     undefined as never,
     fakePurchaseOrdersService as never,
+    fakeAcceptances() as never,
   );
 }
 
@@ -837,9 +853,10 @@ describe('admin listing actions and the Idempotency-Key (BR-68, P0-18)', () => {
     );
   });
 
-  it('BR-68c: replaying approveListing returns original response and does NOT create a second purchase order', async () => {
+  it('BR-68c: replaying approveListing returns original response and does NOT store a second acceptance', async () => {
     const store = freshStore();
     let poCreatedCount = 0;
+    const accepted: Array<Record<string, unknown>> = [];
     const fakePoService = {
       createForListing: async (_tx: unknown, _actor: unknown, _scope: unknown, listing: { id: string }, input: { warehouseId: string }) => {
         poCreatedCount += 1;
@@ -862,6 +879,7 @@ describe('admin listing actions and the Idempotency-Key (BR-68, P0-18)', () => {
       createInMemoryIdempotencyStore(),
       async () => {},
       fakePoService as any,
+      fakeAcceptances(accepted) as any,
     );
 
     const first = await svc.approveListing(
@@ -880,7 +898,9 @@ describe('admin listing actions and the Idempotency-Key (BR-68, P0-18)', () => {
     );
 
     expect(wire(replay)).toEqual(wire(first));
-    expect(poCreatedCount).toBe(1);
+    expect(accepted).toHaveLength(1);
+    // BR-335: the order waits for the quality check.
+    expect(poCreatedCount).toBe(0);
   });
 
   it('BR-68c: rejectListing without Idempotency-Key is 422; replaying returns original response', async () => {
@@ -959,5 +979,65 @@ describe('BR-07d: Counter-offer prices checked against fair price ceiling (P0-21
       svc.respondCounter(farmerActor, farmerOwnScope, store.listing.id, opening.id, { pricePerKg: '105.00', quantityKg: '100.000' }, anyKey()),
       'PRICE_ABOVE_CEILING',
     );
+  });
+});
+
+describe('BR-334: accepting an admin counter-offer stores the agreed terms', () => {
+  /** A service whose purchase-order and quality hooks record their calls; the zone has `zoneWarehouse`. */
+  function instrumented(store: Store, zoneWarehouse: string | null) {
+    const calls = {
+      orders: [] as unknown[],
+      accepted: [] as Array<Record<string, unknown>>,
+      stocked: [] as string[],
+    };
+    const repo = { ...buildRepo(store), findUsableZoneWarehouse: async () => zoneWarehouse };
+    const svc = new CounterOffersService(
+      repo as never,
+      (async <T>(fn: (tx: unknown) => Promise<T>) => fn({})) as never,
+      {} as never,
+      createInMemoryIdempotencyStore(),
+      (async (_tx: unknown, offerId: string) => {
+        calls.stocked.push(offerId);
+      }) as never,
+      {
+        createForListing: async (...args: unknown[]) => {
+          calls.orders.push(args);
+          return { id: 'po-334' };
+        },
+      } as never,
+      fakeAcceptances(calls.accepted) as never,
+    );
+    return { svc, calls };
+  }
+
+  it("BR-334a: accept stores one acceptance for the zone warehouse, committed by the offer's admin, and raises no order", async () => {
+    const store = freshStore();
+    const opening = await adminCounter(store);
+    const { svc, calls } = instrumented(store, '10000000-0000-4000-8000-000000000009');
+    await svc.respondAccept(farmerActor, farmerOwnScope, store.listing.id, opening.id, anyKey());
+    expect(calls.accepted).toEqual([
+      {
+        listingId: store.listing.id,
+        warehouseId: '10000000-0000-4000-8000-000000000009',
+        quantityKg: opening.quantityKg,
+        pricePerKg: opening.pricePerKg,
+        committedBy: IDS.otherAdminUser,
+        expectedDeliveryDate: null,
+      },
+    ]);
+    expect(calls.orders).toEqual([]);
+    expect(calls.stocked).toEqual([]);
+  });
+
+  it('BR-334e: a quality counter-offer (goods receipt set) raises no order and needs no zone warehouse', async () => {
+    const store = freshStore();
+    const opening = await adminCounter(store);
+    store.offers.get(opening.id)!.goodsReceiptId = '44444444-4444-4444-4444-444444444444';
+    const { svc, calls } = instrumented(store, null);
+    const listing = await svc.respondAccept(farmerActor, farmerOwnScope, store.listing.id, opening.id, anyKey());
+    expect(listing.status).toBe('ACCEPTED');
+    expect(calls.orders).toEqual([]);
+    expect(calls.accepted).toEqual([]);
+    expect(calls.stocked).toEqual([opening.id]);
   });
 });

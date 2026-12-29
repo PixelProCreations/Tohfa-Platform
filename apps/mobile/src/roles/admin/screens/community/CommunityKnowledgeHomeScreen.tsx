@@ -30,6 +30,7 @@ import { t } from '../../i18n';
 import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
 import { canManageLearning, dash, joinMeta, sumTotalsText, totalText, totalWithActiveText } from './communityLogic';
 import { canModerateCommunities } from './communitiesLogic';
+import { canPublishAnnouncement } from './announcementLogic';
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
 
@@ -178,14 +179,16 @@ export function CommunityKnowledgeHomeScreen({
           </View>
 
           {/* Top Right (+) Button matching Screenshot 1: Create Content */}
-          <TouchableOpacity
-            style={styles.headerAddBtn}
-            onPress={() => onNavigateCreateContent('Article')}
-            activeOpacity={0.8}
-            accessibilityLabel="Create content"
-          >
-            <PlusIcon size={18} />
-          </TouchableOpacity>
+          {allowed ? (
+            <TouchableOpacity
+              style={styles.headerAddBtn}
+              onPress={() => onNavigateCreateContent('Article')}
+              activeOpacity={0.8}
+              accessibilityLabel="Create content"
+            >
+              <PlusIcon size={18} />
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
@@ -232,7 +235,7 @@ export function CommunityKnowledgeHomeScreen({
             title="Announcements"
             icon="orders"
             titlePosition="bottom"
-            onPress={() => onNavigateCreateContent('Announcement')}
+            onPress={canPublishAnnouncement(can) ? () => onNavigateCreateContent('Announcement') : undefined}
           />
 
           {/* Row 3 */}

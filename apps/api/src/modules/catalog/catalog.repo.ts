@@ -1,5 +1,5 @@
 import type { Executor } from '../../db/pool.js';
-import { effectiveAvailableSql } from '../../db/shelfAvailability.js';
+import { effectiveAvailableSql, notExpiredSql } from '../../db/shelfAvailability.js';
 import { getTodayKolkata } from '../pricing/pricing.service.js';
 import type {
   CategoryView,
@@ -116,6 +116,8 @@ export interface CatalogRepo {
  * effective sum, so a product whose shelf is fully claimed is not listed.
  */
 const ONLINE_EFFECTIVE = effectiveAvailableSql('a', 'b');
+/** BR-337: an expired batch is no product's stock, and lends a product neither a warehouse nor a date. */
+const NOT_EXPIRED = notExpiredSql('b');
 
 /**
  * BR-181: admin-managed display metadata (crop_master) + the BR-06-safe product rating aggregate
@@ -256,6 +258,7 @@ export const catalogRepo: CatalogRepo = {
     const conditions: string[] = [
       "a.channel = 'ONLINE'",
       "b.status = 'ACTIVE'",
+      NOT_EXPIRED,
       "b.grade IN ('GRADE_1', 'GRADE_2', 'GRADE_3')",
       'cm.deleted_at IS NULL',
       'cm.is_active = true',
@@ -353,6 +356,7 @@ export const catalogRepo: CatalogRepo = {
     const conditions: string[] = [
       "a.channel = 'ONLINE'",
       "b.status = 'ACTIVE'",
+      NOT_EXPIRED,
       "b.grade IN ('GRADE_1', 'GRADE_2', 'GRADE_3')",
       'cm.deleted_at IS NULL',
       'cm.is_active = true',
@@ -379,6 +383,7 @@ export const catalogRepo: CatalogRepo = {
     const whereClause = [
       "a.channel = 'ONLINE'",
       "b.status = 'ACTIVE'",
+      NOT_EXPIRED,
       "b.grade IN ('GRADE_1', 'GRADE_2', 'GRADE_3')",
       'cm.deleted_at IS NULL',
       'cm.is_active = true',
@@ -396,6 +401,7 @@ export const catalogRepo: CatalogRepo = {
     const conditions: string[] = [
       "a.channel = 'ONLINE'",
       "b.status = 'ACTIVE'",
+      NOT_EXPIRED,
       "b.grade IN ('GRADE_1', 'GRADE_2', 'GRADE_3')",
       'cm.deleted_at IS NULL',
       'cm.is_active = true',
@@ -511,6 +517,7 @@ export const catalogRepo: CatalogRepo = {
     const conditions: string[] = [
       "a.channel = 'ONLINE'",
       "b.status = 'ACTIVE'",
+      NOT_EXPIRED,
       "b.grade = 'GRADE_1'",
       'cm.deleted_at IS NULL',
       'cm.is_active = true',
@@ -584,6 +591,7 @@ export const catalogRepo: CatalogRepo = {
       'b.crop_id = cm.id',
       "a.channel = 'ONLINE'",
       "b.status = 'ACTIVE'",
+      NOT_EXPIRED,
       "b.grade IN ('GRADE_1', 'GRADE_2', 'GRADE_3')",
       'a.available_qty > 0',
     ];

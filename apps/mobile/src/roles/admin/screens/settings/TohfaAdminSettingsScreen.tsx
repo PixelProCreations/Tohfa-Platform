@@ -22,6 +22,7 @@ import { NEW_PASSWORD_MAX_LENGTH, NEW_PASSWORD_MIN_LENGTH } from '../../api/prof
 import { t } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import { adminColors, adminSpacing } from '../../theme';
+import { useStepBack } from '../warehouse/useFlowBack';
 import { Card, InfoNote, SectionTitle, WalletButton, WalletScreen } from '../warehouse/wallet-cashtopup/WalletParts';
 import {
   AboutIcon,
@@ -128,7 +129,11 @@ export function TohfaAdminSettingsScreen({
   onNavigateProfile,
   onSignOut,
 }: TohfaAdminSettingsScreenProps) {
-  const [view, setView] = useState<InnerView>('hub');
+  // The open views, hub first: a view opened from another one returns to it.
+  const [stack, setStack] = useState<InnerView[]>(['hub']);
+  const view = stack[stack.length - 1] ?? 'hub';
+  const openView = (next: InnerView) => setStack((s) => [...s, next]);
+  const goBack = () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
   const [showLogout, setShowLogout] = useState(false);
   const [currentPass, setCurrentPass] = useState('');
   const [newPass, setNewPass] = useState('');
@@ -167,8 +172,16 @@ export function TohfaAdminSettingsScreen({
 
   const closePasswordForm = () => {
     resetPasswordForm();
-    setView('hub');
+    goBack();
   };
+
+  // Android back: the same step as the header arrow; at the hub the press is the host's.
+  useStepBack(stack.join('/'), () => {
+    if (view === 'hub') return false;
+    if (view === 'changePassword') closePasswordForm();
+    else goBack();
+    return true;
+  });
 
   const handleUpdatePassword = () => {
     const invalid = passwordFormErrorKey({ current: currentPass, next: newPass, confirm: confirmPass });
@@ -182,7 +195,7 @@ export function TohfaAdminSettingsScreen({
       // The server revoked every session of the account, this one included: leave for login.
       Alert.alert(t('profile.password.changedTitle'), t('profile.password.changedBody'));
       if (onSignOut) onSignOut();
-      else setView('hub');
+      else goBack();
     });
   };
 
@@ -192,9 +205,9 @@ export function TohfaAdminSettingsScreen({
   if (view === 'profile') {
     return (
       <AdminProfileScreen
-        onBack={() => setView('hub')}
+        onBack={() => goBack()}
         onSignOut={onSignOut}
-        onOpenNotificationSettings={() => setView('notifications')}
+        onOpenNotificationSettings={() => openView('notifications')}
       />
     );
   }
@@ -203,9 +216,9 @@ export function TohfaAdminSettingsScreen({
       <SecurityScreen
         scope={scope}
         can={can}
-        onBack={() => setView('hub')}
-        onChangePassword={() => setView('changePassword')}
-        onViewSessionSecurity={() => setView('sessionSecurity')}
+        onBack={() => goBack()}
+        onChangePassword={() => openView('changePassword')}
+        onViewSessionSecurity={() => openView('sessionSecurity')}
       />
     );
   }
@@ -214,7 +227,7 @@ export function TohfaAdminSettingsScreen({
       <SessionSecurityScreen
         scope={scope}
         can={can}
-        onBack={() => setView('hub')}
+        onBack={() => goBack()}
         sessions={sessions.sessions}
         isLoading={sessions.isLoading}
         error={sessions.error}
@@ -230,7 +243,7 @@ export function TohfaAdminSettingsScreen({
       <HelpSupportScreen
         scope={scope}
         can={can}
-        onBack={() => setView('hub')}
+        onBack={() => goBack()}
         help={help.help}
         isLoading={help.isLoading}
         error={help.error}
@@ -242,14 +255,14 @@ export function TohfaAdminSettingsScreen({
     );
   }
   if (view === 'about') {
-    return <AboutScreen scope={scope} can={can} onBack={() => setView('hub')} />;
+    return <AboutScreen scope={scope} can={can} onBack={() => goBack()} />;
   }
   if (view === 'notifications') {
     return (
       <NotificationSettingsScreen
         scope={scope}
         can={can}
-        onBack={() => setView('hub')}
+        onBack={() => goBack()}
         preferences={prefs.preferences}
         isLoading={prefs.isLoading}
         error={prefs.error}
@@ -324,30 +337,30 @@ export function TohfaAdminSettingsScreen({
               icon={<UserIcon size={20} color={adminColors.brand} />}
               title={t('settings.row.profile')}
               subtitle={t('settings.row.profile.sub')}
-              onPress={onNavigateProfile ?? (() => setView('profile'))}
+              onPress={onNavigateProfile ?? (() => openView('profile'))}
             />
             <View style={styles.menuDivider} />
           </>
-          <SettingsMenuRow icon={<BellIcon size={20} color={adminColors.brand} />} title={t('settings.row.notifications')} subtitle={t('settings.row.notifications.sub')} onPress={() => setView('notifications')} />
+          <SettingsMenuRow icon={<BellIcon size={20} color={adminColors.brand} />} title={t('settings.row.notifications')} subtitle={t('settings.row.notifications.sub')} onPress={() => openView('notifications')} />
         </View>
 
         <Text style={styles.sectionHeader}>{t('settings.section.security')}</Text>
         <View style={styles.menuCard}>
-          <SettingsMenuRow icon={<ShieldIcon size={20} color={adminColors.brand} />} title={t('settings.row.security')} subtitle={t('settings.row.security.sub')} onPress={() => setView('security')} />
+          <SettingsMenuRow icon={<ShieldIcon size={20} color={adminColors.brand} />} title={t('settings.row.security')} subtitle={t('settings.row.security.sub')} onPress={() => openView('security')} />
           <View style={styles.menuDivider} />
-          <SettingsMenuRow icon={<KeyIcon size={20} color={adminColors.brand} />} title={t('settings.row.changePassword')} subtitle={t('settings.row.changePassword.sub')} onPress={() => setView('changePassword')} />
+          <SettingsMenuRow icon={<KeyIcon size={20} color={adminColors.brand} />} title={t('settings.row.changePassword')} subtitle={t('settings.row.changePassword.sub')} onPress={() => openView('changePassword')} />
           <View style={styles.menuDivider} />
-          <SettingsMenuRow icon={<DeviceIcon size={20} color={adminColors.brand} />} title={t('settings.row.session')} subtitle={t('settings.row.session.sub')} onPress={() => setView('sessionSecurity')} />
+          <SettingsMenuRow icon={<DeviceIcon size={20} color={adminColors.brand} />} title={t('settings.row.session')} subtitle={t('settings.row.session.sub')} onPress={() => openView('sessionSecurity')} />
         </View>
 
         <Text style={styles.sectionHeader}>{t('settings.section.support')}</Text>
         <View style={styles.menuCard}>
-          <SettingsMenuRow icon={<HelpCircleIcon size={20} color={adminColors.brand} />} title={t('settings.row.help')} subtitle={t('settings.row.help.sub')} onPress={() => setView('helpSupport')} />
+          <SettingsMenuRow icon={<HelpCircleIcon size={20} color={adminColors.brand} />} title={t('settings.row.help')} subtitle={t('settings.row.help.sub')} onPress={() => openView('helpSupport')} />
         </View>
 
         <Text style={styles.sectionHeader}>{t('settings.section.about')}</Text>
         <View style={styles.menuCard}>
-          <SettingsMenuRow icon={<AboutIcon size={20} color={adminColors.brand} />} title={t('settings.row.about')} subtitle={t('settings.row.about.sub')} onPress={() => setView('about')} />
+          <SettingsMenuRow icon={<AboutIcon size={20} color={adminColors.brand} />} title={t('settings.row.about')} subtitle={t('settings.row.about.sub')} onPress={() => openView('about')} />
         </View>
 
         <View style={localStyles.spacer} />

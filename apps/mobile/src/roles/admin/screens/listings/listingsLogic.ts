@@ -14,7 +14,9 @@ import {
   type ApproveListingBody,
   type CounterOfferBody,
   type ListingGrade,
+  type ListingOfferView,
   type ListingQueueRow,
+  type ListingQueueStatus,
   type RejectListingBody,
   type RejectReasonCode,
 } from '../../api/listings';
@@ -72,6 +74,110 @@ export function formatPerKg(money: Money | null): string | null {
 /** The spec requires a destination warehouse; without one there is nothing to send. */
 export function approveBody(warehouseId: string | undefined): ApproveListingBody | null {
   return typeof warehouseId === 'string' && warehouseId.trim() !== '' ? { warehouseId: warehouseId.trim() } : null;
+}
+
+/**
+ * Who decides where an approved listing goes (BR-332):
+ *   - fixed:  the host passed its own warehouse (a warehouse-bound admin);
+ *   - picker: the caller may list every warehouse (`warehouse.all.view`:
+ *             Super / TOHFA Admin), so they choose one;
+ *   - zone:   the caller cannot list warehouses, so it cannot choose: the
+ *             server uses the warehouse of the listing's zone (Farmer Admin).
+ * Decided by the code, never by a role name. The server applies the same split
+ * (a zone-confined role may not name another warehouse).
+ */
+export type ApproveDestinationMode = 'fixed' | 'picker' | 'zone';
+
+export const CHOOSE_WAREHOUSE_CODE = 'warehouse.all.view';
+/** GET /admin/zones, which carries each zone's warehouse name. */
+export const ZONE_VIEW_CODE = 'zone.view';
+
+export function approveDestinationMode(can: Can | undefined, warehouseId: string | undefined): ApproveDestinationMode {
+  if (typeof warehouseId === 'string' && warehouseId.trim() !== '') return 'fixed';
+  return typeof can === 'function' && can(CHOOSE_WAREHOUSE_CODE) ? 'picker' : 'zone';
+}
+
+/** The approve body: no warehouseId at all in zone mode; otherwise the chosen one, or null (nothing to send yet). */
+export function approveBodyFor(mode: ApproveDestinationMode, warehouseId: string | undefined): ApproveListingBody | null {
+  return mode === 'zone' ? {} : approveBody(warehouseId);
+}
+
+/** The destination warehouse's name from the zones the caller may read, matched on the listing's zone; null when unknown. */
+export function zoneWarehouseName(
+  zones: readonly { id: string; warehouseName: string | null }[] | undefined,
+  zoneId: string | null | undefined,
+): string | null {
+  if (zones === undefined || zoneId === null || zoneId === undefined) return null;
+  const name = zones.find((z) => z.id === zoneId)?.warehouseName;
+  return typeof name === 'string' && name.trim() !== '' ? name.trim() : null;
+}
+
+/** The queue's two views: awaiting a first decision, and under negotiation (offer embedded). */
+export type ListingView = 'pending' | 'countered';
+export const LISTING_VIEWS: readonly ListingView[] = ['pending', 'countered'];
+export const VIEW_STATUS: Readonly<Record<ListingView, ListingQueueStatus>> = {
+  pending: 'PENDING_APPROVAL',
+  countered: 'COUNTER_OFFERED',
+};
+
+/** Only these can still be approved, rejected or countered. */
+export function isActionable(row: ListingQueueRow): boolean {
+  return row.status === 'PENDING_APPROVAL' || row.status === 'COUNTER_OFFERED';
+}
+
+/** Whose move it is: the farmer countered (the admin answers), or the admin's offer waits for the farmer. */
+export type OfferTurn = 'adminToAnswer' | 'waitingForFarmer';
+
+export function offerTurn(row: ListingQueueRow): OfferTurn | null {
+  const offer = row.offer;
+  if (offer === null || offer === undefined) return null;
+  return offer.offeredBy === 'FARMER' ? 'adminToAnswer' : 'waitingForFarmer';
+}
+
+function isLive(offer: ListingOfferView, now: Date): boolean {
+  if (offer.expiresAt === null) return false;
+  const ms = Date.parse(offer.expiresAt);
+  return !Number.isNaN(ms) && ms > now.getTime();
+}
+
+export interface ApprovalTerms {
+  /** What the approval closes at. */
+  price: Money | null;
+  quantityKg: string | null;
+  source: 'farmerCounter' | 'asking';
+  /** The admin's own offer still waiting for the farmer: NOT the price, shown so the admin knows. */
+  waitingAdminOffer: ListingOfferView | null;
+}
+
+/**
+ * BR-332, as the server applies it: the farmer's own live counter closes the
+ * deal at its price AND quantity; anything else (no offer, an admin offer the
+ * farmer has not answered, an expired offer) closes at the asking terms.
+ */
+export function approvalTerms(row: ListingQueueRow, now: Date): ApprovalTerms {
+  const offer = row.offer ?? null;
+  if (offer !== null && offer.offeredBy === 'FARMER' && isLive(offer, now)) {
+    return { price: offer.price, quantityKg: offer.quantityKg, source: 'farmerCounter', waitingAdminOffer: null };
+  }
+  const waiting = offer !== null && offer.offeredBy === 'ADMIN' && isLive(offer, now) ? offer : null;
+  return { price: row.askingPrice, quantityKg: row.quantityKg, source: 'asking', waitingAdminOffer: waiting };
+}
+
+/** An approval over a live negotiation is confirmed first, so the admin sees the terms it closes at. */
+export function needsApproveConfirm(row: ListingQueueRow): boolean {
+  return row.offer !== null && row.offer !== undefined;
+}
+
+/** The listing whose farmer countered most recently (latest offer expiry: the window is the same for every offer). */
+export function newestFarmerCounter(rows: readonly ListingQueueRow[]): ListingQueueRow | undefined {
+  let best: { row: ListingQueueRow; at: number } | undefined;
+  for (const row of rows) {
+    if (row.offer?.offeredBy !== 'FARMER') continue;
+    const parsed = row.offer.expiresAt === null ? Number.NaN : Date.parse(row.offer.expiresAt);
+    const at = Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
+    if (best === undefined || at > best.at) best = { row, at };
+  }
+  return best?.row;
 }
 
 export interface RejectDraft {

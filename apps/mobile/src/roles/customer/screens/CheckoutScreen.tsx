@@ -35,6 +35,7 @@ import {
   isCheckoutInputComplete,
   isPickupFulfillment,
   orderIdempotencyKeys,
+  useOrder,
   useOrderQuote,
   type CheckoutInput,
   type Order,
@@ -44,7 +45,8 @@ import { onAppForeground } from '../state/onForeground';
 import { outcomeForOrder, useCancelPendingOrder, useOrderPayment, type OrderPaymentOutcome } from '../api/orderPayment';
 import { useWalletBalance } from '../api/wallet';
 import { formatAddressLine, useAddresses } from '../api/addresses';
-import { usePickupPoints } from '../api/pickup';
+import { gradeLabel } from '../api/catalog';
+import { defaultPickupPoint, usePickupPoints } from '../api/pickup';
 import { mapProblem } from '../api/problem';
 import { checkoutDraftStore, draftToInput, useCheckoutDraftState } from '../state/checkoutDraft';
 import { PickupQrCode } from '../components/PickupQrCode';
@@ -455,9 +457,13 @@ function methodLabel(order: Order | null): string {
  *    -> re-reserve + re-quote; SLOT_FULL -> back to the slot picker;
  *    422 PAYMENT_METHOD_DISABLED -> pick another method; 501 -> pickup only.
  */
-export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGoBack }) => {
+export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGoBack, params }) => {
   const qc = useQueryClient();
   const { draft } = useCheckoutDraftState();
+  const resumeOrderId = typeof params?.orderId === 'string' && params.orderId.length > 0 ? params.orderId : undefined;
+  const resumeOrderQuery = useOrder(resumeOrderId);
+  const resumeOrder = resumeOrderQuery.data;
+  const initializedResumeRef = useRef<string | null>(null);
 
   /** The CONFIRMED order (drives the success / pickup modals). */
   const [order, setOrder] = useState<Order | null>(null);
@@ -477,31 +483,70 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
   const [userTappedWallet, setUserTappedWallet] = useState(false);
 
   const input = draftToInput(draft);
-  const isHomeDelivery = draft?.fulfillmentType === 'HOME_DELIVERY';
+  const isHomeDelivery = resumeOrder ? !isPickupFulfillment(resumeOrder.fulfillmentType) : draft?.fulfillmentType === 'HOME_DELIVERY';
 
-  // Once an order exists server-side, the cart is converted: stop quoting it.
-  const quoteQuery = useOrderQuote(order || paymentNotice ? null : input);
+  // Once an order exists server-side (or we are resuming one), stop quoting the cart.
+  const quoteQuery = useOrderQuote(order || paymentNotice || resumeOrderId ? null : input);
   const quote = quoteQuery.data;
   const wallet = useWalletBalance();
   const cartQuery = useCart();
-  const cartThumbUri = cartQuery.data?.items?.[0]?.imageUrl ?? null;
+  const cartThumbUri = cartQuery.data?.items?.[0]?.imageUrl ?? resumeOrder?.thumbnails?.[0]?.imageUrl ?? null;
   const addressesQuery = useAddresses(isHomeDelivery);
   const pickupQuery = usePickupPoints();
   const paymentM = useOrderPayment();
   const cancelM = useCancelPendingOrder();
   const busy = paymentM.isPending || cancelM.isPending;
 
-  const isPickup = draft?.fulfillmentType === 'WAREHOUSE_PICKUP';
-  const address = addressesQuery.data?.find((a) => a.id === draft?.deliveryAddressId);
-  const point = pickupQuery.data?.find((p) => p.id === draft?.warehouseId);
+  const isPickup = resumeOrder ? isPickupFulfillment(resumeOrder.fulfillmentType) : draft?.fulfillmentType === 'WAREHOUSE_PICKUP';
+  const address = addressesQuery.data?.find((a) => a.id === (resumeOrder?.deliveryAddressId ?? draft?.deliveryAddressId));
+  const point = pickupQuery.data?.find((p) => p.id === (resumeOrder?.warehouseId ?? draft?.warehouseId));
   const quoteShortfall = quote && !quote.walletSufficient ? quote.shortfall : null;
   const effectiveShortfall = shortfall ?? quoteShortfall;
   const balanceLabel = quote ? formatRupees(quote.walletBalance) : wallet.label;
   const noticeOrder = paymentNotice && paymentNotice.kind !== 'closed' ? paymentNotice.order : null;
-  const total = quote?.totalAmount ?? noticeOrder?.totalAmount ?? null;
+  const total = quote?.totalAmount ?? noticeOrder?.totalAmount ?? resumeOrder?.totalAmount ?? null;
+  const canResumeRetry = !!resumeOrderId && paymentNotice?.kind === 'retryable' && !busy;
   const ready = !!quote && !quote.lockExpired && !busy && paymentNotice === null;
   const isProceedActive =
-    ready && selectedMethod !== null && selectedMethod !== 'cod' && !(selectedMethod === 'wallets' && effectiveShortfall && !userTappedWallet);
+    canResumeRetry ||
+    (ready && selectedMethod !== null && selectedMethod !== 'cod' && !(selectedMethod === 'wallets' && effectiveShortfall && !userTappedWallet));
+
+  useEffect(() => {
+    if (!resumeOrder || initializedResumeRef.current === resumeOrder.id) return;
+    initializedResumeRef.current = resumeOrder.id;
+    const out = outcomeForOrder(resumeOrder);
+    if (out?.status === 'confirmed') {
+      setOrder(out.order);
+      return;
+    }
+    if (out?.status === 'expired') {
+      setPaymentNotice({
+        kind: 'closed',
+        message: t('customer.checkout.screen.pay.paymentExpired'),
+        orderId: resumeOrder.id,
+      });
+      return;
+    }
+    if (out?.status === 'pending') {
+      setPaymentNotice({ kind: 'pending', order: out.order });
+      return;
+    }
+    setPaymentNotice({
+      kind: 'retryable',
+      order: resumeOrder,
+      message: t('customer.checkout.screen.pay.awaitingPayment', { number: resumeOrder.orderNumber }),
+    });
+  }, [resumeOrder]);
+
+  useEffect(() => {
+    if (draft || order || resumeOrderId) return;
+    const items = cartQuery.data?.items;
+    if (!items || items.length === 0) return;
+    const whId = cartQuery.data?.warehouseId ?? defaultPickupPoint(pickupQuery.data)?.id;
+    if (whId) {
+      checkoutDraftStore.setDraft({ fulfillmentType: 'WAREHOUSE_PICKUP', warehouseId: whId });
+    }
+  }, [draft, order, resumeOrderId, cartQuery.data, pickupQuery.data]);
 
   useEffect(() => {
     if (effectiveShortfall && selectedMethod === null) {
@@ -511,6 +556,10 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
 
   const handleProceedPress = () => {
     if (!isProceedActive) return;
+    if (canResumeRetry) {
+      void handleRetryPayment();
+      return;
+    }
     if (selectedMethod === 'wallets') {
       setShowWalletModal(true);
       return;
@@ -728,7 +777,54 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
   const orderIsPickup = isPickupFulfillment(order?.fulfillmentType) || (!order?.fulfillmentType && isPickup);
   const orderPoint = pickupQuery.data?.find((p) => p.id === order?.warehouseId) ?? point;
 
-  if (!draft && !order) {
+  if (resumeOrderId && resumeOrderQuery.isLoading) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity activeOpacity={0.7} onPress={() => (onGoBack ? onGoBack() : onNavigate?.('OrderHistory'))} style={styles.backButton} accessibilityLabel={t('customer.common.back')}>
+            <BackArrowSvg />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>{t('customer.checkout.screen.title')}</Text>
+        </View>
+        <ActivityIndicator testID="checkout-order-loading" style={{ marginTop: 48 }} />
+      </View>
+    );
+  }
+
+  if (resumeOrderId && resumeOrderQuery.isError) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity activeOpacity={0.7} onPress={() => (onGoBack ? onGoBack() : onNavigate?.('OrderHistory'))} style={styles.backButton} accessibilityLabel={t('customer.common.back')}>
+            <BackArrowSvg />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>{t('customer.checkout.screen.title')}</Text>
+        </View>
+        <View style={styles.policyContainer} testID="checkout-order-error">
+          <Text style={styles.policyText}>{mapProblem(resumeOrderQuery.error).message}</Text>
+          <TouchableOpacity onPress={() => void resumeOrderQuery.refetch()}>
+            <Text style={styles.readPolicyLink}>{t('customer.common.retry')}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  if (!draft && !order && !resumeOrderId && (cartQuery.isLoading || (!!cartQuery.data?.items?.length && pickupQuery.isLoading))) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity activeOpacity={0.7} onPress={() => (onGoBack ? onGoBack() : onNavigate?.('Cart'))} style={styles.backButton} accessibilityLabel={t('customer.common.back')}>
+            <BackArrowSvg />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>{t('customer.checkout.screen.title')}</Text>
+        </View>
+        <ActivityIndicator testID="checkout-loading" style={{ marginTop: 48 }} />
+      </View>
+    );
+  }
+
+  if (!draft && !order && !resumeOrderId) {
     return (
       <View style={styles.container}>
         <View style={styles.header}>
@@ -805,14 +901,26 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
               {cartThumbUri ? <Image source={{ uri: cartThumbUri }} style={styles.cartThumbnailImage} resizeMode="contain" /> : null}
             </View>
             <View style={styles.darkCartTexts}>
-              <Text style={styles.darkCartTitle}>{quote ? t(quote.itemCount === 1 ? 'customer.checkout.screen.cartItem' : 'customer.checkout.screen.cartItems', { count: quote.itemCount }) : t('customer.checkout.screen.yourCart')}</Text>
-              <Text style={styles.darkCartViewLink}>{t('customer.checkout.screen.viewCart')}</Text>
+              <Text style={styles.darkCartTitle}>
+                {quote
+                  ? t(quote.itemCount === 1 ? 'customer.checkout.screen.cartItem' : 'customer.checkout.screen.cartItems', { count: quote.itemCount })
+                  : resumeOrder
+                    ? t((resumeOrder.itemCount ?? resumeOrder.items.length) === 1 ? 'customer.checkout.screen.cartItem' : 'customer.checkout.screen.cartItems', { count: resumeOrder.itemCount ?? resumeOrder.items.length })
+                    : t('customer.checkout.screen.yourCart')}
+              </Text>
+              {(quote?.lines ?? (resumeOrder ? resumeOrder.items : cartQuery.data?.items) ?? []).map((line) => (
+                <Text key={line.id} style={styles.darkCartViewLink} numberOfLines={1}>
+                  {line.name} · {gradeLabel(line.grade)} · {formatKg(line.qtyKg)}
+                </Text>
+              ))}
+              {!resumeOrderId && <Text style={styles.darkCartViewLink}>{t('customer.checkout.screen.viewCart')}</Text>}
             </View>
           </View>
           <Text style={styles.darkCartTotal}>{formatRupees(total ?? quote?.subtotal)}</Text>
         </TouchableOpacity>
 
         {/* ── 3. PAYMENT METHOD (Screen 44) ─────────────────────────────────── */}
+        {!resumeOrderId && (
         <View style={styles.paymentCard}>
           <View style={styles.paymentCardHeader}>
             <CardHeaderSvg />
@@ -994,6 +1102,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
             )}
           </View>
         </View>
+        )}
 
         {paymentNotice && (
           <View style={styles.policyContainer} testID={`checkout-payment-${paymentNotice.kind}`}>

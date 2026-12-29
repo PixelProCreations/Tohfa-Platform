@@ -311,17 +311,22 @@ describe('ContactSupportScreen', () => {
 
   it('uses real orders, no hardcoded samples, and keeps submit disabled until valid', async () => {
     const tree = await mount(<ContactSupportScreen />);
+    expect(json(tree)).not.toContain('ORD-1');
+    await typeInto(tree, 'Description', 'Apples were bad');
+    expect(tree.root.findByProps({ accessibilityLabel: 'Send to Support' }).props.disabled).toBe(true);
+    await press(tree, 'Select order');
     const out = json(tree);
     expect(out).toContain('ORD-1');
     expect(out).not.toContain('ORD-20261115-0039');
-    expect(tree.root.findByProps({ accessibilityLabel: 'Send to Support' }).props.disabled).toBe(true);
-    await typeInto(tree, 'Description', 'Apples were bad');
+    await press(tree, 'ORD-1');
     expect(tree.root.findByProps({ accessibilityLabel: 'Send to Support' }).props.disabled).toBe(false);
   });
   it('creates the ticket with category, order and subject, then offers tracking', async () => {
     h.create.mutateAsync.mockResolvedValue({ ...created, orderId: 'o1', orderNumber: 'ORD-1' });
     const nav = vi.fn();
     const tree = await mount(<ContactSupportScreen onNavigate={nav} />);
+    await press(tree, 'Select order');
+    await press(tree, 'ORD-1');
     await typeInto(tree, 'Description', 'Apples were bad');
     await press(tree, 'Send to Support');
     const body = h.create.mutateAsync.mock.calls[0]![0];

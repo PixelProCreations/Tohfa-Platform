@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -7,14 +7,15 @@ import {
   Text,
   View,
 } from 'react-native';
-import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { ErrorState, ScreenStatusBar } from '@tohfa/mobile-ui';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { t } from '../../../../i18n/farmer';
+import { ApiError, DEFAULT_TIMEOUT_MS } from '../../../../shell/api/client';
 import { fetchMe, resolveRouteAfterAuth } from '../../api/auth';
 import { getAccessToken } from '../../storage/tokenStorage';
 import { readEntryRole, rolesForSession } from '../../../../shell/auth/entryRole';
 import { GradientOverlay } from './GradientOverlay';
-import { authPalette as P, typography } from '../../theme';
+import { authPalette as P, radius, spacing, typography } from '../../theme';
 import tohfaLogo from '../../assets/tohfa-logo.png';
 import splashTeaGarden from '../../assets/splash-bg.jpg';
 
@@ -53,6 +54,50 @@ const SPLASH_GRADIENT_STOPS: ReadonlyArray<{ position: number; opacity: number }
   { position: 0.45, opacity: 0.5 },
   { position: 1, opacity: 0.28 },
 ];
+type SplashTarget = Parameters<SplashScreenProps['onNavigate']>[0];
+type SessionOutcome =
+  | { kind: 'signedOut' }
+  | { kind: 'route'; name: SplashTarget; params?: Record<string, string | number | undefined> | undefined }
+  | { kind: 'retry' };
+
+/** The first check waits for the brand animation. */
+const FIRST_CHECK_DELAY_MS = 1200;
+/**
+ * Upper bound on one whole check: GET /auth/me (the client's own deadline),
+ * the client's 401 -> refresh, and the resent /auth/me. Only a safety net for
+ * a request that never settles; reaching it means Retry, not sign-out.
+ */
+const SESSION_CHECK_DEADLINE_MS = 3 * DEFAULT_TIMEOUT_MS;
+
+/**
+ * Where a cold start goes. Only two things sign the farmer out here: no stored
+ * token, or the server rejecting the session (401 after the API client's normal
+ * refresh-and-retry). Anything else -- no internet, a timeout, a 5xx, a storage
+ * read that failed -- keeps the session and asks for Retry; the token is never
+ * deleted here for a network problem.
+ */
+async function readSession(): Promise<SessionOutcome> {
+  let token: string | null;
+  try {
+    token = await getAccessToken();
+  } catch {
+    return { kind: 'retry' };
+  }
+  if (!token) return { kind: 'signedOut' };
+
+  try {
+    const me = await fetchMe();
+    // BR-135: reopen the side this session was signed in through (farmer
+    // Login or customer sign-in); /auth/me lists every role the account holds.
+    const entry = await readEntryRole();
+    const route = resolveRouteAfterAuth({ ...me, roles: rolesForSession(entry, me.roles) });
+    return { kind: 'route', name: route.name, params: route.params };
+  } catch (err: unknown) {
+    if (err instanceof ApiError && err.status === 401) return { kind: 'signedOut' };
+    return { kind: 'retry' };
+  }
+}
+
 export const SplashScreen: React.FC<SplashScreenProps> = ({ onNavigate }) => {
   const dotProgress = useRef([0, 1, 2].map(() => new Animated.Value(0))).current;
   const brandProgress = useRef(new Animated.Value(0)).current;
@@ -60,37 +105,43 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onNavigate }) => {
   // clear the navigation bar.
   const insets = useSafeAreaInsets();
 
+  // True when the session could not be checked (no internet, timeout, server
+  // error): the farmer stays signed in and is offered Retry.
+  const [needsRetry, setNeedsRetry] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setNeedsRetry(false);
+    setAttempt((n) => n + 1);
+  }, []);
+
   useEffect(() => {
     let active = true;
+    let deadline: ReturnType<typeof setTimeout> | null = null;
 
     async function checkSession() {
-      try {
-        const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500));
-        const token = await Promise.race([getAccessToken(), timeoutPromise]);
-        if (!token) {
-          if (active) onNavigate('RoleSelection');
-          return;
-        }
-
-        const me = await Promise.race([fetchMe(), timeoutPromise]);
-        if (!active) return;
-        if (!me) {
-          onNavigate('RoleSelection');
-          return;
-        }
-
-        // BR-135: reopen the side this session was signed in through (farmer
-        // Login or customer sign-in); /auth/me lists every role the account holds.
-        const entry = await readEntryRole();
-        const route = resolveRouteAfterAuth({ ...me, roles: rolesForSession(entry, me.roles) });
-        onNavigate(route.name, route.params);
-      } catch {
-        if (active) onNavigate('RoleSelection');
-      }
+      // A check that never answers (a hung refresh has no timeout of its own)
+      // ends in Retry, never in RoleSelection.
+      const timedOut = new Promise<SessionOutcome>((resolve) => {
+        deadline = setTimeout(() => resolve({ kind: 'retry' }), SESSION_CHECK_DEADLINE_MS);
+      });
+      const outcome = await Promise.race([readSession(), timedOut]);
+      if (deadline !== null) clearTimeout(deadline);
+      if (!active) return;
+      if (outcome.kind === 'signedOut') onNavigate('RoleSelection');
+      else if (outcome.kind === 'route') onNavigate(outcome.name, outcome.params);
+      else setNeedsRetry(true);
     }
 
-    const timer = setTimeout(checkSession, 1200);
+    // The first check waits for the brand animation; a Retry checks at once.
+    const timer = setTimeout(() => void checkSession(), attempt === 0 ? FIRST_CHECK_DELAY_MS : 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      if (deadline !== null) clearTimeout(deadline);
+    };
+  }, [onNavigate, attempt]);
 
+  useEffect(() => {
     // Brand block slides up + fades in once (tohfaFade 0.6s ease).
     const brandFadeIn = Animated.timing(brandProgress, {
       toValue: 1,
@@ -124,12 +175,10 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onNavigate }) => {
     bounceLoops.forEach((loop) => loop.start());
 
     return () => {
-      active = false;
-      clearTimeout(timer);
       brandFadeIn.stop();
       bounceLoops.forEach((loop) => loop.stop());
     };
-  }, [onNavigate, brandProgress, dotProgress]);
+  }, [brandProgress, dotProgress]);
 
   return (
     <View style={styles.container}>
@@ -168,23 +217,37 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onNavigate }) => {
           <Text style={styles.tagline}>{t(BRAND_TAGLINE_KEY)}</Text>
         </Animated.View>
 
-        {/* Loading dots */}
-        <View style={[styles.loadingRow, { marginBottom: insets.bottom }]} pointerEvents="none">
-          {dotProgress.map((value, i) => (
-            <Animated.View
-              key={i}
-              style={[
-                styles.loadingDot,
-                {
-                  opacity: value.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }),
-                  transform: [
-                    { scale: value.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) },
-                  ],
-                },
-              ]}
+        {needsRetry ? (
+          // Could not check the session (offline, timeout, server error): the
+          // farmer is still signed in; Retry checks again.
+          <View style={[styles.retryCard, { marginBottom: insets.bottom }]}>
+            <ErrorState
+              isOffline
+              title={t('farmer.auth.splash.retryTitle')}
+              message={t('farmer.auth.splash.retryMessage')}
+              retryTitle={t('farmer.auth.splash.retry')}
+              onRetry={retry}
             />
-          ))}
-        </View>
+          </View>
+        ) : (
+          /* Loading dots */
+          <View style={[styles.loadingRow, { marginBottom: insets.bottom }]} pointerEvents="none">
+            {dotProgress.map((value, i) => (
+              <Animated.View
+                key={i}
+                style={[
+                  styles.loadingDot,
+                  {
+                    opacity: value.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }),
+                    transform: [
+                      { scale: value.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) },
+                    ],
+                  },
+                ]}
+              />
+            ))}
+          </View>
+        )}
 
         {/* Build tag */}
         <Text style={[styles.version, { marginBottom: insets.bottom }]}>{APP_VERSION}</Text>
@@ -235,6 +298,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 10,
+  },
+  retryCard: {
+    position: 'absolute',
+    bottom: spacing.xl,
+    left: spacing.lg,
+    right: spacing.lg,
+    borderRadius: radius.xl,
+    backgroundColor: P.white,
   },
   loadingDot: {
     width: DOT_SIZE,

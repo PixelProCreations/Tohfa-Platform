@@ -20,7 +20,14 @@
  * neutral label, never the crop uuid or a guessed name.
  */
 import type { AlertItemDto } from '../../../api/alerts';
-import type { AllocationConfigDto, AllocationDto, BatchDto, StockLedgerEntryDto } from '../../../api/inventory';
+import type {
+  AllocationConfigDto,
+  AllocationConfigTarget,
+  AllocationConfigUpdateDto,
+  AllocationDto,
+  BatchDto,
+  StockLedgerEntryDto,
+} from '../../../api/inventory';
 import { t, type TranslationKey } from '../../../i18n';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { formatKg, parseKgToGrams } from '../../../money/quantity';
@@ -30,7 +37,9 @@ import type {
   AllocationChannelKey,
   AllocationChannelSummary,
   AllocationDashboard,
+  AllocationSplitBucket,
   AllocationSplitChannel,
+  AllocationSplitDraft,
   AllocationSplitFigures,
   AllocationSplitView,
   WarehouseAllocationRow,
@@ -509,6 +518,56 @@ export function allocationSplitView(config: AllocationConfigDto | undefined): Al
     seen.add(key);
   }
   return { figures, total: seen.size === KNOWN_CHANNELS.length ? percentFromHundredths(totalHundredths) : ADMIN_NO_VALUE };
+}
+
+/** The split form as it opens: the configured percentages, or empty where the API gave none. */
+export function splitDraftOf(view: AllocationSplitView): AllocationSplitDraft {
+  const text = (bucket: AllocationSplitBucket) =>
+    view.figures[bucket] === ADMIN_NO_VALUE ? '' : view.figures[bucket].replace('%', '').trim();
+  return { online: text('online'), liveMarket: text('liveMarket'), reserve: text('reserve'), buffer: text('buffer') };
+}
+
+/** '62.5' -> 6250, or null for anything that is not a percentage from 0 to 100 with at most two decimals. */
+function percentHundredths(text: string): number | null {
+  const match = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(text.trim());
+  if (match === null) return null;
+  const value = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+  return value <= 10_000 ? value : null;
+}
+
+/** The sum of the form's percentages in hundredths; a field that cannot be read counts as nothing. */
+export function splitDraftTotalHundredths(draft: AllocationSplitDraft): number {
+  return KNOWN_CHANNELS.reduce((sum, bucket) => sum + (percentHundredths(draft[bucket]) ?? 0), 0);
+}
+
+/** The form's total as the total pill shows it. */
+export function splitDraftTotalLabel(draft: AllocationSplitDraft): string {
+  return percentFromHundredths(splitDraftTotalHundredths(draft));
+}
+
+const BUCKET_CHANNEL: Record<AllocationSplitBucket, AllocationDto['channel']> = {
+  online: 'ONLINE',
+  liveMarket: 'LIVE_MARKET',
+  reserve: 'RESERVE',
+  buffer: 'BUFFER',
+};
+
+/**
+ * The PATCH /admin/allocation-config body, or null while a field is unreadable
+ * or the split is not exactly 100 (BR-12). The server checks the sum again.
+ */
+export function allocationConfigBody(
+  draft: AllocationSplitDraft,
+  target: AllocationConfigTarget & { effectiveFrom: string },
+): AllocationConfigUpdateDto | null {
+  const channels: AllocationConfigUpdateDto['channels'] = [];
+  for (const bucket of KNOWN_CHANNELS) {
+    const hundredths = percentHundredths(draft[bucket]);
+    if (hundredths === null) return null;
+    channels.push({ channel: BUCKET_CHANNEL[bucket], percentage: hundredths / 100 });
+  }
+  if (splitDraftTotalHundredths(draft) !== 10_000) return null;
+  return { ...target, channels };
 }
 
 /**

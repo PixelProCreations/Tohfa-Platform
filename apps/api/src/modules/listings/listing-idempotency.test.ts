@@ -226,6 +226,10 @@ describeIfDatabase('listing idempotency (real database)', () => {
   const counterOffers = new CounterOffersService();
   let cropId: string;
   let adminUserId: string;
+  // BR-334: accepting an admin offer raises a purchase order to the zone's warehouse, so the
+  // fixture farmer lives in a zone that has one.
+  let warehouseId = '';
+  let zoneId = '';
   const createdUsers: string[] = [];
   const createdFarmers: string[] = [];
 
@@ -236,11 +240,10 @@ describeIfDatabase('listing idempotency (real database)', () => {
       [userId, randomMobile()],
     );
     const farmerId = newId();
-    await pool.query(`INSERT INTO farmers (id, user_id, tohfa_farmer_id, is_market_blocked) VALUES ($1, $2, $3, false)`, [
-      farmerId,
-      userId,
-      `TOHFA-IDEM-${farmerId.slice(0, 8)}`,
-    ]);
+    await pool.query(
+      `INSERT INTO farmers (id, user_id, tohfa_farmer_id, is_market_blocked, zone_id) VALUES ($1, $2, $3, false, $4)`,
+      [farmerId, userId, `TOHFA-IDEM-${farmerId.slice(0, 8)}`, zoneId],
+    );
     await pool.query(
       `INSERT INTO certifications
          (farmer_id, cert_type, cert_number, issuing_body, issued_on, expires_on,
@@ -293,11 +296,23 @@ describeIfDatabase('listing idempotency (real database)', () => {
       `INSERT INTO fair_prices (crop_id, grade, ceiling_price, effective_from, set_by) VALUES ($1, 'GRADE_1', '52.00', '2020-01-01', $2)`,
       [cropId, adminUserId],
     );
+    warehouseId = newId();
+    await pool.query(`INSERT INTO warehouses (id, code, name, is_active) VALUES ($1, $2, 'Idempotency Test Warehouse', true)`, [
+      warehouseId,
+      `WH-IDEM-${warehouseId.slice(0, 8)}`,
+    ]);
+    zoneId = newId();
+    await pool.query(`INSERT INTO zones (id, code, name, warehouse_id, is_active) VALUES ($1, $2, 'Idempotency Test Zone', $3, true)`, [
+      zoneId,
+      `ZN-IDEM-${zoneId.slice(0, 8)}`,
+      warehouseId,
+    ]);
   });
 
   afterAll(async () => {
     // Best effort: audit_log is append-only and may pin users; a throwaway DB is the contract.
     for (const farmerId of createdFarmers) {
+      await pool.query(`DELETE FROM purchase_orders WHERE farmer_id = $1`, [farmerId]).catch(() => undefined);
       await pool.query(`DELETE FROM produce_listings WHERE farmer_id = $1`, [farmerId]).catch(() => undefined);
       await pool.query(`DELETE FROM certifications WHERE farmer_id = $1`, [farmerId]).catch(() => undefined);
       await pool.query(`DELETE FROM farmers WHERE id = $1`, [farmerId]).catch(() => undefined);
@@ -310,6 +325,8 @@ describeIfDatabase('listing idempotency (real database)', () => {
       await pool.query(`DELETE FROM idempotency_keys WHERE actor_user_id = $1`, [userId]).catch(() => undefined);
       await pool.query(`DELETE FROM users WHERE id = $1`, [userId]).catch(() => undefined);
     }
+    if (zoneId) await pool.query(`DELETE FROM zones WHERE id = $1`, [zoneId]).catch(() => undefined);
+    if (warehouseId) await pool.query(`DELETE FROM warehouses WHERE id = $1`, [warehouseId]).catch(() => undefined);
   });
 
   /** Open every pooled connection first, so the parallel requests really start together instead of one finishing while the others still connect. */

@@ -40,7 +40,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('../api/supportTickets', () => api);
 
-import { ApiError } from '../../../shell/api/client';
+import { ApiError, NetworkError, formatErrorMessage } from '../../../shell/api/client';
 import { AboutSupportScreen } from '../screens/profile/AboutSupportScreen';
 import { t } from '../../../i18n/farmer';
 
@@ -126,15 +126,64 @@ describe('AboutSupportScreen feedback (BR-60)', () => {
     expect(tree.root.findByProps({ accessibilityLabel: PLACEHOLDER }).props.value).toBe('Great app');
   });
 
-  it('BR-60: refuses an empty feedback body locally without making a request', async () => {
+  // Reviewer A4: the written comment is optional, so a star rating alone is sent (it used to be refused
+  // with farmer.support.feedback.empty). The rating line keeps the ticket description non-empty, as
+  // CreateSupportTicketRequest requires.
+  it('BR-60: a star rating with no text is sent (the comment is optional)', async () => {
+    api.createSupportTicket.mockResolvedValue({ ticket: { id: 't-4', ticketNumber: 'TKT-1004' } });
     const tree = await mount();
 
     typeFeedback(tree, '   ');
     await submit(tree);
 
-    expect(api.createSupportTicket).not.toHaveBeenCalled();
+    expect(api.createSupportTicket).toHaveBeenCalledTimes(1);
+    const body = api.createSupportTicket.mock.calls[0]?.[0] as { subject: string; description: string };
+    expect(body.subject).toBe('App feedback: 4 out of 5 stars');
+    expect(body.description).toBe('App rating: 4 out of 5 stars');
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(renderedText(tree.toJSON()).join('\n')).not.toContain(t('farmer.support.feedback.empty'));
+  });
+
+  it('BR-60: the comment box says it is optional', async () => {
+    const tree = await mount();
+    expect(t('farmer.support.feedback.placeholder')).toMatch(/optional/i);
+    expect(tree.root.findAllByProps({ accessibilityLabel: PLACEHOLDER }).length).toBeGreaterThan(0);
+  });
+
+  it('BR-60: no internet keeps the typed text, shows an error and no thank-you', async () => {
+    api.createSupportTicket.mockRejectedValue(new NetworkError(new TypeError('Network request failed'), 'offline'));
+    const tree = await mount();
+
+    typeFeedback(tree, 'Cannot see my wallet');
+    await submit(tree);
+
     expect(alertSpy).not.toHaveBeenCalled();
-    expect(renderedText(tree.toJSON()).join('\n')).toContain(t('farmer.support.feedback.empty'));
+    expect(tree.root.findByProps({ accessibilityLabel: PLACEHOLDER }).props.value).toBe('Cannot see my wallet');
+    const shown = renderedText(tree.toJSON()).join('\n');
+    expect(shown).toContain(formatErrorMessage(new NetworkError(new Error('x'), 'offline'), t('farmer.support.feedback.failed')));
+  });
+
+  it('BR-60: a second tap while the first is still sending does not send twice; success clears the text', async () => {
+    let resolveSend!: (v: unknown) => void;
+    api.createSupportTicket.mockImplementation(() => new Promise((resolve) => { resolveSend = resolve; }));
+    const tree = await mount();
+
+    typeFeedback(tree, 'Love the calendar');
+    await act(async () => {
+      tree.root.findByProps({ accessibilityLabel: SUBMIT }).props.onPress();
+    });
+    await act(async () => {
+      tree.root.findByProps({ accessibilityLabel: SUBMIT }).props.onPress();
+    });
+    expect(api.createSupportTicket).toHaveBeenCalledTimes(1);
+    expect(alertSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveSend({ ticket: { id: 't-3', ticketNumber: 'TKT-1003' } });
+    });
+    await settle();
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(tree.root.findByProps({ accessibilityLabel: PLACEHOLDER }).props.value).toBe('');
   });
 
   it('BR-60: sends the star rating the farmer picked', async () => {

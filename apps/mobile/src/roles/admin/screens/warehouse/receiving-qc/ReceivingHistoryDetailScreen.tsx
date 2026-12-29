@@ -25,7 +25,8 @@
  * reason and note are shown under the quantity summary; a receipt with none
  * (or one recorded before BR-321) shows nothing.
  *
- * Read-only: nothing here mutates. "Take Action" on a receipt awaiting its
+ * Read-only: nothing here mutates, except the choice after a refused price
+ * (BR-335.13), which the host passes in as `priceChoice`. "Take Action" on a receipt awaiting its
  * quality check hands control to the host, which resumes the wizard on it.
  *
  * Scope: another warehouse's receipt is a 404 from the server, shown as "not
@@ -134,6 +135,8 @@ export interface ReceivingHistoryDetailScreenProps extends WarehouseScreenBasePr
   onNavigateShipment?: (() => void) | undefined;
   /** Resume the quality check of a receipt awaiting it (the host opens the wizard). Not a mutation. */
   onTakeAction?: (() => void) | undefined;
+  /** BR-335.13: the choice after a refused price (RefusedPriceCard); the host owns its writes. */
+  priceChoice?: React.ReactNode;
   /** Label of the bottom return button. */
   backLabel?: string | undefined;
 }
@@ -158,6 +161,7 @@ export function ReceivingHistoryDetailScreen({
   onNavigateBatch,
   onNavigateShipment,
   onTakeAction,
+  priceChoice,
   backLabel = t('receiving.receipt.back'),
 }: ReceivingHistoryDetailScreenProps) {
   const canView = can(RECEIVING_CODES.batchView) || can(RECEIVING_CODES.receiptRecord);
@@ -339,6 +343,8 @@ export function ReceivingHistoryDetailScreen({
             </View>
           </View>
         </View>
+
+        {priceChoice}
 
         {/* ─── Action Navigation Tiles (only those the host wires) ─── */}
         {tiles.length > 0 && (

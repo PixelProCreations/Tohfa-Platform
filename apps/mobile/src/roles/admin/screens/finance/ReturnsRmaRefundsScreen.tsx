@@ -18,6 +18,7 @@ import {
 import Svg, { Circle, Path } from 'react-native-svg';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import { adminColors, adminShadow, adminSpacing, adminType } from '../../theme';
+import { useStepBack } from '../warehouse/useFlowBack';
 import { financeReturnView, ReturnsRmaDetailScreen } from './ReturnsRmaDetailScreen';
 import { useReturnList } from '../warehouse/returns-rma/useReturnsData';
 import type { ReturnRowView } from '../warehouse/returns-rma/types';
@@ -93,6 +94,13 @@ export function ReturnsRmaRefundsScreen({ can, onBack }: ReturnsRmaRefundsScreen
   const complete = !list.hasMore;
   const countText = complete ? String(list.items.length) : ADMIN_NO_VALUE;
   const pendingText = complete ? String(list.items.filter((r) => r.status === 'PENDING').length) : ADMIN_NO_VALUE;
+
+  // Android back closes the open record first; at the list the press is the host's.
+  useStepBack(selectedReturnId ?? 'list', () => {
+    if (selectedReturnId === null) return false;
+    setSelectedReturnId(null);
+    return true;
+  });
 
   if (selectedReturnId !== null) {
     return <ReturnsRmaDetailScreen returnId={selectedReturnId} can={can} onBack={() => setSelectedReturnId(null)} />;

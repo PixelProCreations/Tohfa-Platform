@@ -306,7 +306,7 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
   };
   const [selectedProductForModal, setSelectedProductForModal] = useState<Product | null>(null);
   const [selectedProductForReviews, setSelectedProductForReviews] = useState<Product | null>(null);
-  const [selectedBannerFilter, setSelectedBannerFilter] = useState<'latest_harvest' | 'fresh_drops' | 'recent_orders' | null>(null);
+  const [selectedBannerFilter, setSelectedBannerFilter] = useState<'latest_harvest' | 'fresh_drops' | null>(null);
 
   // Inline search: the bar on Home is a real input; matches show right here instead of opening another screen.
   const [homeSearchText, setHomeSearchText] = useState('');
@@ -316,6 +316,10 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
   const searchItems: Product[] = sortInStockFirst(homeSearch.data?.pages.flatMap((pg) => pg.items) ?? []);
 
   const handleToggleBannerFilter = (filter: 'latest_harvest' | 'fresh_drops' | 'recent_orders') => {
+    if (filter === 'recent_orders') {
+      onNavigate?.('OrderHistory');
+      return;
+    }
     setSelectedBannerFilter((prev) => (prev === filter ? null : filter));
   };
 
@@ -336,15 +340,12 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
     if (selectedBannerFilter === 'latest_harvest') {
       return allHomeProducts.slice(0, 10);
     }
-    if (selectedBannerFilter === 'fresh_drops') {
-      const categoryNames = new Map(homeCategories.map((c) => [c.id, c.name]));
-      const fresh = allHomeProducts.filter((p) => {
-        const cat = (categoryNames.get(p.categoryId) ?? '').toLowerCase();
-        return cat.includes('veg') || cat.includes('fruit') || cat.includes('fresh');
-      });
-      return fresh.length > 0 ? fresh : allHomeProducts.slice(0, 10);
-    }
-    return allHomeProducts.slice(-10).reverse();
+    const categoryNames = new Map(homeCategories.map((c) => [c.id, c.name]));
+    const fresh = allHomeProducts.filter((p) => {
+      const cat = (categoryNames.get(p.categoryId) ?? '').toLowerCase();
+      return cat.includes('veg') || cat.includes('fruit') || cat.includes('fresh');
+    });
+    return fresh.length > 0 ? fresh : allHomeProducts.slice(0, 10);
   }, [selectedBannerFilter, allHomeProducts, homeCategories]);
 
   // BR-324: a cart line's own picture (the cart line's signed crop image, else the product's first photo),
@@ -735,9 +736,7 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
                 {renderSectionHeader(
                   selectedBannerFilter === 'latest_harvest'
                     ? t('catalog.grid.latestHarvest') || 'Latest Harvest'
-                    : selectedBannerFilter === 'fresh_drops'
-                    ? t('customer.home.a11y.freshDrops') || 'Fresh Drops'
-                    : t('customer.home.a11y.recentOrders') || 'Recent Orders'
+                    : t('customer.home.a11y.freshDrops') || 'Fresh Drops'
                 )}
                 <ScrollView
                   horizontal

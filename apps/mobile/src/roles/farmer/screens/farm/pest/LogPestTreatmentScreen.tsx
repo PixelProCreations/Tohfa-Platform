@@ -19,10 +19,9 @@ import { useLogPestTreatmentForm } from './logPestTreatment/useLogPestTreatmentF
 export interface LogPestTreatmentScreenProps {
   crop?: CropItem | null | undefined;
   /**
-   * Threaded down when the caller already knows it (nothing in App.tsx does
-   * today -- InputManagementScreen has no farm/zone context of its own), else
-   * resolved locally (first farm + first zone), the same fallback
-   * PestManagementScreen and TreatmentScheduleScreen use.
+   * The zone the screen was opened for (a pest reminder's "Log now"). Only a
+   * crop on this zone is preselected. The treatment itself is saved on the
+   * chosen crop's own zone and farm, never on a guessed "first farm / zone".
    */
   farmId?: string | undefined;
   plotId?: string | undefined;
@@ -42,6 +41,7 @@ export function LogPestTreatmentScreen({
     dispatch,
     validation,
     cropOptions,
+    cropsLoading,
     treatmentOptions,
     retryGuides,
     handlePickPhoto,
@@ -54,7 +54,8 @@ export function LogPestTreatmentScreen({
     onBack,
     onSave,
   });
-  const saveDisabled = state.saving || state.contextLoading || !!state.contextError;
+  // Disabled while the crops load: the crop decides which zone the save goes to.
+  const saveDisabled = state.saving || state.contextLoading || cropsLoading || !!state.contextError;
 
   return (
     <SafeAreaView style={styles.safeArea}>

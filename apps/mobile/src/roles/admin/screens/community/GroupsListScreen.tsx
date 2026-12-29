@@ -221,7 +221,7 @@ export function GroupsListScreen({
             <Text style={styles.headerTitle}>Groups</Text>
           </View>
 
-          {onNavigateCreateGroup && (
+          {allowed && onNavigateCreateGroup && (
             <TouchableOpacity
               style={styles.headerAddBtn}
               onPress={onNavigateCreateGroup}

@@ -245,6 +245,10 @@ export const MORE_ROW_ICONS: Record<MoreRowId, () => React.ReactElement> = {
   // Admin accounts reuses the person badge; no dedicated design icon exists yet.
   admin_accounts: () => <CustomersIcon />,
   community: () => <CommunityIcon />,
+  // No dedicated design icons for these three: each reuses the nearest existing one.
+  zones: () => <AllocationPieIcon />,
+  market: () => <MarketPricingIcon />,
+  approvals: () => <AuditManagementIcon />,
   switch_role: () => <SwitchArrowsIcon />,
   notifications: () => <NotificationsReportsIcon />,
   settings: () => <SettingsProfileIcon />,

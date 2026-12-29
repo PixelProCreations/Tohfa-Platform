@@ -24,7 +24,7 @@ import { TreatmentScheduleScreen } from '../screens/farm/pest/TreatmentScheduleS
 import { WeatherRiskAnalyticsScreen } from '../screens/farm/pest/WeatherRiskAnalyticsScreen';
 import { CropWorkforceHoursScreen } from '../screens/farm/crops/CropWorkforceHoursScreen';
 import { CropNPKContributionScreen } from '../screens/farm/crops/CropNPKContributionScreen';
-import { readRouteParams } from './routeParams';
+import { readRouteParams, stringParam } from './routeParams';
 import { withNewestEntryParams } from '../utils/navigationSession';
 import type { FarmerRouteRenderer } from './types';
 
@@ -105,7 +105,11 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
     case 'PestManagement':
       return (
         <PestManagementScreen
+          // A farmer with several farms picks one on the hub. Keeping the choice in
+          // the hub's own params (as soilRoutes.tsx does) means the history entry
+          // pushed when a sub-screen opens carries it, so Back returns to that farm.
           farmId={typeof params['farmId'] === 'string' ? params['farmId'] : undefined}
+          onFarmChange={(id) => nav.setParams({ ...params, farmId: id })}
           onBack={goBack}
           onNavigateToSchedule={(farmId) => navigate('TreatmentSchedule', { farmId })}
           onNavigateToPestLibrary={(farmId) => navigate('PestLibrary', { farmId })}
@@ -157,7 +161,10 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
         <CropDetailScreen
           crop={selectedCrop}
           onBack={() => goBack('ProduceCalendar')}
-          onEdit={() => navigate('NewCrop')}
+          // Edit THIS crop (PATCH), never a blank create form that would add a second crop.
+          onEdit={() => {
+            if (selectedCrop) navigate('NewCrop', { farmCropId: selectedCrop.id });
+          }}
           onNavigateToMilestones={() => navigate('CropMilestones')}
           onNavigateToDiary={() => navigate('FarmDiary')}
           onNavigateToInputs={() => navigate('CropInputsApplied')}
@@ -238,18 +245,25 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
           onBack={() => goBack('CropDetail')}
         />
       );
-    case 'NewCrop':
+    case 'NewCrop': {
+      // With a farmCropId the form edits that crop (opened from Crop Detail); without, it creates one.
+      const farmCropId = stringParam(params['farmCropId']);
+      const backTo = farmCropId !== undefined ? 'CropDetail' : 'ProduceCalendar';
       return (
         <NewCropScreen
-          onBack={() => goBack('ProduceCalendar')}
-          onCancel={() => goBack('ProduceCalendar')}
-          onSaveCrop={() => {
-            // NewCropScreen already persisted the crop via createFarmCrop();
-            // ProduceCalendarScreen re-fetches from the API when it remounts.
-            goBack('ProduceCalendar');
+          farmCropId={farmCropId}
+          onBack={() => goBack(backTo)}
+          onCancel={() => goBack(backTo)}
+          onSaveCrop={(saved) => {
+            // NewCropScreen already persisted the crop (createFarmCrop / updateFarmCrop).
+            // An edit replaces the shared snapshot so Crop Detail shows the new values
+            // at once; it and the crop lists re-fetch from the API when they remount.
+            if (farmCropId !== undefined) setSelectedCrop(saved);
+            goBack(backTo);
           }}
         />
       );
+    }
     case 'Weather':
       return (
         <WeatherScreen

@@ -93,6 +93,9 @@ export interface OrderPaymentRepo {
     },
   ): Promise<void>;
 
+  /** BR-338: true when this second captured payment of the order was already recorded for refund. */
+  duplicateCaptureRecorded(db: Executor, orderId: string, gatewayPaymentId: string): Promise<boolean>;
+
   /** A capture for a CANCELLED order: payment_status -> REFUND_DUE. False when nothing changed. */
   markOrderRefundDue(db: Executor, orderId: string): Promise<boolean>;
 
@@ -250,6 +253,18 @@ export const orderPaymentRepo: OrderPaymentRepo = {
         params.rawPayload === null ? null : JSON.stringify(params.rawPayload),
       ],
     );
+  },
+
+  async duplicateCaptureRecorded(db, orderId, gatewayPaymentId) {
+    const res = await db.query(
+      `SELECT 1 FROM audit_log
+        WHERE entity_type = 'order' AND entity_id = $1
+          AND action_code = 'order.payment.duplicate_capture'
+          AND after->>'gatewayPaymentId' = $2
+        LIMIT 1`,
+      [orderId, gatewayPaymentId],
+    );
+    return (res.rowCount ?? 0) > 0;
   },
 
   async markOrderRefundDue(db, orderId) {

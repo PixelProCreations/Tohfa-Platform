@@ -63,6 +63,7 @@ export class InventoryService {
           batchId: batchRow.id,
           warehouseId: batchRow.warehouse_id,
           cropId: batchRow.crop_id,
+          grade: batchRow.grade,
           qtyReceivedKg: input.qtyReceivedKg,
           ...(input.receivedOn ? { receivedOn: input.receivedOn } : {}),
         },

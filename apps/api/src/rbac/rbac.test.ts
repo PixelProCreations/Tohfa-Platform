@@ -1918,6 +1918,21 @@ const GRANT_CASES: readonly GrantCase[] = [
   { permission: 'purchase.order.close_short', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-321: elected farmer admins have no purchasing authority.' },
   { permission: 'purchase.order.close_short', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-321: a farmer never closes its own purchase order.' },
   { permission: 'purchase.order.close_short', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-321: customers never see purchase orders (BR-16).' },
+  // --- BR-331: farmer dispute mediation (owner 2026-12-23). ---
+  { permission: 'dispute.farmer.mediate', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-331a: mediates disputes in every zone.' },
+  { permission: 'dispute.farmer.mediate', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-331a: mediates disputes in every zone.' },
+  { permission: 'dispute.farmer.mediate', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.OWN, because: 'BR-331a (owner 2026-12-23): mediates only disputes of farmers in their own zone.' },
+  { permission: 'dispute.farmer.mediate', role: RoleCode.MAIN_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-331: warehouse admins do not mediate farmer disputes.' },
+  { permission: 'dispute.farmer.mediate', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-331: warehouse admins do not mediate farmer disputes.' },
+  { permission: 'dispute.farmer.mediate', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-331: a farmer uses dispute.farmer.manage_own.' },
+  { permission: 'dispute.farmer.mediate', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-331 / BR-16: customers never see farmer disputes.' },
+  { permission: 'dispute.farmer.settle', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-331d/e: settles with money and decides escalated disputes.' },
+  { permission: 'dispute.farmer.settle', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-331d/e: settles with money and decides escalated disputes.' },
+  { permission: 'dispute.farmer.settle', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-331d/e (owner 2026-12-23): mediates and escalates, never pays.' },
+  { permission: 'dispute.farmer.settle', role: RoleCode.MAIN_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-331: no dispute authority.' },
+  { permission: 'dispute.farmer.settle', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-331: no dispute authority.' },
+  { permission: 'dispute.farmer.settle', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-331: a farmer never settles a dispute.' },
+  { permission: 'dispute.farmer.settle', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-331: no dispute authority.' },
 ];
 
 describe('docs/rbac.json grants', () => {

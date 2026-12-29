@@ -23,7 +23,18 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle', Line: 'Line', Path: 'Path', Rect: 'Rect' }));
 // The screen renders ScreenStatusBar; the real module pulls in react-native's
 // Platform and react-native-safe-area-context, neither of which this file mocks.
-vi.mock('@tohfa/mobile-ui', () => ({ SafeAreaView: 'SafeAreaView', ScreenStatusBar: 'ScreenStatusBar' }));
+vi.mock('@tohfa/mobile-ui', async () => {
+  const { createElement } = await import('react');
+  return {
+    SafeAreaView: 'SafeAreaView',
+    ScreenStatusBar: 'ScreenStatusBar',
+    // AsyncStates builds its theme and its empty state from these.
+    buildThemeForRole: () => ({}),
+    ThemeProvider: ({ children }: { children?: unknown }) => children,
+    EmptyState: ({ title }: { title?: string }) => createElement('Text', null, title),
+    SkeletonScreen: 'ActivityIndicator',
+  };
+});
 
 const hooks = vi.hoisted(() => ({ useAuditCompliance: vi.fn(), useAuditList: vi.fn() }));
 vi.mock('./useAuditsData', () => hooks);

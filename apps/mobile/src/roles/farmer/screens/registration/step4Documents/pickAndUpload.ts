@@ -9,6 +9,7 @@ import { useRegistrationDraftStore } from '../../../storage/registrationDraft';
 import { ApiError } from '../../../../../shell/api/client';
 import { uploadWithResume } from '../../../api/uploader';
 import { s4 } from './i18n';
+import { getLocale } from '../../../../../i18n/farmer';
 import type { DocType, DocState } from './types';
 
 const MIME_ALIASES: Record<string, string> = {
@@ -91,7 +92,8 @@ export async function pickAndUpload(
           const newApp = await createFarmerApplication({
             mobile: s1.mobile,
             fullName: s1.fullName,
-            preferredLocale: 'en',
+            // The language the farmer is using the app in, not always English.
+            preferredLocale: getLocale(),
           });
           if (newApp?.id) {
             draftStore.setApplicationId(newApp.id);

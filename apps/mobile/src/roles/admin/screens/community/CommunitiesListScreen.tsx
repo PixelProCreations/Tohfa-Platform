@@ -25,6 +25,7 @@ import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehous
 import { queryViewState } from '../warehouse/shared/queryViewState';
 import { searchParam } from './communityLogic';
 import { canModerateCommunities, communityCountText, communityRow } from './communitiesLogic';
+import { canManageLearning } from './communityLogic';
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
 
@@ -429,20 +430,25 @@ export function CommunitiesListScreen({
               <PencilEditIcon size={16} color={adminColors.ink} />
               <Text style={styles.menuItemText}>Edit community</Text>
             </TouchableOpacity>
-            <View style={styles.menuDivider} />
-            <TouchableOpacity
-              style={styles.menuItemRow}
-              onPress={() => {
-                const id = activeMenuCommunityId;
-                setActiveMenuCommunityId(null);
-                onNavigateCreatePost?.(id ?? undefined);
-              }}
-              activeOpacity={0.7}
-              testID="community.communities.menu.post"
-            >
-              <PlusMiniIcon size={16} color={adminColors.ink} />
-              <Text style={styles.menuItemText}>Create post</Text>
-            </TouchableOpacity>
+            {/* A post is Learning Hub content: community.group.moderate does not cover it. */}
+            {canManageLearning(can) ? (
+              <>
+                <View style={styles.menuDivider} />
+                <TouchableOpacity
+                  style={styles.menuItemRow}
+                  onPress={() => {
+                    const id = activeMenuCommunityId;
+                    setActiveMenuCommunityId(null);
+                    onNavigateCreatePost?.(id ?? undefined);
+                  }}
+                  activeOpacity={0.7}
+                  testID="community.communities.menu.post"
+                >
+                  <PlusMiniIcon size={16} color={adminColors.ink} />
+                  <Text style={styles.menuItemText}>Create post</Text>
+                </TouchableOpacity>
+              </>
+            ) : null}
           </View>
         </TouchableOpacity>
       </Modal>

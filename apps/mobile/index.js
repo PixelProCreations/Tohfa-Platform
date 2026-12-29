@@ -21,6 +21,7 @@ import { AppRegistry, LogBox } from 'react-native';
 import LottieView from 'lottie-react-native';
 import { setEmptyStateLottieComponent } from '@tohfa/mobile-ui';
 import App from './src/roles/farmer/App';
+import { withSavedLocale } from './src/i18n/LocaleGate';
 
 setEmptyStateLottieComponent(LottieView);
 
@@ -29,5 +30,7 @@ LogBox.ignoreLogs([
   'new NativeEventEmitter',
 ]);
 
-AppRegistry.registerComponent('TohfaMobile', () => App);
+// The first screen waits for the language saved on the device (farmer and
+// customer catalogues), so a restart does not fall back to English.
+AppRegistry.registerComponent('TohfaMobile', () => withSavedLocale(App));
 

@@ -278,6 +278,54 @@ export function createOrdersService(opts: {
     }
   }
 
+  /**
+   * BR-338: the first statement of every order transaction. Locks the cart and proves it is still the
+   * cart that was read and priced: one cart makes one order, at the lines it was priced on. A cart
+   * another checkout already took is CONFLICT, NOT the CART_LOCK_EXPIRED an expired hold gets: the app
+   * answers that code by reserving the same lines again, which would invite a second order.
+   */
+  async function claimCart(tx: Executor, priced: CartCheckoutRecord): Promise<void> {
+    const held = await repo.lockCartForCheckout(tx, priced.id);
+    if (held === null || held.status === 'CONVERTED') {
+      throw new AppError('CONFLICT', {
+        status: 409,
+        detail: 'An order has already been placed from this cart. Check your orders before trying again.',
+      });
+    }
+    if (held.status === 'EXPIRED' || (held.status === 'LOCKED' && !lockIsLive(held))) throw cartLockExpired();
+    if (held.status !== 'LOCKED' || lineFingerprint(held) !== lineFingerprint(priced)) {
+      throw new AppError('CONFLICT', {
+        status: 409,
+        detail: 'Your cart changed while the order was being placed. Check it and try again.',
+      });
+    }
+    assertNothingExpired(held);
+  }
+
+  /** The order this customer already placed with this Idempotency-Key, if any. */
+  async function replayedOrder(customerId: string, key: string, viaGateway: boolean): Promise<OrderResponse | null> {
+    // A gateway order is found by the key stored on it (BR-315: same order, same gatewayOrderId); a
+    // wallet order by its debit row.
+    if (viaGateway) {
+      const existingId = await paymentRepo.findOrderIdByCheckoutKey(db, customerId, key);
+      const existing = existingId ? await repo.findOrderById(db, existingId, customerId) : null;
+      return existing ? respond(existing.order, existing.items) : null;
+    }
+    const existing = await repo.findOrderByCartOrIdempotencyKey(db, customerId, key);
+    return existing ? mapOrderResponse(existing.order, existing.items) : null;
+  }
+
+  /**
+   * BR-338: the same key sent twice at once. The loser finds the cart taken, but by its own twin:
+   * answer it with that order, exactly like a sequential replay. Any other refusal stands.
+   */
+  async function replayOrThrow(err: unknown, customerId: string, key: string, viaGateway: boolean): Promise<OrderResponse> {
+    const taken = (err instanceof AppError && err.code === 'CONFLICT') || (err as { code?: string }).code === '23505';
+    const winner = taken ? await replayedOrder(customerId, key, viaGateway) : null;
+    if (winner === null) throw err;
+    return winner;
+  }
+
   /** BR-20: the 4-digit handover OTP; only its hash is stored, it is never in a response. */
   function newHandoverOtp(orderNumber: string): string {
     const deliveryOtp = String(Math.floor(1000 + Math.random() * 9000));
@@ -320,6 +368,7 @@ export function createOrdersService(opts: {
     let placed: { order: OrderRecord; items: OrderItemRecord[] };
     try {
       placed = await runTx(async (tx) => {
+        await claimCart(tx, cart);
         await gateAndBookSlot(tx, input, fulfilment);
         const created = await repo.createOrder(tx, {
           orderNumber,
@@ -369,14 +418,9 @@ export function createOrdersService(opts: {
         return created;
       });
     } catch (err) {
-      // Two concurrent requests with the same key: the loser hits the unique (customer, key) index.
-      // Answer it with the winner's order, exactly like a sequential replay.
-      if ((err as { code?: string }).code === '23505') {
-        const winnerId = await paymentRepo.findOrderIdByCheckoutKey(db, customerId, key);
-        const winner = winnerId ? await repo.findOrderById(db, winnerId, customerId) : null;
-        if (winner) return respond(winner.order, winner.items);
-      }
-      throw err;
+      // Two concurrent requests with the same key: the loser finds the cart taken (BR-338), or hits
+      // the unique (customer, key) index.
+      return replayOrThrow(err, customerId, key, true);
     }
     return respond(placed.order, placed.items);
   }
@@ -455,6 +499,33 @@ export function createOrdersService(opts: {
     return { fulfilment, totals, gstRateBasisPoints, freeDeliveryThreshold: deliveryConfig.freeDeliveryThreshold };
   }
 
+  /**
+   * BR-337: a line whose batch passed its expiry date while the cart held it is not sold. The same
+   * 409 as a batch a counter sale emptied: the app sends the customer back to the cart, where the
+   * line reads UNAVAILABLE (BR-203) and adding it again reserves a good batch if there is one.
+   */
+  function assertNothingExpired(cart: CartCheckoutRecord): void {
+    const line = cart.items.find((it) => it.batchExpired === true);
+    if (line === undefined) return;
+    throw new AppError('STOCK_UNAVAILABLE', {
+      status: 409,
+      detail: `${line.name} (${line.grade}) in your cart is no longer available. Please add it again.`,
+    });
+  }
+
+  const lockIsLive = (cart: CartCheckoutRecord): boolean =>
+    cart.lockedUntil !== null && new Date(cart.lockedUntil) > new Date();
+
+  const cartLockExpired = (): AppError =>
+    new AppError('CART_LOCK_EXPIRED', {
+      status: 409,
+      detail: 'Cart reservation lock has expired (BR-22). Please re-add items.',
+    });
+
+  /** What the customer was priced on: any difference means the total no longer describes the cart. */
+  const lineFingerprint = (cart: CartCheckoutRecord): string =>
+    JSON.stringify(cart.items.map((it) => [it.id, it.allocationId, it.qtyKg, it.unitPrice, it.lineTotal]));
+
   const slotFull = (): AppError =>
     new AppError('SLOT_FULL', {
       status: 409,
@@ -484,38 +555,26 @@ export function createOrdersService(opts: {
       const key = requireIdempotencyKey(idempotencyKey);
       const viaGateway = isGatewayPaymentMethod(input.paymentMethod);
 
+      const customerId = actor.customerId;
+
       // Replay check before the cart lookup: a replay returns the original order and writes nothing.
-      // A gateway order is found by the key stored on it (BR-315: same order, same gatewayOrderId);
-      // a wallet order by its debit row, as before.
-      if (viaGateway) {
-        const existingId = await paymentRepo.findOrderIdByCheckoutKey(db, actor.customerId, key);
-        const existing = existingId ? await repo.findOrderById(db, existingId, actor.customerId) : null;
-        if (existing) return await respond(existing.order, existing.items);
-      } else {
-        const existing = await repo.findOrderByCartOrIdempotencyKey(db, actor.customerId, key);
-        if (existing) {
-          return await mapOrderResponse(existing.order, existing.items);
-        }
-      }
+      const replayed = await replayedOrder(customerId, key, viaGateway);
+      if (replayed) return replayed;
 
       const cart = await repo.findCartForCheckout(db, actor.customerId);
       if (!cart || cart.items.length === 0) {
+        // BR-338: this request's twin may have placed the order between the two reads above.
+        const twin = await replayedOrder(customerId, key, viaGateway);
+        if (twin) return twin;
         throw new AppError('NOT_FOUND', {
           status: 404,
           detail: 'No active cart found for checkout.',
         });
       }
 
-      if (
-        cart.status !== 'LOCKED' ||
-        !cart.lockedUntil ||
-        new Date(cart.lockedUntil) <= new Date()
-      ) {
-        throw new AppError('CART_LOCK_EXPIRED', {
-          status: 409,
-          detail: 'Cart reservation lock has expired (BR-22). Please re-add items.',
-        });
-      }
+      if (cart.status !== 'LOCKED' || !lockIsLive(cart)) throw cartLockExpired();
+
+      assertNothingExpired(cart);
 
       // BR-200: the one pricing path shared with POST /orders/quote.
       const { fulfilment, totals, gstRateBasisPoints } = await priceCart(db, actor.customerId, cart, input);
@@ -541,7 +600,8 @@ export function createOrdersService(opts: {
         });
       }
 
-      const placed = await withTransaction(async (tx) => {
+      const placeWalletOrder = () => withTransaction(async (tx) => {
+        await claimCart(tx, cart);
         await gateAndBookSlot(tx, input, fulfilment);
 
         const orderNumber = await repo.generateOrderNumber(tx);
@@ -628,6 +688,13 @@ export function createOrdersService(opts: {
         return await mapOrderResponse(order, items);
       });
 
+      let placed: OrderResponse;
+      try {
+        placed = await placeWalletOrder();
+      } catch (err) {
+        // A replay: the twin that placed the order publishes its event.
+        return replayOrThrow(err, customerId, key, false);
+      }
       await events.publish('order.confirmed', placed.id);
       return placed;
     },
@@ -649,6 +716,8 @@ export function createOrdersService(opts: {
           detail: 'No active cart found for checkout.',
         });
       }
+
+      assertNothingExpired(cart);
 
       // BR-200: the same pricing path checkout runs, on the same cart rows.
       const { fulfilment, totals, gstRateBasisPoints, freeDeliveryThreshold } = await priceCart(

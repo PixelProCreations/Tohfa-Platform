@@ -196,6 +196,35 @@ export const listingKeys = {
       cropId: filters.cropId ?? null,
       zoneId: filters.zoneId ?? null,
     }),
+  /** One listing (GET /admin/listings/{id}); in the module, so an approve / reject / counter refetches it. */
+  detail: (listingId: string) => adminKeys.scoped(LISTINGS_MODULE, undefined, { resource: 'detail', id: listingId }),
+};
+
+/**
+ * Farmer disputes (api/disputes.ts). One module, so a mediation step or a note
+ * refetches every list (Home's open-dispute figures included) and the detail.
+ * Disputes are zone-scoped server-side, not by warehouse, so the key carries
+ * none. Unset filters are null so the key shape is stable.
+ */
+export const DISPUTES_MODULE = 'disputes';
+
+export interface DisputeListKeyFilters {
+  status?: string | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+  limit?: number | undefined;
+}
+
+export const disputeKeys = {
+  list: (filters: DisputeListKeyFilters) =>
+    adminKeys.scoped(DISPUTES_MODULE, undefined, {
+      resource: 'list',
+      status: filters.status ?? null,
+      from: filters.from ?? null,
+      to: filters.to ?? null,
+      limit: filters.limit ?? null,
+    }),
+  detail: (disputeId: string) => adminKeys.scoped(DISPUTES_MODULE, undefined, { resource: 'detail', id: disputeId }),
 };
 
 /**

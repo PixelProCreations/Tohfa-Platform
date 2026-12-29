@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
   Linking,
   Platform,
   ScrollView,
@@ -13,8 +15,14 @@ import { ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { authPalette as P, typography } from '../../theme';
 import { maxLength, useFieldValidation, type FieldRules } from '../../utils/validation';
+import { t } from '../../../../i18n/farmer';
+import { formatErrorMessage } from '../../../../shell/api/client';
+import { createSupportTicket } from '../../api/supportTickets';
 
-/** SPEC GAP: no feedback endpoint exists in docs/openapi.yaml; a generic cap keeps the free text bounded. */
+/**
+ * Feedback is sent as a support ticket (CreateSupportTicketRequest: description
+ * max 2000, which this cap plus the rating line stays under).
+ */
 const FEEDBACK_MAX_LENGTH = 1000;
 const FEEDBACK_RULES: FieldRules<'feedback'> = { feedback: [maxLength(FEEDBACK_MAX_LENGTH)] };
 
@@ -234,6 +242,10 @@ export function AboutSupportScreen({
   const [expandedFaq, setExpandedFaq] = useState<string | null>('harvest');
   const [rating, setRating] = useState<number>(4);
   const [feedbackText, setFeedbackText] = useState<string>('');
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  // A ref, not only state: a second tap before React re-renders must not send twice.
+  const sendingRef = useRef(false);
 
   const feedbackValidation = useFieldValidation<'feedback'>({
     values: { feedback: feedbackText },
@@ -264,13 +276,33 @@ export function AboutSupportScreen({
     });
   };
 
-  const handleSubmitFeedback = () => {
+  // BR-60: feedback is a real help-desk ticket (POST /farmers/me/support-tickets).
+  // The thank-you is shown only after the server answers 2xx; on any failure the
+  // typed text stays so the farmer can retry, and the error is shown.
+  // The written comment is optional: a star rating alone is sent. The rating line keeps the ticket
+  // description non-empty, which CreateSupportTicketRequest requires.
+  const handleSubmitFeedback = async () => {
+    if (sendingRef.current) return;
     if (!feedbackValidation.validateAll().valid) return;
-    appAlert(
-      'Thank you!',
-      `Your feedback (${rating} stars) has been submitted to the TOHFA team.`,
-      [{ text: 'OK', onPress: () => setFeedbackText('') }]
-    );
+    const text = feedbackText.trim();
+    const ratingLine = t('farmer.support.feedback.ratingLine', { rating });
+    sendingRef.current = true;
+    setSending(true);
+    setFeedbackError(null);
+    try {
+      await createSupportTicket({
+        categoryCode: 'OTHER',
+        subject: t('farmer.support.feedback.subject', { rating }),
+        description: text ? `${ratingLine}\n\n${text}` : ratingLine,
+      });
+      setFeedbackText('');
+      Alert.alert(t('farmer.support.feedback.successTitle'), t('farmer.support.feedback.successBody', { rating }));
+    } catch (err: unknown) {
+      setFeedbackError(formatErrorMessage(err, t('farmer.support.feedback.failed')));
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
   };
 
   return (
@@ -447,25 +479,39 @@ export function AboutSupportScreen({
           <TextInput
             style={styles.feedbackInput}
             value={feedbackText}
-            onChangeText={setFeedbackText}
+            onChangeText={(value) => {
+              setFeedbackText(value);
+              setFeedbackError(null);
+            }}
             onBlur={() => feedbackValidation.onBlur('feedback')}
             maxLength={FEEDBACK_MAX_LENGTH + 100}
-            placeholder="Tell us what's working or what could be better... (optional)"
+            placeholder={t('farmer.support.feedback.placeholder')}
+            accessibilityLabel={t('farmer.support.feedback.placeholder')}
             placeholderTextColor={P.twGray400}
             multiline
             numberOfLines={3}
+            editable={!sending}
           />
           {feedbackValidation.messageFor('feedback') ? (
             <Text style={styles.feedbackErrorText}>{feedbackValidation.messageFor('feedback')}</Text>
           ) : null}
+          {feedbackError !== null ? <Text style={styles.feedbackErrorText}>{feedbackError}</Text> : null}
 
           {/* Submit Feedback Button */}
           <TouchableOpacity
             style={styles.submitFeedbackBtn}
-            onPress={handleSubmitFeedback}
+            onPress={() => void handleSubmitFeedback()}
             activeOpacity={0.85}
+            disabled={sending}
+            accessibilityRole="button"
+            accessibilityLabel={t('farmer.support.feedback.submit')}
+            accessibilityState={{ disabled: sending, busy: sending }}
           >
-            <Text style={styles.submitFeedbackBtnText}>Submit feedback</Text>
+            {sending ? (
+              <ActivityIndicator color={P.weatherCloudWhite} />
+            ) : (
+              <Text style={styles.submitFeedbackBtnText}>{t('farmer.support.feedback.submit')}</Text>
+            )}
           </TouchableOpacity>
         </View>
 

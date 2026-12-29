@@ -105,6 +105,16 @@ export function localToday(now: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+/** BR-41g: the calendar date in India, whatever the server's time zone is. */
+export function istToday(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
 /**
  * Gross pay for a MONTHLY-salaried worker over [periodStart, periodEnd].
  *
@@ -303,6 +313,7 @@ export function createWorkforceService(deps: Partial<WorkforceServiceDeps> = {})
   const runTx = deps.runTx ?? withTransaction;
   const db = deps.db ?? pool;
   const today = deps.today ?? (() => localToday());
+  const todayInIndia = deps.today ?? (() => istToday());
 
   /**
    * A `FARMER` role always carries `scope.farmerId` once `own` scope resolves
@@ -426,6 +437,29 @@ export function createWorkforceService(deps: Partial<WorkforceServiceDeps> = {})
       });
     }
     return stored.payout;
+  }
+
+  /** BR-41f: the same replay contract as replayPayout, for advances. */
+  async function replayAdvance(
+    tx: Executor,
+    idempotencyKey: string,
+    workerId: string,
+    body: CreateAdvanceBody,
+  ): Promise<WorkerAdvance | null> {
+    const stored = await repo.findAdvanceByIdempotencyKey(tx, idempotencyKey);
+    if (stored === null) return null;
+    const same =
+      stored.workerId === workerId &&
+      stored.amountPaise === body.amountPaise &&
+      stored.givenOn === body.givenOn &&
+      stored.notes === (body.notes ?? null);
+    if (!same) {
+      throw new AppError('IDEMPOTENCY_KEY_REUSED', {
+        status: 409,
+        detail: 'Idempotency-Key was already used for a different advance request.',
+      });
+    }
+    return stored;
   }
 
   return {
@@ -692,16 +726,43 @@ export function createWorkforceService(deps: Partial<WorkforceServiceDeps> = {})
       return repo.listAdvances(db, workerId);
     },
 
-    async createAdvance(scope, farmId, workerId, body) {
+    /**
+     * BR-41f: Idempotency-Key is optional here (payouts require it) because
+     * this endpoint accepted requests without one before. Sent, it must be a
+     * UUID and a replay returns the original advance.
+     */
+    async createAdvance(scope, farmId, workerId, body, idempotencyKey) {
+      const parsedKey = idempotencyKeySchema.optional().safeParse(idempotencyKey);
+      if (!parsedKey.success) {
+        throw new AppError('BAD_REQUEST', { status: 400, detail: 'Idempotency-Key must be a UUID.' });
+      }
+      const key = parsedKey.data ?? null;
+
       return runTx(async (tx) => {
         await requireOwnFarm(tx, scope, farmId);
         await requireFarmWorker(tx, farmId, workerId);
+        if (key !== null) {
+          const replayed = await replayAdvance(tx, key, workerId, body);
+          if (replayed !== null) return replayed;
+        }
+        // BR-41g: an advance is money already handed over. There is no limit on its amount.
+        if (body.givenOn > todayInIndia()) {
+          const detail = 'givenOn cannot be in the future.';
+          throw new AppError('VALIDATION_FAILED', { status: 422, detail, errors: { 'body.givenOn': [detail] } });
+        }
         const advance = await repo.insertAdvance(tx, {
           workerId,
           amountPaise: body.amountPaise,
           givenOn: body.givenOn,
           notes: body.notes ?? null,
+          idempotencyKey: key,
         });
+        if (advance === null) {
+          // A concurrent request with the same key won between the check and the insert.
+          const raced = key === null ? null : await replayAdvance(tx, key, workerId, body);
+          if (raced !== null) return raced;
+          throw new AppError('CONFLICT', { status: 409, detail: 'This advance is already being recorded.' });
+        }
         await writeAuditLog(tx, {
           actorId: scope.userId,
           actorRole: scope.roleCode,
@@ -959,7 +1020,13 @@ export interface WorkforceService {
   ): Promise<AttendanceRecord[]>;
 
   listAdvances(scope: ResolvedScope, farmId: string, workerId: string): Promise<WorkerAdvance[]>;
-  createAdvance(scope: ResolvedScope, farmId: string, workerId: string, body: CreateAdvanceBody): Promise<WorkerAdvance>;
+  createAdvance(
+    scope: ResolvedScope,
+    farmId: string,
+    workerId: string,
+    body: CreateAdvanceBody,
+    idempotencyKey?: string | undefined,
+  ): Promise<WorkerAdvance>;
 
   listPayouts(scope: ResolvedScope, farmId: string, workerId: string): Promise<WorkerPayout[]>;
   createPayout(

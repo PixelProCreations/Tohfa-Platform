@@ -50,11 +50,14 @@ const GATED: Array<[MoreRowId, string]> = [
   ['staff', 'admin.staff.list_view'],
   ['admin_accounts', 'role.definition.view'],
   ['community', 'farmer.learning.view'],
+  ['zones', 'zone.view'],
+  ['market', 'market.schedule.manage'],
+  ['approvals', 'admin.approvals.view'],
   ['notifications', 'notification.own.view'],
 ];
 
 describe('more menu rows: table', () => {
-  it('has the nineteen rows in the design order', () => {
+  it('has the twenty-two rows in the design order', () => {
     expect(ALL_IDS).toEqual([
       'farmers',
       'produce',
@@ -71,6 +74,9 @@ describe('more menu rows: table', () => {
       'staff',
       'admin_accounts',
       'community',
+      'zones',
+      'market',
+      'approvals',
       'switch_role',
       'notifications',
       'settings',
@@ -147,7 +153,7 @@ describe('more menu rows: visibility', () => {
     expect(visibleMoreRows({ handlers: {}, onLogout: noop })).toEqual(['settings', 'logout']);
   });
 
-  it('a Tohfa-like permission set with every handler shows rows 1-9, 11, 13, 14, 15 in order', () => {
+  it('a Tohfa-like permission set with every handler shows its rows in order', () => {
     const can = makeCan(codesHeldBy('TOHFA_ADMIN'));
     expect(visibleMoreRows({ can, handlers: allHandlers, onLogout: noop })).toEqual([
       'farmers',
@@ -164,6 +170,9 @@ describe('more menu rows: visibility', () => {
       'staff',
       'admin_accounts',
       'community',
+      'zones',
+      'market',
+      'approvals',
       'notifications',
       'settings',
       'logout',
@@ -181,6 +190,8 @@ describe('more menu rows: visibility', () => {
       'reports',
       'admin_accounts',
       'community',
+      'zones',
+      'approvals',
       'notifications',
       'settings',
       'logout',

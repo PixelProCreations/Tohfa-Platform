@@ -193,6 +193,37 @@ export function createOrderPaymentService(opts: {
     });
   }
 
+  /**
+   * BR-338: the order already has its one captured payment and the gateway reports ANOTHER one. The
+   * order's payment row is never overwritten (that would lose the first charge); the second is written
+   * to the audit log once, on the caller's order lock, so a person can refund it. A redelivery of the
+   * first capture is an ordinary replay and records nothing.
+   */
+  async function recordSecondCapture(tx: Executor, order: LockedOrderRow, input: CaptureInput): Promise<void> {
+    const first = await repo.findOrderPayment(tx, order.id);
+    if (!first?.gatewayPaymentId || first.gatewayPaymentId === input.gatewayPaymentId) return;
+    if (await repo.duplicateCaptureRecorded(tx, order.id, input.gatewayPaymentId)) return;
+    logger.error(
+      { orderId: order.id, gatewayPaymentId: input.gatewayPaymentId, capturedPaymentId: first.gatewayPaymentId },
+      'gateway capture: a second payment was captured for an order already charged; refund it at the gateway',
+    );
+    await writeAuditLog(tx, {
+      actorId: input.actorUserId,
+      actorType: input.actorUserId === null ? 'SYSTEM' : 'USER',
+      actorRole: input.actorUserId === null ? 'SYSTEM_BOT' : RoleCode.CUSTOMER,
+      actionCode: 'order.payment.duplicate_capture',
+      entityType: 'order',
+      entityId: order.id,
+      warehouseId: order.warehouseId,
+      after: {
+        gatewayPaymentId: input.gatewayPaymentId,
+        capturedPaymentId: first.gatewayPaymentId,
+        amountPaise: input.amountPaise,
+        source: input.source,
+      },
+    });
+  }
+
   const service: OrderPaymentService = {
     keys,
 
@@ -423,7 +454,10 @@ export function createOrderPaymentService(opts: {
           }
 
           if (order.status === 'CANCELLED') {
-            if (order.paymentStatus === 'REFUND_DUE' || order.paymentStatus === 'REFUNDED') return { kind: 'refund_due' };
+            if (order.paymentStatus === 'REFUND_DUE' || order.paymentStatus === 'REFUNDED') {
+              await recordSecondCapture(tx, order, input);
+              return { kind: 'refund_due' };
+            }
             await repo.markPaymentCaptured(tx, {
               orderId: order.id,
               gatewayPaymentId: input.gatewayPaymentId,
@@ -436,6 +470,7 @@ export function createOrderPaymentService(opts: {
             return { kind: 'refund_due' };
           }
 
+          await recordSecondCapture(tx, order, input);
           return { kind: 'already' };
         });
       } catch (err) {

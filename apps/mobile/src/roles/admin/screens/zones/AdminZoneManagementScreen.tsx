@@ -38,6 +38,8 @@ import {
 } from '../../theme';
 import { useFarmerSummary } from '../../api/farmerHooks';
 import { useAdminZone, useAdminZones, useFarmersAllPages, useZoneWarehouses } from '../../api/zonesHooks';
+import type { Can } from '../../permissions/can';
+import { useFlowBack } from '../warehouse/useFlowBack';
 import { useTransferZoneFarmers, useUpdateZone } from '../../api/zoneWritesHooks';
 import { adminErrorKey } from '../../api/errors';
 import { ApiError } from '../../../../shell/api/client';
@@ -80,6 +82,8 @@ import {
 } from './zonesLogic';
 
 export interface AdminZoneManagementScreenProps {
+  /** Permission check from /auth/me. Missing denies the zone writes (zone.manage). */
+  can?: Can | undefined;
   onBack: () => void;
   onSelectZone?: (zoneId: string) => void;
 }
@@ -214,9 +218,11 @@ const NO_TRANSFERS: Array<{ id: string; text: string }> = [];
 const FORM_VIEWS: readonly ZoneScreenView[] = ['add_zone', 'add_location'];
 
 export function AdminZoneManagementScreen({
+  can,
   onBack,
   onSelectZone,
 }: AdminZoneManagementScreenProps): React.JSX.Element {
+  const canManageZones = can?.('zone.manage') === true;
   const [currentView, setCurrentView] = useState<ZoneScreenView>('dashboard');
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
   const [actionMenuZone, setActionMenuZone] = useState<ZoneData | null>(null);
@@ -1053,6 +1059,12 @@ export function AdminZoneManagementScreen({
     }
   };
 
+  useFlowBack(() => {
+    if (currentView === 'dashboard') return false;
+    handleHeaderBack();
+    return true;
+  });
+
   const filteredZones = zones.filter((z) => {
     const matchesSearch =
       z.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -1231,6 +1243,7 @@ export function AdminZoneManagementScreen({
                 <TouchableOpacity
                   style={styles.secondaryActionButton}
                   activeOpacity={0.8}
+                  testID="zoneDashboard.reports"
                   onPress={handleNavigateToReports}
                 >
                   <Text style={styles.secondaryActionText}>{t('zones.ui.viewReports')}</Text>
@@ -2034,7 +2047,7 @@ export function AdminZoneManagementScreen({
                 <TouchableOpacity
                   style={styles.primaryActionButton}
                   activeOpacity={0.8}
-                  disabled={updateZoneMutation.isPending}
+                  disabled={!canManageZones || updateZoneMutation.isPending}
                   onPress={() => handleSaveZone(false)}
                 >
                   <Text style={styles.primaryActionText}>{t('zones.ui.reviewChanges')}</Text>
@@ -4050,7 +4063,7 @@ export function AdminZoneManagementScreen({
               <TouchableOpacity
                 style={styles.primaryActionButton}
                 activeOpacity={0.8}
-                disabled={transferFarmers.isPending || !transferSelectedFarmer || transferReason.trim().length < 5}
+                disabled={!canManageZones || transferFarmers.isPending || !transferSelectedFarmer || transferReason.trim().length < 5}
                 onPress={() => {
                   if (!transferSelectedFarmer || transferReason.trim().length < 5) return;
                   const targetZoneId =

@@ -430,6 +430,7 @@ describe('submitReceiving: create once, then QC, resuming after a timeout', () =
     deps = {
       createReceipt: vi.fn(async () => receipt({ id: GR_NEW, grnNumber: 'GRN-2026-000102' })),
       receiptsOfPurchaseOrder: vi.fn(async () => [] as GoodsReceiptDto[]),
+      receiptsOfListing: vi.fn(async () => [] as GoodsReceiptDto[]),
       getReceipt: vi.fn(async () => receipt({ id: GR_NEW, status: 'AWAITING_QC' })),
       recordQualityCheck: vi.fn(async () => QC_RESULT),
     };

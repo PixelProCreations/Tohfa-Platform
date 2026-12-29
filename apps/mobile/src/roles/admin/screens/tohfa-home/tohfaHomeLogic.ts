@@ -46,6 +46,7 @@ export const TOHFA_HOME_DASH = '—';
 export type TohfaHomeCallback =
   | 'onOpenNotifications'
   | 'onOpenProfile'
+  | 'onOpenActivityLog'
   | 'onOpenPendingApplications'
   | 'onOpenFarmers'
   | 'onOpenAudits'
@@ -287,6 +288,8 @@ export const TOHFA_HEADER_GATES = {
   notifications: gate('onOpenNotifications', 'notification.own.view'),
   profile: gate('onOpenProfile', 'auth.principal.view_own'),
 } as const;
+/** Recent activity: the rows are the audit log's newest entries, so they open the log. */
+export const TOHFA_ACTIVITY_GATE = gate('onOpenActivityLog', 'auditlog.view');
 
 export const TOHFA_SALES_GATE = gate('onOpenSalesFinanceOverview', 'sales.dashboard.view');
 export const TOHFA_FINANCE_GATE = gate('onOpenFinance', 'finance.sales_income.view');

@@ -17,7 +17,7 @@ import { formatAdminDay, formatAdminTime, istDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 
 /** Keys of i18n/auditsManagement.en.json. */
-export type AuditMgmtKey = `admin.audits.management.${string}`;
+export type AuditMgmtKey = `admin.audits.management.${string}` | 'auditFlow.hub.newAudit';
 
 /**
  * t() for this screen's catalogue. The catalogue is registered in i18n/index.ts
@@ -43,17 +43,27 @@ export interface AuditKpiTile {
 
 /**
  * Which compliance count fills each tile; null = no backend figure (em-dash).
+ *  - upcoming / inProgress / completed: this fiscal year's audits by status
+ *    (BR-336). There is no review state between scoring and completion, so
+ *    pendingReview stays the dash.
  *  - correctiveOpen: open (unresolved) MAJOR findings, the ones that carry a
  *    corrective action deadline. Open MINOR findings are not counted by the API.
  *  - complianceAlerts: red-flagged audits (BR-05b), the explicit admin alert.
  */
 export const AUDIT_KPI_SOURCES: Record<AuditKpiId, keyof AuditComplianceCountsDto | null> = {
-  upcoming: null,
-  inProgress: null,
+  upcoming: 'scheduledAudits',
+  inProgress: 'inProgressAudits',
   pendingReview: null,
-  completed: null,
+  completed: 'completedAudits',
   correctiveOpen: 'openMajorFindings',
   complianceAlerts: 'redFlaggedAudits',
+};
+
+/** The list a tile opens; a tile without one is not pressable. */
+export const AUDIT_KPI_STATUS: Partial<Record<AuditKpiId, AuditStatus>> = {
+  upcoming: 'SCHEDULED',
+  inProgress: 'IN_PROGRESS',
+  completed: 'COMPLETED',
 };
 
 const KPI_LAYOUT: ReadonlyArray<Omit<AuditKpiTile, 'value'>> = [

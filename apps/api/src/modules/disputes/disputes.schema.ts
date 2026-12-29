@@ -67,10 +67,19 @@ export type CreateFarmerDisputeBody = z.infer<typeof createFarmerDisputeBody>;
 export const mediateDisputeBody = z
   .object({
     action: z.enum(mediationActions),
-    resolutionSummary: z.string().trim().min(3).max(2000),
+    resolutionSummary: z.string().trim().min(3).max(2000).optional(),
     resolutionAmount: moneyInput.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((body, ctx) => {
+    // BR-331l: starting mediation decides nothing, so there is nothing to summarise yet.
+    if (body.action !== 'start_mediation' && body.resolutionSummary === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['resolutionSummary'], message: 'Required for this action' });
+    }
+    if (body.action !== 'resolve' && body.resolutionAmount !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['resolutionAmount'], message: 'Only allowed when resolving' });
+    }
+  });
 export type MediateDisputeBody = z.infer<typeof mediateDisputeBody>;
 
 export const createDisputeNoteBody = z

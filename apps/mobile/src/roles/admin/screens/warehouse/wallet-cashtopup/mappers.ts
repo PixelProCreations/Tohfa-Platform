@@ -15,6 +15,7 @@
  *
  * No React here; WalletFlow.tsx and useWalletData.ts pass values through.
  */
+import { istToday } from '../finance-expenses/mappers';
 import { fromPaise, type Paise } from '@tohfa/shared-types';
 import { ApiError, NetworkError } from '../../../../../shell/api/client';
 import { adminErrorKey } from '../../../api/errors';
@@ -341,9 +342,13 @@ export function formatIstDateTime(iso: string): { date: string; time: string } {
  */
 export function toTopUpHistoryRow(item: AdminWalletTransactionItemDto): TopUpHistoryRow {
   const paise = moneyToPaise(item.amount);
+  const afterPaise = moneyToPaise(item.balanceAfter);
   const { date, time } = formatIstDateTime(item.performedAt);
   return {
     id: item.txnCode,
+    // A top-up only ever adds, so the balance before it is the balance after it less the amount.
+    previousBalance: paise === null || afterPaise === null ? undefined : formatPaise(afterPaise - paise),
+    newBalance: afterPaise === null ? undefined : formatPaise(afterPaise),
     customerName: item.customerName ?? '—',
     customerId: item.customerId ?? '—',
     fiscalTag: item.fiscalCashTag ?? '',
@@ -352,6 +357,44 @@ export function toTopUpHistoryRow(item: AdminWalletTransactionItemDto): TopUpHis
     time,
     status: 'Completed',
     warehouseId: item.warehouseId ?? '',
+  };
+}
+
+/** The three figures a single-warehouse Top-Up History shows. */
+export interface TopUpHistoryKpis {
+  today: string;
+  thisMonth: string;
+  /** Cash top-ups this month. */
+  cashCollected: string;
+}
+
+/**
+ * Counted from the loaded top-ups, newest first. When the server has more rows
+ * and the loaded ones do not reach back past the period, the figure is the
+ * dash: a partial count would read as the real one.
+ */
+export function topUpHistoryKpis(
+  items: readonly AdminWalletTransactionItemDto[] | undefined,
+  hasMore: boolean,
+  today: string,
+  warehouseId: string | undefined,
+): TopUpHistoryKpis {
+  // The server sends a warehouse admin every warehouse's top-ups (docs/rbac.json); these figures, like the list, are one's own.
+  const own = (items ?? []).filter((item) => warehouseId === undefined || item.warehouseId === warehouseId);
+  const days = own.map((item) => istToday(new Date(item.performedAt)));
+  const month = today.slice(0, 7);
+  const last = items?.[items.length - 1];
+  const oldest = last === undefined ? undefined : istToday(new Date(last.performedAt));
+  const reaches = (start: string) => items !== undefined && (!hasMore || (oldest !== undefined && oldest < start));
+  const cash = own
+    .filter((item, index) => item.txnType === 'TOPUP_CASH' && days[index]?.startsWith(month))
+    .map((item) => moneyToPaise(item.amount));
+  const monthKnown = reaches(`${month}-01`);
+  return {
+    today: reaches(today) ? String(days.filter((day) => day === today).length) : '—',
+    thisMonth: monthKnown ? String(days.filter((day) => day.startsWith(month)).length) : '—',
+    cashCollected:
+      monthKnown && !cash.includes(null) ? formatPaise(cash.reduce<number>((sum, paise) => sum + (paise ?? 0), 0)) : '—',
   };
 }
 
@@ -415,7 +458,6 @@ export function toAttentionIssues(item: FlaggedWalletItemDto): AttentionIssue[] 
       time: `${item.recentTxnCount} recent transactions`,
       description: card.description,
       diagnostics: `Flag: ${flag} · Wallet status: ${item.status} · Owner: ${item.ownerType}`,
-      primaryAction: 'Acknowledge & Close Day Variance',
       ...(flag === 'PENDING_RECONCILIATION' ? { secondaryAction: 'Open Daily Cash Summary' } : {}),
     };
   });

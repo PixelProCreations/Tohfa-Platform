@@ -34,7 +34,8 @@ export type LegacyTohfaAdminTab = 'Dashboard' | 'Farmers' | 'Sales' | 'Reports' 
 export type TohfaSubFlow =
   | { kind: 'farmers'; entry: FarmersFlowEntry }
   | { kind: 'pricing' }
-  | { kind: 'notifications' }
+  /** `from` = the flow whose bell opened it; back returns there. */
+  | { kind: 'notifications'; from?: TohfaSubFlow | undefined }
   | { kind: 'settings' }
   | { kind: 'transfers' }
   | { kind: 'wallet' }
@@ -65,7 +66,19 @@ export type TohfaSubFlow =
   /** Inputs & Pest Management (screens/inputs/InputsPestManagementFlow); the More menu's Inputs row opens this. */
   | { kind: 'inputs' }
   /** Admin accounts directory (dashboard/admin-accounts/AdminAccountsFlow); the More menu's Admin accounts row opens this. */
-  | { kind: 'adminAccounts' };
+  | { kind: 'adminAccounts' }
+  /** The activity log (auditlog.view); Home's Recent activity opens this. */
+  | { kind: 'activityLog' }
+  /** Farmer disputes (screens/disputes/DisputesFlow); the More menu's Disputes row (dispute.farmer.mediate) opens this. */
+  | { kind: 'disputes' }
+  /** Community & Knowledge (screens/community); More's Community row (farmer.learning.view). */
+  | { kind: 'community' }
+  /** Zones (screens/zones); More's Zones row (zone.view, writes need zone.manage). */
+  | { kind: 'zones' }
+  /** Market open / close and its schedule; More's Market row (market.schedule.manage). */
+  | { kind: 'market' }
+  /** Approval inbox and the item a row opens; More's Approval Inbox row (admin.approvals.view). */
+  | { kind: 'approvals' };
 
 export interface TohfaShellState {
   tab: TohfaShellTab;

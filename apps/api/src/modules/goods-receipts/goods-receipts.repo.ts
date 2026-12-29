@@ -49,7 +49,10 @@ const CURSOR_TS = `'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'`;
 export interface GoodsReceiptRow {
   id: string;
   grn_number: string;
-  purchase_order_id: string;
+  /** BR-335: null on a token delivery until its order is raised. */
+  purchase_order_id: string | null;
+  /** BR-335 (migration 0270): the listing of a token delivery; absent on rows built by unit-test mocks. */
+  listing_id?: string | null;
   warehouse_id: string;
   farmer_id: string;
   status: GrnStatus;
@@ -86,10 +89,18 @@ export interface ReceiptIntake {
   priorGrossQtyKg: string;
   /** True when an admin closed the order short (purchase_orders.short_closed_at is set). */
   shortClosed: boolean;
+  /** BR-335: true when the order was raised from a token delivery, which is always its only one. */
+  fromTokenDelivery?: boolean;
 }
 
 /** BR-321: the receipt row as insertGoodsReceipt writes it; the shortfall is the service's, never the client's. */
-export type InsertGoodsReceiptData = Omit<CreateGoodsReceiptBody, 'shortfallReason' | 'shortfallNote'> & {
+export type InsertGoodsReceiptData = Omit<
+  CreateGoodsReceiptBody,
+  'purchaseOrderId' | 'listingId' | 'deliveryToken' | 'shortfallReason' | 'shortfallNote'
+> & {
+  /** Exactly one of the two is set (BR-335; goods_receipts_source_chk is the backstop). */
+  purchaseOrderId: string | null;
+  listingId: string | null;
   farmerId: string;
   receivedBy: string;
   shortfallQtyKg: string | null;
@@ -152,8 +163,48 @@ export interface QualityNegotiationTarget {
   listingVersion: number;
   /** users.id of the farmer who owns the listing: the notification recipient. */
   ownerUserId: string;
-  /** The price on the receipt's purchase order, the one the farmer agreed to. */
+  /** The price the farmer agreed to: the purchase order's, or the acceptance's before there is one (BR-335). */
   agreedPricePerKg: string;
+}
+
+/** BR-335.13: the price the farmer refused or let lapse, and the one agreed before it. */
+export interface RefusedPrice {
+  agreedPricePerKg: string;
+  offeredPricePerKg: string;
+  lastOffer: 'REJECTED' | 'LAPSED';
+  lastRound: number;
+}
+
+/**
+ * BR-335: a token delivery with the terms agreed on its listing, and the inspector's values once it
+ * was checked. Read with the receipt and the listing locked, so that a check, a counter-offer and
+ * an acceptance on one lot never both decide it.
+ */
+export interface DeliveredLot {
+  goodsReceiptId: string;
+  status: GrnStatus;
+  purchaseOrderId: string | null;
+  warehouseId: string;
+  farmerId: string;
+  ownerUserId: string;
+  acceptedQtyKg: string;
+  rejectedQtyKg: string;
+  listingId: string;
+  listingStatus: string;
+  listingVersion: number;
+  cropId: string;
+  cropName: string;
+  grade: ProduceGrade;
+  agreedPricePerKg: string;
+  committedBy: string;
+  expectedDeliveryDate: string | null;
+  qualityCheck: {
+    assignedGrade: ProduceGrade;
+    outcome: QcOutcome;
+    expiryOn: string | null;
+    storageLocation: string | null;
+    storageLocationId: string | null;
+  } | null;
 }
 
 /** Where the listing's negotiation stands: the last round used and the offer still open, if any. */
@@ -302,6 +353,17 @@ export interface GoodsReceiptsRepo {
     rejectedQtyKg: string,
     rejectionReason?: string | null,
   ): Promise<void>;
+  /** BR-335: the token delivery `by` its receipt or its listing, locked; null when it is not one. */
+  lockDeliveredLot(tx: Executor, by: { goodsReceiptId: string } | { listingId: string }): Promise<DeliveredLot | null>;
+  /** BR-335: links the order raised for a token delivery and gives the receipt its quality outcome. */
+  linkPurchaseOrder(tx: Executor, goodsReceiptId: string, purchaseOrderId: string, status: QcOutcome): Promise<void>;
+  /** BR-335: moves the lot's ACCEPTED listing on under its optimistic lock; false on a lost race. */
+  findRefusedPrice(db: Executor, goodsReceiptId: string): Promise<RefusedPrice | null>;
+  closeListing(
+    tx: Executor,
+    lot: Pick<DeliveredLot, 'listingId' | 'listingVersion'>,
+    to: { status: 'FULFILLED' } | { status: 'REJECTED'; rejectedBy: string; reasonCode: string },
+  ): Promise<boolean>;
   findQualityNegotiationTarget(tx: Executor, goodsReceiptId: string): Promise<QualityNegotiationTarget | null>;
   findNegotiationState(tx: Executor, listingId: string): Promise<NegotiationState>;
   getCounterOfferConfig(tx: Executor): Promise<CounterOfferConfig>;
@@ -373,13 +435,14 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
   async findDocumentContext(tx: Executor, goodsReceiptId: string): Promise<GoodsReceiptDocumentContext | null> {
     // LEFT JOINs: a missing warehouse, farmer or user row is a null name, never a missing document.
     const result = await tx.query<GoodsReceiptDocumentContext>(
-      `SELECT po.crop_id AS "cropId",
+      `SELECT COALESCE(po.crop_id, l.crop_id) AS "cropId",
               w.code AS "warehouseCode",
               w.name AS "warehouseName",
               fu.full_name AS "farmerName",
               (SELECT count(*)::int FROM goods_receipt_discrepancies d WHERE d.goods_receipt_id = gr.id) AS "discrepancyCount"
          FROM goods_receipts gr
-         JOIN purchase_orders po ON po.id = gr.purchase_order_id
+         LEFT JOIN purchase_orders po ON po.id = gr.purchase_order_id
+         LEFT JOIN produce_listings l ON l.id = gr.listing_id
          LEFT JOIN warehouses w ON w.id = gr.warehouse_id
          LEFT JOIN farmers f ON f.id = gr.farmer_id
          LEFT JOIN users fu ON fu.id = f.user_id
@@ -408,13 +471,15 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         package_unit,
         shortfall_qty_kg,
         shortfall_reason,
-        shortfall_note
+        shortfall_note,
+        listing_id
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'AWAITING_QC', $9, $10, $11, $12, $13)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'AWAITING_QC', $9, $10, $11, $12, $13, $14)
       RETURNING
         id,
         grn_number,
         purchase_order_id,
+        listing_id,
         warehouse_id,
         farmer_id,
         status,
@@ -455,6 +520,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
       data.shortfallQtyKg,
       data.shortfallReason,
       data.shortfallNote,
+      data.listingId,
     ];
 
     const result = await tx.query<GoodsReceiptRow>(sql, values);
@@ -469,6 +535,8 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
       `SELECT po.status,
               po.quantity_kg::text AS "quantityKg",
               (po.short_closed_at IS NOT NULL) AS "shortClosed",
+              EXISTS (SELECT 1 FROM goods_receipts tr
+                       WHERE tr.purchase_order_id = po.id AND tr.listing_id IS NOT NULL) AS "fromTokenDelivery",
               (SELECT COALESCE(sum(gr.gross_qty_kg), 0)::numeric(12,3)::text
                  FROM goods_receipts gr
                 WHERE gr.purchase_order_id = po.id) AS "priorGrossQtyKg"
@@ -544,6 +612,8 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         gr.id,
         gr.grn_number AS "grnNumber",
         gr.purchase_order_id AS "purchaseOrderId",
+        gr.listing_id AS "listingId",
+        l.listing_number AS "listingNumber",
         gr.warehouse_id AS "warehouseId",
         gr.farmer_id AS "farmerId",
         gr.gross_qty_kg::text AS "grossQtyKg",
@@ -556,9 +626,10 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         gr.received_by AS "receivedBy",
         ru.full_name AS "receivedByName",
         gr.received_at AS "receivedAt",
-        po.po_number AS "poNumber",
+        -- BR-335: until a token delivery has its order, the listing stands in for it.
+        COALESCE(po.po_number, l.listing_number) AS "poNumber",
         c.name AS "cropName",
-        po.grade,
+        COALESCE(po.grade, l.grade) AS "grade",
         ib.id AS "batchId",
         ib.batch_code AS "batchCode",
         gr.package_count AS "packageCount",
@@ -567,8 +638,9 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         gr.shortfall_reason AS "shortfallReason",
         gr.shortfall_note AS "shortfallNote"
       FROM goods_receipts gr
-      JOIN purchase_orders po ON po.id = gr.purchase_order_id
-      JOIN crop_master c ON c.id = po.crop_id
+      LEFT JOIN purchase_orders po ON po.id = gr.purchase_order_id
+      LEFT JOIN produce_listings l ON l.id = gr.listing_id
+      JOIN crop_master c ON c.id = COALESCE(po.crop_id, l.crop_id)
       -- BR-106: at most one batch per receipt (uq_inventory_batches_goods_receipt_id), so no fan-out.
       LEFT JOIN inventory_batches ib ON ib.goods_receipt_id = gr.id
       -- BR-119: the receiver's display name (admin surface); a missing user is a null name.
@@ -797,10 +869,11 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
     actualCropId: string,
   ): Promise<CropMismatchContext | null> {
     const result = await tx.query<CropMismatchContext>(
-      `SELECT po.crop_id AS "purchaseOrderCropId",
+      `SELECT COALESCE(po.crop_id, l.crop_id) AS "purchaseOrderCropId",
               EXISTS (SELECT 1 FROM crop_master c WHERE c.id = $2) AS "actualCropExists"
          FROM goods_receipts gr
-         JOIN purchase_orders po ON po.id = gr.purchase_order_id
+         LEFT JOIN purchase_orders po ON po.id = gr.purchase_order_id
+         LEFT JOIN produce_listings l ON l.id = gr.listing_id
         WHERE gr.id = $1`,
       [goodsReceiptId, actualCropId],
     );
@@ -835,7 +908,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
   },
 
   /**
-   * receipt -> purchase order -> listing. `FOR UPDATE OF l` holds the listing row for the rest of
+   * receipt -> purchase order (or, on a token delivery, directly) -> listing. `FOR UPDATE OF l` holds the listing row for the rest of
    * the transaction, so two quality counter-offers on the same lot (or one racing a farmer's
    * response) queue up here and the second one sees the first one's PENDING offer, instead of
    * both computing the same round. UNIQUE(listing_id, round) remains the backstop.
@@ -849,13 +922,110 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
               l.status AS "listingStatus",
               l.version AS "listingVersion",
               f.user_id AS "ownerUserId",
-              po.price_per_kg::text AS "agreedPricePerKg"
+              COALESCE(po.price_per_kg, a.price_per_kg)::text AS "agreedPricePerKg"
          FROM goods_receipts gr
-         JOIN purchase_orders po ON po.id = gr.purchase_order_id
-         JOIN produce_listings l ON l.id = po.listing_id AND l.deleted_at IS NULL
+         LEFT JOIN purchase_orders po ON po.id = gr.purchase_order_id
+         LEFT JOIN listing_acceptances a ON a.listing_id = gr.listing_id
+         JOIN produce_listings l ON l.id = COALESCE(po.listing_id, gr.listing_id) AND l.deleted_at IS NULL
          JOIN farmers f ON f.id = l.farmer_id
         WHERE gr.id = $1
           FOR UPDATE OF l`,
+      [goodsReceiptId],
+    );
+    return result.rows[0] ?? null;
+  },
+
+  async lockDeliveredLot(
+    tx: Executor,
+    by: { goodsReceiptId: string } | { listingId: string },
+  ): Promise<DeliveredLot | null> {
+    const [column, id] = 'goodsReceiptId' in by ? ['gr.id', by.goodsReceiptId] : ['gr.listing_id', by.listingId];
+    const result = await tx.query<
+      Omit<DeliveredLot, 'qualityCheck'> & {
+        assignedGrade: ProduceGrade | null;
+        outcome: QcOutcome;
+        expiryOn: string | null;
+        storageLocation: string | null;
+        storageLocationId: string | null;
+      }
+    >(
+      `SELECT gr.id AS "goodsReceiptId", gr.status, gr.purchase_order_id AS "purchaseOrderId",
+              gr.warehouse_id AS "warehouseId", gr.farmer_id AS "farmerId", f.user_id AS "ownerUserId",
+              gr.accepted_qty_kg::text AS "acceptedQtyKg", gr.rejected_qty_kg::text AS "rejectedQtyKg",
+              l.id AS "listingId", l.status AS "listingStatus", l.version AS "listingVersion",
+              l.crop_id AS "cropId", c.name AS "cropName", l.grade,
+              a.price_per_kg::text AS "agreedPricePerKg", a.committed_by AS "committedBy",
+              a.expected_delivery_date::text AS "expectedDeliveryDate",
+              qc.assigned_grade AS "assignedGrade", qc.outcome,
+              to_char(qc.expiry_on, 'YYYY-MM-DD') AS "expiryOn",
+              qc.storage_location AS "storageLocation", qc.storage_location_id AS "storageLocationId"
+         FROM goods_receipts gr
+         JOIN produce_listings l ON l.id = gr.listing_id
+         JOIN listing_acceptances a ON a.listing_id = l.id
+         JOIN crop_master c ON c.id = l.crop_id
+         JOIN farmers f ON f.id = l.farmer_id
+         LEFT JOIN LATERAL (
+              SELECT q.assigned_grade, q.outcome, q.expiry_on, q.storage_location, q.storage_location_id
+                FROM quality_checks q
+               WHERE q.goods_receipt_id = gr.id
+               ORDER BY q.checked_at DESC, q.created_at DESC
+               LIMIT 1
+         ) qc ON true
+        WHERE ${column} = $1
+          FOR UPDATE OF gr, l`,
+      [id],
+    );
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    const { assignedGrade, outcome, expiryOn, storageLocation, storageLocationId, ...lot } = row;
+    return {
+      ...lot,
+      qualityCheck:
+        assignedGrade === null ? null : { assignedGrade, outcome, expiryOn, storageLocation, storageLocationId },
+    };
+  },
+
+  async linkPurchaseOrder(tx: Executor, goodsReceiptId: string, purchaseOrderId: string, status: QcOutcome): Promise<void> {
+    await tx.query(
+      `UPDATE goods_receipts SET purchase_order_id = $2, status = $3, updated_at = now() WHERE id = $1`,
+      [goodsReceiptId, purchaseOrderId, status],
+    );
+  },
+
+  async closeListing(
+    tx: Executor,
+    lot: Pick<DeliveredLot, 'listingId' | 'listingVersion'>,
+    to: { status: 'FULFILLED' } | { status: 'REJECTED'; rejectedBy: string; reasonCode: string },
+  ): Promise<boolean> {
+    // The farmer reads rejection_reason, so it carries the CODE; the admin's note stays on the check.
+    const patch =
+      to.status === 'REJECTED'
+        ? { rejectedBy: to.rejectedBy, rejectedAt: new Date(), rejectionReason: to.reasonCode, rejectionReasonCode: to.reasonCode }
+        : {};
+    const updated = await counterOffersRepo.transitionListingStatus(
+      tx,
+      lot.listingId,
+      to.status,
+      ['ACCEPTED'],
+      lot.listingVersion,
+      patch,
+    );
+    return updated !== null;
+  },
+
+  /** BR-335.13: null unless the lot waits for the admin's choice after a refused or lapsed price. */
+  async findRefusedPrice(db: Executor, goodsReceiptId: string): Promise<RefusedPrice | null> {
+    const result = await db.query<RefusedPrice>(
+      `SELECT a.price_per_kg::text AS "agreedPricePerKg", o.price_per_kg::text AS "offeredPricePerKg",
+              o.status AS "lastOffer", o.round AS "lastRound"
+         FROM goods_receipts gr
+         JOIN produce_listings l ON l.id = gr.listing_id AND l.deleted_at IS NULL
+         JOIN listing_acceptances a ON a.listing_id = l.id
+         JOIN LATERAL (
+              SELECT c.price_per_kg, c.status, c.round FROM counter_offers c
+               WHERE c.listing_id = l.id ORDER BY c.round DESC LIMIT 1
+         ) o ON o.status IN ('REJECTED', 'LAPSED')
+        WHERE gr.id = $1 AND gr.status = 'COUNTER_OFFERED' AND gr.purchase_order_id IS NULL AND l.status = 'ACCEPTED'`,
       [goodsReceiptId],
     );
     return result.rows[0] ?? null;
@@ -1125,6 +1295,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
       conditions.push(
         `(gr.grn_number ILIKE ${at} ESCAPE '\\'
           OR po.po_number ILIKE ${at} ESCAPE '\\'
+          OR l.listing_number ILIKE ${at} ESCAPE '\\'
           OR c.name ILIKE ${at} ESCAPE '\\'
           OR EXISTS (SELECT 1 FROM farmers sf JOIN users su ON su.id = sf.user_id
                       WHERE sf.id = gr.farmer_id AND su.full_name ILIKE ${at} ESCAPE '\\'))`,
@@ -1170,6 +1341,8 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         gr.id,
         gr.grn_number AS "grnNumber",
         gr.purchase_order_id AS "purchaseOrderId",
+        gr.listing_id AS "listingId",
+        l.listing_number AS "listingNumber",
         gr.warehouse_id AS "warehouseId",
         gr.farmer_id AS "farmerId",
         gr.gross_qty_kg::text AS "grossQtyKg",
@@ -1183,9 +1356,10 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         ru.full_name AS "receivedByName",
         gr.received_at AS "receivedAt",
         to_char(gr.received_at AT TIME ZONE 'UTC', ${CURSOR_TS}) AS "cursorReceivedAt",
-        po.po_number AS "poNumber",
+        -- BR-335: until a token delivery has its order, the listing stands in for it.
+        COALESCE(po.po_number, l.listing_number) AS "poNumber",
         c.name AS "cropName",
-        po.grade,
+        COALESCE(po.grade, l.grade) AS "grade",
         ib.id AS "batchId",
         ib.batch_code AS "batchCode",
         gr.package_count AS "packageCount",
@@ -1194,8 +1368,9 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         gr.shortfall_reason AS "shortfallReason",
         gr.shortfall_note AS "shortfallNote"
       FROM goods_receipts gr
-      JOIN purchase_orders po ON po.id = gr.purchase_order_id
-      JOIN crop_master c ON c.id = po.crop_id
+      LEFT JOIN purchase_orders po ON po.id = gr.purchase_order_id
+      LEFT JOIN produce_listings l ON l.id = gr.listing_id
+      JOIN crop_master c ON c.id = COALESCE(po.crop_id, l.crop_id)
       LEFT JOIN inventory_batches ib ON ib.goods_receipt_id = gr.id
       -- BR-119: joined in the page query, never looked up per row.
       LEFT JOIN users ru ON ru.id = gr.received_by

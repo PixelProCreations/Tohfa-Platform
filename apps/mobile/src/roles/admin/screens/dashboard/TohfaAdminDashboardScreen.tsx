@@ -55,11 +55,16 @@ import { StaffFlow } from '../warehouse/staff-attendance/StaffFlow';
 import { BillingFlow } from '../warehouse/billing-invoices/BillingFlow';
 import { OrdersFlow } from '../warehouse/orders/OrdersFlow';
 import { ListingsFlow } from '../listings/ListingsFlow';
+import { DisputesFlow } from '../disputes/DisputesFlow';
 import { PurchaseSalesOrdersScreen } from '../sales/PurchaseSalesOrdersScreen';
 import { ProduceControlFlow } from '../produce';
 import { AuditManagementFlow } from '../audits/AuditManagementFlow';
 import { InputsPestManagementFlow } from '../inputs';
 import { AdminAccountsFlow } from './admin-accounts/AdminAccountsFlow';
+import { ApprovalsFlow } from './ApprovalsFlow';
+import { MarketControlScreen } from './MarketControlScreen';
+import { CommunityKnowledgeFlow } from '../community';
+import { AdminZoneManagementScreen } from '../zones';
 import { WorkQueueScreen } from '../work-queue/WorkQueueScreen';
 import type { WarehouseScope } from '../warehouse/finance-expenses/types';
 import { TohfaTabBar } from '../tohfa-shell/TohfaTabBar';
@@ -163,9 +168,15 @@ export function TohfaAdminDashboardScreen({
           />
         ) : null;
       case 'pricing':
-        return <PricingFlow can={adminCan} onBack={closeFlow} />;
+        return <PricingFlow can={adminCan} onBack={closeFlow} onOpenNotifications={() => open({ kind: 'notifications', from: flow })} />;
       case 'notifications':
-        return <NotificationsFlow scope={allWarehouses} can={adminCan} onBack={closeFlow} />;
+        return (
+          <NotificationsFlow
+            scope={allWarehouses}
+            can={adminCan}
+            onBack={() => (flow.from === undefined ? closeFlow() : open(flow.from))}
+          />
+        );
       case 'settings':
         return <TohfaAdminSettingsScreen can={adminCan} onBack={closeFlow} onSignOut={signOut} />;
       case 'transfers':
@@ -225,6 +236,18 @@ export function TohfaAdminDashboardScreen({
         return <InputsPestManagementFlow can={adminCan} onBack={closeFlow} />;
       case 'adminAccounts':
         return <AdminAccountsFlow can={adminCan} onBack={closeFlow} initialScreen="directory" />;
+      case 'activityLog':
+        return <AdminAccountsFlow can={adminCan} onBack={closeFlow} initialScreen="activity" />;
+      case 'disputes':
+        return <DisputesFlow can={adminCan} onBack={closeFlow} onOpenNotifications={() => open({ kind: 'notifications', from: flow })} />;
+      case 'community':
+        return <CommunityKnowledgeFlow can={adminCan} onBack={closeFlow} />;
+      case 'zones':
+        return <AdminZoneManagementScreen can={adminCan} onBack={closeFlow} />;
+      case 'market':
+        return <MarketControlScreen can={adminCan} onBack={closeFlow} />;
+      case 'approvals':
+        return <ApprovalsFlow can={adminCan} onBack={closeFlow} />;
       default:
         return null;
     }
@@ -278,6 +301,11 @@ export function TohfaAdminDashboardScreen({
               sales_orders: () => open({ kind: 'orders' }),
               staff: () => open({ kind: 'staff', screen: 'Staff' }),
               admin_accounts: () => open({ kind: 'adminAccounts' }),
+              disputes: () => open({ kind: 'disputes' }),
+              community: () => open({ kind: 'community' }),
+              zones: () => open({ kind: 'zones' }),
+              market: () => open({ kind: 'market' }),
+              approvals: () => open({ kind: 'approvals' }),
               reports: () => open({ kind: 'reports' }),
               notifications: () => open({ kind: 'notifications' }),
               settings: () => open({ kind: 'settings' }),
@@ -294,6 +322,7 @@ export function TohfaAdminDashboardScreen({
             user={user}
             onOpenNotifications={() => open({ kind: 'notifications' })}
             onOpenProfile={() => open({ kind: 'settings' })}
+            onOpenActivityLog={() => open({ kind: 'activityLog' })}
             onOpenPendingApplications={() => openFarmers('pendingApplications')}
             onOpenFarmers={() => openFarmers('list')}
             onOpenPricing={() => open({ kind: 'pricing' })}

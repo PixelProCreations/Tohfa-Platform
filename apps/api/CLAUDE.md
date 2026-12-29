@@ -55,8 +55,8 @@ Every money-moving endpoint requires an `Idempotency-Key` header. Store it on th
 ## Jobs
 
 Scheduled work belongs in `src/jobs/`, registered in the worker's job registry, never in a
-`setInterval` inside a service. Current jobs: certificate expiry sweep, counter-offer expiry,
-cart lock release, daily cash reconciliation.
+`setInterval` inside a service. `JOB_REGISTRY` in
+`src/jobs/queue.ts` is the list of current jobs.
 
 Jobs must be idempotent — they will run twice.
 

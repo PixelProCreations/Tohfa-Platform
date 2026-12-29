@@ -39,6 +39,7 @@ import { useAdminWeather } from '../../api/weather';
 import {
   TOHFA_DEFAULT_DATE_RANGE,
   TOHFA_FINANCE_GATE,
+  TOHFA_ACTIVITY_GATE,
   TOHFA_HEADER_GATES,
   TOHFA_HOME_COLLAPSED_COUNT,
   TOHFA_HOME_DASH,
@@ -226,14 +227,14 @@ export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
     }
     activityRows.forEach((actRow, idx) => {
       if (actRow.label.toLowerCase().includes(q) || actRow.value.toLowerCase().includes(q)) {
-        const profileHandler = press(TOHFA_HEADER_GATES.profile);
+        const openActivityLog = press(TOHFA_ACTIVITY_GATE);
         results.push({
           id: `act-${idx}`,
           title: actRow.label,
           subtitle: actRow.value,
           onPress: () => {
             setSearchQuery('');
-            profileHandler?.();
+            openActivityLog?.();
           },
         });
       }
@@ -411,7 +412,7 @@ export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
         <View style={styles.sectionContainer}>
           <TohfaSectionHeader title={t('tohfaHome.activity.title')} />
           {activityRows.length > 0 ? (
-            <TohfaActivityList rows={activityRows} onPress={press(TOHFA_HEADER_GATES.profile)} />
+            <TohfaActivityList rows={activityRows} onPress={press(TOHFA_ACTIVITY_GATE)} />
           ) : (
             <TohfaEmptyCard text={t('tohfaHome.activity.empty')} />
           )}

@@ -35,6 +35,7 @@ import { FarmerManagementFlow } from '../../farmers/FarmerManagementFlow';
 import { FarmersPeopleIcon } from '../../farmers/flow/FarmersEntryIcons';
 import { canOpenFarmers } from '../../farmers/flow/farmersFlowNav';
 import type { MoreOptionItem, OptionGroup } from './types';
+import { BackPage } from '../BackPage';
 
 // â”€â”€â”€ SVG Icons â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -663,41 +664,47 @@ export function MoreScreen({
 
   if (showWarehouseProfileScreen) {
     return (
-      <ProfileFlow
-        scope={scope}
-        can={can}
-        initialScreen="WarehouseProfile"
-        onBack={() => setShowWarehouseProfileScreen(false)}
-        onLogout={onLogout}
-        onTabChange={onTabChange}
-      />
+      <BackPage>
+        <ProfileFlow
+          scope={scope}
+          can={can}
+          initialScreen="WarehouseProfile"
+          onBack={() => setShowWarehouseProfileScreen(false)}
+          onLogout={onLogout}
+          onTabChange={onTabChange}
+        />
+      </BackPage>
     );
   }
 
   if (showSettingsScreen) {
     return (
-      <ProfileFlow
-        scope={scope}
-        can={can}
-        initialScreen="Settings"
-        onBack={() => setShowSettingsScreen(false)}
-        onLogout={onLogout}
-        onTabChange={onTabChange}
-      />
+      <BackPage>
+        <ProfileFlow
+          scope={scope}
+          can={can}
+          initialScreen="Settings"
+          onBack={() => setShowSettingsScreen(false)}
+          onLogout={onLogout}
+          onTabChange={onTabChange}
+        />
+      </BackPage>
     );
   }
 
   if (showReportsScreen) {
     return (
-      <ReportsScreen
-        scope={scope}
-        can={can}
-        // MAIN holds report.export.file as `view` only (SPEC_GAPS.md #11, W2a-1).
-        canExport={isMain ? false : can('report.export.file')}
-        onBack={() => setShowReportsScreen(false)}
-        onTabChange={onTabChange}
-        onNavigateToNotifications={onNavigateToNotifications}
-      />
+      <BackPage>
+        <ReportsScreen
+          scope={scope}
+          can={can}
+          // MAIN holds report.export.file as `view` only (SPEC_GAPS.md #11, W2a-1).
+          canExport={isMain ? false : can('report.export.file')}
+          onBack={() => setShowReportsScreen(false)}
+          onTabChange={onTabChange}
+          onNavigateToNotifications={onNavigateToNotifications}
+        />
+      </BackPage>
     );
   }
 
@@ -705,31 +712,35 @@ export function MoreScreen({
     // Shared finance flow (W4): the Warehouse Finance row opens the hub, the
     // billing row's fallback opens the voucher list.
     return (
-      <FinanceFlow
-        scope={scope}
-        can={can}
-        initialScreen={showVouchersScreen ? 'Vouchers' : 'FinanceHub'}
-        onBack={() => {
-          setShowVouchersScreen(false);
-          setShowFinanceScreen(false);
-        }}
-        onTabChange={onTabChange}
-        onNavigateToNotifications={onNavigateToNotifications}
-        onOpenWallet={onNavigateToWallet}
-      />
+      <BackPage>
+        <FinanceFlow
+          scope={scope}
+          can={can}
+          initialScreen={showVouchersScreen ? 'Vouchers' : 'FinanceHub'}
+          onBack={() => {
+            setShowVouchersScreen(false);
+            setShowFinanceScreen(false);
+          }}
+          onTabChange={onTabChange}
+          onNavigateToNotifications={onNavigateToNotifications}
+          onOpenWallet={onNavigateToWallet}
+        />
+      </BackPage>
     );
   }
 
   if (showHelpSupportScreen) {
     return (
-      <ProfileFlow
-        scope={scope}
-        can={can}
-        initialScreen="HelpSupport"
-        onBack={() => setShowHelpSupportScreen(false)}
-        onLogout={onLogout}
-        onTabChange={onTabChange}
-      />
+      <BackPage>
+        <ProfileFlow
+          scope={scope}
+          can={can}
+          initialScreen="HelpSupport"
+          onBack={() => setShowHelpSupportScreen(false)}
+          onLogout={onLogout}
+          onTabChange={onTabChange}
+        />
+      </BackPage>
     );
   }
 
@@ -739,54 +750,60 @@ export function MoreScreen({
     // rest leave through this screen's host callbacks.
     const close = () => setShowWarehouseOperationsScreen(false);
     return (
-      <StorageFlow
-        scope={scope}
-        can={can}
-        initialScreen="Operations"
-        onBack={close}
-        onTabChange={onTabChange}
-        onOpenModule={(module) => {
-          close();
-          if (module === 'receiving') {
-            if (onNavigateToReceiveGoods) onNavigateToReceiveGoods();
-            else onTabChange?.('Receiving');
-          } else if (module === 'verification') {
-            if (onNavigateToStockVerification) onNavigateToStockVerification();
-            else onTabChange?.('Inventory');
-          } else if (module === 'staff') onNavigateToAttendance?.();
-          else if (module === 'storage') onNavigateToStorageLocations?.();
-        }}
-        onViewStock={() => {
-          close();
-          onTabChange?.('Inventory');
-        }}
-        onViewProductDetail={() => {
-          close();
-          onTabChange?.('Inventory');
-        }}
-      />
+      <BackPage>
+        <StorageFlow
+          scope={scope}
+          can={can}
+          initialScreen="Operations"
+          onBack={close}
+          onTabChange={onTabChange}
+          onOpenModule={(module) => {
+            close();
+            if (module === 'receiving') {
+              if (onNavigateToReceiveGoods) onNavigateToReceiveGoods();
+              else onTabChange?.('Receiving');
+            } else if (module === 'verification') {
+              if (onNavigateToStockVerification) onNavigateToStockVerification();
+              else onTabChange?.('Inventory');
+            } else if (module === 'staff') onNavigateToAttendance?.();
+            else if (module === 'storage') onNavigateToStorageLocations?.();
+          }}
+          onViewStock={() => {
+            close();
+            onTabChange?.('Inventory');
+          }}
+          onViewProductDetail={() => {
+            close();
+            onTabChange?.('Inventory');
+          }}
+        />
+      </BackPage>
     );
   }
 
   if (showFarmersFlow && canOpenFarmers(can)) {
     return (
-      <FarmerManagementFlow
-        can={can}
-        role="MAIN_WH_ADMIN"
-        userScope={scope.warehouseId ? { warehouseId: scope.warehouseId } : undefined}
-        onBack={() => setShowFarmersFlow(false)}
-      />
+      <BackPage>
+        <FarmerManagementFlow
+          can={can}
+          role="MAIN_WH_ADMIN"
+          userScope={scope.warehouseId ? { warehouseId: scope.warehouseId } : undefined}
+          onBack={() => setShowFarmersFlow(false)}
+        />
+      </BackPage>
     );
   }
 
   if (showCustomersScreen) {
     return (
-      <CustomersFlow
-        scope={scope}
-        can={can}
-        onBack={() => setShowCustomersScreen(false)}
-        onTabChange={handleTabPress}
-      />
+      <BackPage>
+        <CustomersFlow
+          scope={scope}
+          can={can}
+          onBack={() => setShowCustomersScreen(false)}
+          onTabChange={handleTabPress}
+        />
+      </BackPage>
     );
   }
 

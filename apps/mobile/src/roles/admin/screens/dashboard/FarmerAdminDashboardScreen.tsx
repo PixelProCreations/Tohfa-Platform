@@ -3,22 +3,31 @@
  *
  * Bottom tabs (design: origin/tofhafarmfin-rbac):
  *   Home          → KPI cards, attention items, quick actions
- *   Farmers       → FarmersFlow (shared, gated by canOpenFarmers)
- *   Produce Cal.  → not built yet → "Not available yet" alert
- *   Audits        → not built yet → "Not available yet" alert
+ *   Farmers       → FarmerManagementFlow
+ *   Produce Cal.  → ProduceControlFlow
+ *   Audits        → AuditManagementFlow
  *   More          → AdminMoreMenuScreen (shared, gated by can())
  *
- * Sub-view navigation (over the tab content):
- *   settings      → ProfileFlow
- *   notifications → NotificationsFlow
+ * Which tabs, KPI cards, attention cards and quick actions show, and where
+ * each goes, is the table in farmerAdminHomeItems.ts.
+ *
+ * Sub-views (settings, notifications, pricing, inputs, admin accounts,
+ * community) draw over the tab they were opened from, so closing one returns
+ * to that tab: Home or More. The listing approval flow (ListingsFlow: the
+ * queue, the countered view, or one listing) draws over Home and returns Home.
+ * The disputes flow (DisputesFlow, dispute.farmer.mediate) opens from Home
+ * (the Open disputes KPI, the dispute card on its own dispute, the Review
+ * Disputes quick action) and returns Home, or from the More menu's Disputes
+ * row and returns to More. Both flows answer Android back themselves.
  *
  * No role strings in checks — gate on can(code) only (root CLAUDE.md 2.1).
  * FarmersFlow gets the signed-in user's own adminCan (from /auth/me),
  * never a fixture or grant-all lambda (farmersFlow_wiring.test.ts).
  */
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  BackHandler,
   Modal,
   Pressable,
   ScrollView,
@@ -40,7 +49,27 @@ import type { ListingQueueRow } from '../../api/listings';
 import { useAdminWeather } from '../../api/weather';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
-import { exactCount } from './audit-schedule/scheduleFormat';
+import { formatAdminDay } from '../../utils/datetime';
+import { exactCount, orDash } from './audit-schedule/scheduleFormat';
+import {
+  canSeeFaItem,
+  faHomeDestination,
+  faShellBack,
+  faUpcomingAuditsQuery,
+  isDisputesDestination,
+  isListingsDestination,
+  quickGridFillers,
+  resolveFaTab,
+  type FaDestination,
+  type FaHomeItemId,
+  type FaTabDestination,
+  type FarmerAdminTab,
+} from './farmerAdminHomeItems';
+import { ListingsFlow } from '../listings/ListingsFlow';
+import { DisputesFlow } from '../disputes/DisputesFlow';
+import { useOpenDisputes } from '../../api/disputesHooks';
+import { statusLabel } from '../disputes/disputesLabels';
+import { formatPerKg, formatQuantityKg, newestFarmerCounter } from '../listings/listingsLogic';
 import { moneyText } from './saOverviewFormat';
 import {
   adminDayPhase,
@@ -57,12 +86,13 @@ import {
 } from './superAdminHomeFigures';
 import { FarmerManagementFlow } from '../farmers/FarmerManagementFlow';
 import { FarmersPeopleGroupIcon } from '../farmers/flow/FarmersEntryIcons';
-import { canOpenFarmers } from '../farmers/flow/farmersFlowNav';
 import { NotificationsFlow } from '../warehouse/notifications/NotificationsFlow';
 import { AdminMoreMenuScreen } from '../more/AdminMoreMenuScreen';
 import { ProfileFlow } from '../warehouse/profile-settings';
 import { ProduceControlFlow } from '../produce';
 import { AuditManagementFlow } from '../audits/AuditManagementFlow';
+import { useAuditList } from '../audits/useAuditsData';
+import { CommunityKnowledgeFlow } from '../community';
 import { PricingFlow } from '../pricing/PricingFlow';
 import { InputsPestManagementFlow } from '../inputs';
 import { AdminAccountsFlow } from './admin-accounts/AdminAccountsFlow';
@@ -75,8 +105,7 @@ import { AdminHomeHeroCard } from '../../components/AdminHomeHeroCard';
 import { tohfaDateStamp } from '../tohfa-home/tohfaHomeLogic';
 import { farmerAdminScope, farmerAdminSubtitle } from './adminProfileModel';
 
-// ─── Tab type (matches design: 5 tabs) ────────────────────────────────────────
-export type FarmerAdminTab = 'Home' | 'Farmers' | 'Produce' | 'Audits' | 'More';
+export type { FarmerAdminTab } from './farmerAdminHomeItems';
 
 // ─── SVG Icons (design exact) ─────────────────────────────────────────────────
 
@@ -318,8 +347,13 @@ export function FarmerAdminDashboardScreen({
   onSwitchRole,
   initialTab = 'Home',
 }: FarmerAdminDashboardScreenProps) {
-  const [activeTab, setActiveTab] = useState<FarmerAdminTab>(initialTab);
-  const [subView, setSubView] = useState<'none' | 'notifications' | 'settings' | 'pricing' | 'inputs' | 'adminAccounts'>('none');
+  // The open tab, plus how deep a Home item opened its flow (one audit, the
+  // zone breakdown), or the listing approval flow drawn over Home.
+  const [place, setPlace] = useState<FaDestination>({ tab: initialTab });
+  const closeListings = useCallback(() => setPlace({ tab: 'Home' }), []);
+  const [subView, setSubView] = useState<
+    'none' | 'notifications' | 'settings' | 'pricing' | 'inputs' | 'adminAccounts' | 'community' | 'disputes'
+  >('none');
   // /auth/me is retried and, if it still fails, said out loud with a Retry (never a silent deny-all).
   const { user, status: meStatus, retry: retryMe } = useAdminMe<UserMe>(fetchMe);
   const [expandedFarmer, setExpandedFarmer] = useState<string | null>(null);
@@ -336,18 +370,63 @@ export function FarmerAdminDashboardScreen({
   const weatherView = adminWeatherDisplay(weatherQuery.weather);
   // The signed-in admin's /auth/me permissions; empty (deny) until they arrive.
   const adminCan = useMemo(() => makeCan(user?.permissions), [user]);
-  // A Farmer Admin is bound to zones, never to a warehouse: no warehouse id
-  // (no warehouse filter is sent), named by the account's /auth/me zones.
-  const accountScope = useMemo(() => farmerAdminScope(user), [user]);
-
+  const sees = (id: FaHomeItemId) => canSeeFaItem(id, adminCan);
   // GET /admin/listings?status=PENDING_APPROVAL (listing.queue.view_pending).
   // The list has no total: counts are exact only when the whole queue is
   // loaded (exactCount), otherwise the dash. Not fetched without the code.
   const listingsAllowed = adminCan('listing.queue.view_pending');
+  // The listings flow draws over Home, and only with the queue code (else Home).
+  const listingsPlace = isListingsDestination(place) && listingsAllowed ? place : null;
+  // The disputes flow draws over Home, and only with dispute.farmer.mediate (else Home).
+  const disputesAllowed = sees('kpiOpenDisputes');
+  const disputesPlace = isDisputesDestination(place) && disputesAllowed ? place : null;
+  const tabPlace: FaTabDestination = isListingsDestination(place) || isDisputesDestination(place) ? { tab: 'Home' } : place;
+  const activeTab = resolveFaTab(tabPlace.tab, adminCan);
+  const setActiveTab = (tab: FarmerAdminTab) => setPlace({ tab });
+  // A Farmer Admin is bound to zones, never to a warehouse: no warehouse id
+  // (no warehouse filter is sent), named by the account's /auth/me zones.
+  const accountScope = useMemo(() => farmerAdminScope(user), [user]);
+
   const listingQueue = useListingQueue(undefined, { enabled: listingsAllowed });
   const pendingExact = listingsAllowed ? exactCount(listingQueue) : null;
   const listingGroups = useMemo(() => groupListingsByFarmer(listingQueue.items), [listingQueue.items]);
   const newestListing: ListingQueueRow | undefined = listingQueue.items[0];
+
+  // GET /admin/listings?status=COUNTER_OFFERED (offer embedded): the Counter
+  // Offer Response card names the listing the farmer countered most recently.
+  const counterAllowed = sees('cardCounterOffer');
+  const counteredQueue = useListingQueue(undefined, { enabled: counterAllowed, status: 'COUNTER_OFFERED' });
+  const newestCounter = useMemo(() => newestFarmerCounter(counteredQueue.items), [counteredQueue.items]);
+
+  // GET /admin/audits (audit.view): the scheduled audits from today on, own
+  // zones only. One read feeds the count (exact or the dash) and the next audit.
+  const auditsAllowed = sees('cardUpcomingAudit');
+  const upcomingAudits = useAuditList(faUpcomingAuditsQuery(new Date()), { enabled: auditsAllowed });
+  const auditsExact = auditsAllowed ? exactCount(upcomingAudits) : null;
+  const nextAudit = upcomingAudits.items[0];
+
+  // GET /admin/disputes once per open status (OPEN, UNDER_MEDIATION,
+  // ESCALATED): the Open disputes count (exact, or the dash when a list is
+  // not whole or failed) and the newest open dispute for its card.
+  const openDisputes = useOpenDisputes({ enabled: disputesAllowed });
+  const newestDispute = openDisputes.newest;
+
+  // Android back: a flow with its own stack registers above this listener once
+  // it navigates and falls through at its first screen. Registered only when
+  // the place changes: re-adding it on every render would put it above a flow
+  // that is showing a deeper screen (see useFlowBack).
+  const listingsOpen = listingsPlace !== null;
+  const disputesOpen = disputesPlace !== null || subView === 'disputes';
+  useEffect(() => {
+    const action = faShellBack(activeTab, subView !== 'none', listingsOpen, disputesOpen);
+    if (action === null) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (action === 'closeSubView') setSubView('none');
+      else setPlace({ tab: 'Home' });
+      return true;
+    });
+    return () => sub.remove();
+  }, [activeTab, subView, listingsOpen, disputesOpen]);
 
   const handleSwitchToFarmerApp = () => {
     setModalItem(null);
@@ -362,6 +441,94 @@ export function FarmerAdminDashboardScreen({
       t('tohfaHome.notAvailable.body'),
     );
   };
+
+  /** Opens what the table says (with the listing or dispute the item shows), or the alert for an item a later phase builds. */
+  const openItem = (id: FaHomeItemId, listingId?: string, disputeId?: string) => () => {
+    const destination = faHomeDestination(id, nextAudit?.id, listingId, disputeId);
+    if (destination === null) notAvailable();
+    else setPlace(destination);
+  };
+
+  /** The Counter Offer Response card: the newest farmer counter, or why there is none (never an invented one). */
+  const counterLines = (): string[] => {
+    if (counteredQueue.isLoading) return [t('async.loading')];
+    if (newestCounter !== undefined) {
+      const offer = newestCounter.offer;
+      return [
+        t('homeDashboards.fa.attention.counterMeta', {
+          farmer: newestCounter.farmerName ?? ADMIN_NO_VALUE,
+          crop: newestCounter.cropName ?? ADMIN_NO_VALUE,
+        }),
+        t('homeDashboards.fa.attention.counterOffer', {
+          price: formatPerKg(offer?.price ?? null) ?? ADMIN_NO_VALUE,
+          qty: formatQuantityKg(offer?.quantityKg ?? null) ?? ADMIN_NO_VALUE,
+        }),
+      ];
+    }
+    if (counteredQueue.error) return [t('homeDashboards.fa.attention.counterError')];
+    // More pages exist: a farmer counter may be on one not loaded yet.
+    return [t(counteredQueue.hasMore ? 'homeDashboards.fa.attention.counterMore' : 'homeDashboards.fa.attention.counterEmpty')];
+  };
+
+  const nextAuditText = (): string => {
+    if (upcomingAudits.isLoading) return t('async.loading');
+    if (nextAudit !== undefined) {
+      return t('homeDashboards.fa.attention.auditMeta', {
+        farmer: orDash(nextAudit.farmerName),
+        zone: orDash(nextAudit.zoneName),
+        date: orDash(formatAdminDay(nextAudit.scheduledFor)),
+      });
+    }
+    return t(upcomingAudits.error ? 'homeDashboards.fa.attention.auditError' : 'homeDashboards.fa.attention.auditEmpty');
+  };
+
+  /** The Farmer Dispute card: the newest open dispute, or why there is none (never an invented one). */
+  const disputeText = (): string => {
+    switch (openDisputes.state) {
+      case 'loading':
+        return t('async.loading');
+      case 'error':
+        return t('homeDashboards.fa.attention.disputeError');
+      case 'more':
+        return t('homeDashboards.fa.attention.disputeMore');
+      case 'empty':
+        return t('homeDashboards.fa.attention.disputeEmpty');
+      case 'ok':
+        return t('homeDashboards.fa.attention.disputeMeta', {
+          number: orDash(newestDispute?.number),
+          farmer: orDash(newestDispute?.farmerName),
+          subject: orDash(newestDispute?.subject),
+          status: statusLabel(newestDispute?.status ?? ''),
+        });
+    }
+  };
+
+  // ─── Farmer disputes (from Home: back returns Home) ─────────────────────────
+  if (disputesPlace !== null) {
+    return (
+      <DisputesFlow
+        key={`home:${disputesPlace.disputeId ?? ''}`}
+        can={adminCan}
+        disputeId={disputesPlace.disputeId}
+        onBack={() => setPlace({ tab: 'Home' })}
+      />
+    );
+  }
+
+  // ─── Listing approvals (opened from Home; back returns Home) ────────────────
+  // No warehouseId: a Farmer Admin is not bound to one. Whether a warehouse is
+  // picked or the zone's is used is the flow's call, by permission code.
+  if (listingsPlace !== null) {
+    return (
+      <ListingsFlow
+        key={`${listingsPlace.listings}:${listingsPlace.listingId ?? ''}`}
+        can={adminCan}
+        view={listingsPlace.listings}
+        listingId={listingsPlace.listingId}
+        onBack={closeListings}
+      />
+    );
+  }
 
   // ─── Sub-view: Notifications ────────────────────────────────────────────────
   if (subView === 'notifications') {
@@ -394,6 +561,7 @@ export function FarmerAdminDashboardScreen({
     return (
       <PricingFlow
         can={adminCan}
+        onOpenNotifications={() => setSubView('notifications')}
         onBack={() => setSubView('none')}
       />
     );
@@ -419,6 +587,34 @@ export function FarmerAdminDashboardScreen({
       />
     );
   }
+
+  // ─── Sub-view: Disputes (More row gated by dispute.farmer.mediate; back returns to More) ───
+  if (subView === 'disputes') {
+    return <DisputesFlow key="more" can={adminCan} onOpenNotifications={() => setSubView('notifications')} onBack={() => setSubView('none')} />;
+  }
+
+  // ─── Sub-view: Community & Knowledge (More row gated by farmer.learning.view) ───
+  if (subView === 'community') {
+    return (
+      <CommunityKnowledgeFlow
+        can={adminCan}
+        onBack={() => setSubView('none')}
+      />
+    );
+  }
+
+  const seesAttention =
+    sees('cardPendingListing') || sees('cardCounterOffer') || sees('cardUpcomingAudit') || sees('cardDispute');
+
+  const quickActions: { id: FaHomeItemId; label: string; icon: React.ReactNode }[] = [
+    { id: 'quickReviewListings', label: 'Review Listings', icon: <ClipboardChecklistIcon size={24} color={adminColors.brand} /> },
+    { id: 'quickFarmers', label: 'View Farmers', icon: <PeopleGroupIcon size={24} color={adminColors.brand} /> },
+    { id: 'quickAuditCalendar', label: 'Audit Calendar', icon: <CalendarOutlineIcon size={24} color={adminColors.brand} /> },
+    { id: 'quickDisputes', label: 'Review Disputes', icon: <ExactScalesIcon size={24} color={adminColors.brand} /> },
+    { id: 'quickCropBreakdown', label: 'Crop Breakdown', icon: <LeafOutlineIcon size={24} color={adminColors.brand} /> },
+    { id: 'quickRatings', label: 'Ratings', icon: <StarRatingsIcon size={24} color={adminColors.brand} /> },
+  ];
+  const visibleQuickActions = quickActions.filter((action) => sees(action.id));
 
   return (
     <SafeAreaView style={styles.root}>
@@ -479,177 +675,195 @@ export function FarmerAdminDashboardScreen({
             {/* 3. Overview KPI Cards */}
             <View style={{ marginBottom: 16 }}>
               <OverviewCardsGrid>
-                <OverviewDashboardCard
-                  value={countText(pendingExact)}
-                  title="Pending listings"
-                  subtitle={ADMIN_NO_VALUE}
-                  icon="orders"
-                  tone="warning"
-                  onPress={notAvailable}
-                />
+                {sees('kpiPendingListings') ? (
+                  <OverviewDashboardCard
+                    value={countText(pendingExact)}
+                    title="Pending listings"
+                    subtitle={ADMIN_NO_VALUE}
+                    icon="orders"
+                    tone="warning"
+                    onPress={openItem('kpiPendingListings')}
+                  />
+                ) : null}
                 <OverviewDashboardCard
                   value={ADMIN_NO_VALUE}
                   title="Today's reviews"
                   subtitle={ADMIN_NO_VALUE}
                   icon="box"
-                  onPress={notAvailable}
+                  onPress={openItem('kpiTodaysReviews')}
                 />
-                <OverviewDashboardCard
-                  value={ADMIN_NO_VALUE}
-                  title="Pending audit support"
-                  subtitle={ADMIN_NO_VALUE}
-                  icon="pickup"
-                  onPress={notAvailable}
-                />
-                <OverviewDashboardCard
-                  value={ADMIN_NO_VALUE}
-                  title="Open disputes"
-                  subtitle={ADMIN_NO_VALUE}
-                  icon="alert"
-                  tone="danger"
-                  onPress={notAvailable}
-                />
+                {sees('kpiAuditSupport') ? (
+                  <OverviewDashboardCard
+                    value={countText(auditsExact)}
+                    title="Pending audit support"
+                    subtitle={ADMIN_NO_VALUE}
+                    icon="pickup"
+                    onPress={openItem('kpiAuditSupport')}
+                  />
+                ) : null}
+                {sees('kpiOpenDisputes') ? (
+                  <OverviewDashboardCard
+                    value={countText(openDisputes.count)}
+                    title="Open disputes"
+                    subtitle={ADMIN_NO_VALUE}
+                    icon="alert"
+                    tone="danger"
+                    onPress={openItem('kpiOpenDisputes')}
+                  />
+                ) : null}
               </OverviewCardsGrid>
             </View>
 
             {/* 4. Needs Your Attention */}
-            <Text style={[styles.sectionTitle, { marginTop: adminSpacing.lg, marginBottom: adminSpacing.sm }]}>
-              Needs Your Attention
-            </Text>
-
-            <TouchableOpacity style={styles.attentionCard} onPress={notAvailable} activeOpacity={0.8}>
-              <View style={styles.accentStripe} />
-              <View style={styles.attentionHeaderRow}>
-                <View style={styles.attentionIconCircle}>
-                  <TomatoProduceIcon size={20} color={adminColors.brand} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  {/* The newest pending listing from the queue; the dash until one is loaded. */}
-                  <Text style={styles.attentionCardTitle}>
-                    {t('homeDashboards.fa.attention.listingTitle', {
-                      crop: newestListing?.cropName ?? ADMIN_NO_VALUE,
-                      grade: gradeText(newestListing?.grade ?? null),
-                    })}
-                  </Text>
-                  <Text style={styles.attentionCardMeta}>
-                    {t('homeDashboards.fa.attention.listingMeta', {
-                      farmer: newestListing?.farmerName ?? ADMIN_NO_VALUE,
-                      qty: qtyText(newestListing?.quantityKg ?? null),
-                      price: moneyText(newestListing?.askingPrice),
-                    })}
-                  </Text>
-                  <Text style={styles.attentionActionLink}>Review Listing →</Text>
-                </View>
-              </View>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.attentionCard} onPress={notAvailable} activeOpacity={0.8}>
-              <View style={styles.accentStripe} />
-              <View style={styles.attentionHeaderRow}>
-                <View style={styles.attentionIconCircle}>
-                  <OpposingArrowsIcon size={18} color={adminColors.info.text} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.attentionCardTitle}>Counter Offer Response</Text>
-                  <Text style={styles.attentionCardMeta}>
-                    {t('homeDashboards.fa.attention.counterMeta', { farmer: ADMIN_NO_VALUE, crop: ADMIN_NO_VALUE })}
-                  </Text>
-                  <Text style={styles.attentionActionLink}>View →</Text>
-                </View>
-              </View>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.attentionCard} onPress={notAvailable} activeOpacity={0.8}>
-              <View style={styles.accentStripe} />
-              <View style={styles.attentionHeaderRow}>
-                <View style={styles.attentionIconCircle}>
-                  <CalendarOutlineIcon size={20} color={adminColors.warning.text} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.attentionCardTitle}>Upcoming Farm Audit</Text>
-                  <Text style={styles.attentionCardMeta}>
-                    {t('homeDashboards.fa.attention.auditMeta', { farmer: ADMIN_NO_VALUE, zone: ADMIN_NO_VALUE, date: ADMIN_NO_VALUE })}
-                  </Text>
-                  <Text style={styles.attentionActionLink}>View Audit →</Text>
-                </View>
-              </View>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.attentionCard} onPress={notAvailable} activeOpacity={0.8}>
-              <View style={styles.accentStripe} />
-              <View style={styles.attentionHeaderRow}>
-                <View style={styles.attentionIconCircle}>
-                  <ExactScalesIcon size={20} color={adminColors.danger.text} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.attentionCardTitle}>Farmer Dispute</Text>
-                  <Text style={styles.attentionCardMeta}>
-                    {t('homeDashboards.fa.attention.disputeMeta', { status: ADMIN_NO_VALUE })}
-                  </Text>
-                  <Text style={styles.attentionActionLink}>View Dispute →</Text>
-                </View>
-              </View>
-            </TouchableOpacity>
-
-            {/* 5. Farmer Product Listings Accordion */}
-            <View style={{ marginTop: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={styles.sectionTitle}>Farmer Product Listings</Text>
-            </View>
-            <Text style={styles.sectionSubMuted}>{listingSummaryText(listingQueue.items, pendingExact)}</Text>
-
-            {/* One accordion per farmer with a pending listing, from the live
-                queue (the design's two farmers were fixtures). */}
-            {listingsAllowed && listingQueue.isLoading ? <AdminLoadingState /> : null}
-            {listingsAllowed && !listingQueue.isLoading && listingQueue.error ? (
-              <AdminErrorState error={listingQueue.error} onRetry={listingQueue.refresh} />
+            {seesAttention ? (
+              <Text style={[styles.sectionTitle, { marginTop: adminSpacing.lg, marginBottom: adminSpacing.sm }]}>
+                Needs Your Attention
+              </Text>
             ) : null}
-            {pendingExact === 0 ? <AdminEmptyState title={t('homeDashboards.fa.listings.empty')} /> : null}
-            {listingGroups.map((group) => (
-              <View key={group.farmer} style={styles.accordionCard}>
-                <TouchableOpacity
-                  style={styles.accordionHeader}
-                  onPress={() => setExpandedFarmer(expandedFarmer === group.farmer ? null : group.farmer)}
-                  activeOpacity={0.8}
-                >
-                  <View style={styles.initialsCircle}>
-                    <Text style={styles.initialsText}>{farmerInitial(group.farmer)}</Text>
+
+            {sees('cardPendingListing') ? (
+              <TouchableOpacity style={styles.attentionCard} onPress={openItem('cardPendingListing', newestListing?.id)} activeOpacity={0.8}>
+                <View style={styles.accentStripe} />
+                <View style={styles.attentionHeaderRow}>
+                  <View style={styles.attentionIconCircle}>
+                    <TomatoProduceIcon size={20} color={adminColors.brand} />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.farmerName}>{group.farmer}</Text>
-                    <Text style={styles.farmerSub}>{farmerPendingText(group.rows.length, pendingExact !== null)}</Text>
+                    {/* The newest pending listing from the queue; the dash until one is loaded. */}
+                    <Text style={styles.attentionCardTitle}>
+                      {t('homeDashboards.fa.attention.listingTitle', {
+                        crop: newestListing?.cropName ?? ADMIN_NO_VALUE,
+                        grade: gradeText(newestListing?.grade ?? null),
+                      })}
+                    </Text>
+                    <Text style={styles.attentionCardMeta}>
+                      {t('homeDashboards.fa.attention.listingMeta', {
+                        farmer: newestListing?.farmerName ?? ADMIN_NO_VALUE,
+                        qty: qtyText(newestListing?.quantityKg ?? null),
+                        price: moneyText(newestListing?.askingPrice),
+                      })}
+                    </Text>
+                    <Text style={styles.attentionActionLink}>Review Listing →</Text>
                   </View>
-                  {expandedFarmer === group.farmer ? <ChevronUp /> : <ChevronDown />}
-                </TouchableOpacity>
+                </View>
+              </TouchableOpacity>
+            ) : null}
 
-                {expandedFarmer === group.farmer && (
-                  <View style={styles.accordionContent}>
-                    {group.rows.map((row) => (
-                      <TouchableOpacity key={row.id} style={styles.accordionItemRow} onPress={notAvailable} activeOpacity={0.7}>
-                        <Text style={styles.accordionCropName}>
-                          {t('homeDashboards.fa.listings.line', {
-                            crop: row.cropName ?? ADMIN_NO_VALUE,
-                            grade: gradeText(row.grade),
-                            qty: qtyText(row.quantityKg),
-                          })}
-                        </Text>
-                        <Text style={styles.accordionCropPrice}>
-                          {t('homeDashboards.fa.listings.price', { price: moneyText(row.askingPrice) })}
-                        </Text>
-                      </TouchableOpacity>
+            {sees('cardCounterOffer') ? (
+              <TouchableOpacity style={styles.attentionCard} onPress={openItem('cardCounterOffer')} activeOpacity={0.8}>
+                <View style={styles.accentStripe} />
+                <View style={styles.attentionHeaderRow}>
+                  <View style={styles.attentionIconCircle}>
+                    <OpposingArrowsIcon size={18} color={adminColors.info.text} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.attentionCardTitle}>Counter Offer Response</Text>
+                    {counterLines().map((line) => (
+                      <Text key={line} style={styles.attentionCardMeta}>
+                        {line}
+                      </Text>
                     ))}
+                    <Text style={styles.attentionActionLink}>View →</Text>
                   </View>
-                )}
-              </View>
-            ))}
+                </View>
+              </TouchableOpacity>
+            ) : null}
 
-            <TouchableOpacity style={styles.bigOutlineBtn} onPress={notAvailable} activeOpacity={0.8}>
-              <Text style={styles.bigOutlineBtnText}>View All Listings</Text>
-            </TouchableOpacity>
+            {sees('cardUpcomingAudit') ? (
+              <TouchableOpacity style={styles.attentionCard} onPress={openItem('cardUpcomingAudit')} activeOpacity={0.8}>
+                <View style={styles.accentStripe} />
+                <View style={styles.attentionHeaderRow}>
+                  <View style={styles.attentionIconCircle}>
+                    <CalendarOutlineIcon size={20} color={adminColors.warning.text} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.attentionCardTitle}>Upcoming Farm Audit</Text>
+                    <Text style={styles.attentionCardMeta}>{nextAuditText()}</Text>
+                    <Text style={styles.attentionActionLink}>View Audit →</Text>
+                  </View>
+                </View>
+              </TouchableOpacity>
+            ) : null}
+
+            {sees('cardDispute') ? (
+              <TouchableOpacity style={styles.attentionCard} onPress={openItem('cardDispute', undefined, newestDispute?.id)} activeOpacity={0.8}>
+                <View style={styles.accentStripe} />
+                <View style={styles.attentionHeaderRow}>
+                  <View style={styles.attentionIconCircle}>
+                    <ExactScalesIcon size={20} color={adminColors.danger.text} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.attentionCardTitle}>Farmer Dispute</Text>
+                    <Text style={styles.attentionCardMeta}>{disputeText()}</Text>
+                    <Text style={styles.attentionActionLink}>View Dispute →</Text>
+                  </View>
+                </View>
+              </TouchableOpacity>
+            ) : null}
+
+            {/* 5. Farmer Product Listings Accordion */}
+            {listingsAllowed ? (
+              <>
+                <View style={{ marginTop: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={styles.sectionTitle}>Farmer Product Listings</Text>
+                </View>
+                <Text style={styles.sectionSubMuted}>{listingSummaryText(listingQueue.items, pendingExact)}</Text>
+
+                {/* One accordion per farmer with a pending listing, from the live
+                    queue (the design's two farmers were fixtures). */}
+                {listingQueue.isLoading ? <AdminLoadingState /> : null}
+                {!listingQueue.isLoading && listingQueue.error ? (
+                  <AdminErrorState error={listingQueue.error} onRetry={listingQueue.refresh} />
+                ) : null}
+                {pendingExact === 0 ? <AdminEmptyState title={t('homeDashboards.fa.listings.empty')} /> : null}
+                {listingGroups.map((group) => (
+                  <View key={group.farmer} style={styles.accordionCard}>
+                    <TouchableOpacity
+                      style={styles.accordionHeader}
+                      onPress={() => setExpandedFarmer(expandedFarmer === group.farmer ? null : group.farmer)}
+                      activeOpacity={0.8}
+                    >
+                      <View style={styles.initialsCircle}>
+                        <Text style={styles.initialsText}>{farmerInitial(group.farmer)}</Text>
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.farmerName}>{group.farmer}</Text>
+                        <Text style={styles.farmerSub}>{farmerPendingText(group.rows.length, pendingExact !== null)}</Text>
+                      </View>
+                      {expandedFarmer === group.farmer ? <ChevronUp /> : <ChevronDown />}
+                    </TouchableOpacity>
+
+                    {expandedFarmer === group.farmer && (
+                      <View style={styles.accordionContent}>
+                        {group.rows.map((row) => (
+                          <TouchableOpacity key={row.id} style={styles.accordionItemRow} onPress={openItem('listingsSection', row.id)} activeOpacity={0.7}>
+                            <Text style={styles.accordionCropName}>
+                              {t('homeDashboards.fa.listings.line', {
+                                crop: row.cropName ?? ADMIN_NO_VALUE,
+                                grade: gradeText(row.grade),
+                                qty: qtyText(row.quantityKg),
+                              })}
+                            </Text>
+                            <Text style={styles.accordionCropPrice}>
+                              {t('homeDashboards.fa.listings.price', { price: moneyText(row.askingPrice) })}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    )}
+                  </View>
+                ))}
+
+                <TouchableOpacity style={styles.bigOutlineBtn} onPress={openItem('listingsSection')} activeOpacity={0.8}>
+                  <Text style={styles.bigOutlineBtnText}>View All Listings</Text>
+                </TouchableOpacity>
+              </>
+            ) : null}
 
             {/* 6. Recent Activity */}
             <View style={{ marginTop: 22, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <Text style={styles.sectionTitle}>Recent Farmer Admin Activity</Text>
-              <TouchableOpacity onPress={notAvailable} activeOpacity={0.7}>
+              <TouchableOpacity onPress={openItem('activity')} activeOpacity={0.7}>
                 <Text style={styles.viewLinkText}>View →</Text>
               </TouchableOpacity>
             </View>
@@ -662,77 +876,59 @@ export function FarmerAdminDashboardScreen({
               </View>
             </View>
 
-            <TouchableOpacity style={styles.bigOutlineBtn} onPress={notAvailable} activeOpacity={0.8}>
+            <TouchableOpacity style={styles.bigOutlineBtn} onPress={openItem('activity')} activeOpacity={0.8}>
               <Text style={styles.bigOutlineBtnText}>View Activity</Text>
             </TouchableOpacity>
 
-            {/* 7. Quick Actions (6-tile grid) */}
-            <View style={{ marginTop: 24 }}>
-              <Text style={styles.sectionTitle}>Quick Actions</Text>
-            </View>
+            {/* 7. Quick Actions (3 per row; fillers keep the tile width when some are hidden) */}
+            {visibleQuickActions.length > 0 ? (
+              <>
+                <View style={{ marginTop: 24 }}>
+                  <Text style={styles.sectionTitle}>Quick Actions</Text>
+                </View>
 
-            <View style={styles.quickGrid}>
-              <TouchableOpacity style={styles.quickCard} onPress={notAvailable} activeOpacity={0.75}>
-                <ClipboardChecklistIcon size={24} color={adminColors.brand} />
-                <Text style={styles.quickCardLabel}>Review Listings</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.quickCard}
-                onPress={() => {
-                  if (canOpenFarmers(adminCan)) setActiveTab('Farmers');
-                  else notAvailable();
-                }}
-                activeOpacity={0.75}
-              >
-                <PeopleGroupIcon size={24} color={adminColors.brand} />
-                <Text style={styles.quickCardLabel}>View Farmers</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.quickCard}
-                onPress={() => {
-                  Alert.alert(t('tohfaHome.notAvailable.title'), t('tohfaHome.notAvailable.body'));
-                }}
-                activeOpacity={0.75}
-              >
-                <CalendarOutlineIcon size={24} color={adminColors.brand} />
-                <Text style={styles.quickCardLabel}>Audit Calendar</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.quickCard} onPress={notAvailable} activeOpacity={0.75}>
-                <ExactScalesIcon size={24} color={adminColors.brand} />
-                <Text style={styles.quickCardLabel}>Review Disputes</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.quickCard} onPress={notAvailable} activeOpacity={0.75}>
-                <LeafOutlineIcon size={24} color={adminColors.brand} />
-                <Text style={styles.quickCardLabel}>Crop Breakdown</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.quickCard} onPress={notAvailable} activeOpacity={0.75}>
-                <StarRatingsIcon size={24} color={adminColors.brand} />
-                <Text style={styles.quickCardLabel}>Ratings</Text>
-              </TouchableOpacity>
-            </View>
+                <View style={styles.quickGrid}>
+                  {visibleQuickActions.map((action) => (
+                    <TouchableOpacity key={action.id} style={styles.quickCard} onPress={openItem(action.id)} activeOpacity={0.75}>
+                      {action.icon}
+                      <Text style={styles.quickCardLabel}>{action.label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  {Array.from({ length: quickGridFillers(visibleQuickActions.length) }, (_, i) => (
+                    <View key={`filler-${i}`} style={styles.quickFiller} />
+                  ))}
+                </View>
+              </>
+            ) : null}
 
             <View style={{ height: 32 }} />
           </ScrollView>
         )}
 
         {/* ─── Farmers Tab (zone scoping is server-side, BR-108a) ─── */}
-        {activeTab === 'Farmers' && canOpenFarmers(adminCan) && (
+        {activeTab === 'Farmers' && (
           <FarmerManagementFlow can={adminCan} role="FARMER_ADMIN" onBack={() => setActiveTab('Home')} />
         )}
 
         {/* ─── Produce Calendar Tab ─── */}
         {activeTab === 'Produce' && (
-          <ProduceControlFlow can={adminCan} onBack={() => setActiveTab('Home')} />
+          <ProduceControlFlow
+            key={tabPlace.produceScreen ?? 'calendar'}
+            can={adminCan}
+            initialScreen={tabPlace.produceScreen}
+            onBack={() => setActiveTab('Home')}
+          />
         )}
 
         {/* ─── Audits Tab ─── */}
         {activeTab === 'Audits' && (
-          <AuditManagementFlow can={adminCan} onBack={() => setActiveTab('Home')} />
+          <AuditManagementFlow
+            key={tabPlace.auditId ?? 'hub'}
+            can={adminCan}
+            initialScreen={tabPlace.auditId === undefined ? undefined : 'detailsRecord'}
+            initialAuditId={tabPlace.auditId}
+            onBack={() => setActiveTab('Home')}
+          />
         )}
 
         {/* ─── More Tab ─── */}
@@ -741,13 +937,15 @@ export function FarmerAdminDashboardScreen({
             can={adminCan}
             onBack={() => setActiveTab('Home')}
             onLogout={onSignOut}
-            hiddenRows={['farmers', 'audit', 'produce']}
+            hiddenRows={['farmers', 'audit', 'produce', 'zones', 'market', 'approvals']}
             handlers={{
               inputs: () => setSubView('inputs'),
               pricing: () => setSubView('pricing'),
               notifications: () => setSubView('notifications'),
               settings: () => setSubView('settings'),
               admin_accounts: () => setSubView('adminAccounts'),
+              community: () => setSubView('community'),
+              disputes: () => setSubView('disputes'),
               ...(onSwitchRole !== undefined ? { switch_role: onSwitchRole } : {}),
             }}
           />
@@ -784,7 +982,7 @@ export function FarmerAdminDashboardScreen({
       </Modal>
 
       {/* ─── Bottom Tab Bar ─── */}
-      {(activeTab !== 'Farmers' || !canOpenFarmers(adminCan)) && (
+      {activeTab !== 'Farmers' && (
         <View style={styles.tabBar}>
           <Pressable
             style={styles.tabItem}
@@ -796,49 +994,43 @@ export function FarmerAdminDashboardScreen({
             <Text style={[styles.tabLabel, activeTab === 'Home' && styles.tabLabelActive]}>Home</Text>
           </Pressable>
 
-          {canOpenFarmers(adminCan) ? (
+          {sees('tabFarmers') ? (
             <Pressable
               style={styles.tabItem}
               onPress={() => setActiveTab('Farmers')}
               accessibilityRole="tab"
               accessibilityLabel="Farmers"
             >
-              <FarmersPeopleGroupIcon
-                color={activeTab === 'Farmers' ? adminColors.brand : adminColors.muted}
-                size={21}
-              />
-              <Text style={[styles.tabLabel, activeTab === 'Farmers' && styles.tabLabelActive]}>
-                {t('farmersEntry.tab.farmers')}
-              </Text>
-            </Pressable>
-          ) : (
-            <Pressable style={styles.tabItem} onPress={notAvailable} accessibilityRole="tab" accessibilityLabel="Farmers">
               <FarmersPeopleGroupIcon color={adminColors.muted} size={21} />
               <Text style={styles.tabLabel}>{t('farmersEntry.tab.farmers')}</Text>
             </Pressable>
-          )}
+          ) : null}
 
-          <Pressable
-            style={styles.tabItem}
-            onPress={() => setActiveTab('Produce')}
-            accessibilityRole="tab"
-            accessibilityLabel="Produce Calendar"
-          >
-            <TabProduceCalendarIcon active={activeTab === 'Produce'} />
-            <Text style={[styles.tabLabel, activeTab === 'Produce' && styles.tabLabelActive]} numberOfLines={1}>
-              Produce Calendar
-            </Text>
-          </Pressable>
+          {sees('tabProduce') ? (
+            <Pressable
+              style={styles.tabItem}
+              onPress={() => setActiveTab('Produce')}
+              accessibilityRole="tab"
+              accessibilityLabel="Produce Calendar"
+            >
+              <TabProduceCalendarIcon active={activeTab === 'Produce'} />
+              <Text style={[styles.tabLabel, activeTab === 'Produce' && styles.tabLabelActive]} numberOfLines={1}>
+                Produce Calendar
+              </Text>
+            </Pressable>
+          ) : null}
 
-          <Pressable
-            style={styles.tabItem}
-            onPress={() => setActiveTab('Audits')}
-            accessibilityRole="tab"
-            accessibilityLabel="Audits"
-          >
-            <TabAuditsIcon active={activeTab === 'Audits'} />
-            <Text style={[styles.tabLabel, activeTab === 'Audits' && styles.tabLabelActive]}>Audits</Text>
-          </Pressable>
+          {sees('tabAudits') ? (
+            <Pressable
+              style={styles.tabItem}
+              onPress={() => setActiveTab('Audits')}
+              accessibilityRole="tab"
+              accessibilityLabel="Audits"
+            >
+              <TabAuditsIcon active={activeTab === 'Audits'} />
+              <Text style={[styles.tabLabel, activeTab === 'Audits' && styles.tabLabelActive]}>Audits</Text>
+            </Pressable>
+          ) : null}
 
           <Pressable
             style={styles.tabItem}
@@ -1143,6 +1335,10 @@ const styles = StyleSheet.create({
     borderColor: adminColors.border,
     gap: 6,
     ...adminShadow.sm,
+  },
+  quickFiller: {
+    width: '30%',
+    flexGrow: 1,
   },
   quickCardLabel: {
     fontSize: 11.5,

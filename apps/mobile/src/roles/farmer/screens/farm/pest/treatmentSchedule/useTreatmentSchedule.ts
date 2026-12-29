@@ -10,18 +10,33 @@ import {
   type CreatePestTreatmentReminderInput,
   type PestTreatmentReminder,
 } from '../../../../api/pest';
+import { defaultSoilFarmId } from '../../soil/soilFarmChoice';
 import { formatDisplayDate, formatIsoDisplay, toIsoDate } from './dateUtils';
 import { ts } from './i18n';
 import { initialScheduleState, scheduleReducer, type ScheduleState } from './scheduleReducer';
 import { appAlert } from '@tohfa/mobile-ui';
 
-export function useTreatmentSchedule(farmId: string | undefined, plotId: string | undefined) {
-  const [state, dispatch] = useReducer(scheduleReducer, undefined, () => initialScheduleState(farmId, plotId));
-  const { resolvedFarmId, resolvedPlotId } = state;
+/** Soonest first: the order the API already uses inside one zone. */
+function soonestFirst(a: PestTreatmentReminder, b: PestTreatmentReminder): number {
+  if (a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+  return a.createdAt.localeCompare(b.createdAt);
+}
+
+/**
+ * Treatment Schedule for one farm. The farm is the one the hub hands over, else
+ * (opened directly) the primary farm, else the first -- the soil hub's rule,
+ * never a blind farms[0]. The reminders and the Linked Detection picker cover
+ * EVERY zone of that farm (they used to read only its first zone); each reminder
+ * is updated on its own zone, and a new one is saved on the zone of the
+ * detection it is linked to (or the farm's only zone).
+ */
+export function useTreatmentSchedule(farmId: string | undefined) {
+  const [state, dispatch] = useReducer(scheduleReducer, undefined, () => initialScheduleState(farmId));
+  const { resolvedFarmId, farmPlotIds } = state;
 
   const patch = useCallback((p: Partial<ScheduleState>) => dispatch({ type: 'patch', patch: p }), []);
 
-  // Resolve farm + zone (first of each) when not threaded down from the hub.
+  // The farm (when not threaded down from the hub) and all of its zones.
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -30,22 +45,18 @@ export function useTreatmentSchedule(farmId: string | undefined, plotId: string 
         let fid = farmId;
         if (!fid) {
           const farms = await getFarms();
-          fid = farms[0]?.id;
+          fid = defaultSoilFarmId(farms) || undefined;
         }
         if (!fid) {
           if (!cancelled) patch({ contextError: ts('farmer.treatmentSchedule.error.noFarm') });
           return;
         }
-        let pid = plotId;
-        if (!pid) {
-          const plots = await getPlots(fid);
-          pid = plots[0]?.id;
-        }
-        if (!pid) {
+        const plots = await getPlots(fid);
+        if (plots.length === 0) {
           if (!cancelled) patch({ contextError: ts('farmer.treatmentSchedule.error.noZone') });
           return;
         }
-        if (!cancelled) patch({ resolvedFarmId: fid, resolvedPlotId: pid });
+        if (!cancelled) patch({ resolvedFarmId: fid, farmPlotIds: plots.map((p) => p.id) });
       } catch (err) {
         if (!cancelled) {
           patch({ contextError: formatErrorMessage(err, ts('farmer.pestManagement.error.loadFarm')) });
@@ -57,33 +68,35 @@ export function useTreatmentSchedule(farmId: string | undefined, plotId: string 
     return () => {
       cancelled = true;
     };
-  }, [farmId, plotId, patch]);
+  }, [farmId, patch]);
 
+  // One request per zone, merged. A failed zone fails the list: a shorter list
+  // would read as "nothing scheduled there".
   const loadReminders = useCallback(async () => {
-    if (!resolvedFarmId || !resolvedPlotId) return;
+    if (!resolvedFarmId || farmPlotIds.length === 0) return;
     patch({ remindersLoading: true, remindersError: null });
     try {
-      const items = await listPestTreatmentReminders(resolvedFarmId, resolvedPlotId);
-      patch({ reminders: items });
+      const perZone = await Promise.all(farmPlotIds.map((pid) => listPestTreatmentReminders(resolvedFarmId, pid)));
+      patch({ reminders: perZone.flat().sort(soonestFirst) });
     } catch (err) {
       patch({ remindersError: formatErrorMessage(err, ts('farmer.treatmentSchedule.error.loadReminders')) });
     } finally {
       patch({ remindersLoading: false });
     }
-  }, [resolvedFarmId, resolvedPlotId, patch]);
+  }, [resolvedFarmId, farmPlotIds, patch]);
 
   useEffect(() => {
     void loadReminders();
   }, [loadReminders]);
 
-  // Live pest detections for the "Linked Detection" picker.
+  // Live pest detections of every zone, for the "Linked Detection" picker.
   useEffect(() => {
-    if (!resolvedFarmId || !resolvedPlotId) return;
+    if (!resolvedFarmId || farmPlotIds.length === 0) return;
     let cancelled = false;
     void (async () => {
       try {
-        const items = await listPestDetections(resolvedFarmId, resolvedPlotId);
-        if (!cancelled) patch({ detections: items });
+        const perZone = await Promise.all(farmPlotIds.map((pid) => listPestDetections(resolvedFarmId, pid)));
+        if (!cancelled) patch({ detections: perZone.flat() });
       } catch {
         // Non-fatal -- the picker just offers "None" if detections can't be fetched.
       }
@@ -91,7 +104,7 @@ export function useTreatmentSchedule(farmId: string | undefined, plotId: string 
     return () => {
       cancelled = true;
     };
-  }, [resolvedFarmId, resolvedPlotId, patch]);
+  }, [resolvedFarmId, farmPlotIds, patch]);
 
   const linkedDetection = state.linkedDetectionId
     ? state.detections.find((d) => d.id === state.linkedDetectionId) ?? null
@@ -114,37 +127,32 @@ export function useTreatmentSchedule(farmId: string | undefined, plotId: string 
       );
       return;
     }
+    // A reminder lives on one zone, never a guessed one: the zone of the
+    // detection it is linked to, else the farm's only zone. A farm with several
+    // zones has no zone picker in this design, so the farmer is asked to link
+    // the detection the treatment is for. (The Add button is disabled until the
+    // farm and its zones have loaded, so there is no save-time race to resolve.)
+    if (!resolvedFarmId || farmPlotIds.length === 0) {
+      appAlert(
+        ts('farmer.pestManagement.alert.noFarmTitle'),
+        ts('farmer.treatmentSchedule.alert.noFarmMessage'),
+        undefined,
+        { tone: 'error' },
+      );
+      return;
+    }
+    const savePlotId = linkedDetection ? linkedDetection.plotId : farmPlotIds.length === 1 ? farmPlotIds[0] : undefined;
+    if (!savePlotId) {
+      appAlert(
+        ts('farmer.treatmentSchedule.alert.linkDetectionTitle'),
+        ts('farmer.treatmentSchedule.alert.linkDetectionMessage'),
+        undefined,
+        { tone: 'error' },
+      );
+      return;
+    }
     patch({ saving: true, saveError: null });
     try {
-      // Same resilient on-demand resolution as AddWorkerScreen.tsx /
-      // PestManagementScreen.tsx: resolve farmId/plotId here if the
-      // background effect has not landed yet, rather than failing Save on
-      // that race.
-      let saveFarmId = resolvedFarmId;
-      let savePlotId = resolvedPlotId;
-      if (!saveFarmId || !savePlotId) {
-        const farms = await getFarms();
-        const fid = farms[0]?.id;
-        if (fid) {
-          const plots = await getPlots(fid);
-          const pid = plots[0]?.id;
-          if (pid) {
-            saveFarmId = fid;
-            savePlotId = pid;
-            patch({ resolvedFarmId: fid, resolvedPlotId: pid });
-          }
-        }
-      }
-      if (!saveFarmId || !savePlotId) {
-        appAlert(
-          ts('farmer.pestManagement.alert.noFarmTitle'),
-          ts('farmer.treatmentSchedule.alert.noFarmMessage'),
-          undefined,
-          { tone: 'error' },
-        );
-        patch({ saving: false });
-        return;
-      }
 
       // Payload values are API enums / user text, independent of locale.
       const body: CreatePestTreatmentReminderInput = {
@@ -154,7 +162,7 @@ export function useTreatmentSchedule(farmId: string | undefined, plotId: string 
         ...(linkedDetection ? { detectionId: linkedDetection.id, targetPest: linkedDetection.pestName } : {}),
         ...(state.notes.trim() ? { notes: state.notes.trim() } : {}),
       };
-      const created = await createPestTreatmentReminder(saveFarmId, savePlotId, body);
+      const created = await createPestTreatmentReminder(resolvedFarmId, savePlotId, body);
       dispatch({ type: 'savedReminder', reminder: created });
     } catch (err) {
       patch({ saveError: formatErrorMessage(err, ts('farmer.treatmentSchedule.error.saveFailed')) });
@@ -164,10 +172,11 @@ export function useTreatmentSchedule(farmId: string | undefined, plotId: string 
   };
 
   const handleToggleReminderStatus = async (reminder: PestTreatmentReminder) => {
-    if (!resolvedFarmId || !resolvedPlotId) return;
+    if (!resolvedFarmId) return;
     const nextStatus = reminder.status === 'Upcoming' ? 'Completed' : 'Upcoming';
     try {
-      const updated = await updatePestTreatmentReminder(resolvedFarmId, resolvedPlotId, reminder.id, {
+      // On the reminder's own zone (the list mixes every zone of the farm).
+      const updated = await updatePestTreatmentReminder(resolvedFarmId, reminder.plotId, reminder.id, {
         status: nextStatus,
       });
       dispatch({ type: 'replaceReminder', reminder: updated });

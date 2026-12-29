@@ -6,8 +6,7 @@
  *   POST /admin/listings/{id}/reject         listing.reject             (BR-29)
  *   POST /admin/listings/{id}/counter-offers listing.counter_offer.send (BR-07, BR-10, BR-11, BR-29)
  *
- * There is no admin GET for a single listing in the spec; the queue row is
- * everything the design's card shows.
+ *   GET  /admin/listings/{id}                listing.queue.view_pending (one listing opened from Farmer Admin Home)
  *
  * Idempotency: the spec declares a REQUIRED Idempotency-Key on all three
  * POSTs, so the client always sends one. As of this writing the admin
@@ -56,6 +55,22 @@ export const REJECT_REASON_MAX = 500;
 /** API validation limit of a counter-offer `message` (openapi maxLength). */
 export const COUNTER_MESSAGE_MAX = 500;
 
+/** Who made a counter-offer (openapi `CounterOffer.offeredBy`). */
+export type CounterOfferParty = 'ADMIN' | 'FARMER';
+
+/** openapi `CounterOffer`: the live offer embedded in an admin listing (`activeCounterOffer`). */
+export interface AdminCounterOfferDto {
+  id: string;
+  listingId: string;
+  round: number;
+  offeredBy: CounterOfferParty;
+  pricePerKg: string;
+  quantityKg: string;
+  message?: string | null | undefined;
+  status: string;
+  expiresAt: string;
+}
+
 /** openapi `AdminListing` (Listing + farmer fields). Optional members are optional in the spec. */
 export interface AdminListingDto {
   id: string;
@@ -73,6 +88,8 @@ export interface AdminListingDto {
   farmerName?: string | null | undefined;
   tohfaFarmerId?: string | null | undefined;
   zoneId?: string | null | undefined;
+  /** The offer on the table (COUNTER_OFFERED listings), or null. */
+  activeCounterOffer?: AdminCounterOfferDto | null | undefined;
   /** BR-29: the viewing Farmer Admin owns it; read-only for them. */
   routedAway?: boolean | undefined;
 }
@@ -118,8 +135,12 @@ export interface ListAdminListingsParams {
 }
 
 export interface ApproveListingBody {
-  /** The warehouse the purchase order is raised to. Required by the spec. */
-  warehouseId: string;
+  /**
+   * The warehouse the farmer delivers to (BR-335: the purchase order follows the quality check there). A zone-confined admin
+   * (Farmer Admin) leaves it out and the server uses the warehouse of the
+   * listing's zone (BR-332); every other approver must send it.
+   */
+  warehouseId?: string | undefined;
   /** YYYY-MM-DD. */
   expectedDeliveryDate?: string | undefined;
   note?: string | undefined;
@@ -139,6 +160,17 @@ export interface CounterOfferBody {
   message?: string | undefined;
 }
 
+/** The live counter-offer as the card shows it. null members are the dash. */
+export interface ListingOfferView {
+  id: string;
+  round: number | null;
+  offeredBy: CounterOfferParty;
+  price: Money | null;
+  quantityKg: string | null;
+  /** ISO instant; null when the server sent none. */
+  expiresAt: string | null;
+}
+
 /** The queue card's view of one listing. null = the API did not send it (render the dash). */
 export interface ListingQueueRow {
   id: string;
@@ -151,6 +183,10 @@ export interface ListingQueueRow {
   grade: ListingGrade | null;
   status: string;
   routedAway: boolean;
+  /** The farmer's zone: matches GET /admin/zones for the destination warehouse name. */
+  zoneId?: string | null | undefined;
+  /** The offer on the table; null / absent when none. */
+  offer?: ListingOfferView | null | undefined;
 }
 
 function text(value: unknown): string | null {
@@ -165,8 +201,23 @@ function grade(value: unknown): ListingGrade | null {
   return (LISTING_GRADES as readonly unknown[]).includes(value) ? (value as ListingGrade) : null;
 }
 
+function offerView(dto: AdminCounterOfferDto | null | undefined): ListingOfferView | null {
+  if (dto === null || dto === undefined) return null;
+  if (dto.offeredBy !== 'ADMIN' && dto.offeredBy !== 'FARMER') return null;
+  return {
+    id: dto.id,
+    round: typeof dto.round === 'number' && Number.isInteger(dto.round) ? dto.round : null,
+    offeredBy: dto.offeredBy,
+    price: money(dto.pricePerKg),
+    quantityKg: text(dto.quantityKg),
+    expiresAt: text(dto.expiresAt),
+  };
+}
+
 export function toListingQueueRow(dto: AdminListingDto): ListingQueueRow {
   return {
+    zoneId: text(dto.zoneId),
+    offer: offerView(dto.activeCounterOffer),
     id: dto.id,
     cropName: text(dto.cropName),
     quantityKg: text(dto.quantityKg),
@@ -196,6 +247,11 @@ export function listAdminListings(params: ListAdminListingsParams = {}, signal?:
     { status: params.status, cropId: params.cropId, zoneId: params.zoneId, cursor: params.cursor, limit: params.limit },
     signal,
   );
+}
+
+/** One listing (GET /admin/listings/{id}, listing.queue.view_pending). 404 when it is outside the caller's zones. */
+export function getAdminListing(listingId: string, signal?: AbortSignal): Promise<AdminListingDto> {
+  return adminGet<AdminListingDto>(`/admin/listings/${encodeURIComponent(listingId)}`, undefined, signal);
 }
 
 function listingPath(listingId: string, verb: string): string {

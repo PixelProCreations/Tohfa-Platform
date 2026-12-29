@@ -36,6 +36,7 @@ import { t } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import { formatPaise, parseRupeesToPaise, rupeesNumberToPaise } from '../../money/paise';
 import { moneyText } from '../dashboard/saOverviewFormat';
+import { useFlowBack } from '../warehouse/useFlowBack';
 
 /** docs/rbac.json code of POST /admin/wallets/{customerId}/deduct. */
 const WALLET_DEDUCT_CODE = 'wallet.manual_credit_debit';
@@ -130,6 +131,13 @@ export function WalletDeductionFlow({
   const [submitError, setSubmitError] = useState<unknown>(null);
 
   const idempotency = useIdempotencyKey();
+
+  // Android Back goes one step back, as the arrows do; the first step falls through to the host.
+  useFlowBack(() => {
+    if (step === 'amount') return false;
+    setStep(step === 'confirm' ? 'fiscal_tag' : 'amount');
+    return true;
+  });
 
   const customerId = customer?.id !== undefined && UUID_RE.test(customer.id) ? customer.id : undefined;
   const customerName = customer?.name ?? ADMIN_NO_VALUE;

@@ -55,6 +55,22 @@ export interface DomainEvents {
     shortfallKg: string;
     reasonCode: string;
   };
+  /** BR-335: both sides agreed. Never the delivery token: the farmer opens the listing to read it. */
+  'listing.offer_accepted': { userId: string; listingId: string; produceName: string };
+  'listing.token_expiring': { userId: string; listingId: string; produceName: string };
+  'listing.token_expired': { userId: string; listingId: string; produceName: string };
+  /** BR-335: the quality result; kg strings with 3 decimals, and the reason CODE only. */
+  'listing.quality_passed': { userId: string; listingId: string; produceName: string; passedKg: string };
+  'listing.quality_rejected': {
+    userId: string;
+    listingId: string;
+    produceName: string;
+    passedKg: string;
+    rejectedKg: string;
+    reasonCode: string;
+  };
+  /** BR-335.13: no price was agreed after the quality check, so the goods go back; the reason CODE only. */
+  'listing.goods_returned': { userId: string; listingId: string; produceName: string; reasonCode: string };
   'payout.released': {
     userId: string;
     payoutId: string;

@@ -9,6 +9,7 @@
  *                                   -> Search & Filters (Main: warehouse + result)
  *             -> Quality Issues     -> wizard (resume QC)
  *             -> Start Receiving    -> Incoming Shipments (pick the order to receive)
+ *             -> Enter Token        -> wizard (an accepted offer with no order yet, BR-335)
  *             -> Receiving Activity -> Receiving History Detail       (Main, design M2-01)
  *             -> Pending Queue      -> Shipment Detail                (Main, design M2-01)
  *   Shipment Detail -> Shipment Product / Shipment Timeline           (design M2-04 sub-views)
@@ -74,20 +75,24 @@ import { PendingQueueScreen, ReceivingActivityScreen } from './ReceivingActivity
 import { IncomingShipmentsScreen } from './IncomingShipmentsScreen';
 import {
   HISTORY_FILTER_STATUS,
+  deliveryShipmentOf,
   isMainScope,
   offersReceivingFilters,
   receivingFilterParams,
   receivingWarehouseFilter,
+  resumedDeliveryOf,
   warehouseNameFor,
   type WarehouseNaming,
 } from './mappers';
 import { QualityIssuesScreen } from './QualityIssuesScreen';
 import { ReceivingDashboardScreen } from './ReceivingDashboardScreen';
 import { ReceivingHistoryDetailScreen } from './ReceivingHistoryDetailScreen';
+import { RefusedPriceCard } from './RefusedPriceCard';
 import { ReceivingHistoryScreen } from './ReceivingHistoryScreen';
 import { RECEIVING_CODES } from './ReceivingParts';
 import { ReceivingSearchFiltersScreen } from './ReceivingSearchFiltersScreen';
 import { ShipmentDetailScreen } from './ShipmentDetailScreen';
+import { TokenEntryScreen } from './TokenEntryScreen';
 import type {
   HistoryFilter,
   IncomingShipment,
@@ -101,11 +106,13 @@ import type {
   ShipmentTypeFilter,
   WarehouseScope,
   WarehouseTab,
+  WizardShipmentData,
 } from './types';
 import {
   useCloseShortPurchaseOrder,
   usePurchaseOrder,
   useReceipt,
+  useRefusedPriceChoice,
   useReceiptHistory,
   useReceiptBatch,
   useReceivingDashboard,
@@ -113,7 +120,7 @@ import {
   useShipmentList,
   useStorageLocations,
 } from './useReceivingData';
-import type { GoodsReceiptDto } from '../../../api/receiving';
+import { lookupDeliveryToken, type GoodsReceiptDto } from '../../../api/receiving';
 
 interface ReceivingStackEntry {
   screen: ReceivingRoute;
@@ -156,7 +163,7 @@ export function receivingRouteFor(subView: string | undefined): ReceivingStackEn
 
 /** True when `can` allows opening `route` (only the wizard and transfer receiving routes are gated here). */
 export function canOpenReceivingRoute(route: ReceivingRoute, can: PermissionCheck): boolean {
-  if (route === 'Wizard' || route === 'StorageAssignment') return can(RECEIVING_CODES.receiptRecord);
+  if (route === 'Wizard' || route === 'StorageAssignment' || route === 'TokenEntry') return can(RECEIVING_CODES.receiptRecord);
   if (route === 'TransferInspection') return canOpenTransferInspection(can);
   return true;
 }
@@ -302,7 +309,10 @@ export function ReceivingFlow({
       : undefined;
   const openWizard = (wizardStep: ReceivingWizardStep, purchaseOrderId: string) =>
     navigate('Wizard', { wizardStep, shipmentId: purchaseOrderId });
-  const openIssue = (issue: QualityIssue) => openWizard('quality_check', issue.purchaseOrderId);
+  /** Resume a pending quality check: on its order, or on the receipt itself while there is no order (BR-335). */
+  const resumeCheck = (receiptId: string, purchaseOrderId: string | null) =>
+    purchaseOrderId === null ? navigate('Wizard', { wizardStep: 'quality_check', receiptId }) : openWizard('quality_check', purchaseOrderId);
+  const openIssue = (issue: QualityIssue) => resumeCheck(issue.id, issue.purchaseOrderId);
   const openShipment = (purchaseOrderId: string) => navigate('ShipmentDetail', { shipmentId: purchaseOrderId });
   const startReceiving = (s: IncomingShipment, resume: boolean) =>
     openWizard(resume ? 'quality_check' : 'start_receiving', s.purchaseOrderId);
@@ -398,7 +408,7 @@ export function ReceivingFlow({
           onNavigateTimeline={() => navigate('ReceiptActivity', { receiptId: params.receiptId })}
           onNavigateShipment={openShipment}
           onNavigateBatch={onViewBatch}
-          onTakeAction={(purchaseOrderId) => openWizard('quality_check', purchaseOrderId)}
+          onTakeAction={resumeCheck}
         />
       );
     case 'QualityIssues':
@@ -406,24 +416,46 @@ export function ReceivingFlow({
         // The dashboard's warehouse pick carries over, so the list matches its Awaiting QC tile.
         <QualityIssuesRoute {...common} {...listLive} onSelectIssue={openIssue} onOpenOperationalIssues={onOpenOperationalIssues} />
       );
-    case 'Wizard':
+    case 'TokenEntry':
+      return (
+        <TokenEntryScreen
+          {...common}
+          warehouseId={listWarehouseId}
+          warehouseOptions={mainView ? warehouseList.options : undefined}
+          lookup={lookupDeliveryToken}
+          onFound={(offer, token) =>
+            // Replaces this screen: back from the wizard must not land on a used token.
+            setStack((prev) => [
+              ...prev.slice(0, -1),
+              { screen: 'Wizard', params: { wizardStep: 'start_receiving', delivery: deliveryShipmentOf(offer, token) } },
+            ])
+          }
+        />
+      );
+    case 'Wizard': {
+      const wizard = {
+        ...common,
+        ...live,
+        initialStep: params.wizardStep ?? 'start_receiving',
+        receiverName,
+        onFinish: () => backTo(finishTo),
+        onBackToShipments: () => backTo('Shipments'),
+        onViewBatch,
+        onViewReceipt: (receiptId: string) => navigate('HistoryDetail', { receiptId }),
+        onViewHistory: () => navigate('History'),
+      };
+      if (params.delivery !== undefined) {
+        return <WizardHost {...wizard} key={params.delivery.code} shipment={params.delivery} pendingReceipt={undefined} />;
+      }
+      if (params.receiptId !== undefined) {
+        return <ReceiptWizardRoute {...wizard} key={params.receiptId} receiptId={params.receiptId} />;
+      }
       return params.shipmentId === undefined ? (
         <ShipmentsRoute {...common} {...live} onSelectShipment={openShipment} onStartReceiving={startReceiving} onSelectTransfer={openTransfer} />
       ) : (
-        <WizardRoute
-          {...common}
-          {...live}
-          key={params.shipmentId}
-          purchaseOrderId={params.shipmentId}
-          initialStep={params.wizardStep ?? 'start_receiving'}
-          receiverName={receiverName}
-          onFinish={() => backTo(finishTo)}
-          onBackToShipments={() => backTo('Shipments')}
-          onViewBatch={onViewBatch}
-          onViewReceipt={(receiptId) => navigate('HistoryDetail', { receiptId })}
-          onViewHistory={() => navigate('History')}
-        />
+        <WizardRoute {...wizard} key={params.shipmentId} purchaseOrderId={params.shipmentId} />
       );
+    }
     case 'TransferInspection':
       return (
         <TransferReceivingInspectionScreen {...common} transferId={params.transferId} onCompleteTransfer={() => back()} />
@@ -447,6 +479,7 @@ export function ReceivingFlow({
           onSelectIssue={openIssue}
           onSelectRecord={(receiptId) => navigate('HistoryDetail', { receiptId })}
           onStartReceiving={() => navigate('Shipments', { statusTab: 'All', ...picked })}
+          onEnterToken={() => navigate('TokenEntry', picked)}
           onOpenActivity={mainView ? () => navigate('ReceivingActivity', picked) : undefined}
           onOpenPendingQueue={mainView ? () => navigate('PendingQueue', picked) : undefined}
           onOpenTransferReceiving={transferReceiving}
@@ -603,12 +636,14 @@ function HistoryDetailRoute({
   onNavigateTimeline: () => void;
   onNavigateShipment: (purchaseOrderId: string) => void;
   onNavigateBatch?: ((batchId: string) => void) | undefined;
-  onTakeAction: (purchaseOrderId: string) => void;
+  onTakeAction: (receiptId: string, purchaseOrderId: string | null) => void;
 }) {
   const live = useReceipt(warehouseId, receiptId, naming);
   const rec = live.record;
+  const orderId = rec?.purchaseOrderId ?? null;
   // BR-106: the assigned grade is the batch's; GET /admin/batches/{id} needs inventory.batch.view.
   const batch = useReceiptBatch(warehouseId, rec?.batchId, props.can(RECEIVING_CODES.batchView));
+  const choices = useRefusedPriceChoice(receiptId, live.refresh);
   return (
     <ReceivingHistoryDetailScreen
       {...props}
@@ -619,9 +654,14 @@ function HistoryDetailRoute({
       onRetry={live.refresh}
       onRefresh={live.refresh}
       isRefreshing={live.isRefreshing}
-      onNavigateShipment={rec === undefined ? undefined : () => onNavigateShipment(rec.purchaseOrderId)}
+      onNavigateShipment={orderId === null ? undefined : () => onNavigateShipment(orderId)}
       onNavigateBatch={onNavigateBatch}
-      onTakeAction={rec === undefined ? undefined : () => onTakeAction(rec.purchaseOrderId)}
+      onTakeAction={rec === undefined ? undefined : () => onTakeAction(rec.id, rec.purchaseOrderId)}
+      priceChoice={
+        rec === undefined ? null : (
+          <RefusedPriceCard can={props.can} decision={live.receipt?.priceDecision ?? null} acceptedGrams={rec.acceptedGrams} {...choices} />
+        )
+      }
     />
   );
 }
@@ -677,13 +717,7 @@ function QualityIssuesRoute({
   );
 }
 
-function WizardRoute({
-  warehouseId,
-  naming,
-  purchaseOrderId,
-  ...props
-}: RouteBase & {
-  purchaseOrderId: string;
+interface WizardRouteProps extends RouteBase {
   initialStep: ReceivingWizardStep;
   receiverName?: string | undefined;
   onFinish: () => void;
@@ -691,9 +725,11 @@ function WizardRoute({
   onViewBatch?: ((batchId: string) => void) | undefined;
   onViewReceipt: (receiptId: string) => void;
   onViewHistory: () => void;
-}) {
-  const order = usePurchaseOrder(warehouseId, purchaseOrderId, naming);
-  const writes = useReceivingWrites();
+}
+
+/** The wizard on one purchase order. */
+function WizardRoute({ purchaseOrderId, ...props }: WizardRouteProps & { purchaseOrderId: string }) {
+  const order = usePurchaseOrder(props.warehouseId, purchaseOrderId, props.naming);
   // The order as it was when the wizard opened. A submit refetches the order
   // (its new receipt then shows as pending); the wizard must keep its own state
   // rather than remount on that, so the first loaded order is kept.
@@ -701,8 +737,6 @@ function WizardRoute({
   if (opened.current === null && order.shipment !== undefined) {
     opened.current = { shipment: order.shipment, pendingReceipt: order.pendingReceipt };
   }
-  const locations = useStorageLocations(warehouseId ?? opened.current?.shipment.warehouseId);
-
   if (opened.current === null) {
     return (
       <View style={styles.screen}>
@@ -710,7 +744,35 @@ function WizardRoute({
       </View>
     );
   }
-  const { shipment, pendingReceipt } = opened.current;
+  return <WizardHost {...props} shipment={opened.current.shipment} pendingReceipt={opened.current.pendingReceipt} />;
+}
+
+/** BR-335: the wizard on a recorded token delivery that has no order yet. */
+function ReceiptWizardRoute({ receiptId, ...props }: WizardRouteProps & { receiptId: string }) {
+  const live = useReceipt(props.warehouseId, receiptId, props.naming);
+  // Kept as first loaded, for the same reason as in WizardRoute.
+  const opened = useRef<GoodsReceiptDto | null>(null);
+  if (opened.current === null && live.receipt !== undefined) opened.current = live.receipt;
+  const receipt = opened.current;
+  if (receipt === null) {
+    return (
+      <View style={styles.screen}>
+        {live.isLoading ? <AdminLoadingState /> : <AdminErrorState error={live.error} onRetry={live.refresh} />}
+      </View>
+    );
+  }
+  return <WizardHost {...props} shipment={resumedDeliveryOf(receipt, props.naming)} pendingReceipt={receipt} />;
+}
+
+function WizardHost({
+  warehouseId,
+  naming,
+  shipment,
+  pendingReceipt,
+  ...props
+}: WizardRouteProps & { shipment: WizardShipmentData; pendingReceipt: GoodsReceiptDto | undefined }) {
+  const writes = useReceivingWrites();
+  const locations = useStorageLocations(warehouseId ?? shipment.warehouseId);
   // The order is kept as first loaded, but the Main warehouse list may load
   // after it: name the destination now rather than from the frozen copy.
   const to = warehouseNameFor(shipment.warehouseId, naming) ?? shipment.to;

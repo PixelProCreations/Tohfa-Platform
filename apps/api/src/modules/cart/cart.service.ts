@@ -238,12 +238,12 @@ export function createCartService(opts: {
         });
       }
 
-      const grams = requirePositiveGrams(input.qtyKg);
+      const addedGrams = requirePositiveGrams(input.qtyKg);
 
       const grade: ProduceGrade = input.grade ?? 'GRADE_1';
 
       return await withTransaction(async (tx) => {
-        let cart = await repo.findActiveCart(tx, actor.customerId!);
+        let cart = await repo.findActiveCart(tx, actor.customerId!, { lock: true });
         if (!cart) {
           cart = await repo.createActiveCart(tx, actor.customerId!);
         }
@@ -257,19 +257,41 @@ export function createCartService(opts: {
         // A cart is pinned to one warehouse only while it holds a line (BR-22). An emptied cart keeps
         // its old warehouse_id, and honouring that would refuse stock that sits in another warehouse
         // ("sold out") for a customer whose cart is empty.
-        const heldItems = input.warehouseId === undefined || input.warehouseId === null ? await repo.getCartItems(tx, cart.id) : [];
+        const heldItems = await repo.getCartItems(tx, cart.id);
         const targetWarehouseId = input.warehouseId ?? (heldItems.length > 0 ? cart.warehouse_id : null);
         if (targetWarehouseId !== null && repo.isWarehouseMarketOpen) {
           const open = await repo.isWarehouseMarketOpen(tx, targetWarehouseId);
           if (!open) throw marketClosedError(targetWarehouseId);
         }
 
-        const allocation = await repo.findAndLockOnlineAllocation(tx, {
-          cropId: input.productId,
-          grade,
-          warehouseId: targetWarehouseId,
-          requiredQty: input.qtyKg,
-        });
+        const find = (requiredQty: string) =>
+          repo.findAndLockOnlineAllocation(tx, {
+            cropId: input.productId,
+            grade,
+            warehouseId: targetWarehouseId,
+            requiredQty,
+          });
+        // What this request reserves: the added quantity, or the whole line when the line moves.
+        let grams = addedGrams;
+        let qtyKg = input.qtyKg;
+        let allocation = await find(qtyKg);
+
+        // A line has ONE allocation. When the stock found is not the line's own (its batch expired,
+        // BR-337, or another batch now has more), the line's hold moves with it: the old hold is given
+        // back and the whole quantity is reserved here. Otherwise the old hold would stay behind for
+        // ever and checkout would take more from this batch than was reserved on it.
+        const heldLine = heldItems.find((it) => it.productId === input.productId && it.grade === grade);
+        const moves =
+          allocation !== null &&
+          heldLine !== undefined &&
+          heldLine.allocationId !== null &&
+          heldLine.allocationId !== allocation.id;
+        if (moves) {
+          await repo.releaseAllocation(tx, heldLine.allocationId!, heldLine.qtyKg);
+          grams = stockGrams(heldLine.qtyKg) + addedGrams;
+          qtyKg = gramsToKg(grams);
+          allocation = await find(qtyKg);
+        }
 
         if (!allocation) {
           const breakdown = await repo.getAvailableStockBreakdown(tx, {
@@ -291,7 +313,7 @@ export function createCartService(opts: {
           if (stockGrams(breakdown.onlineAllocationAvailable) < grams) {
             throw new AppError('INSUFFICIENT_ALLOCATION', {
               status: 409,
-              detail: `Requested ${input.qtyKg} kg exceeds remaining online allocation of ${breakdown.onlineAllocationAvailable} kg (BR-12c).`,
+              detail: `Requested ${qtyKg} kg exceeds remaining online allocation of ${breakdown.onlineAllocationAvailable} kg (BR-12c).`,
             });
           }
 
@@ -302,7 +324,7 @@ export function createCartService(opts: {
         }
 
         try {
-          await repo.reserveAllocation(tx, allocation.id, input.qtyKg);
+          await repo.reserveAllocation(tx, allocation.id, qtyKg);
         } catch (err: unknown) {
           const pgErr = err as { code?: string };
           if (pgErr.code === '23514') {
@@ -317,15 +339,19 @@ export function createCartService(opts: {
         const lockHours = await repo.getCartLockHours(tx);
         const reservedUntil = new Date(Date.now() + lockHours * 3600 * 1000);
 
-        await upsertLine(tx, {
-          cartId: cart.id,
-          cropId: input.productId,
-          grade,
-          qtyKg: input.qtyKg,
-          unitPrice: priceInfo.price,
-          allocationId: allocation.id,
-          reservedUntil,
-        });
+        await upsertLine(
+          tx,
+          {
+            cartId: cart.id,
+            cropId: input.productId,
+            grade,
+            qtyKg,
+            unitPrice: priceInfo.price,
+            allocationId: allocation.id,
+            reservedUntil,
+          },
+          moves ? 'set' : 'add',
+        );
 
         const updatedCart = await repo.updateCartLockAndSubtotal(
           tx,
@@ -348,7 +374,7 @@ export function createCartService(opts: {
       }
 
       return await withTransaction(async (tx) => {
-        let cart = await repo.findActiveCart(tx, actor.customerId!);
+        let cart = await repo.findActiveCart(tx, actor.customerId!, { lock: true });
         if (!cart) {
           cart = await repo.createActiveCart(tx, actor.customerId!, input.warehouseId ?? null);
         } else {
@@ -449,7 +475,7 @@ export function createCartService(opts: {
       }
 
       await withTransaction(async (tx) => {
-        const cart = await repo.findActiveCart(tx, actor.customerId!);
+        const cart = await repo.findActiveCart(tx, actor.customerId!, { lock: true });
         if (cart) {
           await repo.clearCart(tx, cart.id);
         }

@@ -24,6 +24,8 @@ vi.mock('react-native', () => ({
   Text: 'Text',
   TouchableOpacity: 'TouchableOpacity',
   View: 'View',
+  // Read at import time by the livestock calendar the advances sheet reuses.
+  Platform: { OS: 'android', select: (o: Record<string, unknown>) => o['android'] ?? o['default'] },
 }));
 
 vi.mock('react-native-svg', () => ({

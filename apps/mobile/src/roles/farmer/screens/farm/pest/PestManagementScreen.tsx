@@ -20,13 +20,17 @@ import { useReportForm } from './pestManagement/useReportForm';
 
 export interface PestManagementScreenProps {
   /**
-   * Threaded down like SoilManagementScreen's farmId when a caller already has
-   * one; resolved locally (first farm, via `getFarms()`) when this screen is the
-   * root of the pest subtree -- App.tsx's `navigate('PestManagement')` passes no
-   * farmId today, the same situation SoilManagementScreen resolves for its own
-   * subtree on mount.
+   * The farm to open on, when the route carries one (the farmer's own earlier
+   * choice, echoed back by `onFarmChange`). Farm Management and Input Management
+   * open the hub with none; it then opens on the primary farm, else the first --
+   * the soil hub's rule (soil/soilFarmChoice.ts), never a blind farms[0].
    */
   farmId?: string | undefined;
+  /**
+   * The farmer switched farm on the hub (only offered with 2+ farms). The route
+   * keeps it in this screen's params so Back from a sub-screen returns to it.
+   */
+  onFarmChange?: ((farmId: string) => void) | undefined;
   onBack?: () => void;
   onNavigateToSchedule?: ((farmId: string) => void) | undefined;
   onNavigateToPestLibrary?: ((farmId: string) => void) | undefined;
@@ -42,6 +46,7 @@ type PestView = 'hub' | 'log' | 'detail' | 'library' | 'schedule' | 'weatherRisk
 
 export function PestManagementScreen({
   farmId,
+  onFarmChange,
   onBack,
   onNavigateToSchedule,
   onNavigateToPestLibrary,
@@ -62,15 +67,23 @@ export function PestManagementScreen({
   };
 
   const data = usePestDetections(farmId, currentView === 'detail');
-  const { resolvedFarmId, plotId, selectedDetection, applyDetectionUpdate } = data;
+  const { resolvedFarmId, selectedDetection, applyDetectionUpdate } = data;
+
+  const handleSelectFarm = (nextFarmId: string) => {
+    if (data.selectFarm(nextFarmId)) onFarmChange?.(nextFarmId);
+  };
 
   const reportForm = useReportForm({
-    resolvedFarmId,
-    plotId,
-    setResolvedFarmId: data.setResolvedFarmId,
-    setPlotId: data.setPlotId,
-    onCreated: (created) => {
-      data.setDetections((prev) => [created, ...prev]);
+    farmId: resolvedFarmId,
+    farmPlotIds: data.farmPlotIds,
+    onCreated: (created, savedFarmId) => {
+      if (savedFarmId === resolvedFarmId) {
+        data.setDetections((prev) => [created, ...prev]);
+      } else {
+        // Saved on a crop on another farm: the log follows it to that farm (its
+        // detections, including this one, are reloaded from the server).
+        handleSelectFarm(savedFarmId);
+      }
       data.setSelectedDetection(created);
       setCurrentView('log');
     },
@@ -135,6 +148,9 @@ export function PestManagementScreen({
       {currentView === 'hub' && (
         <PestHubView
           onBack={onBack}
+          farms={data.farms}
+          currentFarm={data.currentFarm}
+          onSelectFarm={handleSelectFarm}
           contextError={data.contextError}
           contextLoading={data.contextLoading}
           activeCount={data.activeCount}
@@ -159,7 +175,7 @@ export function PestManagementScreen({
           detectionsLoading={data.detectionsLoading}
           detectionsError={data.detectionsError}
           filteredDetections={data.filteredDetections}
-          plotName={data.plotName}
+          plotNames={data.plotNames}
           onBack={() => setCurrentView('hub')}
           onSelect={(item) => {
             data.setSelectedDetection(item);
@@ -172,7 +188,7 @@ export function PestManagementScreen({
       {currentView === 'detail' && selectedDetection && (
         <DetectionDetailView
           detection={selectedDetection}
-          plotName={data.plotName}
+          plotName={data.plotNames[selectedDetection.plotId] ?? ''}
           referenceTreatments={data.referenceTreatments}
           detailTreatmentHistory={data.detailTreatmentHistory}
           detailLoading={data.detailLoading}
@@ -191,11 +207,7 @@ export function PestManagementScreen({
       )}
 
       {currentView === 'schedule' && (
-        <TreatmentScheduleScreen
-          farmId={resolvedFarmId || undefined}
-          plotId={plotId || undefined}
-          onBack={() => setCurrentView('hub')}
-        />
+        <TreatmentScheduleScreen farmId={resolvedFarmId || undefined} onBack={() => setCurrentView('hub')} />
       )}
 
       {currentView === 'weatherRisk' && (

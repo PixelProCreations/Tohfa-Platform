@@ -6,8 +6,10 @@
  *
  * Each action button is drawn only with its own code (`access`), and the row
  * is hidden for a BR-29 routed-away listing (the design's isOwnListing).
- * Approve is drawn but disabled when the host gave no destination warehouse
- * (the spec requires one and the design has no picker).
+ * Approve is drawn but disabled while no destination is known (a picker
+ * caller that has not chosen). A countered listing also shows whose turn it
+ * is and the live offer; a listing no longer pending or countered has no
+ * actions.
  */
 import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
@@ -16,8 +18,9 @@ import type { ListingQueueRow } from '../../api/listings';
 import { compareToCeiling } from '../../api/pricingMappers';
 import { t } from '../../i18n';
 import { adminColors } from '../../theme';
-import { formatPerKg, formatQuantityKg, type ListingAccess } from './listingsLogic';
-import { gradeLabel } from './listingsLabels';
+import { formatAdminDay, formatAdminTime } from '../../utils/datetime';
+import { formatPerKg, formatQuantityKg, isActionable, offerTurn, type ListingAccess } from './listingsLogic';
+import { gradeLabel, turnLabel } from './listingsLabels';
 import { styles } from './listingsStyles';
 
 export interface ListingQueueCardProps {
@@ -28,16 +31,39 @@ export interface ListingQueueCardProps {
   onApprove: (row: ListingQueueRow) => void;
   onCounter: (row: ListingQueueRow) => void;
   onReject: (row: ListingQueueRow) => void;
+  /** Read-only destination line (BR-332, an approver who does not choose the warehouse); omitted otherwise. */
+  destination?: React.ReactNode;
 }
 
-export function ListingQueueCard({ row, access, canApprove, busy, onApprove, onCounter, onReject }: ListingQueueCardProps) {
+/** The live counter-offer: whose turn it is, the offered price and quantity, and when it expires. */
+function OfferLines({ row }: { row: ListingQueueRow }) {
+  const turn = offerTurn(row);
+  const offer = row.offer;
+  if (turn === null || offer === null || offer === undefined) return null;
+  const dash = t('listingsAdmin.noValue');
+  const day = offer.expiresAt === null ? '' : formatAdminDay(offer.expiresAt);
+  return (
+    <>
+      <Text style={styles.offerTurn}>{turnLabel(turn)}</Text>
+      <Text style={styles.farmerInfo}>
+        {t('listingsAdmin.offer.terms', { price: formatPerKg(offer.price) ?? dash, qty: formatQuantityKg(offer.quantityKg) ?? dash })}
+      </Text>
+      {offer.expiresAt === null || day === '' ? null : (
+        <Text style={styles.farmerInfo}>{t('listingsAdmin.offer.expires', { day, time: formatAdminTime(offer.expiresAt) })}</Text>
+      )}
+    </>
+  );
+}
+
+export function ListingQueueCard({ row, access, canApprove, busy, onApprove, onCounter, onReject, destination }: ListingQueueCardProps) {
   const dash = t('listingsAdmin.noValue');
   const price = formatPerKg(row.askingPrice);
   const ceiling = formatPerKg(row.ceilingPrice);
   // Compared in integer paise by the shared mapper (root CLAUDE.md 2.2); null
   // when either amount is unknown, and then nothing is claimed either way.
   const aboveCeiling = compareToCeiling(row.askingPrice, row.ceilingPrice)?.position === 'above';
-  const showActions = !row.routedAway && (access.approve || access.counter || access.reject);
+  // A listing already decided (e.g. re-read after an approve) has nothing left to act on.
+  const showActions = !row.routedAway && isActionable(row) && (access.approve || access.counter || access.reject);
   const approveDisabled = busy || !canApprove;
 
   return (
@@ -68,6 +94,8 @@ export function ListingQueueCard({ row, access, canApprove, busy, onApprove, onC
         <Text style={styles.farmerInfo}>
           {t('listingsAdmin.card.farmer', { name: row.farmerName ?? dash, code: row.farmerCode ?? dash })}
         </Text>
+        <OfferLines row={row} />
+        {destination ?? null}
 
         <View style={styles.gradeBadgeRow}>
           <View style={[styles.gradeBadge, row.grade === 'GRADE_2' && styles.gradeBadge2]}>

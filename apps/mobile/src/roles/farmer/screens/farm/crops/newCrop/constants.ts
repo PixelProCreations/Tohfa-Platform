@@ -18,6 +18,23 @@ export const GRADE_TO_API: Record<UiGrade, ExpectedGrade> = {
   'Grade C': 'GRADE_C',
 };
 
+export const GRADE_FROM_API: Record<ExpectedGrade, UiGrade> = {
+  GRADE_A: 'Grade A',
+  GRADE_B: 'Grade B',
+  GRADE_C: 'Grade C',
+};
+
+/**
+ * A server calendar day ("2026-11-01", or a timestamp starting with one) as this
+ * screen's display string, or '' when there is none. Read as a LOCAL date from
+ * its digits, so a timezone never moves it to the day before.
+ */
+export function isoToDisplayDate(iso: string | null): string {
+  const match = iso ? /^(\d{4})-(\d{2})-(\d{2})/.exec(iso) : null;
+  if (!match) return '';
+  return formatDisplayDate(new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+}
+
 /** Fallback display date when a stored display string cannot be parsed. */
 const FALLBACK_YEAR = 2026;
 const FALLBACK_MONTH_INDEX = 5;

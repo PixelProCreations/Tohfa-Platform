@@ -23,37 +23,27 @@ import { PurchaseOrderDetailScreen } from './PurchaseOrderDetailScreen';
 import { PurchaseOrderReceiptScreen } from './PurchaseOrderReceiptScreen';
 import { PurchaseOrderPayoutScreen } from './PurchaseOrderPayoutScreen';
 import type { Can } from '../../permissions/can';
-import { SalesOrderDetailScreen, type SalesOrderRecord } from './SalesOrderDetailScreen';
+import { SalesOrderDetailScreen } from './SalesOrderDetailScreen';
 import { SalesInvoiceScreen } from './SalesInvoiceScreen';
-import { t } from '../../i18n';
+import { t, type TranslationKey } from '../../i18n';
+import { formatAdminDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { usePurchaseOrderList } from '../../api/purchaseOrdersHooks';
 import {
   formatMoneyOrDash,
   formatPricePerKgOrDash,
   formatQtyOrDash,
+  statusLabel,
 } from '../purchase-orders/purchaseOrdersLogic';
 import { useAdminQuery } from '../../api/hooks';
-import { listAdminOrders, type OrderSummaryDto } from '../../api/orders';
-
-export interface InvoiceDetailData {
-  id: string;
-  invoiceNumber: string;
-  status: 'Issued' | 'Draft' | 'Cancelled';
-  dateStr: string;
-  soNumber: string;
-  recipient: string;
-  billingAddress: string;
-  gstin: string;
-  itemName: string;
-  itemGrade: string;
-  itemRate: string;
-  itemTotal: string;
-  taxableAmount: string;
-  taxText: string;
-  finalAmountText: string;
-  historyEvents: { date: string; title: string }[];
-}
+import { listAdminOrders, type OrderSummaryDto, type SalesChannel } from '../../api/orders';
+import type { PurchaseOrderStatus } from '../../api/purchaseOrders';
+import { adminKeys } from '../../api/queryKeys';
+import { listAllWarehouses } from '../../api/warehouseList';
+import { istToday, shiftMonth } from '../audits/AuditManagementFormat';
+import { PAYMENT_STATUS_LABEL, toOrderListRow } from '../warehouse/orders/mappers';
+import type { OrderListRow } from '../warehouse/orders/types';
+import { useStepBack } from '../warehouse/useFlowBack';
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
 
@@ -158,42 +148,124 @@ function getFirstDayOfWeek(year: number, month: number) {
   return new Date(year, month, 1).getDay();
 }
 
-// ─── Data Types ──────────────────────────────────────────────────────────────
+// ─── Filter values ───────────────────────────────────────────────────────────
 
-import type { PurchaseOrderRecord } from '../warehouse/sales-direct/types';
+const ALL = 'All';
+const PO_STATUSES: readonly PurchaseOrderStatus[] = ['ISSUED', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CANCELLED'];
 
-// ─── Filter Options (Strictly matching user screenshots) ────────────────────
-
-const FARMER_OPTIONS = ['All', 'Direct', 'Online', 'HORECA', 'Option 5'];
-const PRODUCT_OPTIONS = ['All', 'Carrot', 'Beans', 'Cabbage', 'Tomato', 'Potato'];
-const WAREHOUSE_OPTIONS = ['Select...', 'Ooty', 'Coonoor', 'Kotagiri'];
-const PURCHASE_STATUS_OPTIONS = ['All', 'Purchase', 'Sales'];
-const RECEIPT_STATUS_OPTIONS = ['All', 'Purchase', 'Sales'];
-
-// ─── Sales Orders Data (11 orders matching user screenshots) ─────────────────
-
-const DEFAULT_EMPTY_SALES_ORDER: SalesOrderRecord = {
-  id: '',
-  soNumber: ADMIN_NO_VALUE,
-  customerName: ADMIN_NO_VALUE,
-  customerId: ADMIN_NO_VALUE,
-  channel: 'Online',
-  status: 'Pending',
-  itemCount: 0,
-  totalPrice: 0,
-  paymentStatus: ADMIN_NO_VALUE,
-  warehouse: ADMIN_NO_VALUE,
-  subMeta: ADMIN_NO_VALUE,
-  dateTime: ADMIN_NO_VALUE,
-  paymentRef: ADMIN_NO_VALUE,
-  itemName: ADMIN_NO_VALUE,
-  itemGrade: ADMIN_NO_VALUE,
-  itemQty: 0,
-  itemUnitPrice: 0,
-  fulfilledQty: 0,
-  remainingQty: 0,
-  fulfilmentStatus: ADMIN_NO_VALUE,
+type ReceiptState = 'none' | 'partial' | 'done' | 'cancelled';
+const RECEIPT_STATES: readonly ReceiptState[] = ['none', 'partial', 'done'];
+const RECEIPT_KEY: Record<Exclude<ReceiptState, 'cancelled'>, TranslationKey> = {
+  none: 'moduleWiring.orders.receipt.none',
+  partial: 'moduleWiring.orders.receipt.partial',
+  done: 'moduleWiring.orders.receipt.done',
 };
+
+/** How much of the order has arrived, read from its status. A cancelled order waits for nothing. */
+function receiptState(status: PurchaseOrderStatus): ReceiptState {
+  if (status === 'RECEIVED') return 'done';
+  if (status === 'PARTIALLY_RECEIVED') return 'partial';
+  return status === 'CANCELLED' ? 'cancelled' : 'none';
+}
+
+function receiptText(state: ReceiptState): string {
+  return state === 'cancelled' ? ADMIN_NO_VALUE : t(RECEIPT_KEY[state]);
+}
+
+interface PoFilters {
+  farmer: string;
+  product: string;
+  warehouse: string;
+  status: PurchaseOrderStatus | typeof ALL;
+  receipt: ReceiptState | typeof ALL;
+  /** YYYY-MM-DD, or null for any date. */
+  dateAfter: string | null;
+}
+const NO_FILTERS: PoFilters = { farmer: ALL, product: ALL, warehouse: ALL, status: ALL, receipt: ALL, dateAfter: null };
+
+const pad = (n: number): string => String(n).padStart(2, '0');
+const isoDay = (d: { year: number; month: number; day: number }): string => `${d.year}-${pad(d.month)}-${pad(d.day)}`;
+const shownDay = (iso: string | null): string =>
+  iso === null ? t('moduleWiring.orders.noDate') : iso.split('-').reverse().join('-');
+
+/** The distinct real values of one column, sorted. */
+function distinct(values: readonly (string | null | undefined)[]): string[] {
+  return [...new Set(values.filter((v): v is string => typeof v === 'string' && v !== ''))].sort((a, b) => a.localeCompare(b));
+}
+
+type PickerId = 'farmer' | 'product' | 'warehouse' | 'status' | 'receipt';
+interface FilterOption {
+  value: string;
+  label: string;
+}
+
+function FilterDropdown({
+  id,
+  label,
+  options,
+  value,
+  open,
+  zIndex,
+  onToggle,
+  onSelect,
+}: {
+  id: PickerId;
+  label: string;
+  options: readonly FilterOption[];
+  value: string;
+  open: boolean;
+  zIndex: number;
+  onToggle: () => void;
+  onSelect: (value: string) => void;
+}) {
+  const all: FilterOption[] = [{ value: ALL, label: t('moduleWiring.orders.all') }, ...options];
+  return (
+    <View style={[styles.fieldBlock, { zIndex: open ? zIndex * 10 : zIndex, elevation: open ? 20 : 0 }]}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <TouchableOpacity testID={`poFilter.${id}`} style={styles.dropdownSelectBox} onPress={onToggle} activeOpacity={0.75}>
+        <Text style={styles.dropdownValueText}>{all.find((o) => o.value === value)?.label ?? value}</Text>
+        <ChevronDownIcon size={18} />
+      </TouchableOpacity>
+      {open ? (
+        <View style={styles.dropdownFloatingMenu}>
+          {all.map((option) => {
+            const isSelected = option.value === value;
+            return (
+              <TouchableOpacity
+                key={option.value}
+                testID={`poFilter.option.${option.value}`}
+                style={[styles.dropdownMenuItem, isSelected && styles.dropdownMenuItemSelected]}
+                onPress={() => onSelect(option.value)}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.dropdownMenuItemText, isSelected && styles.dropdownMenuItemTextSelected]}>{option.label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const CHANNEL_LABEL: Record<SalesChannel, string> = { ONLINE: 'Online', MARKET: 'Market', B2B: 'B2B', HORECA: 'HORECA', DIRECT: 'Direct' };
+
+/** One sales card: the order list's own row (orders/mappers) plus the channel and payment words. */
+interface SalesRow extends OrderListRow {
+  channel: string;
+  paymentLabel: string;
+  placedDay: string;
+}
+
+function toSalesRow(dto: OrderSummaryDto, now: Date): SalesRow {
+  const paymentKey = dto.paymentStatus === undefined ? undefined : PAYMENT_STATUS_LABEL[dto.paymentStatus];
+  return {
+    ...toOrderListRow(dto, now),
+    channel: dto.channel === undefined ? ADMIN_NO_VALUE : CHANNEL_LABEL[dto.channel],
+    paymentLabel: t(paymentKey ?? 'moduleWiring.orders.noPayment'),
+    placedDay: formatAdminDay(dto.placedAt) || ADMIN_NO_VALUE,
+  };
+}
 
 export interface PurchaseSalesOrdersScreenProps {
   onBack: () => void;
@@ -208,221 +280,116 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
+  // `applied` drives the list; `draft` is what the open sheet shows until Apply.
+  const [applied, setApplied] = useState<PoFilters>(NO_FILTERS);
+  const [draft, setDraft] = useState<PoFilters>(NO_FILTERS);
+  const change = (patch: Partial<PoFilters>) => setDraft((d) => ({ ...d, ...patch }));
 
-  const poQuery = usePurchaseOrderList(undefined, {
+  // Warehouse, status and date are the server's own filters (BR-122); farmer and product narrow the rows it sent.
+  const poQuery = usePurchaseOrderList(applied.warehouse === ALL ? undefined : applied.warehouse, {
     q: searchQuery.trim() ? searchQuery.trim() : undefined,
+    status: applied.status === ALL ? undefined : applied.status,
+    from: applied.dateAfter ?? undefined,
   });
   const salesQuery = useAdminQuery(
     ['admin', 'orders', 'sales-orders-list'],
     (signal) => listAdminOrders({ limit: 50 }, signal)
   );
+  const warehousesQuery = useAdminQuery(
+    adminKeys.scoped('purchaseSales', undefined, { resource: 'warehouses' }),
+    (signal) => listAllWarehouses({}, signal),
+    { enabled: can?.('warehouse.all.view') === true },
+  );
+  const warehouseOptions = (warehousesQuery.data ?? []).map((w) => ({ value: w.id, label: w.name }));
 
   const purchaseOrdersList = useMemo(() => {
-    if (!poQuery.items || poQuery.items.length === 0) return [];
-    return poQuery.items.map((row) => ({
-      id: row.id,
-      poNumber: row.poNumber,
-      listingCode: ADMIN_NO_VALUE,
-      farmerName: row.farmerName ?? ADMIN_NO_VALUE,
-      produceName: row.cropName ?? ADMIN_NO_VALUE,
-      grade: row.grade ? row.grade.replace('_', ' ') : ADMIN_NO_VALUE,
-      quantity: formatQtyOrDash(row.quantityKg),
-      unitPriceText: formatPricePerKgOrDash(row.pricePerKg),
-      totalText: formatMoneyOrDash(row.totalAmount),
-      warehouse: ADMIN_NO_VALUE,
-      dateStr: row.issuedAt ? row.issuedAt.slice(0, 10) : (row.expectedDeliveryDate ?? ADMIN_NO_VALUE),
-      purchaseStatus: row.status === 'RECEIVED' ? 'Closed' : row.status === 'PARTIALLY_RECEIVED' ? 'Receipt in progress' : 'Open',
-      receiptStatus: row.status === 'RECEIVED' ? 'Completed' : row.status === 'PARTIALLY_RECEIVED' ? 'Partial' : 'Not received',
-    }));
-  }, [poQuery.items]);
-
-  const salesOrdersList: SalesOrderRecord[] = useMemo(() => {
-    const items = salesQuery.data?.items;
-    if (!items || items.length === 0) return [];
-    return items.map((item: OrderSummaryDto) => {
-      const channelMap: Record<string, 'Online' | 'Market' | 'B2B' | 'HORECA' | 'Direct'> = {
-        ONLINE: 'Online',
-        MARKET: 'Market',
-        B2B: 'B2B',
-        HORECA: 'HORECA',
-        DIRECT: 'Direct',
-      };
-      const statusMap: Record<string, 'In fulfilment' | 'Issue' | 'Completed' | 'Pending'> = {
-        CONFIRMED: 'In fulfilment',
-        PACKED: 'In fulfilment',
-        DISPATCHED: 'In fulfilment',
-        READY_FOR_PICKUP: 'In fulfilment',
-        DELIVERED: 'Completed',
-        PICKED_UP: 'Completed',
-        CANCELLED: 'Issue',
-      };
+    const names = new Map((warehousesQuery.data ?? []).map((w) => [w.id, w.name] as const));
+    return poQuery.items.map((row) => {
+      const receipt = receiptState(row.status);
       return {
-        id: item.id,
-        soNumber: item.orderNumber,
-        customerName: item.customerName ?? ADMIN_NO_VALUE,
-        customerId: ADMIN_NO_VALUE,
-        channel: channelMap[item.channel ?? ''] ?? 'Online',
-        status: statusMap[item.status] ?? 'Pending',
-        itemCount: item.itemCount ?? 0,
-        totalPrice: Number(item.totalAmount) || 0,
-        paymentStatus: item.paymentStatus
-          ? item.paymentStatus.charAt(0) + item.paymentStatus.slice(1).toLowerCase()
-          : ADMIN_NO_VALUE,
-        warehouse: ADMIN_NO_VALUE,
-        subMeta: item.fulfillmentType ?? ADMIN_NO_VALUE,
-        dateTime: item.deliveryDate ?? ADMIN_NO_VALUE,
-        paymentRef: ADMIN_NO_VALUE,
-        itemName: ADMIN_NO_VALUE,
-        itemGrade: ADMIN_NO_VALUE,
-        itemQty: item.itemCount ?? 0,
-        itemUnitPrice: 0,
-        fulfilledQty: 0,
-        remainingQty: 0,
-        fulfilmentStatus: item.status,
+        id: row.id,
+        poNumber: row.poNumber,
+        listingCode: ADMIN_NO_VALUE,
+        farmerName: row.farmerName ?? ADMIN_NO_VALUE,
+        produceName: row.cropName ?? ADMIN_NO_VALUE,
+        grade: row.grade ? row.grade.replace('_', ' ') : ADMIN_NO_VALUE,
+        quantity: formatQtyOrDash(row.quantityKg),
+        unitPriceText: formatPricePerKgOrDash(row.pricePerKg),
+        totalText: formatMoneyOrDash(row.totalAmount),
+        warehouse: names.get(row.warehouseId) ?? ADMIN_NO_VALUE,
+        dateStr: row.issuedAt ? formatAdminDay(row.issuedAt) || ADMIN_NO_VALUE : ADMIN_NO_VALUE,
+        status: row.status,
+        statusText: statusLabel(row.status),
+        receipt,
       };
     });
+  }, [poQuery.items, warehousesQuery.data]);
+  // Options come from the rows, so every choice exists. The chosen one stays listed.
+  const farmerOptions = distinct([...poQuery.items.map((r) => r.farmerName), draft.farmer === ALL ? null : draft.farmer]);
+  const productOptions = distinct([...poQuery.items.map((r) => r.cropName), draft.product === ALL ? null : draft.product]);
+
+  const salesOrdersList = useMemo(() => {
+    const now = new Date();
+    return (salesQuery.data?.items ?? []).map((dto) => toSalesRow(dto, now));
   }, [salesQuery.data?.items]);
 
   // Subscreen navigation: 'list' | 'detail' | 'receipt' | 'payout' | 'salesDetail' | 'invoiceDetail'
   const [currentScreen, setCurrentScreen] = useState<'list' | 'detail' | 'receipt' | 'payout' | 'salesDetail' | 'invoiceDetail'>('list');
   const [selectedOrderId, setSelectedOrderId] = useState('');
-  const [selectedSalesOrder, setSelectedSalesOrder] = useState<SalesOrderRecord>(DEFAULT_EMPTY_SALES_ORDER);
-  const [selectedInvoice, setSelectedInvoice] = useState<InvoiceDetailData | null>(null);
+  const [selectedSalesOrderId, setSelectedSalesOrderId] = useState<string | null>(null);
+  const [selectedInvoice, setSelectedInvoice] = useState<SalesRow | null>(null);
   const [selectedSalesChannel, setSelectedSalesChannel] = useState<'All' | 'Online' | 'Market' | 'B2B' | 'HORECA'>('All');
   const [receiptPreviousScreen, setReceiptPreviousScreen] = useState<'list' | 'detail'>('list');
 
-  // Search & Filter state
   const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
-
-  // Filter form values
-  const [selectedFarmer, setSelectedFarmer] = useState('All');
-  const [selectedProduct, setSelectedProduct] = useState('All');
-  const [selectedWarehouse, setSelectedWarehouse] = useState('Select...');
-  const [selectedDateAfter, setSelectedDateAfter] = useState('dd-mm-yyyy');
-  const [selectedPurchaseStatus, setSelectedPurchaseStatus] = useState('All');
-  const [selectedReceiptStatus, setSelectedReceiptStatus] = useState('All');
-
   // Active dropdown picker sheet inside modal
-  const [activePicker, setActivePicker] = useState<
-    'farmer' | 'product' | 'warehouse' | 'purchaseStatus' | 'receiptStatus' | null
-  >(null);
+  const [activePicker, setActivePicker] = useState<PickerId | null>(null);
 
-  // Calendar State
+  // Calendar state: opens on the chosen day, or today (IST).
   const [showCalendarModal, setShowCalendarModal] = useState(false);
-  const [calYear, setCalYear] = useState(2026);
-  const [calMonth, setCalMonth] = useState(8); // September (0-indexed)
-  const [tempSelectedDay, setTempSelectedDay] = useState(24);
+  const [calDay, setCalDay] = useState(() => istToday(new Date()));
+  const calYear = calDay.year;
+  const calMonth = calDay.month - 1; // 0-indexed for the date helpers
 
+  const openFilters = () => {
+    setDraft(applied);
+    setActivePicker(null);
+    setIsFilterModalOpen(true);
+  };
+  const openCalendar = () => {
+    const [year, month, day] = (draft.dateAfter ?? '').split('-').map(Number);
+    setCalDay(year && month && day ? { year, month, day } : istToday(new Date()));
+    setShowCalendarModal(true);
+  };
   const handleApplyDate = () => {
-    const d = String(tempSelectedDay).padStart(2, '0');
-    const m = String(calMonth + 1).padStart(2, '0');
-    setSelectedDateAfter(`${d}-${m}-${calYear}`);
+    change({ dateAfter: isoDay(calDay) });
     setShowCalendarModal(false);
   };
-
-  const handlePrevMonth = () => {
-    if (calMonth === 0) {
-      setCalMonth(11);
-      setCalYear((y) => y - 1);
-    } else {
-      setCalMonth((m) => m - 1);
-    }
-  };
-
-  const handleNextMonth = () => {
-    if (calMonth === 11) {
-      setCalMonth(0);
-      setCalYear((y) => y + 1);
-    } else {
-      setCalMonth((m) => m + 1);
-    }
-  };
-
-  // Applied filter state
-  const [appliedFilters, setAppliedFilters] = useState({
-    farmer: 'All',
-    product: 'All',
-    warehouse: 'Select...',
-    purchaseStatus: 'All',
-    receiptStatus: 'All',
-  });
+  // The day is kept, or pulled back to the last day of a shorter month.
+  const moveMonth = (delta: number) =>
+    setCalDay((d) => {
+      const target = shiftMonth(d, delta);
+      return { ...target, day: Math.min(d.day, getDaysInMonth(target.year, target.month - 1)) };
+    });
 
   const handleApplyFilters = () => {
-    setAppliedFilters({
-      farmer: selectedFarmer,
-      product: selectedProduct,
-      warehouse: selectedWarehouse,
-      purchaseStatus: selectedPurchaseStatus,
-      receiptStatus: selectedReceiptStatus,
-    });
+    setApplied(draft);
     setIsFilterModalOpen(false);
   };
-
   const handleResetFilters = () => {
-    setSelectedFarmer('All');
-    setSelectedProduct('All');
-    setSelectedWarehouse('Select...');
-    setSelectedDateAfter('dd-mm-yyyy');
-    setSelectedPurchaseStatus('All');
-    setSelectedReceiptStatus('All');
-    setAppliedFilters({
-      farmer: 'All',
-      product: 'All',
-      warehouse: 'Select...',
-      purchaseStatus: 'All',
-      receiptStatus: 'All',
-    });
+    setDraft(NO_FILTERS);
+    setApplied(NO_FILTERS);
     setSearchQuery('');
     setIsFilterModalOpen(false);
   };
 
-  // Filtered orders list
-  const filteredOrders = useMemo(() => {
-    return purchaseOrdersList.filter((po) => {
-      // Search query check
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchesQuery =
-          po.poNumber.toLowerCase().includes(q) ||
-          po.farmerName.toLowerCase().includes(q) ||
-          po.produceName.toLowerCase().includes(q) ||
-          po.warehouse.toLowerCase().includes(q) ||
-          po.listingCode.toLowerCase().includes(q);
-        if (!matchesQuery) return false;
-      }
-
-      // Applied filters check
-      if (appliedFilters.farmer !== 'All') {
-        const f = appliedFilters.farmer.toLowerCase();
-        const matchesFarmer =
-          po.farmerName.toLowerCase().includes(f) ||
-          (appliedFilters.farmer === 'Direct' && (po.id === '1' || po.id === '3')) ||
-          (appliedFilters.farmer === 'Online' && (po.id === '2' || po.id === '4')) ||
-          (appliedFilters.farmer === 'HORECA' && (po.id === '5' || po.id === '6')) ||
-          (appliedFilters.farmer === 'Option 5' && po.id === '7');
-        if (!matchesFarmer) return false;
-      }
-      if (appliedFilters.product !== 'All') {
-        if (po.produceName.toLowerCase() !== appliedFilters.product.toLowerCase()) {
-          return false;
-        }
-      }
-      if (appliedFilters.warehouse !== 'Select...') {
-        if (!po.warehouse.toLowerCase().includes(appliedFilters.warehouse.toLowerCase())) {
-          return false;
-        }
-      }
-      if (appliedFilters.purchaseStatus !== 'All') {
-        // 'Purchase' or 'Sales' filter
-        if (appliedFilters.purchaseStatus === 'Sales') return false;
-      }
-      if (appliedFilters.receiptStatus !== 'All') {
-        if (appliedFilters.receiptStatus === 'Sales') return false;
-      }
-
-      return true;
-    });
-  }, [searchQuery, appliedFilters, purchaseOrdersList]);
+  // The server searched and narrowed; farmer, product and receipt state are applied to its rows.
+  const filteredOrders = purchaseOrdersList.filter(
+    (po) =>
+      (applied.farmer === ALL || po.farmerName === applied.farmer) &&
+      (applied.product === ALL || po.produceName === applied.product) &&
+      (applied.receipt === ALL || po.receipt === applied.receipt),
+  );
 
   // Filtered sales orders list
   const channelCounts = useMemo(() => {
@@ -440,10 +407,9 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const matches =
-          so.soNumber.toLowerCase().includes(q) ||
-          so.customerName.toLowerCase().includes(q) ||
-          so.channel.toLowerCase().includes(q) ||
-          so.warehouse.toLowerCase().includes(q);
+          so.orderNumber.toLowerCase().includes(q) ||
+          (so.buyerName ?? '').toLowerCase().includes(q) ||
+          so.channel.toLowerCase().includes(q);
         if (!matches) return false;
       }
       if (selectedSalesChannel !== 'All') {
@@ -479,34 +445,23 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
     setCurrentScreen('payout');
   };
 
-  const handleViewSalesOrder = (so: SalesOrderRecord) => {
-    setSelectedSalesOrder(so);
+  const handleViewSalesOrder = (id: string) => {
+    setSelectedSalesOrderId(id);
     setCurrentScreen('salesDetail');
   };
 
-  const handleViewInvoice = (so: SalesOrderRecord) => {
-    const invNumber = so.invoiceRef && so.invoiceRef !== ADMIN_NO_VALUE ? so.invoiceRef : ADMIN_NO_VALUE;
-    const invData: InvoiceDetailData = {
-      id: ADMIN_NO_VALUE,
-      invoiceNumber: invNumber,
-      status: so.status === 'Completed' ? 'Issued' : 'Draft',
-      dateStr: so.dateTime !== ADMIN_NO_VALUE ? so.dateTime.split(',')[0]! : ADMIN_NO_VALUE,
-      soNumber: so.soNumber,
-      recipient: so.customerName,
-      billingAddress: ADMIN_NO_VALUE,
-      gstin: ADMIN_NO_VALUE,
-      itemName: so.itemName,
-      itemGrade: so.itemGrade,
-      itemRate: ADMIN_NO_VALUE,
-      itemTotal: ADMIN_NO_VALUE,
-      taxableAmount: ADMIN_NO_VALUE,
-      taxText: ADMIN_NO_VALUE,
-      finalAmountText: ADMIN_NO_VALUE,
-      historyEvents: [],
-    };
-    setSelectedInvoice(invData);
+  const handleViewInvoice = (so: SalesRow) => {
+    setSelectedInvoice(so);
     setCurrentScreen('invoiceDetail');
   };
+
+  // Android back: one step back inside the module; at the list it is the host's.
+  const stepBack = () => setCurrentScreen(currentScreen === 'receipt' ? receiptPreviousScreen : 'list');
+  useStepBack(currentScreen, () => {
+    if (currentScreen === 'list') return false;
+    stepBack();
+    return true;
+  });
 
   if (currentScreen === 'detail') {
     return (
@@ -537,10 +492,10 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
     );
   }
 
-  if (currentScreen === 'salesDetail') {
+  if (currentScreen === 'salesDetail' && selectedSalesOrderId !== null) {
     return (
       <SalesOrderDetailScreen
-        order={selectedSalesOrder}
+        orderId={selectedSalesOrderId}
         onBack={() => setCurrentScreen('list')}
       />
     );
@@ -549,10 +504,10 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
   if (currentScreen === 'invoiceDetail' && selectedInvoice) {
     return (
       <SalesInvoiceScreen
-        orderNumber={selectedInvoice.soNumber}
-        customerName={selectedInvoice.recipient}
-        invoiceNumber={selectedInvoice.invoiceNumber}
-        date={selectedInvoice.dateStr}
+        orderNumber={selectedInvoice.orderNumber}
+        customerName={selectedInvoice.buyerName ?? ADMIN_NO_VALUE}
+        invoiceNumber={ADMIN_NO_VALUE}
+        date={selectedInvoice.placedDay}
         items={[]}
         onBack={() => setCurrentScreen('list')}
       />
@@ -684,7 +639,8 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
           />
           <TouchableOpacity
             style={styles.filterIconButton}
-            onPress={() => setIsFilterModalOpen(true)}
+            testID="poFilter.open"
+            onPress={openFilters}
             activeOpacity={0.7}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityRole="button"
@@ -701,10 +657,12 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
               {t('wiringSales.orders.pageCount', { shown: filteredOrders.length })}
             </Text>
 
+            {poQuery.error ? <Text style={styles.counterText}>{t('moduleWiring.orders.loadFailed')}</Text> : null}
+
             {/* Purchase Orders Cards List */}
             {filteredOrders.map((po) => {
-              const isClosed = po.purchaseStatus === 'Closed';
-              const isReceiptInProgress = po.purchaseStatus === 'Receipt in progress';
+              const isClosed = po.status === 'RECEIVED';
+              const isReceiptInProgress = po.status === 'PARTIALLY_RECEIVED';
 
               return (
                 <View key={po.id} style={styles.poCard}>
@@ -731,29 +689,31 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
                               : styles.badgeTextGray,
                           ]}
                         >
-                          {po.purchaseStatus}
+                          {po.statusText}
                         </Text>
                       </View>
 
-                      <View
-                        style={[
-                          styles.statusBadge,
-                          po.receiptStatus === 'Completed'
-                            ? styles.badgeGreen
-                            : styles.badgeAmber,
-                        ]}
-                      >
-                        <Text
+                      {po.receipt === 'cancelled' ? null : (
+                        <View
                           style={[
-                            styles.badgeText,
-                            po.receiptStatus === 'Completed'
-                              ? styles.badgeTextGreen
-                              : styles.badgeTextAmber,
+                            styles.statusBadge,
+                            po.receipt === 'done'
+                              ? styles.badgeGreen
+                              : styles.badgeAmber,
                           ]}
                         >
-                          {po.receiptStatus}
-                        </Text>
-                      </View>
+                          <Text
+                            style={[
+                              styles.badgeText,
+                              po.receipt === 'done'
+                                ? styles.badgeTextGreen
+                                : styles.badgeTextAmber,
+                            ]}
+                          >
+                            {receiptText(po.receipt)}
+                          </Text>
+                        </View>
+                      )}
                     </View>
                   </View>
 
@@ -904,17 +864,19 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
               </TouchableOpacity>
             </ScrollView>
 
+            {salesQuery.isError ? <Text style={styles.counterText}>{t('moduleWiring.orders.loadFailed')}</Text> : null}
+
             {/* Sales Orders Cards List */}
             {filteredSalesOrders.map((so) => {
-              const isFulfilment = so.status === 'In fulfilment';
-              const isIssue = so.status === 'Issue';
-              const isCompleted = so.status === 'Completed';
+              const isFulfilment = so.tone === 'info' || so.tone === 'warning';
+              const isIssue = so.tone === 'danger';
+              const isCompleted = so.tone === 'success';
 
               return (
                 <View key={so.id} style={styles.poCard}>
                   <View style={styles.poCardHeaderRow}>
                     <Text style={styles.poNumber}>
-                      {so.soNumber} · {so.customerName}
+                      {so.orderNumber} · {so.buyerName ?? ADMIN_NO_VALUE}
                     </Text>
                     <View
                       style={[
@@ -940,31 +902,28 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
                             : styles.badgeTextGray,
                         ]}
                       >
-                        {so.status}
+                        {so.statusLabel}
                       </Text>
                     </View>
                   </View>
 
                   <Text style={styles.poDetailLine}>
-                    {so.channel} · {so.itemCount} item{so.itemCount > 1 ? 's' : ''} · ₹
-                    {so.totalPrice.toLocaleString('en-IN', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}{' '}
-                    · {so.paymentStatus}
+                    {so.channel} · {so.itemsLabel} · {so.amountLabel} · {so.paymentLabel}
                   </Text>
-                  <Text style={styles.poDetailLine}>{so.subMeta}</Text>
+                  <Text style={styles.poDetailLine}>
+                    {so.placedDay} · {so.fulfilmentLabel}
+                  </Text>
 
                   <View style={styles.poActionsRow}>
                     <TouchableOpacity
-                      onPress={() => handleViewSalesOrder(so)}
+                      onPress={() => handleViewSalesOrder(so.id)}
                       activeOpacity={0.7}
                       hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
                     >
                       <Text style={styles.poActionText}>View Order</Text>
                     </TouchableOpacity>
 
-                    {so.status !== 'Issue' && so.fulfilmentStatus !== 'Issue' && (
+                    {so.status !== 'cancelled' && (
                       <TouchableOpacity
                         onPress={() => handleViewInvoice(so)}
                         activeOpacity={0.7}
@@ -1005,287 +964,84 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
           >
             <Text style={styles.modalTitle}>Filters</Text>
 
-            {/* Field 1: Farmer */}
-            <View
-              style={[
-                styles.fieldBlock,
-                { zIndex: activePicker === 'farmer' ? 60 : 6, elevation: activePicker === 'farmer' ? 20 : 0 },
-              ]}
-            >
-              <Text style={styles.fieldLabel}>Farmer</Text>
-              <TouchableOpacity
-                style={styles.dropdownSelectBox}
-                onPress={() => setActivePicker(activePicker === 'farmer' ? null : 'farmer')}
-                activeOpacity={0.75}
-              >
-                <Text style={styles.dropdownValueText}>{selectedFarmer}</Text>
-                <ChevronDownIcon size={18} />
-              </TouchableOpacity>
-              {activePicker === 'farmer' && (
-                <View style={styles.dropdownFloatingMenu}>
-                  {FARMER_OPTIONS.map((f) => {
-                    const isSelected = selectedFarmer === f;
-                    return (
-                      <TouchableOpacity
-                        key={f}
-                        style={[
-                          styles.dropdownMenuItem,
-                          isSelected && styles.dropdownMenuItemSelected,
-                        ]}
-                        onPress={() => {
-                          setSelectedFarmer(f);
-                          setActivePicker(null);
-                        }}
-                        activeOpacity={0.75}
-                      >
-                        <Text
-                          style={[
-                            styles.dropdownMenuItemText,
-                            isSelected && styles.dropdownMenuItemTextSelected,
-                          ]}
-                        >
-                          {f}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
-
-            {/* Field 2: Product */}
-            <View
-              style={[
-                styles.fieldBlock,
-                { zIndex: activePicker === 'product' ? 50 : 5, elevation: activePicker === 'product' ? 20 : 0 },
-              ]}
-            >
-              <Text style={styles.fieldLabel}>Product</Text>
-              <TouchableOpacity
-                style={styles.dropdownSelectBox}
-                onPress={() => setActivePicker(activePicker === 'product' ? null : 'product')}
-                activeOpacity={0.75}
-              >
-                <Text style={styles.dropdownValueText}>{selectedProduct}</Text>
-                <ChevronDownIcon size={18} />
-              </TouchableOpacity>
-              {activePicker === 'product' && (
-                <View style={styles.dropdownFloatingMenu}>
-                  {PRODUCT_OPTIONS.map((p) => {
-                    const isSelected = selectedProduct === p;
-                    return (
-                      <TouchableOpacity
-                        key={p}
-                        style={[
-                          styles.dropdownMenuItem,
-                          isSelected && styles.dropdownMenuItemSelected,
-                        ]}
-                        onPress={() => {
-                          setSelectedProduct(p);
-                          setActivePicker(null);
-                        }}
-                        activeOpacity={0.75}
-                      >
-                        <Text
-                          style={[
-                            styles.dropdownMenuItemText,
-                            isSelected && styles.dropdownMenuItemTextSelected,
-                          ]}
-                        >
-                          {p}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
-
-            {/* Field 3: Warehouse */}
-            <View
-              style={[
-                styles.fieldBlock,
-                { zIndex: activePicker === 'warehouse' ? 40 : 4, elevation: activePicker === 'warehouse' ? 20 : 0 },
-              ]}
-            >
-              <Text style={styles.fieldLabel}>Warehouse</Text>
-              <TouchableOpacity
-                style={styles.dropdownSelectBox}
-                onPress={() => setActivePicker(activePicker === 'warehouse' ? null : 'warehouse')}
-                activeOpacity={0.75}
-              >
-                <Text style={styles.dropdownValueText}>{selectedWarehouse}</Text>
-                <ChevronDownIcon size={18} />
-              </TouchableOpacity>
-              {activePicker === 'warehouse' && (
-                <View style={styles.dropdownFloatingMenu}>
-                  {WAREHOUSE_OPTIONS.map((w) => {
-                    const isSelected = selectedWarehouse === w;
-                    return (
-                      <TouchableOpacity
-                        key={w}
-                        style={[
-                          styles.dropdownMenuItem,
-                          isSelected && styles.dropdownMenuItemSelected,
-                        ]}
-                        onPress={() => {
-                          setSelectedWarehouse(w);
-                          setActivePicker(null);
-                        }}
-                        activeOpacity={0.75}
-                      >
-                        <Text
-                          style={[
-                            styles.dropdownMenuItemText,
-                            isSelected && styles.dropdownMenuItemTextSelected,
-                          ]}
-                        >
-                          {w}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
-
-            {/* Field 4: PO date on or after */}
+            <FilterDropdown
+              id="farmer"
+              label="Farmer"
+              options={farmerOptions.map((v) => ({ value: v, label: v }))}
+              value={draft.farmer}
+              open={activePicker === 'farmer'}
+              zIndex={6}
+              onToggle={() => setActivePicker(activePicker === 'farmer' ? null : 'farmer')}
+              onSelect={(value) => {
+                change({ farmer: value });
+                setActivePicker(null);
+              }}
+            />
+            <FilterDropdown
+              id="product"
+              label="Product"
+              options={productOptions.map((v) => ({ value: v, label: v }))}
+              value={draft.product}
+              open={activePicker === 'product'}
+              zIndex={5}
+              onToggle={() => setActivePicker(activePicker === 'product' ? null : 'product')}
+              onSelect={(value) => {
+                change({ product: value });
+                setActivePicker(null);
+              }}
+            />
+            <FilterDropdown
+              id="warehouse"
+              label="Warehouse"
+              options={warehouseOptions}
+              value={draft.warehouse}
+              open={activePicker === 'warehouse'}
+              zIndex={4}
+              onToggle={() => setActivePicker(activePicker === 'warehouse' ? null : 'warehouse')}
+              onSelect={(value) => {
+                change({ warehouse: value });
+                setActivePicker(null);
+              }}
+            />
             <View style={[styles.fieldBlock, { zIndex: 3 }]}>
               <Text style={styles.fieldLabel}>PO date on or after</Text>
-              <TouchableOpacity
-                style={styles.dateInputBox}
-                onPress={() => setShowCalendarModal(true)}
-                activeOpacity={0.8}
-              >
-                <TextInput
-                  style={styles.dateInput}
-                  value={selectedDateAfter}
-                  onChangeText={setSelectedDateAfter}
-                  placeholder="dd-mm-yyyy"
-                  placeholderTextColor={adminColors.muted}
-                />
-                <TouchableOpacity
-                  onPress={() => setShowCalendarModal(true)}
-                  activeOpacity={0.7}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open calendar"
-                >
-                  <CalendarIcon size={18} color={adminColors.muted} />
-                </TouchableOpacity>
+              <TouchableOpacity testID="poFilter.date" style={styles.dateInputBox} onPress={openCalendar} activeOpacity={0.8} accessibilityRole="button">
+                <Text style={styles.dateInput}>{shownDay(draft.dateAfter)}</Text>
+                <CalendarIcon size={18} color={adminColors.muted} />
               </TouchableOpacity>
             </View>
-
-            {/* Field 5: Purchase status */}
-            <View
-              style={[
-                styles.fieldBlock,
-                {
-                  zIndex: activePicker === 'purchaseStatus' ? 30 : 2,
-                  elevation: activePicker === 'purchaseStatus' ? 20 : 0,
-                },
-              ]}
-            >
-              <Text style={styles.fieldLabel}>Purchase status</Text>
-              <TouchableOpacity
-                style={styles.dropdownSelectBox}
-                onPress={() =>
-                  setActivePicker(activePicker === 'purchaseStatus' ? null : 'purchaseStatus')
-                }
-                activeOpacity={0.75}
-              >
-                <Text style={styles.dropdownValueText}>{selectedPurchaseStatus}</Text>
-                <ChevronDownIcon size={18} />
-              </TouchableOpacity>
-              {activePicker === 'purchaseStatus' && (
-                <View style={styles.dropdownFloatingMenu}>
-                  {PURCHASE_STATUS_OPTIONS.map((ps) => {
-                    const isSelected = selectedPurchaseStatus === ps;
-                    return (
-                      <TouchableOpacity
-                        key={ps}
-                        style={[
-                          styles.dropdownMenuItem,
-                          isSelected && styles.dropdownMenuItemSelected,
-                        ]}
-                        onPress={() => {
-                          setSelectedPurchaseStatus(ps);
-                          setActivePicker(null);
-                        }}
-                        activeOpacity={0.75}
-                      >
-                        <Text
-                          style={[
-                            styles.dropdownMenuItemText,
-                            isSelected && styles.dropdownMenuItemTextSelected,
-                          ]}
-                        >
-                          {ps}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
-
-            {/* Field 6: Receipt status */}
-            <View
-              style={[
-                styles.fieldBlock,
-                {
-                  zIndex: activePicker === 'receiptStatus' ? 20 : 1,
-                  elevation: activePicker === 'receiptStatus' ? 20 : 0,
-                },
-              ]}
-            >
-              <Text style={styles.fieldLabel}>Receipt status</Text>
-              <TouchableOpacity
-                style={styles.dropdownSelectBox}
-                onPress={() =>
-                  setActivePicker(activePicker === 'receiptStatus' ? null : 'receiptStatus')
-                }
-                activeOpacity={0.75}
-              >
-                <Text style={styles.dropdownValueText}>{selectedReceiptStatus}</Text>
-                <ChevronDownIcon size={18} />
-              </TouchableOpacity>
-              {activePicker === 'receiptStatus' && (
-                <View style={styles.dropdownFloatingMenu}>
-                  {RECEIPT_STATUS_OPTIONS.map((rs) => {
-                    const isSelected = selectedReceiptStatus === rs;
-                    return (
-                      <TouchableOpacity
-                        key={rs}
-                        style={[
-                          styles.dropdownMenuItem,
-                          isSelected && styles.dropdownMenuItemSelected,
-                        ]}
-                        onPress={() => {
-                          setSelectedReceiptStatus(rs);
-                          setActivePicker(null);
-                        }}
-                        activeOpacity={0.75}
-                      >
-                        <Text
-                          style={[
-                            styles.dropdownMenuItemText,
-                            isSelected && styles.dropdownMenuItemTextSelected,
-                          ]}
-                        >
-                          {rs}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
+            <FilterDropdown
+              id="status"
+              label="Purchase status"
+              options={PO_STATUSES.map((v) => ({ value: v, label: statusLabel(v) }))}
+              value={draft.status}
+              open={activePicker === 'status'}
+              zIndex={2}
+              onToggle={() => setActivePicker(activePicker === 'status' ? null : 'status')}
+              onSelect={(value) => {
+                change({ status: value as PoFilters['status'] });
+                setActivePicker(null);
+              }}
+            />
+            <FilterDropdown
+              id="receipt"
+              label="Receipt status"
+              options={RECEIPT_STATES.map((v) => ({ value: v, label: receiptText(v) }))}
+              value={draft.receipt}
+              open={activePicker === 'receipt'}
+              zIndex={1}
+              onToggle={() => setActivePicker(activePicker === 'receipt' ? null : 'receipt')}
+              onSelect={(value) => {
+                change({ receipt: value as PoFilters['receipt'] });
+                setActivePicker(null);
+              }}
+            />
 
             {/* Buttons Row: Apply & Reset */}
             <View style={styles.modalButtonsRow}>
               <TouchableOpacity
                 style={styles.modalApplyButton}
+                testID="poFilter.apply"
                 onPress={handleApplyFilters}
                 activeOpacity={0.8}
               >
@@ -1320,7 +1076,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
                 <View>
                   <Text style={styles.calHeaderTitle}>Select PO Date</Text>
                   <Text style={styles.calHeaderSub}>
-                    {tempSelectedDay} {MONTH_NAMES[calMonth]} {calYear}
+                    {calDay.day} {MONTH_NAMES[calMonth]} {calYear}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -1336,53 +1092,21 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
               {/* Quick Presets */}
               <View style={styles.presetRow}>
                 <TouchableOpacity
-                  style={[
-                    styles.presetPill,
-                    tempSelectedDay === 24 && calMonth === 8 && calYear === 2026 && styles.presetPillActive,
-                  ]}
-                  onPress={() => {
-                    setTempSelectedDay(24);
-                    setCalMonth(8);
-                    setCalYear(2026);
-                  }}
+                  style={[styles.presetPill, isoDay(calDay) === isoDay(istToday(new Date())) && styles.presetPillActive]}
+                  onPress={() => setCalDay(istToday(new Date()))}
                   activeOpacity={0.75}
                 >
                   <Text
-                    style={[
-                      styles.presetPillText,
-                      tempSelectedDay === 24 && calMonth === 8 && calYear === 2026 && styles.presetPillTextActive,
-                    ]}
+                    style={[styles.presetPillText, isoDay(calDay) === isoDay(istToday(new Date())) && styles.presetPillTextActive]}
                   >
-                    24 Sep 2026
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.presetPill,
-                    tempSelectedDay === 30 && calMonth === 8 && calYear === 2026 && styles.presetPillActive,
-                  ]}
-                  onPress={() => {
-                    setTempSelectedDay(30);
-                    setCalMonth(8);
-                    setCalYear(2026);
-                  }}
-                  activeOpacity={0.75}
-                >
-                  <Text
-                    style={[
-                      styles.presetPillText,
-                      tempSelectedDay === 30 && calMonth === 8 && calYear === 2026 && styles.presetPillTextActive,
-                    ]}
-                  >
-                    30 Sep 2026
+                    {t('moduleWiring.orders.today')}
                   </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   style={styles.presetPill}
                   onPress={() => {
-                    setSelectedDateAfter('dd-mm-yyyy');
+                    change({ dateAfter: null });
                     setShowCalendarModal(false);
                   }}
                   activeOpacity={0.75}
@@ -1395,7 +1119,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
               <View style={styles.monthNavRow}>
                 <TouchableOpacity
                   style={styles.navArrowBtn}
-                  onPress={handlePrevMonth}
+                  onPress={() => moveMonth(-1)}
                   activeOpacity={0.7}
                 >
                   <ChevronLeftIcon size={20} color={adminColors.ink} />
@@ -1407,7 +1131,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
 
                 <TouchableOpacity
                   style={styles.navArrowBtn}
-                  onPress={handleNextMonth}
+                  onPress={() => moveMonth(1)}
                   activeOpacity={0.7}
                 >
                   <ChevronRightIcon size={20} color={adminColors.ink} />
@@ -1430,16 +1154,17 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
                 ))}
                 {Array.from({ length: getDaysInMonth(calYear, calMonth) }).map((_, i) => {
                   const dayNum = i + 1;
-                  const isSelected = tempSelectedDay === dayNum;
+                  const isSelected = calDay.day === dayNum;
 
                   return (
                     <TouchableOpacity
                       key={`day-${dayNum}`}
+                      testID={`poFilter.day.${dayNum}`}
                       style={[
                         styles.dayCell,
                         isSelected && styles.dayCellSelected,
                       ]}
-                      onPress={() => setTempSelectedDay(dayNum)}
+                      onPress={() => setCalDay((d) => ({ ...d, day: dayNum }))}
                       activeOpacity={0.7}
                     >
                       <Text
@@ -1467,6 +1192,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
 
                 <TouchableOpacity
                   style={styles.calApplyBtn}
+                  testID="poFilter.date.apply"
                   onPress={handleApplyDate}
                   activeOpacity={0.8}
                 >

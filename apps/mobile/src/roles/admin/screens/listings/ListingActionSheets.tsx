@@ -4,6 +4,8 @@
  *     the farmer sees (POST /admin/listings/{id}/reject).
  *   - Counter: the spec requires `pricePerKg` and `quantityKg`, `message`
  *     optional (CounterOfferCreate).
+ * Plus the Approve confirmation for a listing under negotiation (BR-332,
+ * ApproveSheet below), on the same frame.
  * The design's queue calls onReject / onCounter straight from the card, so
  * these sheets reuse the design's own counter-offer card look
  * (FarmerCounterOfferScreen "Your Counter Offer": price with "/ KG" suffix,
@@ -27,7 +29,15 @@ import { COUNTER_MESSAGE_MAX, REJECT_REASON_CODES, REJECT_REASON_MAX, REJECT_REA
 import type { CounterOfferBody, RejectListingBody } from '../../api/listings';
 import { t } from '../../i18n';
 import { adminColors } from '../../theme';
-import { formatPerKg, formatQuantityKg, validateCounterDraft, validateRejectDraft, type CounterCheck, type RejectCheck } from './listingsLogic';
+import {
+  formatPerKg,
+  formatQuantityKg,
+  validateCounterDraft,
+  validateRejectDraft,
+  type ApprovalTerms,
+  type CounterCheck,
+  type RejectCheck,
+} from './listingsLogic';
 import { rejectCodeLabel } from './listingsLabels';
 import { styles } from './listingsStyles';
 
@@ -35,6 +45,8 @@ interface SheetFrameProps {
   title: string;
   subtitle: string;
   errorText: string | null;
+  /** What the refusal means for this listing (listingsLabels listingErrorHint); null when nothing to add. */
+  errorHint?: string | null | undefined;
   isPending: boolean;
   confirmLabel: string;
   sendingLabel: string;
@@ -46,11 +58,11 @@ interface SheetFrameProps {
 }
 
 function SheetFrame(props: SheetFrameProps) {
-  const { title, subtitle, errorText, isPending, confirmLabel, sendingLabel, cancelLabel, testPrefix, onCancel, onConfirm, children } = props;
+  const { title, subtitle, errorText, errorHint, isPending, confirmLabel, sendingLabel, cancelLabel, testPrefix, onCancel, onConfirm, children } = props;
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onCancel}>
       <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={styles.sheet}>
+        <View style={styles.sheet} testID={testPrefix}>
           <ScrollView contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled">
             <View style={styles.sheetCard}>
               <Text style={styles.sheetTitle}>{title}</Text>
@@ -60,6 +72,7 @@ function SheetFrame(props: SheetFrameProps) {
             {errorText === null ? null : (
               <View style={[styles.errorBanner, styles.sheetError]} testID={`${testPrefix}.error`}>
                 <Text style={styles.errorText}>{errorText}</Text>
+                {errorHint === null || errorHint === undefined ? null : <Text style={styles.errorText}>{errorHint}</Text>}
               </View>
             )}
           </ScrollView>
@@ -102,11 +115,12 @@ export interface RejectSheetProps {
   isPending: boolean;
   /** The server's failure, already through adminErrorKey + t; null when none. */
   errorText: string | null;
+  errorHint?: string | null | undefined;
   onCancel: () => void;
   onConfirm: (body: RejectListingBody) => void;
 }
 
-export function RejectSheet({ row, isPending, errorText, onCancel, onConfirm }: RejectSheetProps) {
+export function RejectSheet({ row, isPending, errorText, errorHint, onCancel, onConfirm }: RejectSheetProps) {
   const [reasonCode, setReasonCode] = useState<RejectReasonCode | null>(null);
   const [reason, setReason] = useState('');
   const [check, setCheck] = useState<RejectCheck | null>(null);
@@ -124,6 +138,7 @@ export function RejectSheet({ row, isPending, errorText, onCancel, onConfirm }: 
       title={t('listingsAdmin.reject.title')}
       subtitle={subtitleOf(row)}
       errorText={errorText}
+      errorHint={errorHint}
       isPending={isPending}
       confirmLabel={t('listingsAdmin.reject.confirm')}
       sendingLabel={t('listingsAdmin.reject.sending')}
@@ -174,11 +189,12 @@ export interface CounterSheetProps {
   row: ListingQueueRow;
   isPending: boolean;
   errorText: string | null;
+  errorHint?: string | null | undefined;
   onCancel: () => void;
   onConfirm: (body: CounterOfferBody) => void;
 }
 
-export function CounterSheet({ row, isPending, errorText, onCancel, onConfirm }: CounterSheetProps) {
+export function CounterSheet({ row, isPending, errorText, errorHint, onCancel, onConfirm }: CounterSheetProps) {
   const [price, setPrice] = useState('');
   const [quantity, setQuantity] = useState(formatQuantityKg(row.quantityKg) ?? '');
   const [message, setMessage] = useState('');
@@ -197,6 +213,7 @@ export function CounterSheet({ row, isPending, errorText, onCancel, onConfirm }:
       title={t('listingsAdmin.counter.title')}
       subtitle={subtitleOf(row)}
       errorText={errorText}
+      errorHint={errorHint}
       isPending={isPending}
       confirmLabel={t('listingsAdmin.counter.confirm')}
       sendingLabel={t('listingsAdmin.counter.sending')}
@@ -254,6 +271,64 @@ export function CounterSheet({ row, isPending, errorText, onCancel, onConfirm }:
       />
       <Text style={styles.charCounter}>{t('listingsAdmin.counter.charCount', { count: message.length, max: COUNTER_MESSAGE_MAX })}</Text>
       {errors.message ? <Text style={styles.fieldError}>{t('listingsAdmin.counter.messageInvalid')}</Text> : null}
+    </SheetFrame>
+  );
+}
+
+export interface ApproveSheetProps {
+  row: ListingQueueRow;
+  /** listingsLogic approvalTerms: what the server will close the deal at. */
+  terms: ApprovalTerms;
+  /** Read-only destination (BR-332 zone warehouse), or null when the caller chose / was given one. */
+  destination: React.ReactNode;
+  isPending: boolean;
+  errorText: string | null;
+  errorHint?: string | null | undefined;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+/**
+ * BR-332: approving a listing under negotiation is confirmed first, with the
+ * terms the server applies. The farmer's own live counter closes at its price
+ * AND quantity; an admin offer the farmer has not answered is never the price
+ * (the asking terms apply, and the sheet says so).
+ */
+export function ApproveSheet({ row, terms, destination, isPending, errorText, errorHint, onCancel, onConfirm }: ApproveSheetProps) {
+  const dash = t('listingsAdmin.noValue');
+  const waiting = terms.waitingAdminOffer;
+  return (
+    <SheetFrame
+      title={t('listingsAdmin.approveSheet.title')}
+      subtitle={subtitleOf(row)}
+      errorText={errorText}
+      errorHint={errorHint}
+      isPending={isPending}
+      confirmLabel={t('listingsAdmin.approveSheet.confirm')}
+      sendingLabel={t('listingsAdmin.approveSheet.sending')}
+      cancelLabel={t('listingsAdmin.approveSheet.cancel')}
+      testPrefix="listingsAdmin.approveSheet"
+      onCancel={onCancel}
+      onConfirm={() => {
+        if (!isPending) onConfirm();
+      }}
+    >
+      <Text style={styles.fieldLabel}>{t('listingsAdmin.approveSheet.termsLabel')}</Text>
+      <Text style={styles.sheetValue}>
+        {t('listingsAdmin.approveSheet.terms', { price: formatPerKg(terms.price) ?? dash, qty: formatQuantityKg(terms.quantityKg) ?? dash })}
+      </Text>
+      <Text style={styles.ceilingText}>
+        {terms.source === 'farmerCounter' ? t('listingsAdmin.approveSheet.farmerCounter') : t('listingsAdmin.approveSheet.asking')}
+      </Text>
+      {waiting === null ? null : (
+        <Text style={styles.farmerInfo}>{t('listingsAdmin.approveSheet.adminOfferWaiting', { price: formatPerKg(waiting.price) ?? dash })}</Text>
+      )}
+      {destination === null || destination === undefined ? null : (
+        <>
+          <Text style={styles.fieldLabel}>{t('listingsAdmin.approveSheet.destinationLabel')}</Text>
+          {destination}
+        </>
+      )}
     </SheetFrame>
   );
 }

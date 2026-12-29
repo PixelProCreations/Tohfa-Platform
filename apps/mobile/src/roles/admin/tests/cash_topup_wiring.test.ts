@@ -200,7 +200,9 @@ describe('Top-Up History and Wallet Needs Attention read the server, with no sam
     expect(FLOW).toMatch(/<TopUpHistoryScreen \{\.\.\.common\} onSelectTransaction=\{openTopUpDetails\} \/>/);
     expect(FLOW).toMatch(/<WalletAttentionScreen/);
     expect(FLOW).toMatch(/initialCategory=\{params\.category\}/);
-    expect(FLOW).toMatch(/onRetryTopUp=\{\(\) => startTopUp\(\)\}/);
+    // No API resolves a flag, so the screen offers no retry; a reconciliation opens the daily cash summary.
+    expect(FLOW).not.toMatch(/onRetryTopUp/);
+    expect(FLOW).toMatch(/onOpenDailyCash=\{canDailyCash \? \(\) => navigate\('DailyCashSummary'\) : undefined\}/);
     // A history row opens the live Transaction Detail view (present fields only), not a second details screen.
     expect(FLOW).toMatch(/case 'TopUpDetails':\s*return <TopUpDetailsScreen \{\.\.\.common\} transaction=\{params\.transaction\} \/>/);
   });
@@ -225,9 +227,10 @@ describe('Top-Up History and Wallet Needs Attention read the server, with no sam
     }
   });
 
-  it('Wallet Needs Attention never offers a cash refund and gates its actions on the wallet codes', () => {
-    expect(ATTENTION).toMatch(/NEVER_RENDERED = new Set\(\['Refund Cash to Customer'\]\)/);
-    expect(ATTENTION).toMatch(/can\('wallet\.cash_topup\.fiscal_tag'\)/);
+  it('Wallet Needs Attention never offers a cash refund, nor any action no API carries out', () => {
+    // The flagged-wallets API is read-only: the screen's one button is the link to the daily cash summary.
+    expect(code(ATTENTION)).not.toMatch(/Refund|Alert|primaryAction|resolve/);
+    expect(code(ATTENTION).match(/<WalletButton/g)).toHaveLength(1);
   });
 });
 

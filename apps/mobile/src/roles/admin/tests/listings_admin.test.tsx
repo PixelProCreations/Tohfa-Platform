@@ -66,7 +66,8 @@ import { allText, byTestId, cursorList, mount, press, typeInto } from './pricing
 
 const WAREHOUSE = '3f1b7c2e-2a44-4f0e-9b1a-6b0d2f0f1a01';
 const VIEW = 'listing.queue.view_pending';
-const ALL: Can = makeCan([VIEW, 'listing.approve', 'listing.reject', 'listing.counter_offer.send']);
+const ALL_CODES = [VIEW, 'listing.approve', 'listing.reject', 'listing.counter_offer.send'];
+const ALL: Can = makeCan(ALL_CODES);
 
 function row(over: Partial<ListingQueueRow> = {}): ListingQueueRow {
   return {
@@ -262,7 +263,9 @@ describe('approve', () => {
   });
 
   it('without a destination warehouse the button is disabled and nothing is sent', async () => {
-    const tree = await flow(ALL, undefined);
+    // A caller who chooses the warehouse (warehouse.all.view: Super / TOHFA Admin) and has not chosen yet.
+    // A caller without that code does not choose at all (BR-332): listings_farmer_admin.test.tsx.
+    const tree = await flow(makeCan([...ALL_CODES, 'warehouse.all.view']), undefined);
     const [btn] = byTestId(tree, 'listingsAdmin.approve.L-live-1');
     expect(btn!.props.disabled).toBe(true);
     await press(tree, 'listingsAdmin.approve.L-live-1');

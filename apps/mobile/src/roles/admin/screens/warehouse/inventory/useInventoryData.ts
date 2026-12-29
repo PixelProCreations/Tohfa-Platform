@@ -16,13 +16,16 @@
  */
 import { useCallback, useMemo } from 'react';
 import { listAlerts, type AlertItemDto } from '../../../api/alerts';
-import { useAdminQuery, useCursorList, type CursorList } from '../../../api/hooks';
+import { useAdminMutation, useAdminQuery, useCursorList, useIdempotencyKey, type CursorList } from '../../../api/hooks';
 import {
   getAllocationConfig,
   getBatch,
   listAllocations,
   listBatches,
   listStockLedger,
+  updateAllocationConfig,
+  type AllocationConfigTarget,
+  type AllocationConfigUpdateDto,
   type AllocationDto,
   type Grade,
   type StockLedgerEntryDto,
@@ -216,14 +219,28 @@ export const ALLOCATION_SPLIT_CODE = 'allocation.channel_percentage.set';
  * crop. Fetched only with ALLOCATION_SPLIT_CODE, since the read is Super Admin
  * only; without it every figure is ADMIN_NO_VALUE. Read only: no write here.
  */
-export function useAllocationSplit(can: PermissionCheck, cropId?: string | undefined): AllocationSplitView {
+export function useAllocationSplit(can: PermissionCheck, target: AllocationConfigTarget = {}): AllocationSplitView {
   const enabled = can(ALLOCATION_SPLIT_CODE);
+  const { warehouseId, cropId, grade } = target;
   const query = useAdminQuery(
-    adminKeys.scoped(INVENTORY, undefined, { resource: 'allocationConfig', cropId: cropId ?? null }),
-    (signal) => getAllocationConfig(cropId, signal),
+    adminKeys.scoped(INVENTORY, warehouseId, { resource: 'allocationConfig', cropId: cropId ?? null, grade: grade ?? null }),
+    (signal) => getAllocationConfig({ warehouseId, cropId, grade }, signal),
     { enabled },
   );
   return useMemo(() => allocationSplitView(enabled ? query.data : undefined), [enabled, query.data]);
+}
+
+/** Saves a channel split (BR-12, BR-166). The form body is built and checked by allocationConfigBody. */
+export function useSaveAllocationSplit() {
+  const idempotency = useIdempotencyKey();
+  return useAdminMutation({
+    mutationFn: async (body: AllocationConfigUpdateDto) => {
+      const saved = await updateAllocationConfig(body, idempotency.keyFor(body));
+      idempotency.reset();
+      return saved;
+    },
+    invalidates: [adminKeys.module(INVENTORY)],
+  });
 }
 
 /** The 'Warehouse allocation' table rows, from the same allocation walk the dashboard uses. */

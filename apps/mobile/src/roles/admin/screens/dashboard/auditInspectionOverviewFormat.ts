@@ -124,7 +124,8 @@ export interface OverviewProgress {
   fillWidth: `${number}%`;
 }
 
-export function overviewProgress(done: Set<number>): OverviewProgress {
+/** `missingFields` is the server's count over all sections; without it the design's line shows the dash. */
+export function overviewProgress(done: Set<number>, missingFields?: number): OverviewProgress {
   const total = AUDIT_12_SECTIONS.length;
   const count = AUDIT_12_SECTIONS.filter((s) => done.has(s.id)).length;
   const ratio = total > 0 ? count / total : 0;
@@ -135,14 +136,17 @@ export function overviewProgress(done: Set<number>): OverviewProgress {
     subtext:
       count === total
         ? tr('admin.audits.inspectionOverview.progress.allDone')
-        : tr('admin.audits.inspectionOverview.progress.missing', { count: ADMIN_NO_VALUE }),
+        : tr('admin.audits.inspectionOverview.progress.missing', { count: missingFields ?? ADMIN_NO_VALUE }),
     fillWidth: `${Math.max(4, Math.round(ratio * 100))}%`,
   };
 }
 
-/** The line under a section title. The required-field count belongs to the section forms; the API has none, so it is the dash. */
-export function sectionSubtitle(section: AuditInspectionSectionItem, isDone: boolean): string {
+/** The line under a section title; `missing` is the server's count of empty required fields (the dash without it). */
+export function sectionSubtitle(section: AuditInspectionSectionItem, isDone: boolean, missing?: number): string {
   if (isDone) return tr('admin.audits.inspectionOverview.sub.done');
+  if (missing !== undefined && missing > 0) {
+    return t(section.subtitle === 'rating' ? 'auditFlow.sub.unscored' : 'auditFlow.sub.requiredLeft', { count: missing });
+  }
   switch (section.subtitle) {
     case 'requiredLeft':
       return tr('admin.audits.inspectionOverview.sub.requiredLeft', { count: ADMIN_NO_VALUE });

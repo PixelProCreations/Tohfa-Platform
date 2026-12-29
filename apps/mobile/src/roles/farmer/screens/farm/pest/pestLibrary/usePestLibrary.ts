@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useReducer } from 'react';
 import { formatErrorMessage } from '../../../../../../shell/api/client';
 import { getFarms } from '../../../../api/farms';
+import { defaultSoilFarmId } from '../../soil/soilFarmChoice';
 import {
   getPestAnalyticsSummary,
   listPestLibrary,
@@ -61,7 +62,8 @@ export function usePestLibrary(farmId: string | undefined) {
     void (async () => {
       try {
         const farms = await getFarms();
-        if (!cancelled) patch({ resolvedFarmId: farms[0]?.id ?? '' });
+        // Opened directly: the primary farm, else the first (never a blind farms[0]).
+        if (!cancelled) patch({ resolvedFarmId: defaultSoilFarmId(farms) });
       } catch {
         // Non-fatal: the library list still works without a farm; only the
         // Pest Analytics card needs one.

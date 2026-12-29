@@ -252,6 +252,12 @@ export function DashboardScreen({
   // the search Modal's onDismiss before opening the popup; Android opens it straight away.
   const openCropManagementAfterSearch = useRef<boolean>(false);
 
+  // Farm weather (loaded by loadWeather below). Declared here because the search's Weather result
+  // names the farm's real village from it, and names no place until it is known.
+  const [weather, setWeather] = useState<FarmWeather | null>(null);
+  const [weatherFailed, setWeatherFailed] = useState(false);
+  const weatherPlace = weather ? (weather.location.village ?? weather.location.farmName).trim() : '';
+
   const searchItems = useMemo(() => [
     {
       id: 'produce-calendar',
@@ -334,12 +340,18 @@ export function DashboardScreen({
     {
       id: 'weather',
       title: t('farmer.dashboard.search.weather.title'),
-      subtitle: t('farmer.dashboard.search.weather.subtitle'),
+      subtitle:
+        weatherPlace !== ''
+          ? t('farmer.dashboard.search.weather.subtitleWithPlace', { place: weatherPlace })
+          : t('farmer.dashboard.search.weather.subtitle'),
       category: t('farmer.dashboard.search.category.feature'),
       icon: 'wb_sunny',
       iconBg: P.amber50,
       iconColor: P.orange500,
-      keywords: ['weather', 'forecast', 'rain', 'humidity', 'climate', 'sun', 'temperature', 'ooty', 'nilgiris'],
+      keywords: [
+        'weather', 'forecast', 'rain', 'humidity', 'climate', 'sun', 'temperature',
+        ...weatherPlace.toLowerCase().split(/[\s,]+/).filter((w) => w !== ''),
+      ],
       action: () => {
         setShowSearch(false);
         onNavigateToWeather?.();
@@ -502,7 +514,7 @@ export function DashboardScreen({
     // getLocale() is listed below as a dependency (even though it's a read, not a prop/state
     // value) so a locale switch invalidates this memo and the t()-derived title/subtitle/
     // category strings above are recomputed in the new language.
-  ], [onNavigateToFarmManagement, onNavigateToCertifications, onNavigateToWeather, onNavigateToListings, onNavigateToCreateListing, onNavigateToNotifications, onNavigateToProfile, onNavigateToLearningHub, onNavigateToWallet, getLocale()]);
+  ], [onNavigateToFarmManagement, onNavigateToCertifications, onNavigateToWeather, onNavigateToListings, onNavigateToCreateListing, onNavigateToNotifications, onNavigateToProfile, onNavigateToLearningHub, onNavigateToWallet, weatherPlace, getLocale()]);
 
   const filteredSearchItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -527,18 +539,24 @@ export function DashboardScreen({
 
   // Weather has its own, silent load path: a failed or slow weather call
   // must never block or error out the rest of the dashboard, so it is
-  // tracked independently and simply falls back to placeholders (see the
-  // `weatherCard` values below) rather than joining the Promise.all above.
-  const [weather, setWeather] = useState<FarmWeather | null>(null);
-
+  // tracked independently rather than joining the Promise.all above. A
+  // failure is shown on the weather card itself ("weather not available",
+  // with Retry) — never substituted with made-up weather. (The state itself is declared above the
+  // search items, which name the farm's village from it.)
   const loadWeather = useCallback(async () => {
     try {
       const res = await getFarmWeather();
       setWeather(res);
+      setWeatherFailed(false);
     } catch {
       setWeather(null);
+      setWeatherFailed(true);
     }
   }, []);
+
+  const retryWeather = useCallback(() => {
+    void loadWeather();
+  }, [loadWeather]);
 
   // The wallet tile, certification card and Active Crops each load on their
   // own (same reason as weather above): a failing or slow call degrades only
@@ -942,7 +960,12 @@ export function DashboardScreen({
         {/* Main Content Area */}
         <View style={styles.mainContent}>
           {/* Animated Google-style Day/Night Weather Card */}
-          <FarmerHomeWeatherCard weather={weather} onNavigateToWeather={onNavigateToWeather} />
+          <FarmerHomeWeatherCard
+            weather={weather}
+            onNavigateToWeather={onNavigateToWeather}
+            unavailable={weatherFailed}
+            onRetry={retryWeather}
+          />
 
           {/* BR-296: market closed / scheduled close, set by the Super Admin's Market Control. */}
           {marketModel !== null && marketText !== null ? (

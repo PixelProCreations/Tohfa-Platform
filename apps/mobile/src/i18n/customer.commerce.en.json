@@ -138,6 +138,7 @@
   "customer.checkout.screen.modal.confirm": "Confirm Payment",
   "customer.checkout.screen.modal.title": "Pay with Wallet",
   "customer.checkout.screen.noDraft": "Choose how to receive your order",
+  "customer.checkout.screen.pay.awaitingPayment": "Order {{number}} is awaiting payment. Complete the payment or cancel the order.",
   "customer.checkout.screen.pay.cancelOrder": "Cancel order",
   "customer.checkout.screen.pay.cancelled": "Payment was not completed. Your items are held for a few minutes: retry the payment or cancel the order.",
   "customer.checkout.screen.pay.checkStatus": "Check status",

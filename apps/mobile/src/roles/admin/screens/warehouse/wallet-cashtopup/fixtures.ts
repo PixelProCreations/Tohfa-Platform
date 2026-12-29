@@ -3,8 +3,6 @@
  *  - WALLET_WAREHOUSES / warehouseNameOf: sales-direct, staff-attendance,
  *    storage-ops, receiving-qc, reports and finance-expenses fixtures, and
  *    the wallet screens' warehouse picker default.
- *  - sampleProcessedBy: the "processed by" label Top-Up History puts on a
- *    row opened as a record (the ledger row carries no staff name).
  * Top-Up History and Wallet Needs Attention read the server now
  * (GET /admin/wallets/transactions and /flagged); their former sample rows
  * are gone. The live wallet flow (hub, wizard, customer wallet, transaction
@@ -29,9 +27,4 @@ export const WALLET_WAREHOUSES: readonly WarehouseScope[] = [
 export function warehouseNameOf(warehouseId: string | undefined): string {
   if (warehouseId === undefined) return '';
   return WALLET_WAREHOUSES.find((w) => w.warehouseId === warehouseId)?.warehouseName ?? warehouseId;
-}
-
-/** Who processed a demo top-up: the Sub twin said SWA, the Main twin MWA. */
-export function sampleProcessedBy(scope: WarehouseScope): string {
-  return scope.warehouseId === undefined ? 'MWA – Suresh' : 'SWA – Suresh';
 }
