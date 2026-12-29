@@ -146,6 +146,8 @@ export interface PayoutDetailDto {
   calculationReference?: string | undefined;
   approver?: string | null | undefined;
   rejectionReason?: string | null | undefined;
+  /** Set only while the status is FAILED (BR-356). */
+  failureReason?: string | null | undefined;
 }
 
 /** GET /admin/payouts/{id}. 404 for an unknown payout. */

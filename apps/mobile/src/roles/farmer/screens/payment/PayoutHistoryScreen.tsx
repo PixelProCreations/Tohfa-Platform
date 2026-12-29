@@ -14,6 +14,7 @@ import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { t } from '../../../../i18n/farmer';
 import { formatErrorMessage } from '../../../../shell/api/client';
 import { getMyUpiPreference, listMyBankAccounts } from '../../api/payoutDestinations';
+import { listMyPayouts, type FarmerPayout, type FarmerPayoutStatus } from '../../api/payouts';
 import {
   formatMoneyAmount,
   getMyWalletTransactions,
@@ -74,7 +75,25 @@ export interface PayoutRecord {
   amount: string;
   requestedOn: string;
   source: string;
+  /** The payout's own status as words; `status` only groups it under a tab. */
+  statusLabel: string;
+  /** Why it failed; null unless it failed (BR-356). */
+  failureReason: string | null;
+  /** Why an admin rejected it; null unless rejected. */
+  rejectionReason: string | null;
 }
+
+/** Which tab a payout belongs to: money that did not arrive is under Failed. */
+const TAB_OF_STATUS: Record<FarmerPayoutStatus, PayoutStatus> = {
+  REQUESTED: 'Processing',
+  PENDING_APPROVAL: 'Processing',
+  APPROVED: 'Processing',
+  PROCESSING: 'Processing',
+  PAID: 'Paid',
+  FAILED: 'Failed',
+  REVERSED: 'Failed',
+  REJECTED: 'Failed',
+};
 
 type FilterTab = 'All' | 'Paid' | 'Processing' | 'Failed';
 
@@ -113,6 +132,26 @@ function toPayoutRecord(
     amount,
     requestedOn: formatDateTime(tx.performedAt),
     source: t('farmer.payment.payoutHistory.sourceWallet'),
+    statusLabel: t('farmer.payment.payout.status.PAID'),
+    failureReason: null,
+    rejectionReason: null,
+  };
+}
+
+function fromPayout(p: FarmerPayout): PayoutRecord {
+  return {
+    id: p.id,
+    title: t('farmer.payment.payout.title', { number: p.payoutNumber }),
+    method: p.accountLast4 ? t('farmer.payment.payout.account', { last4: p.accountLast4 }) : (p.mode ?? '—'),
+    date: formatDateShort(p.paidAt ?? p.requestedAt),
+    refId: p.bankReference ?? p.payoutNumber,
+    status: TAB_OF_STATUS[p.status],
+    amount: formatMoneyAmount(p.amount),
+    requestedOn: formatDateTime(p.requestedAt),
+    source: t('farmer.payment.payout.source'),
+    statusLabel: t(`farmer.payment.payout.status.${p.status}`),
+    failureReason: p.failureReason,
+    rejectionReason: p.rejectionReason,
   };
 }
 
@@ -134,7 +173,8 @@ export function PayoutHistoryScreen({
     setLoading(true);
     setLoadError(null);
     try {
-      const [txnRes, bankList, upiPref] = await Promise.all([
+      const [payoutRes, txnRes, bankList, upiPref] = await Promise.all([
+        listMyPayouts(),
         getMyWalletTransactions({ type: 'PAYOUT_DEBIT' }),
         listMyBankAccounts().catch(() => []),
         getMyUpiPreference().catch(() => null),
@@ -147,7 +187,13 @@ export function PayoutHistoryScreen({
           : primaryBank.bankName
         : null;
       const upiLabel = upiPref ? `UPI — ${upiPref.upiVpa}` : null;
-      setPayouts(txnRes.items.map((tx) => toPayoutRecord(tx, bankLabel, upiLabel)));
+      // A wallet debit that settles a listed payout is the same money: show it once.
+      const listed = new Set(payoutRes.items.flatMap((p) => [p.id, p.payoutNumber]));
+      const debits = txnRes.items.filter((tx) => tx.refId === null || !listed.has(tx.refId));
+      setPayouts([
+        ...payoutRes.items.map(fromPayout),
+        ...debits.map((tx) => toPayoutRecord(tx, bankLabel, upiLabel)),
+      ]);
     } catch (err) {
       setLoadError(formatErrorMessage(err, t('farmer.payment.loadFailed')));
       setPayouts([]);
@@ -294,7 +340,7 @@ export function PayoutHistoryScreen({
                   onPress={() => onNavigateToDetail && onNavigateToDetail(item)}
                   activeOpacity={0.78}
                   accessibilityRole="button"
-                  accessibilityLabel={`${item.title}, ${item.amount}, ${item.status}`}
+                  accessibilityLabel={`${item.title}, ${item.amount}, ${item.statusLabel}`}
                 >
                   <View style={[styles.iconBox, { backgroundColor: iconBg }]}>
                     {isUpi ? (
@@ -311,9 +357,12 @@ export function PayoutHistoryScreen({
                     </Text>
                     <View style={[styles.statusBadge, { backgroundColor: badgeBg }]}>
                       <Text style={[styles.statusBadgeText, { color: badgeText }]}>
-                        {item.status}
+                        {item.statusLabel}
                       </Text>
                     </View>
+                    {item.failureReason ? (
+                      <Text style={[styles.cardSubtitle, { color: P.twRed600 }]}>{item.failureReason}</Text>
+                    ) : null}
                   </View>
 
                   <Text style={styles.amountText}>{item.amount}</Text>

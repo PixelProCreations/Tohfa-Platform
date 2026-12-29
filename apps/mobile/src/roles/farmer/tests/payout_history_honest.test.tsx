@@ -69,6 +69,9 @@ const destApi = vi.hoisted(() => ({
 }));
 vi.mock('../api/payoutDestinations', () => destApi);
 
+const payoutsApi = vi.hoisted(() => ({ listMyPayouts: vi.fn() }));
+vi.mock('../api/payouts', () => payoutsApi);
+
 import { ApiError } from '../../../shell/api/client';
 import { PayoutHistoryScreen } from '../screens/payment/PayoutHistoryScreen';
 import { PayoutDetailScreen } from '../screens/payment/PayoutDetailScreen';
@@ -117,6 +120,62 @@ function problem(status: number, detail: string): ApiError {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  payoutsApi.listMyPayouts.mockResolvedValue({ items: [], page: { nextCursor: null, hasMore: false } });
+});
+
+const payout = (over: Record<string, unknown>) => ({
+  id: 'p-1',
+  payoutNumber: 'PO-2026-000077',
+  amount: '1840.00',
+  status: 'FAILED',
+  mode: 'NEFT',
+  accountLast4: '9876',
+  requestedAt: '2026-12-20T05:00:00Z',
+  paidAt: null,
+  bankReference: null,
+  failureReason: 'Gateway settlement failed',
+  rejectionReason: null,
+  ...over,
+});
+
+async function openOnlyPayout(over: Record<string, unknown>): Promise<{ list: string; detail: string }> {
+  walletApi.getMyWalletTransactions.mockResolvedValue({ items: [], page: { nextCursor: null, hasMore: false } });
+  destApi.listMyBankAccounts.mockResolvedValue([]);
+  destApi.getMyUpiPreference.mockRejectedValue(problem(404, 'No UPI'));
+  payoutsApi.listMyPayouts.mockResolvedValue({ items: [payout(over)], page: { nextCursor: null, hasMore: false } });
+  const onNavigateToDetail = vi.fn();
+  const tree = await mount(<PayoutHistoryScreen onNavigateToDetail={onNavigateToDetail} />);
+  const card = tree.root.find(
+    (n) => n.props.accessibilityRole === 'button' && String(n.props.accessibilityLabel).includes('1,840'),
+  );
+  act(() => card.props.onPress());
+  const detail = await mount(<PayoutDetailScreen payout={onNavigateToDetail.mock.calls[0]![0]} />);
+  return { list: renderedText(tree.toJSON()).join('\n'), detail: renderedText(detail.toJSON()).join('\n') };
+}
+
+describe('BR-31: the farmer sees why a payout failed', () => {
+  it('BR-31: a FAILED payout is listed and shows its failure reason in the list and the detail', async () => {
+    const { list, detail } = await openOnlyPayout({});
+    expect(list).toContain('PO-2026-000077');
+    expect(list).toContain(t('farmer.payment.payout.status.FAILED'));
+    expect(list).toContain('Gateway settlement failed');
+    expect(detail).toContain(t('farmer.payment.payout.failureReason'));
+    expect(detail).toContain('Gateway settlement failed');
+    expect(detail).not.toContain(t('farmer.payment.payout.rejectionReason'));
+  });
+
+  it('BR-31: a payout that did not fail shows no failure reason row', async () => {
+    const { detail } = await openOnlyPayout({ status: 'PAID', failureReason: null, paidAt: '2026-12-21T05:00:00Z' });
+    expect(detail).toContain(t('farmer.payment.payout.status.PAID'));
+    expect(detail).not.toContain(t('farmer.payment.payout.failureReason'));
+  });
+
+  it('BR-31: a REJECTED payout shows the rejection reason, not a failure reason', async () => {
+    const { detail } = await openOnlyPayout({ status: 'REJECTED', failureReason: null, rejectionReason: 'Duplicate claim' });
+    expect(detail).toContain(t('farmer.payment.payout.rejectionReason'));
+    expect(detail).toContain('Duplicate claim');
+    expect(detail).not.toContain(t('farmer.payment.payout.failureReason'));
+  });
 });
 
 describe('PayoutHistoryScreen & PayoutDetailScreen: real API, zero fabricated rows', () => {

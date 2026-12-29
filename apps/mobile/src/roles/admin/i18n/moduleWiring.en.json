@@ -41,6 +41,7 @@
   "moduleWiring.payout.batchSubtitle": "Batch summary",
   "moduleWiring.payout.statusHead": "Payout status",
   "moduleWiring.payout.reason": "Reason: {{reason}}",
+  "moduleWiring.payout.failureReason": "Failure reason: {{reason}}",
   "moduleWiring.payout.details": "Payout",
   "moduleWiring.payout.ref": "Payout ref.",
   "moduleWiring.payout.farmer": "Farmer",

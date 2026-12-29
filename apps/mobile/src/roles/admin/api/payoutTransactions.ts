@@ -108,6 +108,8 @@ export interface PayoutDetailDto extends PayoutTransactionDto {
   items?: PayoutLinkedItemDto[] | undefined;
   approver?: string | null | undefined;
   rejectionReason?: string | null | undefined;
+  /** Set only while the status is FAILED (BR-356). */
+  failureReason?: string | null | undefined;
   auditTrail?: PayoutAuditEventDto[] | undefined;
 }
 

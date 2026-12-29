@@ -122,12 +122,24 @@ export function PayoutDetailScreen({
               </View>
               <Text style={styles.amountText}>{payout.amount}</Text>
               <Text style={styles.statusSubtitle}>
-                {payout.status} · {payout.date}
+                {payout.statusLabel} · {payout.date}
               </Text>
             </View>
 
             {/* Metadata Details Table */}
             <View style={styles.detailsCard}>
+              {payout.failureReason ? (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>{t('farmer.payment.payout.failureReason')}</Text>
+                  <Text style={[styles.detailValue, { color: P.twRed600 }]}>{payout.failureReason}</Text>
+                </View>
+              ) : null}
+              {payout.rejectionReason ? (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>{t('farmer.payment.payout.rejectionReason')}</Text>
+                  <Text style={[styles.detailValue, { color: P.twRed600 }]}>{payout.rejectionReason}</Text>
+                </View>
+              ) : null}
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Method</Text>
                 <Text style={styles.detailValue}>{payout.method}</Text>

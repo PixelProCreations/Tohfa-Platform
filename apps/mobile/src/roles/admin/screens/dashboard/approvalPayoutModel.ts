@@ -147,7 +147,7 @@ export function payoutRowValues(dto: PayoutDetailDto | undefined, now: Date): Re
     providerRef: text(dto.bankReference),
     initiated: when(dto.requestedAt, now),
     processed: when(dto.paidAt, now),
-    failure: dto.status === 'FAILED' ? text(dto.rejectionReason) : ADMIN_NO_VALUE,
+    failure: text(dto.failureReason),
     reconciliation: ADMIN_NO_VALUE,
   };
 }

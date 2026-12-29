@@ -34,7 +34,9 @@ const detail = () => ({
   goodsReceiptNumber: 'GRN-52',
   items: [{ id: 'i1', purchaseOrderId: 'po1', purchaseOrderNumber: 'PO-118', goodsReceiptId: 'gr1', goodsReceiptNumber: 'GRN-52', produce: 'Carrot', acceptedQuantity: '46.000', acceptedGrade: 'GRADE_2', unitPrice: '40.00', purchaseValue: '1840.00', amount: '1840.00' }],
   approver: null,
-  rejectionReason: 'Account closed',
+  // BR-31: the server sends a failure reason only while FAILED, apart from the rejection reason.
+  failureReason: status === 'FAILED' ? 'Account closed' : null,
+  rejectionReason: null,
   auditTrail: [{ id: 'a1', actionCode: 'payout.farmer.initiate', actorId: 'u1', actorName: 'Asha K', outcome: 'SUCCESS', createdAt: '2026-12-20T05:00:00Z', details: {} }],
 });
 const page = { nextCursor: null, hasMore: false };
@@ -80,8 +82,9 @@ const OPEN: [string, () => Promise<ReactTestRenderer>][] = [
 ];
 
 describe.each(OPEN)('payout opened from the %s', (_name, open) => {
-  it('shows the real, failed payout and nothing invented', async () => {
+  it('BR-31: shows the real, failed payout with its failure reason and nothing invented', async () => {
     const text = allText(await open());
+    expect(text).toContain(t('moduleWiring.payout.failureReason', { reason: 'Account closed' }));
     for (const s of [t('moduleWiring.payout.status.FAILED'), 'Account closed', 'Carrot', '46', 'PO-118', 'GRN-52', '•••• 4821', 'TOHFA-F-2026-0042', '₹1,840', t('moduleWiring.payout.event.requested')]) {
       expect(text, s).toContain(s);
     }

@@ -66,6 +66,15 @@ describe('approvalPayoutModel', () => {
     expect(v['requestedBy']).toContain('Ravi');
   });
 
+  it('BR-31: a FAILED payout fills the failure row from failureReason; the rejection row stays its own', () => {
+    const failed = payoutRowValues({ ...base, status: 'FAILED', failureReason: 'Gateway settlement failed', rejectionReason: null }, new Date());
+    expect(failed['failure']).toBe('Gateway settlement failed');
+    expect(failed['rejection']).toBe(DASH);
+    const rejected = payoutRowValues({ ...base, status: 'REJECTED', failureReason: null, rejectionReason: 'Duplicate claim' }, new Date());
+    expect(rejected['failure']).toBe(DASH);
+    expect(rejected['rejection']).toBe('Duplicate claim');
+  });
+
   it('only a uuid is fetched', () => {
     expect(isPayoutId(base.id)).toBe(true);
     expect(isPayoutId('PY-1')).toBe(false);
