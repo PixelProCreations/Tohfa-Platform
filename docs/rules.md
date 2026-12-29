@@ -4163,6 +4163,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Test contract.**
 - `BR-166a`: Sets and queries per-warehouse and per-produce allocation configuration with exact 100% sum guard.
+- `BR-166b`: a new batch is split by the configuration of its own warehouse, crop and grade.
 
 ---
 

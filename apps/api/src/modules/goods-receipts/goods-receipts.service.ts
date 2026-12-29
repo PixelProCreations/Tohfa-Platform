@@ -500,7 +500,7 @@ export function createGoodsReceiptsService(
     });
 
     await allocate(
-      { batchId, warehouseId: source.warehouseId, cropId: source.cropId, qtyReceivedKg: input.qtyKg },
+      { batchId, warehouseId: source.warehouseId, cropId: source.cropId, grade: input.grade, qtyReceivedKg: input.qtyKg },
       tx,
     );
 
