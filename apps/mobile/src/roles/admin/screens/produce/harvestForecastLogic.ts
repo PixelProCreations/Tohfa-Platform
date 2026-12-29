@@ -113,3 +113,76 @@ export function buildStatusInsights(counts: ProduceStatusCounts): StatusInsights
     })),
   };
 }
+
+/** The export file's name; stamped with the time by shareCsvFile so a second export never overwrites the first. */
+export const PRODUCE_EXPORT_FILE_NAME = 'crop-records.csv';
+
+/** Machine-readable column names of the crop records export (a data format, not UI copy). */
+export const PRODUCE_EXPORT_COLUMNS = [
+  'record_id',
+  'farmer_id',
+  'zone',
+  'plot',
+  'crop',
+  'variety',
+  'status',
+  'planted_on',
+  'expected_harvest_on',
+  'expected_yield_kg',
+  'actual_harvest_on',
+  'actual_yield_kg',
+] as const;
+
+/**
+ * One CSV cell: quoted when it holds a comma, quote or line break (RFC 4180), and
+ * prefixed with an apostrophe when a spreadsheet would read it as a formula.
+ */
+export function csvCell(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return '';
+  let text = String(value);
+  if (/^[=+\-@\t\r]/.test(text) && typeof value === 'string') text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/** The crop records as CSV. Farmer phone numbers are not on the DTO and so cannot leak into the file. */
+export function produceRecordsToCsv(items: readonly ProduceRecordSummaryDto[]): string {
+  const lines = [PRODUCE_EXPORT_COLUMNS.join(',')];
+  for (const r of items) {
+    lines.push(
+      [
+        r.id,
+        r.farmer.tohfaFarmerId,
+        r.zone?.name ?? null,
+        r.plot.name,
+        r.crop.name,
+        r.variety,
+        r.status,
+        r.plantedOn,
+        r.expectedHarvestOn,
+        r.expectedYieldKg,
+        r.actualHarvestOn,
+        r.actualYieldKg,
+      ]
+        .map(csvCell)
+        .join(','),
+    );
+  }
+  return lines.join('\r\n') + '\r\n';
+}
+
+/** Walks every cursor page (the export is the whole matching set, not the page on screen). */
+export async function fetchAllProduceRecords(
+  fetchPage: (cursor: string | undefined) => Promise<{
+    items: ProduceRecordSummaryDto[];
+    page: { nextCursor: string | null; hasMore: boolean };
+  }>,
+): Promise<ProduceRecordSummaryDto[]> {
+  const all: ProduceRecordSummaryDto[] = [];
+  let cursor: string | undefined;
+  do {
+    const res = await fetchPage(cursor);
+    all.push(...res.items);
+    cursor = res.page.hasMore && res.page.nextCursor ? res.page.nextCursor : undefined;
+  } while (cursor !== undefined);
+  return all;
+}

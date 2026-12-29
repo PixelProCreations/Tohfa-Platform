@@ -17,7 +17,6 @@ import {
   adminSpacing,
   adminType,
 } from '../../theme';
-import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { t } from '../../i18n';
 import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
 

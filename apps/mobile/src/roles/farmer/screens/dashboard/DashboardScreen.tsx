@@ -1789,6 +1789,7 @@ const styles = StyleSheet.create({
   },
   headerMiniCard: {
     flex: 4,
+    flexBasis: 0,
     minHeight: 96,
     backgroundColor: 'rgba(255,255,255,0.14)',
     borderWidth: 1,

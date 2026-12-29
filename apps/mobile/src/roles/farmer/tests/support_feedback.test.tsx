@@ -206,6 +206,40 @@ describe('Farmer Help & Support screens (BR-60)', () => {
     expect(onTicketCreated).toHaveBeenCalledWith('t-new-1');
   });
 
+  it('BR-60: a failed ticket submission shows the error, keeps the entered text, and does not navigate', async () => {
+    const onTicketCreated = vi.fn();
+    api.createSupportTicket.mockRejectedValue(new Error('Server unavailable'));
+
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(
+        <CreateSupportTicketScreen onBack={() => undefined} onTicketCreated={onTicketCreated} />,
+      );
+    });
+    await settle();
+
+    act(() => {
+      tree.root.findByProps({ testID: 'farmer-support-category-trigger' }).props.onPress();
+    });
+    act(() => {
+      tree.root.findByProps({ testID: 'farmer-support-category-option-PAYMENTS' }).props.onPress();
+    });
+    act(() => {
+      tree.root.findByProps({ testID: 'farmer-support-subject-input' }).props.onChangeText('Payment not received');
+      tree.root.findByProps({ testID: 'farmer-support-description-input' }).props.onChangeText('Waiting 3 days');
+    });
+    await act(async () => {
+      await tree.root.findByProps({ testID: 'farmer-support-submit-btn' }).props.onPress();
+    });
+    await settle();
+
+    expect(api.createSupportTicket).toHaveBeenCalledTimes(1);
+    expect(onTicketCreated).not.toHaveBeenCalled();
+    expect(renderedText(tree.toJSON()).join('\n')).toContain('Server unavailable');
+    expect(tree.root.findByProps({ testID: 'farmer-support-subject-input' }).props.value).toBe('Payment not received');
+    expect(tree.root.findByProps({ testID: 'farmer-support-description-input' }).props.value).toBe('Waiting 3 days');
+  });
+
   it('Screen 3 (View My Tickets): renders status counts, tickets list, and tab filtering', async () => {
     api.listMySupportTickets.mockResolvedValue({
       items: [

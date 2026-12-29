@@ -11,11 +11,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import renderer, { act, type ReactTestInstance } from 'react-test-renderer';
+import type * as LearningApi from '../api/learning';
 
 // The reader fetches the article detail on open; these tests are about photos, so the
 // detail carries no content and no photos of its own (list data supplies them).
 vi.mock('../api/learning', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../api/learning')>()),
+  ...(await importOriginal<typeof LearningApi>()),
   getArticle: vi.fn(async (id: string) => ({
     id,
     title: 'T',

@@ -19,7 +19,7 @@ import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
 import { HeaderBanner, ProfileSummaryCard } from './DetailHeader';
 import { ChevronIcon } from './icons';
-import { EDIT_RATING_SAVE_AVAILABLE, editRatingDraft, ratingCategoryLabel } from './model';
+import { editRatingDraft, ratingCategoryLabel } from './model';
 import { EmptyCard } from './parts';
 import { detailStyles as s } from './styles';
 

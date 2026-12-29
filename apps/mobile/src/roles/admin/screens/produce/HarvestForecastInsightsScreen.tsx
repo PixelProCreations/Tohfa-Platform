@@ -13,13 +13,15 @@
  * Gated on produce.calendar.view_consolidated; without it nothing is fetched.
  * Pure decisions live in ./harvestForecastLogic.ts.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
 import { BackArrowIcon, DownloadIcon } from './produceIcons';
 import { useProduceRecordCount, useProduceRecordList } from '../../api/produceHooks';
 import { useProduceStatusCounts } from '../../api/produceInsights';
+import { listProduceRecords } from '../../api/w5ProduceRecords';
+import { shareCsvFile } from '../../native/shareCsvFile';
 import { todayInIndia } from '../../api/pricingMappers';
 import type { Can } from '../../permissions/can';
 import { t } from '../../i18n';
@@ -32,6 +34,9 @@ import {
   FORECAST_WINDOWS,
   buildHarvestForecast,
   buildStatusInsights,
+  fetchAllProduceRecords,
+  PRODUCE_EXPORT_FILE_NAME,
+  produceRecordsToCsv,
   type ForecastWindow,
 } from './harvestForecastLogic';
 
@@ -40,6 +45,10 @@ export interface ExportCropRecordsModalProps {
   rowCountText?: string;
   onClose: () => void;
   onDownloadCSV: () => void;
+  /** True while the records are being fetched and handed to the share sheet. */
+  busy?: boolean;
+  /** Set when the last download failed; the modal stays open so it can be retried. */
+  errorText?: string | null;
 }
 
 export function ExportCropRecordsModal({
@@ -47,6 +56,8 @@ export function ExportCropRecordsModal({
   rowCountText,
   onClose,
   onDownloadCSV,
+  busy = false,
+  errorText = null,
 }: ExportCropRecordsModalProps): React.JSX.Element {
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -68,10 +79,22 @@ export function ExportCropRecordsModal({
           </View>
 
           <Text style={styles.exportFootnote}>{t('produce.export.footnote')}</Text>
+          {errorText ? (
+            <Text style={styles.exportError} accessibilityRole="alert">
+              {errorText}
+            </Text>
+          ) : null}
 
           <View style={styles.exportActionsRow}>
-            <TouchableOpacity style={styles.exportBtnOutline} onPress={onDownloadCSV} activeOpacity={0.75} accessibilityRole="button">
-              <Text style={styles.exportBtnOutlineText}>{t('produce.export.download')}</Text>
+            <TouchableOpacity
+              style={styles.exportBtnOutline}
+              onPress={onDownloadCSV}
+              disabled={busy}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: busy, busy }}
+            >
+              <Text style={styles.exportBtnOutlineText}>{busy ? t('produce.export.preparing') : t('produce.export.download')}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.exportBtnOutline} onPress={onClose} activeOpacity={0.75} accessibilityRole="button">
               <Text style={styles.exportBtnOutlineText}>{t('produce.export.close')}</Text>
@@ -110,6 +133,8 @@ export function HarvestForecastInsightsScreen({
 }: HarvestForecastInsightsScreenProps): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<Tab>('forecast');
   const [localExportVisible, setLocalExportVisible] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const canView = can('produce.calendar.view_consolidated');
   const filters = { farmerId, zoneId, cropId };
@@ -127,7 +152,24 @@ export function HarvestForecastInsightsScreen({
   const statusCounts = useProduceStatusCounts(filters, { enabled: canView && activeTab === 'insights' });
 
   const handleOpenExport = onOpenExportModal ?? (() => setLocalExportVisible(true));
-  const handleCloseExport = () => setLocalExportVisible(false);
+  const handleCloseExport = () => {
+    setLocalExportVisible(false);
+    setExportError(null);
+  };
+  // The file is the whole matching set (every status, every page), not what the Forecast tab shows.
+  const handleDownloadCsv = async () => {
+    setExporting(true);
+    setExportError(null);
+    try {
+      const records = await fetchAllProduceRecords((cursor) => listProduceRecords(filters, cursor));
+      await shareCsvFile(produceRecordsToCsv(records), PRODUCE_EXPORT_FILE_NAME, t('produce.export.chooserTitle'));
+      setLocalExportVisible(false);
+    } catch {
+      setExportError(t('produce.export.failed'));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const tabs: { id: Tab; label: string }[] = [
     { id: 'forecast', label: t('produce.forecast.tab.forecast') },
@@ -191,7 +233,9 @@ export function HarvestForecastInsightsScreen({
         visible={localExportVisible}
         rowCountText={rowCountText}
         onClose={handleCloseExport}
-        onDownloadCSV={handleCloseExport}
+        onDownloadCSV={() => void handleDownloadCsv()}
+        busy={exporting}
+        errorText={exportError}
       />
     </View>
   );
@@ -203,6 +247,20 @@ function ForecastPanel({ list }: { list: ForecastListState }): React.JSX.Element
   const [window, setWindow] = useState<ForecastWindow>('all');
   const forecast = useMemo(() => buildHarvestForecast(list.items, todayInIndia(), window), [list.items, window]);
   const state = queryViewState({ isLoading: list.isLoading, error: list.error, itemCount: list.items.length });
+
+  // The summary totals and the window filter are computed client-side, so they are only right once every
+  // page is in. Keep pulling pages until the server says there are no more; a failed page stops the loop
+  // (the Load more button below is then the manual retry).
+  const { hasMore, isLoading, error, loadMore } = list;
+  useEffect(() => {
+    if (hasMore && !isLoading && !error) loadMore();
+  }, [hasMore, isLoading, error, loadMore, list.items.length]);
+
+  const loadMoreButton = list.hasMore ? (
+    <TouchableOpacity style={styles.loadMoreBtn} onPress={list.loadMore} accessibilityRole="button">
+      <Text style={styles.loadMoreText}>{t('produce.forecast.loadMore')}</Text>
+    </TouchableOpacity>
+  ) : null;
 
   return (
     <View testID="harvest-forecast-panel">
@@ -231,12 +289,15 @@ function ForecastPanel({ list }: { list: ForecastListState }): React.JSX.Element
       ) : state === 'error' ? (
         <AdminErrorState error={list.error} onRetry={list.refresh} />
       ) : state === 'empty' || forecast.rows.length === 0 ? (
-        <AdminEmptyState
-          variant="compact"
-          iconName="event_upcoming"
-          title={t('produce.forecast.empty.title')}
-          subtitle={t('produce.forecast.empty.subtitle')}
-        />
+        <>
+          <AdminEmptyState
+            variant="compact"
+            iconName="event_upcoming"
+            title={t('produce.forecast.empty.title')}
+            subtitle={t('produce.forecast.empty.subtitle')}
+          />
+          {loadMoreButton}
+        </>
       ) : (
         <>
           <View style={styles.card}>
@@ -273,11 +334,7 @@ function ForecastPanel({ list }: { list: ForecastListState }): React.JSX.Element
               <Text style={styles.rowValue}>{kgText(row.expectedYieldKg)}</Text>
             </View>
           ))}
-          {list.hasMore ? (
-            <TouchableOpacity style={styles.loadMoreBtn} onPress={list.loadMore} accessibilityRole="button">
-              <Text style={styles.loadMoreText}>{t('produce.forecast.loadMore')}</Text>
-            </TouchableOpacity>
-          ) : null}
+          {loadMoreButton}
         </>
       )}
     </View>
@@ -594,6 +651,11 @@ const styles = StyleSheet.create({
   exportActionsRow: {
     flexDirection: 'row',
     gap: adminSpacing.md,
+  },
+  exportError: {
+    ...adminType.caption,
+    color: adminColors.platform.error,
+    marginBottom: adminSpacing.md,
   },
   exportBtnOutline: {
     flex: 1,

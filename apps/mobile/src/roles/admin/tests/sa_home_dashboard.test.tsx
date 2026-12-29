@@ -685,7 +685,6 @@ describe('Super Admin home: a card with no endpoint is the dash, never a number'
 
   it('BR-296: without market.schedule.manage the market card fetches nothing, shows the dash and Close Market is disabled', async () => {
     const tree = await mount();
-    const text = allText(tree);
     expect(h.listAllWarehouses).not.toHaveBeenCalled();
     expect(h.getMarketStatus).not.toHaveBeenCalled();
     const texts = tree.root.findAll((n) => (n.type as unknown) === 'Text').map((n) => textOf(n.children));

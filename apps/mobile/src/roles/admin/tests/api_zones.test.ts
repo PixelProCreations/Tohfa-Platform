@@ -91,7 +91,7 @@ function specProperties(schema: string): string[] {
   const start = spec.indexOf(`\n    ${schema}:\n`);
   if (start < 0) throw new Error(`${schema} not in the spec`);
   const rest = spec.slice(start + 1);
-  const next = rest.slice(1).search(/\n    [A-Za-z]+:\n/);
+  const next = rest.slice(1).search(/\n {4}[A-Za-z]+:\n/);
   const block = next < 0 ? rest : rest.slice(0, next + 1);
   const props = block.slice(block.indexOf('      properties:\n'));
   return [...props.matchAll(/^ {8}([A-Za-z]+):/gm)].map((m) => m[1]!).sort();

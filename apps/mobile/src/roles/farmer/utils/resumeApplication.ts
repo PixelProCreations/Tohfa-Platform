@@ -43,7 +43,12 @@ export async function routeForExistingApplication(applicationId: string): Promis
   if (!server.isDraft) {
     return { name: 'ApplicationStatus', params: { applicationId: server.id } };
   }
-  useRegistrationDraftStore.getState().restoreFullDraft({
+  const store = useRegistrationDraftStore.getState();
+  // Snapshot before restore overwrites it: steps saved only on this phone (the background PATCH
+  // failed or never ran) must survive an OTP login for the SAME application.
+  const local = store.draft;
+  const sameApplication = local.applicationId === server.id;
+  store.restoreFullDraft({
     applicationId: server.id,
     currentStep: resumeStepFor(server),
     step1Personal: server.step1Personal,
@@ -51,5 +56,21 @@ export async function routeForExistingApplication(applicationId: string): Promis
     step3Location: server.step3Location,
     step4Documents: server.step4Documents,
   });
+  if (sameApplication) {
+    const restored = useRegistrationDraftStore.getState().draft;
+    const merged = { ...restored };
+    const done = new Set(server.completedSteps ?? []);
+    // Server data wins per step; the phone only fills steps the server has nothing for.
+    (['step1', 'step2', 'step3', 'step4'] as const).forEach((key, i) => {
+      if (merged[key] === undefined && local[key] !== undefined) {
+        (merged as Record<string, unknown>)[key] = local[key];
+        done.add(i + 1);
+      }
+    });
+    if (local.inProgress !== undefined) merged.inProgress = local.inProgress;
+    if (local.isResubmit) merged.isResubmit = true;
+    merged.currentStep = resumeStepFor({ currentStep: server.currentStep, completedSteps: [...done] });
+    useRegistrationDraftStore.setState({ draft: merged });
+  }
   return { name: 'Register' };
 }

@@ -19,7 +19,7 @@ import { useUpdateFarmerStatus } from '../../../api/farmerStatusHooks';
 import { t } from '../../../i18n';
 import { adminColors } from '../../../theme';
 import { accountBadge, type DesignAction, type DesignActionState } from './model';
-import { BottomSheet, NoticeBox } from './parts';
+import { BottomSheet } from './parts';
 import { detailStyles as s } from './styles';
 
 const NOTE_MAX = 200;

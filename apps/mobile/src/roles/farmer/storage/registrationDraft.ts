@@ -367,7 +367,14 @@ export const useRegistrationDraftStore = create<RegistrationDraftStore>()(
       },
       startNewApplicant: () => set({ draft: { ...INITIAL_DRAFT } }),
       goBack: () =>
-        set({ draft: { ...get().draft, currentStep: Math.max(1, get().draft.currentStep - 1) } }),
+        // returnToReview is cleared: otherwise Back then Continue jumps to review without saving.
+        set({
+          draft: {
+            ...get().draft,
+            currentStep: Math.max(1, get().draft.currentStep - 1),
+            returnToReview: undefined,
+          },
+        }),
       reset: () => set({ draft: INITIAL_DRAFT, verifiedMobileThisSession: null }),
       verifiedMobileThisSession: null,
       markMobileVerified: (mobile) => set({ verifiedMobileThisSession: mobile }),

@@ -215,6 +215,22 @@ export async function fetchSupportHelpline(locale: 'en' | 'ta', signal?: AbortSi
   }
 }
 
+/** File size on disk without reading the file; null when it cannot be determined (no native module, bad uri). */
+async function statFileSize(uri: string): Promise<number | null> {
+  try {
+    // Lazy: a JS bundle newer than the installed binary must not crash on import.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const BlobUtil = (require('react-native-blob-util') as {
+      default: { fs: { stat: (path: string) => Promise<{ size: number | string }> } };
+    }).default;
+    const stat = await BlobUtil.fs.stat(uri.replace(/^file:\/\//, ''));
+    const size = Number(stat.size);
+    return Number.isFinite(size) && size > 0 ? size : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function uploadSupportAttachment(
   input: {
     uri: string;
@@ -228,9 +244,17 @@ export async function uploadSupportAttachment(
   if (!isAllowedAttachmentMime(mime)) {
     throw new Error('UNSUPPORTED_FILE_TYPE');
   }
+  // Size gate BEFORE the file is read: picker metadata first, then a file stat. A 200 MB video renamed
+  // .pdf must be refused without ever being pulled into memory.
+  const declared = input.sizeBytes ?? 0;
+  const knownSize = declared > 0 ? declared : await statFileSize(input.uri);
+  if (knownSize !== null && knownSize > SUPPORT_MAX_FILE_BYTES) {
+    throw new Error('FILE_TOO_LARGE');
+  }
   const resp = await fetch(input.uri);
   const bytes = new Uint8Array(await resp.arrayBuffer());
-  const actualSize = bytes.length > 0 ? bytes.length : (input.sizeBytes ?? 0);
+  // Last line of defence for the case where neither metadata nor stat knew the size.
+  const actualSize = bytes.length > 0 ? bytes.length : declared;
   if (actualSize <= 0 || actualSize > SUPPORT_MAX_FILE_BYTES) {
     throw new Error('FILE_TOO_LARGE');
   }

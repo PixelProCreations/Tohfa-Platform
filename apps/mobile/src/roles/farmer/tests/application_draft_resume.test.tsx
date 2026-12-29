@@ -121,6 +121,31 @@ describe('BR-214g: resuming a draft application', () => {
     expect(draft.isResubmit).toBeUndefined();
   });
 
+  it('BR-214g: steps saved only on the phone are merged when the application id matches', async () => {
+    useRegistrationDraftStore.setState({
+      draft: {
+        applicationId: APP_ID,
+        currentStep: 4,
+        step1: { fullName: 'Local', mobile: '+919777000301' },
+        step3: { locations: [{ id: 'farm-1', label: 'Home', areaAcres: 1 }] },
+      },
+    });
+    apiMocks.getFarmerApplicationDraft.mockResolvedValueOnce(serverDraft());
+    await routeForExistingApplication(APP_ID);
+    const draft = useRegistrationDraftStore.getState().draft;
+    expect(draft.step1?.fullName).toBe('Draft Farmer'); // server wins where it has data
+    expect(draft.step3?.locations).toHaveLength(1); // phone-only step kept
+    expect(draft.currentStep).toBe(4);
+  });
+
+  it('goBack clears returnToReview so a replaced document is saved on Continue', () => {
+    useRegistrationDraftStore.setState({ draft: { applicationId: APP_ID, currentStep: 4, returnToReview: true } });
+    useRegistrationDraftStore.getState().goBack();
+    const draft = useRegistrationDraftStore.getState().draft;
+    expect(draft.currentStep).toBe(3);
+    expect(draft.returnToReview).toBeUndefined();
+  });
+
   it('BR-214g: a submitted application routes to ApplicationStatus and leaves the local draft alone', async () => {
     apiMocks.getFarmerApplicationDraft.mockResolvedValueOnce(serverDraft({ isDraft: false, status: 'DOCS_REVIEW' }));
     const route = await routeForExistingApplication(APP_ID);

@@ -160,7 +160,6 @@ function getFirstDayOfWeek(year: number, month: number) {
 
 // ─── Data Types ──────────────────────────────────────────────────────────────
 
-import type { PurchaseOrderRecord } from '../warehouse/sales-direct/types';
 
 // ─── Filter Options (Strictly matching user screenshots) ────────────────────
 

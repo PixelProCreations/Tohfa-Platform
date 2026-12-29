@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, Text, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, Text, TouchableOpacity } from 'react-native';
 import { Icon, SkeletonScreen } from '@tohfa/mobile-ui';
 import { BackButtonIcon } from '../../assets/icons/AssetIcons';
 import { useTheme, authPalette, typography } from '../../theme';
@@ -58,6 +58,7 @@ export const RegistrationFlowScreen: React.FC<RegistrationFlowProps> = ({ onNavi
 
   async function updateStepAndAdvance(step: number, payload: unknown) {
     let currentAppId = draft.applicationId;
+    let startingNewApplicant = false;
     setApiError(null);
 
     // Bug sheet (step 4 said "already uploaded" with nothing uploaded): the local draft is one
@@ -66,7 +67,8 @@ export const RegistrationFlowScreen: React.FC<RegistrationFlowProps> = ({ onNavi
     // different number is a different applicant (`farmer_applications.mobile` is fixed at create,
     // BR-33): start a fresh application for it.
     if (step === 1 && isNewApplicant(draft, (payload as Step1PersonalData).mobile ?? '')) {
-      startNewApplicant();
+      // Reset only AFTER the new application is created, so a failed create keeps the old draft.
+      startingNewApplicant = true;
       currentAppId = 'draft-temp';
     }
 
@@ -81,6 +83,7 @@ export const RegistrationFlowScreen: React.FC<RegistrationFlowProps> = ({ onNavi
         });
         if (appRes?.id) {
           currentAppId = appRes.id;
+          if (startingNewApplicant) startNewApplicant();
           setApplicationId(currentAppId);
         }
       } catch (err) {

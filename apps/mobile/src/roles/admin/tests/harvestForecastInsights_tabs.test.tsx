@@ -66,7 +66,14 @@ vi.mock('../api/produceInsights', async (importOriginal) => {
 });
 
 import { HarvestForecastInsightsScreen } from '../screens/produce/HarvestForecastInsightsScreen';
-import { buildHarvestForecast, buildStatusInsights, forecastWindowCutoff } from '../screens/produce/harvestForecastLogic';
+import {
+  buildHarvestForecast,
+  buildStatusInsights,
+  csvCell,
+  fetchAllProduceRecords,
+  forecastWindowCutoff,
+  produceRecordsToCsv,
+} from '../screens/produce/harvestForecastLogic';
 import { makeCan } from '../permissions/can';
 import { setLocale } from '../i18n';
 import { todayInIndia } from '../api/pricingMappers';
@@ -272,6 +279,56 @@ describe('Harvest Forecast & Crop Insights: async states', () => {
     expect(insightHooks.useProduceStatusCounts.mock.calls.at(-1)![1]).toEqual({ enabled: false });
     expect(tree.root.findAll((n) => (n.type as unknown) === 'EmptyState')).toHaveLength(1);
     expect(byTestId(tree, 'harvest-forecast-panel')).toHaveLength(0);
+  });
+});
+
+describe('Harvest Forecast: totals cover every page, not just the loaded one', () => {
+  it('keeps pulling pages while the server says there are more', async () => {
+    const loadMore = vi.fn();
+    setForecast({ hasMore: true, loadMore });
+    await mount();
+    expect(loadMore).toHaveBeenCalled();
+  });
+
+  it('does not loop on a failed page: no automatic load while the list is in error', async () => {
+    const loadMore = vi.fn();
+    setForecast({ hasMore: true, loadMore, error: new Error('boom') });
+    await mount();
+    expect(loadMore).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Load more control in the empty state when more pages remain', async () => {
+    setForecast({ items: [record('r-old', 'Leek', plusDays(TODAY, -3))], hasMore: true, loadMore: () => undefined });
+    const tree = await mount();
+    expect(tree.root.findAll((n) => (n.type as unknown) === 'EmptyState')).toHaveLength(1);
+    expect(allText(tree)).toContain('Load more');
+  });
+});
+
+describe('Harvest Forecast: Download CSV', () => {
+  it('fetchAllProduceRecords walks every cursor page', async () => {
+    const pages: Record<string, unknown> = {
+      start: { items: [record('a', 'Beans', null)], page: { nextCursor: 'c2', hasMore: true } },
+      c2: { items: [record('b', 'Carrot', null)], page: { nextCursor: null, hasMore: false } },
+    };
+    const fetchPage = vi.fn(async (cursor: string | undefined) => pages[cursor ?? 'start'] as never);
+    const all = await fetchAllProduceRecords(fetchPage);
+    expect(all.map((r) => r.id)).toEqual(['a', 'b']);
+    expect(fetchPage.mock.calls.map((c) => c[0])).toEqual([undefined, 'c2']);
+  });
+
+  it('builds a CSV with a header, quoting, and spreadsheet-formula protection', () => {
+    expect(csvCell('a,b')).toBe('"a,b"');
+    expect(csvCell('say "hi"')).toBe('"say ""hi"""');
+    expect(csvCell('=SUM(A1)')).toBe("'=SUM(A1)");
+    expect(csvCell(null)).toBe('');
+    expect(csvCell(-3)).toBe('-3');
+    const csv = produceRecordsToCsv([record('r-1', 'Carrot, baby', '2026-03-01')] as never[]);
+    const [header, row] = csv.split('\r\n');
+    expect(header).toBe(
+      'record_id,farmer_id,zone,plot,crop,variety,status,planted_on,expected_harvest_on,expected_yield_kg,actual_harvest_on,actual_yield_kg',
+    );
+    expect(row).toBe('r-1,TF-1,Ooty,Plot A,"Carrot, baby",,GROWING,,2026-03-01,120,,');
   });
 });
 
