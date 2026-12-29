@@ -195,9 +195,9 @@ describe('AboutSupportScreen feedback (BR-60)', () => {
     api.createSupportTicket.mockResolvedValue({ ticket: { id: 't-2', ticketNumber: 'TKT-1002' } });
     const tree = await mount();
 
-    // Stars are the five TouchableOpacity children of the stars row; tap the 2nd.
+    // Stars are the five buttons of the stars row, found by their label; tap the 2nd.
     const stars = tree.root.findAll(
-      (n) => (n.type as unknown) === 'TouchableOpacity' && n.props.style?.padding === 2,
+      (n) => (n.type as unknown) === 'TouchableOpacity' && /^Rate \d/.test(String(n.props.accessibilityLabel ?? '')),
     );
     expect(stars).toHaveLength(5);
     act(() => {

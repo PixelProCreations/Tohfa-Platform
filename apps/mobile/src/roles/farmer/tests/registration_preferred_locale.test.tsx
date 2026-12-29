@@ -38,7 +38,8 @@ const store = vi.hoisted(() => ({
     restoreFullDraft: vi.fn(),
   } as Record<string, unknown>,
 }));
-vi.mock('../storage/registrationDraft', () => ({
+vi.mock('../storage/registrationDraft', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../storage/registrationDraft')>()),
   useRegistrationDraftStore: (selector: (s: Record<string, unknown>) => unknown) => selector(store.state),
 }));
 

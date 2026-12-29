@@ -280,7 +280,7 @@ export function TohfaAdminDashboardScreen({
       case 'financeHub':
         return <FinanceManagementFlow key={flow.screen} can={adminCan} initialSubScreen={flow.screen} onBack={closeFlow} />;
       case 'community':
-        return shellRole === undefined ? null : <CommunityKnowledgeFlow can={adminCan} role={shellRole} onBack={closeFlow} />;
+        return <CommunityKnowledgeFlow can={adminCan} role={shellRole} onBack={closeFlow} />;
       case 'purchaseOrders':
         return <PurchaseSalesOrdersScreen can={adminCan} onBack={closeFlow} />;
       case 'produce':
