@@ -32,8 +32,14 @@ export interface CustomerProfileRepo {
   incrementEmailChallengeAttempts(db: Executor, id: string): Promise<void>;
   consumeEmailChallenge(db: Executor, id: string): Promise<void>;
   setVerifiedEmail(db: Executor, customerId: string, email: string): Promise<void>;
-  /** For account deletion: money still held and orders not yet handed over. */
-  deletionBlockers(db: Executor, customerId: string): Promise<{ walletBalance: string; openOrders: number }>;
+  /**
+   * For account deletion: money still held, orders not yet handed over, and whether the same login
+   * is also a farmer or admin (BR-160a).
+   */
+  deletionBlockers(
+    db: Executor,
+    customerId: string,
+  ): Promise<{ walletBalance: string; openOrders: number; hasOtherRole: boolean }>;
   anonymise(db: Executor, customerId: string, placeholderMobile: string): Promise<void>;
 }
 
@@ -177,14 +183,19 @@ export const customerProfileRepo: CustomerProfileRepo = {
   },
 
   async deletionBlockers(db, customerId) {
-    const res = await db.query<{ walletBalance: string; openOrders: number }>(
+    const res = await db.query<{ walletBalance: string; openOrders: number; hasOtherRole: boolean }>(
       `SELECT COALESCE((SELECT SUM(balance) FROM wallets WHERE customer_id = $1), 0)::numeric(12,2)::text
                 AS "walletBalance",
               (SELECT COUNT(*)::int FROM orders WHERE customer_id = $1 AND status::text = ANY($2::text[]))
-                AS "openOrders"`,
+                AS "openOrders",
+              (EXISTS (SELECT 1 FROM user_roles ur JOIN customers c ON c.user_id = ur.user_id
+                        WHERE c.id = $1 AND ur.role_code <> 'CUSTOMER'
+                          AND (ur.valid_to IS NULL OR ur.valid_to > now()))
+               OR EXISTS (SELECT 1 FROM farmers f JOIN customers c ON c.user_id = f.user_id
+                           WHERE c.id = $1 AND f.deleted_at IS NULL)) AS "hasOtherRole"`,
       [customerId, OPEN_ORDER_STATUSES],
     );
-    return res.rows[0] ?? { walletBalance: '0.00', openOrders: 0 };
+    return res.rows[0] ?? { walletBalance: '0.00', openOrders: 0, hasOtherRole: false };
   },
 
   async anonymise(db, customerId, placeholderMobile) {

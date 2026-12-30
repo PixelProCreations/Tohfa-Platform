@@ -123,6 +123,7 @@ export function deleteAccountErrorMessage(err: unknown): string {
     const reason = err.meta['reason'];
     if (reason === 'WALLET_NOT_EMPTY') return t('customer.account.settings.walletNotEmpty');
     if (reason === 'OPEN_ORDERS') return t('customer.account.settings.openOrders');
+    if (reason === 'HAS_OTHER_ROLE') return t('customer.account.settings.hasOtherRole');
   }
   return mapProblem(err).message;
 }

@@ -23,13 +23,16 @@ import {
  *             response that is identical whether or not the number has an account.
  *   verify -> BR-32 checks, single-use claim of the challenge, then: existing
  *             CUSTOMER -> session; unknown number -> customer account (no password,
- *             ACTIVE, customers row, wallet) + session; any other account type ->
- *             a generic refusal (never logged in, never converted).
+ *             ACTIVE, customers row, wallet) + session; a farmer / Farmer Admin ->
+ *             a customer side is added to the same account (BR-153k) + session; any
+ *             other account type -> a generic refusal (never logged in, never converted).
  */
 
 const OTP_PURPOSE = 'LOGIN' as const;
 /** full_name is NOT NULL; the customer edits it from their profile. */
 const DEFAULT_CUSTOMER_NAME = PLACEHOLDER_CUSTOMER_NAME;
+/** BR-153k: the roles whose holder may add a customer side by signing in as one. */
+const CUSTOMER_SIDE_ROLES: readonly string[] = ['FARMER', 'FARMER_ADMIN'];
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 function hashValue(value: string): string {
@@ -104,18 +107,56 @@ const defaultDeps: CustomerOtpDeps = {
 export function createCustomerOtpService(overrides: Partial<CustomerOtpDeps> = {}): CustomerOtpService {
   const { repo, customerRepo, db, transaction, sendOtp, otpProvider } = { ...defaultDeps, ...overrides };
 
+  function mayAddCustomerSide(roles: string[]): boolean {
+    return (
+      !roles.includes('CUSTOMER') &&
+      roles.some((code) => CUSTOMER_SIDE_ROLES.includes(code)) &&
+      isAllowedRoleSet([...roles, 'CUSTOMER'])
+    );
+  }
+
+  /**
+   * BR-153k: adds the customer side to a farmer's account. The OTP already proved the number is
+   * theirs. Roles and status are read again under the row lock, so a suspension or a second
+   * sign-in that landed in between is respected. Only an ACTIVE account: unlike a customer's
+   * first sign-in, this must never activate a farmer who is still pending.
+   */
+  async function addCustomerSide(userId: string): Promise<void> {
+    await transaction(async (tx) => {
+      if ((await customerRepo.lockUserStatus(tx, userId)) !== 'ACTIVE') throw notCustomerSignIn();
+      const before = (await repo.getUserRoles(tx, userId)).map((r) => r.role_code);
+      if (before.includes('CUSTOMER') && isAllowedRoleSet(before)) return;
+      if (!mayAddCustomerSide(before)) throw notCustomerSignIn();
+      if (!(await customerRepo.grantCustomerRole(tx, userId))) throw notCustomerSignIn();
+      await customerRepo.ensureCustomerAndWallet(tx, userId);
+      await writeAuditLog(tx, {
+        actorId: userId,
+        actionCode: 'auth.customer.role_added',
+        entityType: 'user',
+        entityId: userId,
+        before: { roles: before },
+        after: { roles: [...before, 'CUSTOMER'], viaOtp: true },
+      });
+    });
+  }
+
   /**
    * Refuses anything that is not a live customer account (BR-153c).
    *
    * An account that holds CUSTOMER together with other roles of its BR-135 group (FARMER,
    * FARMER_ADMIN) is a customer too: BR-135 lets one person be both, and this endpoint is the
    * app's customer entry, so such an account signs in here as a customer. The session minted
-   * below carries CUSTOMER alone and no farmerId, so it never opens the farmer side. Every other
-   * account (no CUSTOMER role, or CUSTOMER beside a staff admin role) is still refused.
+   * below carries CUSTOMER alone and no farmerId, so it never opens the farmer side. A farmer or
+   * Farmer Admin without CUSTOMER gets one first (`addCustomerSide`). Every other account (staff
+   * admin, or CUSTOMER beside a staff admin role) is still refused.
    * A legacy CUSTOMER user with no role rows at all keeps signing in as before.
    */
   async function assertCustomer(user: UserRow): Promise<void> {
     const roles = (await repo.getUserRoles(db, user.id)).map((r) => r.role_code);
+    if (mayAddCustomerSide(roles)) {
+      await addCustomerSide(user.id);
+      return;
+    }
     const holdsCustomer =
       roles.length === 0 ? user.user_type === 'CUSTOMER' : roles.includes('CUSTOMER') && isAllowedRoleSet(roles);
     if (!holdsCustomer) throw notCustomerSignIn();

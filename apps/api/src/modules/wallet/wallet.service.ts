@@ -82,11 +82,10 @@ export function createWalletService(
     }
 
     return await runTx(async (tx) => {
-      const wallet = await repo.findWalletByOwner(tx, ownerType, ownerId);
-      if (wallet) {
-        return wallet;
-      }
-      return await repo.createWallet(tx, ownerType, ownerId);
+      const wallet =
+        (await repo.findWalletByOwner(tx, ownerType, ownerId)) ?? (await repo.createWallet(tx, ownerType, ownerId));
+      // BR-339: a shared wallet is stored as the customer's; each side sees it as its own.
+      return { ...wallet, owner_type: ownerType };
     });
   }
 

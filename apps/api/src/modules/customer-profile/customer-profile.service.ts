@@ -230,6 +230,14 @@ export function createCustomerProfileService(
       await transaction(async (tx) => {
         await load(tx, customerId);
         const blockers = await repo.deletionBlockers(tx, customerId);
+        // BR-160a: anonymising blanks the `users` row (mobile, password), which a farmer who also
+        // shops signs in with. Deleting the customer side must not take the farmer account with it.
+        if (blockers.hasOtherRole) {
+          throw new AppError('CONFLICT', {
+            detail: 'This number is also used for another TOHFA account, so it cannot be deleted here.',
+            meta: { reason: 'HAS_OTHER_ROLE' },
+          });
+        }
         if (!isZero(parseMoney(blockers.walletBalance))) {
           throw new AppError('CONFLICT', {
             detail: 'Your wallet still holds money. Use or withdraw it before deleting the account.',

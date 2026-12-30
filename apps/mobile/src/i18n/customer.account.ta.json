@@ -119,6 +119,7 @@
   "customer.account.settings.deleteConfirm": "நீக்கு",
   "customer.account.settings.deleteSub": "உங்கள் கணக்கையும் தரவையும் நிரந்தரமாக நீக்கவும்.",
   "customer.account.settings.deleteTitle": "கணக்கை நீக்கவா?",
+  "customer.account.settings.hasOtherRole": "இந்த எண் உங்கள் TOHFA விவசாயி கணக்கும் ஆகும், எனவே இதை இங்கே நீக்க முடியாது. TOHFA உதவியைத் தொடர்பு கொள்ளவும்.",
   "customer.account.settings.openOrders": "உங்கள் ஆர்டர்கள் நடப்பில் உள்ளன. அவை டெலிவரி ஆன பிறகு கணக்கை நீக்கலாம்.",
   "customer.account.settings.privacy": "தனியுரிமைக் கொள்கை",
   "customer.account.settings.privacySub": "உங்கள் தரவை நாங்கள் எவ்வாறு கையாள்கிறோம் என்பதை அறியவும்",
