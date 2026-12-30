@@ -16,6 +16,7 @@ import { TohfaAdminDashboardScreen } from '../TohfaAdminDashboardScreen';
 import { FarmerAdminDashboardScreen } from '../FarmerAdminDashboardScreen';
 import { MainWarehouseAdminDashboardScreen } from '../MainWarehouseAdminDashboardScreen';
 import { SubWarehouseAdminDashboardScreen } from '../SubWarehouseAdminDashboardScreen';
+import { HardwareBack } from '../../warehouse/BackPage';
 import { viewAsBannerTitle, type ViewAsTarget } from './dashboardSwitchModel';
 
 export interface DashboardViewAsHostProps {
@@ -53,6 +54,13 @@ export function DashboardViewAsHost({ target, can, onExit, onSignOut }: Dashboar
       : t('dashboardSwitch.banner', { name });
   return (
     <View style={styles.root}>
+      {/* Before the dashboard, so its own pages and tabs get the press first; from its Home, Back is Exit. */}
+      <HardwareBack
+        onBack={() => {
+          onExit();
+          return true;
+        }}
+      />
       <View style={styles.banner} testID="dashboardSwitch.banner">
         <Text style={styles.bannerText} numberOfLines={1}>
           {label}
