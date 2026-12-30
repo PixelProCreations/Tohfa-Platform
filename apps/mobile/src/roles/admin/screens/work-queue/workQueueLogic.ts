@@ -126,6 +126,7 @@ export type WorkQueueDestination = 'orders' | 'receiving' | 'returns';
 /** One task as the design's card shows it. */
 export interface WorkQueueCard {
   itemKey: string;
+  refId: string;
   type: TaskType;
   title: string;
   status: WorkQueueCardStatus;
@@ -182,6 +183,7 @@ export function toWorkQueueCard(dto: TaskItemDto, now: Date): WorkQueueCard {
   const dueLabel = due === null ? '' : formatAdminDay(`${due}T00:00:00+05:30`);
   return {
     itemKey: dto.itemKey,
+    refId: dto.refId,
     type: dto.type,
     title,
     status,

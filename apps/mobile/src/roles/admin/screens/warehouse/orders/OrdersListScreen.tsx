@@ -187,7 +187,7 @@ export function OrdersListScreen({
           </View>
         </View>
 
-        <Text style={styles.customerNameText}>{dash}</Text>
+        <Text style={styles.customerNameText}>{order.buyerName ?? dash}</Text>
 
         {warehouseName !== undefined ? (
           <View style={styles.warehouseRow}>

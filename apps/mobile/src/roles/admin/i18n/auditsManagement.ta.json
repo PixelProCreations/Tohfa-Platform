@@ -1,6 +1,7 @@
 {
   "admin.audits.management.header.title": "தணிக்கை மேலாண்மை",
-  "admin.audits.management.header.subtitle": "TOHFA நிர்வாகி · அனைத்து மண்டலங்கள்",
+  "admin.audits.management.header.subtitle": "{{role}} · {{scope}}",
+  "admin.audits.management.header.allZones": "அனைத்து மண்டலங்கள்",
   "admin.audits.management.header.back": "திரும்பிச் செல்",
   "admin.audits.management.kpi.upcoming": "வரவிருக்கும் தணிக்கைகள்",
   "admin.audits.management.kpi.inProgress": "நடைபெறும் தணிக்கைகள்",

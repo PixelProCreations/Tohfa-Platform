@@ -1190,7 +1190,7 @@
   "profile.warehouse.region": "Region",
   "profile.warehouse.assignedAdmin": "Assigned Admin",
   "profile.warehouse.assignedSwa": "Assigned SWA",
-  "profile.warehouse.stockNote": "Current Stock links to Inventory → Warehouse Inventory (Module 3) — it is not editable from here, and SWA cannot activate or deactivate the warehouse.",
+  "profile.warehouse.stockNote": "Current stock is read from Warehouse Inventory and cannot be edited here. Warehouse status changes are restricted.",
   "profile.help.callTitle": "Call",
   "profile.help.emailTitle": "Email",
   "profile.help.showAll": "Show All ({{count}})",
@@ -3190,7 +3190,7 @@
   "finance.hub.action.history": "Finance History",
   "finance.hub.action.reports": "Finance Reports",
   "finance.hub.action.wallet": "Wallet",
-  "finance.hub.permissionNote": "Quick actions reflect your granted permissions: an action you are not granted is hidden, never shown and blocked later.",
+  "finance.hub.permissionNote": "Only the quick actions available for your account are shown here.",
   "finance.hub.empty.title": "No finance figures for your role",
   "finance.hub.empty.subtitle": "Your role includes the finance dashboard but no revenue, expense or cash records.",
   "finance.reports.title": "Finance Reports",
@@ -5673,5 +5673,8 @@
   "community.photos.error.failed": "The photo could not be uploaded. Try again.",
   "community.photos.error.limit": "An article can have up to 6 more photos. Remove one to add another.",
   "community.photos.error.resolveFailed": "A photo failed to upload. Retry it or remove it before saving.",
-  "community.photos.error.rejected": "A photo could not be attached. Upload it again."
+  "community.photos.error.rejected": "A photo could not be attached. Upload it again.",
+  "farmersList.searchPlaceholder": "Search by farmer name, ID, zone or farming type",
+  "farmersList.applications.searchPlaceholder": "Search by applicant name, phone or crop",
+  "payoutBatches.detail.searchPlaceholder": "Search by farmer name, payout ID or mode"
 }

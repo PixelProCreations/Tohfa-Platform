@@ -12,7 +12,9 @@ import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { useAdminQuery } from '../../api/hooks';
 import { listAlerts, dismissAlert } from '../../api/alerts';
+import { useCropMasterList } from '../../api/produceHooks';
 import { t } from '../../i18n';
+import { useWarehouseOptions } from '../warehouse/shared/useWarehouseOptions';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 
 const PALETTE = {
@@ -70,18 +72,32 @@ export function SystemAlertsScreen({
     ['admin', 'alerts', 'all'],
     (signal) => listAlerts({ limit: 50 }, signal),
   );
+  const warehousesQuery = useWarehouseOptions();
+  const cropsQuery = useCropMasterList();
+
+  const warehouseNameById = new Map(
+    warehousesQuery.options.map((w) => [w.warehouseId, w.warehouseName]),
+  );
+  const cropNameById = new Map(
+    (cropsQuery.data?.items ?? []).map((c) => [c.id, c.name]),
+  );
 
   const liveAlerts: SystemAlertItem[] = (alertsQuery.data?.items ?? []).map((dto) => {
     const isCritical = dto.type === 'LOW_STOCK';
     const isWarning = dto.type === 'BATCH_NEAR_EXPIRY';
     const alertType: 'critical' | 'warning' | 'info' = isCritical ? 'critical' : isWarning ? 'warning' : 'info';
     const iconType = isCritical ? 'triangle' : isWarning ? 'clock' : 'shield';
+    const rawCropId = typeof dto.params?.['cropId'] === 'string' ? dto.params['cropId'] : undefined;
+    const cropName = rawCropId ? cropNameById.get(rawCropId) : undefined;
+    const warehouseName = dto.warehouseId ? warehouseNameById.get(dto.warehouseId) : undefined;
     const title = dto.type === 'LOW_STOCK'
-      ? 'Low stock threshold reached'
+      ? (cropName ? `Low stock threshold reached · ${cropName}` : 'Low stock threshold reached')
       : dto.type === 'BATCH_NEAR_EXPIRY'
       ? 'Inventory batch near expiry'
       : 'Storage capacity near maximum';
-    const desc = dto.warehouseId ? `Warehouse Hub: ${dto.warehouseId}` : 'Platform inventory notification';
+    const desc = dto.warehouseId
+      ? (warehouseName ? `Warehouse: ${warehouseName}` : `Warehouse Hub: ${dto.warehouseId}`)
+      : 'Platform inventory notification';
     return {
       id: dto.itemKey,
       type: alertType,

@@ -395,6 +395,7 @@ export interface MoreScreenProps extends WarehouseScreenBaseProps {
   onNavigateToDashboard?: (() => void) | undefined;
   onNavigateToNotifications?: (() => void) | undefined;
   onNavigateToProfile?: (() => void) | undefined;
+  onNavigateToWarehouseProfile?: (() => void) | undefined;
   onSelectModule?: ((moduleId: string) => void) | undefined;
   /** When set, the profile card is tappable (Main Warehouse opens its admin hub from here). */
   onProfileCardPress?: (() => void) | undefined;
@@ -434,6 +435,7 @@ export function MoreScreen({
   onTabChange,
   onNavigateToNotifications,
   onNavigateToProfile,
+  onNavigateToWarehouseProfile,
   onSelectModule,
   onProfileCardPress,
   onNavigateToOrders,
@@ -583,7 +585,8 @@ export function MoreScreen({
         onNavigateToAttendance?.();
         break;
       case 'profile':
-        if (onNavigateToProfile) onNavigateToProfile();
+        if (onNavigateToWarehouseProfile) onNavigateToWarehouseProfile();
+        else if (scope.warehouseId !== undefined && onNavigateToProfile) onNavigateToProfile();
         else setShowWarehouseProfileScreen(true);
         break;
       case 'settings':

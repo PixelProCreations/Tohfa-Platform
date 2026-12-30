@@ -1420,5 +1420,8 @@
   "listingsAdmin.deliverTo": "கிடங்குக்கு வழங்கு",
   "listingsAdmin.deliverToLoading": "கிடங்குகள் ஏற்றப்படுகின்றன…",
   "listingsAdmin.deliverToNone": "தேர்ந்தெடுக்க கிடங்குகள் எதுவும் இல்லை.",
-  "listingsAdmin.deliverToPick": "அங்கீகரிக்க, விநியோகக் கிடங்கைத் தேர்ந்தெடுக்கவும்."
+  "listingsAdmin.deliverToPick": "அங்கீகரிக்க, விநியோகக் கிடங்கைத் தேர்ந்தெடுக்கவும்.",
+  "farmersList.searchPlaceholder": "விவசாயி பெயர், குறியீடு, மண்டலம் அல்லது விவசாய வகையால் தேடுக",
+  "farmersList.applications.searchPlaceholder": "விண்ணப்பதாரர் பெயர், தொலைபேசி அல்லது பயிரால் தேடுக",
+  "payoutBatches.detail.searchPlaceholder": "விவசாயி பெயர், பணம் செலுத்தும் குறியீடு அல்லது முறையால் தேடுக"
 }

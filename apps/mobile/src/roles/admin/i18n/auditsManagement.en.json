@@ -1,6 +1,7 @@
 {
   "admin.audits.management.header.title": "Audit Management",
-  "admin.audits.management.header.subtitle": "TOHFA Admin · All zones",
+  "admin.audits.management.header.subtitle": "{{role}} · {{scope}}",
+  "admin.audits.management.header.allZones": "All zones",
   "admin.audits.management.header.back": "Go back",
   "admin.audits.management.kpi.upcoming": "Upcoming Audits",
   "admin.audits.management.kpi.inProgress": "Audits In Progress",

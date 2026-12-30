@@ -316,6 +316,7 @@ export interface PayoutBatchListScreenProps {
 export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
   const [activeTab, setActiveTab] = useState<BatchFilterTab>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [detailSearchQuery, setDetailSearchQuery] = useState('');
   const [selectedBatch, setSelectedBatch] = useState<BatchRecord | null>(null);
   const [selectedFarmer, setSelectedFarmer] = useState<FarmerPayoutItem | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -352,6 +353,16 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
     const now = new Date();
     return (batchDetailQuery.data?.payouts ?? []).map((dto) => toFarmerPayoutItem(dto, now));
   }, [batchDetailQuery.data]);
+  const filteredBatchFarmers = useMemo(() => {
+    const q = detailSearchQuery.trim().toLowerCase();
+    if (q === '') return batchFarmers;
+    return batchFarmers.filter(
+      (f) =>
+        f.farmerName.toLowerCase().includes(q) ||
+        f.farmerId.toLowerCase().includes(q) ||
+        f.paymentMode.toLowerCase().includes(q),
+    );
+  }, [batchFarmers, detailSearchQuery]);
 
   const statusCounts = useMemo(() => {
     const counts = { Completed: 0, Processing: 0, 'Awaiting Approval': 0, Failed: 0, Requested: 0, Approved: 0 };
@@ -479,13 +490,15 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             <SearchMagnifierIcon size={18} color={adminColors.muted} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search common or scientific name"
+              placeholder={t('payoutBatches.detail.searchPlaceholder')}
               placeholderTextColor={adminColors.muted}
+              value={detailSearchQuery}
+              onChangeText={setDetailSearchQuery}
             />
             <FilterSlidersIcon size={18} color={adminColors.brand} />
           </View>
           <Text style={styles.payoutsCountSub}>
-            {detailLoaded ? batchFarmers.length : ADMIN_NO_VALUE} payouts
+            {detailLoaded ? filteredBatchFarmers.length : ADMIN_NO_VALUE} payouts
           </Text>
 
           {/* Farmer Details Table Header */}
@@ -500,15 +513,15 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
               <AdminLoadingState variant="list" screenName="payout-batch-detail" />
             ) : batchDetailQuery.isError ? (
               <AdminErrorState error={batchDetailQuery.error} onRetry={() => void batchDetailQuery.refetch()} />
-            ) : batchFarmers.length === 0 ? (
+            ) : filteredBatchFarmers.length === 0 ? (
               <AdminEmptyState variant="compact" />
             ) : (
-              batchFarmers.map((farmer, idx) => {
+              filteredBatchFarmers.map((farmer, idx) => {
                 const farmerCompleted = farmer.status === 'Completed';
                 return (
                   <TouchableOpacity
                     key={farmer.id}
-                    style={[styles.farmerTableRow, idx === batchFarmers.length - 1 && { borderBottomWidth: 0 }]}
+                    style={[styles.farmerTableRow, idx === filteredBatchFarmers.length - 1 && { borderBottomWidth: 0 }]}
                     onPress={() => setSelectedFarmer(farmer)}
                     activeOpacity={0.7}
                   >

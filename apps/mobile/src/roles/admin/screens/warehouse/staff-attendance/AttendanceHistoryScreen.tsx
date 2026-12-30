@@ -143,7 +143,7 @@ export function AttendanceHistoryScreen({
           onSelectWarehouse={allowed && isMain && staffId === undefined && can(STAFF_CODES.warehouseList) ? setSelectedWarehouseId : undefined}
         />
       }
-      footer={<WarehouseTabBar onTabChange={onTabChange} onBack={onBack} />}
+      footer={onTabChange ? <WarehouseTabBar onTabChange={onTabChange} onBack={onBack} /> : undefined}
     >
       {children}
     </WalletScreen>

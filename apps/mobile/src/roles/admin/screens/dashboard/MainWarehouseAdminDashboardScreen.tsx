@@ -3115,7 +3115,6 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
             onNavigateToCustomers={() => navigateWh('customers_list')}
             onNavigateToBilling={() => navigateWh('billing_invoices')}
             onNavigateToWarehouseOperations={() => navigateWh('warehouse_operations')}
-            onNavigateToProfile={() => navigateWh('profile')}
             onNavigateToNotifications={() => navigateWh('warehouse_notifications')}
             // The More row is the account hub ("Manage account and application settings",
             // FINAL_LIST #84); warehouse settings stay reachable from Warehouse Overview.

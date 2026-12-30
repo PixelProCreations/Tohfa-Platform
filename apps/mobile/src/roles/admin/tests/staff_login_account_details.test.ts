@@ -513,8 +513,8 @@ describe('BR-297: the Create account screen in login mode', () => {
 
   it('BR-297: photo, bank card and document uploads are drawn for a staff record only', () => {
     expect(source).toMatch(/\{isRecord\s*\? field\(\s*'staffAccess\.create\.photo'/);
-    expect(source).toMatch(/\{isRecord\s*\? card\(\s*'4',\s*'staffAccess\.create\.bank'/);
-    expect(source).toMatch(/\{isRecord\s*\? card\(\s*'9',\s*'staffAccess\.create\.documents'/);
+    expect(source).toMatch(/\{isRecord\s*\? card\(\s*nextSection\(\),\s*'staffAccess\.create\.bank'/);
+    expect(source).toMatch(/\{isRecord\s*\? card\(\s*nextSection\(\),\s*'staffAccess\.create\.documents'/);
   });
 
   it('BR-297: the obsolete "login saves nothing" notes and the blue info callouts are gone', () => {

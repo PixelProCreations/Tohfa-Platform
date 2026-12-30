@@ -49,7 +49,6 @@ import {
 } from '../wallet-cashtopup/WalletParts';
 import { isMainScope } from './mappers';
 import {
-  BlockIcon,
   ConfirmDialog,
   KeyIcon,
   LogoutIcon,
@@ -307,9 +306,6 @@ export function UserProfileScreen({
                 ],
               ]}
             />
-            <InfoNote tone="info" icon={<BlockIcon color={adminColors.info.text} />}>
-              No Change Role, Change Warehouse, Change Permissions, or Promote Admin here.
-            </InfoNote>
           </>
         ) : null}
 

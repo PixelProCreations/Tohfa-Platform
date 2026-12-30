@@ -190,6 +190,7 @@ export type FarmerApplicationPage = Page<FarmerApplicationDto>;
 
 export interface ListFarmerApplicationsParams {
   status?: ApplicationListFilterStatus | undefined;
+  pendingOnly?: boolean | undefined;
   zoneId?: string | undefined;
   submittedAfter?: string | undefined;
   cursor?: string | undefined;
@@ -278,6 +279,7 @@ export function listFarmerApplications(
     BASE,
     {
       status: params.status,
+      pendingOnly: params.pendingOnly,
       zoneId: params.zoneId,
       submittedAfter: params.submittedAfter,
       cursor: params.cursor,

@@ -57,8 +57,8 @@ export const WORK_QUEUE_CODES = {
 export interface WorkQueueScreenProps {
   can: Can;
   onBack: () => void;
-  /** Open the orders module (ORDER_PACK / ORDER_DISPATCH / ORDER_PICKUP_OTP tasks). */
-  onOpenOrders?: (() => void) | undefined;
+  /** Open the orders module (ORDER_PACK / ORDER_DISPATCH / ORDER_PICKUP_OTP tasks), optionally on a specific order. */
+  onOpenOrders?: ((orderId?: string) => void) | undefined;
   /** Open receiving (GOODS_RECEIPT_QC tasks). */
   onOpenReceiving?: (() => void) | undefined;
   /** Open returns (RETURN_INSPECTION / RETURN_APPROVAL tasks). */
@@ -165,7 +165,7 @@ export function WorkQueueScreen({ can, onBack, onOpenOrders, onOpenReceiving, on
           <TaskCard
             key={card.itemKey}
             card={card}
-            onOpen={openFor[card.destination]}
+            onOpen={card.destination === 'orders' && onOpenOrders ? () => onOpenOrders(card.refId) : openFor[card.destination]}
           />
         ))}
         {list.hasMore ? (

@@ -243,7 +243,7 @@ export function OrderDetailScreen({
             </View>
           </View>
 
-          {can('order.warehouse.assign') ? (
+          {can('order.warehouse.assign') && order.status !== 'cancelled' ? (
             !isAssignOpen ? (
               <TouchableOpacity
                 style={styles.assignToWarehouseBtn}
@@ -453,14 +453,16 @@ export function OrderDetailScreen({
             </TouchableOpacity>
           ) : null}
 
-          <TouchableOpacity
-            style={styles.primaryCheckBtn}
-            activeOpacity={0.8}
-            onPress={() => onNavigate?.('M5S05', { orderId: order.id })}
-          >
-            <ChecklistIcon />
-            <Text style={styles.primaryCheckBtnText}>{t('ordersLive.detail.checkStock')}</Text>
-          </TouchableOpacity>
+          {order.status !== 'cancelled' ? (
+            <TouchableOpacity
+              style={styles.primaryCheckBtn}
+              activeOpacity={0.8}
+              onPress={() => onNavigate?.('M5S05', { orderId: order.id })}
+            >
+              <ChecklistIcon />
+              <Text style={styles.primaryCheckBtnText}>{t('ordersLive.detail.checkStock')}</Text>
+            </TouchableOpacity>
+          ) : null}
 
           <View style={styles.actionBtnRow}>
             <TouchableOpacity
@@ -471,13 +473,15 @@ export function OrderDetailScreen({
               <Text style={styles.outlineHalfBtnText}>{t('ordersLive.detail.reportIssue')}</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              style={styles.outlineHalfBtn}
-              activeOpacity={0.8}
-              onPress={() => onNavigate?.('M5S17', { orderId: order.id })}
-            >
-              <Text style={styles.outlineHalfBtnText}>{t('ordersLive.detail.cancelOrder')}</Text>
-            </TouchableOpacity>
+            {order.status !== 'cancelled' ? (
+              <TouchableOpacity
+                style={styles.outlineHalfBtn}
+                activeOpacity={0.8}
+                onPress={() => onNavigate?.('M5S17', { orderId: order.id })}
+              >
+                <Text style={styles.outlineHalfBtnText}>{t('ordersLive.detail.cancelOrder')}</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
 
@@ -528,9 +532,11 @@ export function OrderDetailScreen({
                 <Text style={styles.modalOptionText}>{t('ordersLive.detail.statusHistory')}</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={[styles.modalOption, styles.modalOptionLast]} onPress={() => openFromMenu('M5S17')}>
-                <Text style={[styles.modalOptionText, styles.modalOptionDanger]}>{t('ordersLive.detail.cancelOrder')}</Text>
-              </TouchableOpacity>
+              {order.status !== 'cancelled' ? (
+                <TouchableOpacity style={[styles.modalOption, styles.modalOptionLast]} onPress={() => openFromMenu('M5S17')}>
+                  <Text style={[styles.modalOptionText, styles.modalOptionDanger]}>{t('ordersLive.detail.cancelOrder')}</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           </TouchableOpacity>
         </Modal>

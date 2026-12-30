@@ -77,6 +77,7 @@ vi.mock('../screens/farmers/SuperAdminVerificationComplianceScreen', () => ({ Su
 vi.mock('../screens/farmers/SuperAdminFarmRecordsListScreen', () => ({ SuperAdminFarmRecordsListScreen: h.stub('SuperAdminFarmRecordsListScreen') }));
 vi.mock('../screens/farmers/FarmerBankAccountDetailsScreen', () => ({ FarmerBankAccountDetailsScreen: h.stub('FarmerBankAccountDetailsScreen') }));
 vi.mock('../screens/farmers/FarmerPayoutDetailScreen', () => ({ FarmerPayoutDetailScreen: h.stub('FarmerPayoutDetailScreen') }));
+vi.mock('../screens/zones', () => ({ AdminZoneManagementScreen: h.stub('AdminZoneManagementScreen') }));
 
 import { FarmerManagementFlow } from '../screens/farmers/FarmerManagementFlow';
 import { AdminAllFarmersScreen } from '../screens/farmers/AdminAllFarmersScreen';

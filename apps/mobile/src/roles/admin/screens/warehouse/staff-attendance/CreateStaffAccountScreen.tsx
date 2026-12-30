@@ -640,6 +640,8 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
   })();
 
   const L = STAFF_PROFILE_LIMITS;
+  let sectionNumber = 0;
+  const nextSection = () => String(++sectionNumber);
 
   return (
     <WalletScreen
@@ -656,7 +658,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
     >
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {card(
-          '1',
+          nextSection(),
           'staffAccess.create.personal',
           'staffAccess.create.personalSub',
           <>
@@ -702,7 +704,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
         )}
 
         {card(
-          '2',
+          nextSection(),
           'staffAccess.create.contact',
           'staffAccess.create.contactSub',
           <>
@@ -748,7 +750,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
         )}
 
         {card(
-          '3',
+          nextSection(),
           'staffAccess.create.idProofSection',
           'staffAccess.create.idProofSectionSub',
           isRecord ? (
@@ -803,7 +805,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
         {/* A login has no bank details and no bank-proof upload row (BR-297): the card is not drawn. */}
         {isRecord
           ? card(
-              '4',
+              nextSection(),
               'staffAccess.create.bank',
               'staffAccess.create.bankSub',
               <>
@@ -850,7 +852,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
           : null}
 
         {card(
-          '5',
+          nextSection(),
           'staffAccess.create.employment',
           'staffAccess.create.employmentSub',
           <>
@@ -908,7 +910,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
         )}
 
         {card(
-          '6',
+          nextSection(),
           'staffAccess.create.roleAccess',
           'staffAccess.create.roleAccessSub',
           <>
@@ -947,7 +949,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
         )}
 
         {card(
-          '8',
+          nextSection(),
           'staffAccess.create.emergency',
           isRecord ? 'staffAccess.create.emergencySub' : 'staffAccountCreate.emergencyLoginSub',
           isRecord ? (
@@ -981,7 +983,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
         {/* No document uploads exist for a login at all (BR-297): the section is not drawn. */}
         {isRecord
           ? card(
-              '9',
+              nextSection(),
               'staffAccess.create.documents',
               'staffAccess.create.documentsSub',
               <>

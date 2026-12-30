@@ -143,7 +143,7 @@ export function AttendanceScreen({ scope, can, onBack, onTabChange, initialFilte
           </>
         ) : undefined
       }
-      footer={<WarehouseTabBar onTabChange={onTabChange} onBack={onBack} />}
+      footer={onTabChange ? <WarehouseTabBar onTabChange={onTabChange} onBack={onBack} /> : undefined}
     >
       {children}
     </WalletScreen>

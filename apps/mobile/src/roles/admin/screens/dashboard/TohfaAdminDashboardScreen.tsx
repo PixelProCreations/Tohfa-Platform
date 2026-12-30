@@ -236,7 +236,16 @@ export function TohfaAdminDashboardScreen({
       case 'billing':
         return <BillingFlow scope={allWarehouses} can={adminCan} onBack={closeFlow} />;
       case 'orders':
-        return <OrdersFlow scope={allWarehouses} can={adminCan} onBack={closeFlow} />;
+        return (
+          <OrdersFlow
+            key={flow.orderId ?? 'home'}
+            scope={allWarehouses}
+            can={adminCan}
+            initialScreen={flow.orderId ? 'M5S04' : undefined}
+            initialParams={flow.orderId ? { orderId: flow.orderId } : undefined}
+            onBack={closeFlow}
+          />
+        );
       case 'listings':
         // warehouseId undefined: Tohfa Admin sees all warehouses. Approve is
         // drawn disabled without a destination warehouse (agent decision noted;
@@ -313,7 +322,7 @@ export function TohfaAdminDashboardScreen({
           <WorkQueueScreen
             can={adminCan}
             onBack={goHome}
-            onOpenOrders={() => open({ kind: 'orders' })}
+            onOpenOrders={(orderId) => open(orderId ? { kind: 'orders', orderId } : { kind: 'orders' })}
             onOpenReceiving={() => open({ kind: 'receiving' })}
             onOpenReturns={() => open({ kind: 'returns' })}
           />

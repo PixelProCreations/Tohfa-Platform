@@ -102,7 +102,7 @@ function OrderCardBody({ order }: { order: OrderListRow }) {
         </View>
       </View>
 
-      <Text style={styles.customerName}>{ADMIN_NO_VALUE}</Text>
+      <Text style={styles.customerName}>{order.buyerName ?? ADMIN_NO_VALUE}</Text>
 
       <View style={styles.itemsPriceRow}>
         <Text style={styles.itemsText}>{order.itemsLabel}</Text>

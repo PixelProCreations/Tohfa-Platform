@@ -25,6 +25,7 @@ import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import type { ReportChannel } from '../../../api/reports';
 import { OverviewDashboardCard, type OverviewCardIcon } from '../../../components';
 import { t } from '../../../i18n';
+import { formatKg, parseKgToGrams } from '../../../money/quantity';
 import { formatPaise } from '../../../money/paise';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
 import type { WarehouseScope, WarehouseScreenBaseProps } from '../finance-expenses';
@@ -84,7 +85,10 @@ const VIEW_OF: Record<ReportCode, ReportScreenType> = {
 };
 
 const count = (key: Parameters<typeof t>[0], n: number) => t(key, { count: n });
-const kg = (qty: string) => t('reports.unit.kg', { qty });
+const kg = (qty: string) => {
+  const grams = parseKgToGrams(qty);
+  return grams === null ? t('reports.unit.kg', { qty }) : formatKg(grams);
+};
 
 export function ReportsScreen({ onBack, onNavigateToNotifications, scope, can, warehouseOptions }: ReportsScreenProps) {
   const [view, setView] = useState<ReportScreenType>('main');

@@ -10,7 +10,10 @@ import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
+import { useMyAdminAccount } from '../../../api/profileHooks';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
+import { ADMIN_NO_VALUE } from '../../../utils/noValue';
+import { assignedRolesText, resolveProfileRole } from '../../dashboard/adminProfileModel';
 import {
   Card,
   InfoCard,
@@ -20,7 +23,7 @@ import {
   WalletButton,
   WalletScreen,
 } from '../wallet-cashtopup/WalletParts';
-import { APP_INFO, roleLabelOf, scopeLabelOf } from './fixtures';
+import { APP_INFO, isMainScope, roleLabelOf, scopeLabelOf } from './fixtures';
 import { MenuCard, MenuRow, profileLayout, StatusRow } from './ProfileParts';
 import type { AboutView, WarehouseScreenBaseProps } from './types';
 
@@ -110,6 +113,23 @@ const LICENSES: readonly { name: string; license: string; description: string }[
 
 export function AboutScreen({ scope, onBack, initialView = 'main' }: AboutScreenProps) {
   const [view, setView] = useState<AboutView>(initialView);
+  const { account: me } = useMyAdminAccount();
+  const roleCode = resolveProfileRole(undefined, me);
+  const roleFromMe = assignedRolesText(me, roleCode);
+  const roleDisplay = roleFromMe !== '' ? roleFromMe : isMainScope(scope) ? ADMIN_NO_VALUE : roleLabelOf(scope);
+  const scopedNames = [
+    ...new Set(
+      (me?.roles ?? [])
+        .map((r) => (r.zoneName ?? r.warehouseName ?? '').trim())
+        .filter((name) => name !== ''),
+    ),
+  ];
+  const scopeDisplay =
+    scopedNames.length > 0
+      ? scopedNames.join(', ')
+      : isMainScope(scope) && me === undefined
+        ? ADMIN_NO_VALUE
+        : scopeLabelOf(scope);
   // Opened straight on a legal page: Done / back leaves the screen.
   const closeLegal = () => (initialView === 'main' ? setView('main') : onBack());
 
@@ -181,8 +201,8 @@ export function AboutScreen({ scope, onBack, initialView = 'main' }: AboutScreen
               { label: 'Environment', value: APP_INFO.environment },
             ],
             [
-              { label: 'Role', value: roleLabelOf(scope) },
-              { label: 'Warehouse', value: scopeLabelOf(scope) },
+              { label: 'Role', value: roleDisplay },
+              { label: 'Warehouse', value: scopeDisplay },
             ],
           ]}
         />
