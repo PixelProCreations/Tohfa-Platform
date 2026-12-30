@@ -24,7 +24,6 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 
 import { adminColors, adminSpacing, adminType } from '../../../theme';
 import { Card, SectionTitle, WalletScreen } from '../wallet-cashtopup/WalletParts';
-import { roleLabelFor } from './mappers';
 import { BlockIcon, KeyIcon, MenuCard, MenuRow, profileLayout, StatusRow } from './ProfileParts';
 import type { WarehouseScreenBaseProps } from './types';
 
@@ -33,7 +32,7 @@ export interface SecurityScreenProps extends WarehouseScreenBaseProps {
   onViewSessionSecurity?: (() => void) | undefined;
 }
 
-export function SecurityScreen({ scope, onBack, onChangePassword, onViewSessionSecurity }: SecurityScreenProps) {
+export function SecurityScreen({ onBack, onChangePassword, onViewSessionSecurity }: SecurityScreenProps) {
   return (
     <WalletScreen title="Security" onBack={onBack}>
       <ScrollView contentContainerStyle={profileLayout.scrollContent} showsVerticalScrollIndicator={false}>
@@ -58,7 +57,7 @@ export function SecurityScreen({ scope, onBack, onChangePassword, onViewSessionS
             <Text style={styles.twoFaTitle}>Two-Factor Authentication — Role Protected</Text>
           </View>
           <Text style={styles.twoFaText}>
-            2FA management is provisioned at the organizational policy level by system administrators for {roleLabelFor(scope)} accounts.
+            2FA management is provisioned at the organizational policy level by system administrators.
           </Text>
         </Card>
 

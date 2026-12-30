@@ -188,7 +188,7 @@ export function StaffScreen({
           onSelectWarehouse={isMain && can(STAFF_CODES.warehouseList) ? setSelectedWarehouseId : undefined}
         />
       }
-      footer={footer ?? <WarehouseTabBar onTabChange={onTabChange} onBack={onBack} />}
+      footer={footer ?? (onTabChange ? <WarehouseTabBar onTabChange={onTabChange} onBack={onBack} /> : undefined)}
     >
       {children}
     </WalletScreen>
@@ -294,7 +294,7 @@ export function StaffScreen({
       <View style={styles.footerAction}>
         <WalletButton label={t('staff.list.add')} onPress={onAddStaff} />
       </View>
-      <WarehouseTabBar onTabChange={onTabChange} onBack={onBack} />
+      {onTabChange ? <WarehouseTabBar onTabChange={onTabChange} onBack={onBack} /> : null}
     </View>
   ) : undefined;
 

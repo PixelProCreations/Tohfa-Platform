@@ -68,7 +68,6 @@ function CategoryCard({ card }: { card: CategoryCardView }) {
       <View style={frameStyles.cardHeaderRow}>
         <Text style={frameStyles.cardTitle}>{card.name}</Text>
       </View>
-      <Text style={frameStyles.cardSubtitle1}>{card.slug}</Text>
       <Text style={frameStyles.cardSubtitle2}>{cropsText}</Text>
     </View>
   );

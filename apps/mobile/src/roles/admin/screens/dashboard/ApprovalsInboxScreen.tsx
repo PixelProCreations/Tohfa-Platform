@@ -248,7 +248,7 @@ interface InboxData {
   refetch: () => Promise<void>;
 }
 
-function useInboxData(can: Can | undefined): InboxData {
+export function useInboxData(can: Can | undefined): InboxData {
   const has = (code: string): boolean => typeof can === 'function' && can(code);
   const transfersOn = has('transfer.inter_warehouse.view') && has('transfer.high_value.approve');
   const promotionsOn = has('admin.promotion.view') && has('admin.promotion.approve');
@@ -275,7 +275,7 @@ function useInboxData(can: Can | undefined): InboxData {
   );
   const applications = useAdminQuery(
     adminKeys.scoped(APPROVALS_INBOX_MODULE, undefined, { resource: 'applications' }),
-    (signal) => listFarmerApplications({ status: 'SUBMITTED', limit: PAGE_SIZE }, signal),
+    (signal) => listFarmerApplications({ pendingOnly: true, limit: PAGE_SIZE }, signal),
     { enabled: applicationsOn },
   );
   const listings = useAdminQuery(

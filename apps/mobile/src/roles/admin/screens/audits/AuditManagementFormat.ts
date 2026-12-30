@@ -10,11 +10,13 @@
  * midnight expressed as UTC instants.
  */
 import type { AuditComplianceCountsDto, AuditStatus, AuditSummaryDto } from '../../api/audits';
+import type { CurrentUserDto } from '../../api/profile';
 import type { OverviewCardIcon } from '../../components/OverviewDashboardCard';
 import type { OverviewCardTone } from '../../components/overviewDashboardCardStyle';
 import { t, type TranslationKey } from '../../i18n';
 import { formatAdminDay, formatAdminTime, istDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { assignedRolesText, resolveProfileRole } from '../dashboard/adminProfileModel';
 
 /** Keys of i18n/auditsManagement.en.json. */
 export type AuditMgmtKey = `admin.audits.management.${string}` | 'auditFlow.hub.newAudit';
@@ -249,4 +251,20 @@ export function auditRowDetails(
     when,
     auditor: tm('admin.audits.management.row.auditor', { name: orDash(auditor) }),
   });
+}
+
+/** Header subtitle: signed-in role · assigned zone/warehouse (or All zones when unbound). */
+export function auditHeaderSubtitle(me: CurrentUserDto | undefined): string {
+  const roleCode = resolveProfileRole(undefined, me);
+  const roleText = assignedRolesText(me, roleCode);
+  if (roleText === '') return ADMIN_NO_VALUE;
+  const scopedNames = [
+    ...new Set(
+      (me?.roles ?? [])
+        .map((r) => (r.zoneName ?? r.warehouseName ?? '').trim())
+        .filter((name) => name !== ''),
+    ),
+  ];
+  const scopeText = scopedNames.length > 0 ? scopedNames.join(', ') : tm('admin.audits.management.header.allZones');
+  return tm('admin.audits.management.header.subtitle', { role: roleText, scope: scopeText });
 }

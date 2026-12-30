@@ -23,6 +23,7 @@ import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { tokens } from '@tohfa/design-tokens';
 import type { AuditComplianceCountsDto, AuditSummaryDto } from '../../api/audits';
+import { useMyAdminAccount } from '../../api/profileHooks';
 import { OverviewCardsGrid, OverviewDashboardCard } from '../../components/OverviewDashboardCard';
 import type { Can } from '../../permissions/can';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
@@ -30,6 +31,7 @@ import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehous
 import {
   AUDIT_KPI_STATUS,
   auditBadge,
+  auditHeaderSubtitle,
   auditKpiTiles,
   auditRowDetails,
   auditRowTitle,
@@ -269,6 +271,7 @@ function AuditManagementLayout({
   data,
 }: SharedProps & { data: LayoutData }) {
   const { can, onBack, onOpenNewAudit, onOpenSchedule, onOpenHistory, onOpenGenerateReport, onOpenReportHistory, onSelectAuditItem, onNavigateSchedule } = props;
+  const { account: me } = useMyAdminAccount();
   const canReport = can?.(AUDIT_MANAGEMENT_CODES.generateReport) === true;
 
   const kpiCards = auditKpiTiles(data.counts);
@@ -351,7 +354,7 @@ function AuditManagementLayout({
 
         <View style={styles.headerLeftCol}>
           <Text style={styles.headerTitle}>{tm('admin.audits.management.header.title')}</Text>
-          <Text style={styles.headerSubtitle}>{tm('admin.audits.management.header.subtitle')}</Text>
+          <Text style={styles.headerSubtitle}>{auditHeaderSubtitle(me)}</Text>
         </View>
       </View>
 

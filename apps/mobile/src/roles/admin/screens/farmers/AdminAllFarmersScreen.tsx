@@ -22,6 +22,8 @@ import { OverviewDashboardCard, OverviewCardsGrid } from '../../components/Overv
 import { type Can } from '../../permissions/can';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { useFarmerList, useApplicationList, useFarmerSummary } from '../../api/farmerHooks';
+import { useAdminZones } from '../../api/zonesHooks';
+import { useInboxData } from '../dashboard/ApprovalsInboxScreen';
 import { toDesignFarmerItem, toDesignApplicationItem, ratingText, statusLabelKey } from './allFarmersMappers';
 import { queryViewState } from '../warehouse/shared/queryViewState';
 import { AdminLoadingState, AdminErrorState, AdminEmptyState } from '../warehouse/shared/AsyncStates';
@@ -254,6 +256,7 @@ export interface AdminAllFarmersScreenProps {
   onOpenVerificationCompliance?: (() => void) | undefined;
   onOpenApprovalInbox?: (() => void) | undefined;
   onOpenSubscriptionOverview?: (() => void) | undefined;
+  onOpenZoneManagement?: (() => void) | undefined;
 }
 
 export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
@@ -275,6 +278,7 @@ export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
   onOpenVerificationCompliance,
   onOpenApprovalInbox,
   onOpenSubscriptionOverview,
+  onOpenZoneManagement,
 }) => {
   const scrollViewRef = useRef<any>(null);
   const [listSectionY, setListSectionY] = useState(0);
@@ -316,11 +320,19 @@ export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
   const farmerSummaryQuery = useFarmerSummary(effectiveWarehouseId);
   const farmerListQuery = useFarmerList(effectiveWarehouseId);
   const applicationListQuery = useApplicationList(effectiveWarehouseId);
+  const canViewZones = can ? can('zone.view') : false;
+  const zonesQuery = useAdminZones({ enabled: !isSubWarehouse && canViewZones });
+  const inboxData = useInboxData(isFullAdmin ? can : undefined);
 
   const mappedFarmers = useMemo(
     () => farmerListQuery.items.map(toDesignFarmerItem),
     [farmerListQuery.items],
   );
+  // A switched-off zone stays listed while farmers are still in it, so they can be found.
+  const zoneOptions = useMemo(() => {
+    const inUse = new Set(mappedFarmers.map((f) => f.location));
+    return ['All', ...(zonesQuery.zones ?? []).filter((z) => z.isActive || inUse.has(z.name)).map((z) => z.name)];
+  }, [zonesQuery.zones, mappedFarmers]);
   const mappedApplications = useMemo(
     () => applicationListQuery.items.map(toDesignApplicationItem),
     [applicationListQuery.items],
@@ -393,13 +405,9 @@ export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
 
   // Filtered farmers
   const filteredFarmers = scopedFarmers.filter((f) => {
-    if (
-      !isSubWarehouse &&
-      selectedZoneFilter !== 'All' &&
-      f.location &&
-      f.location.toLowerCase() !== selectedZoneFilter.toLowerCase()
-    ) {
-      return false;
+    if (!isSubWarehouse && selectedZoneFilter !== 'All') {
+      const zoneName = f.location ? f.location : f.zone ? f.zone : '';
+      if (zoneName.toLowerCase() !== selectedZoneFilter.toLowerCase()) return false;
     }
     if (selectedStatusFilter !== 'All') {
       if (selectedStatusFilter === 'Active' && f.status !== 'ACTIVE') return false;
@@ -436,6 +444,7 @@ export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
       a.name.toLowerCase().includes(q) ||
       (a.code && a.code.toLowerCase().includes(q)) ||
       (a.applicantName && a.applicantName.toLowerCase().includes(q)) ||
+      (a.phone && a.phone.toLowerCase().includes(q)) ||
       (a.crops && a.crops.toLowerCase().includes(q))
     );
   });
@@ -545,7 +554,13 @@ export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
               }}
             />
             <OverviewDashboardCard
-              value={farmerSummaryQuery.summary?.approvalInbox != null ? String(farmerSummaryQuery.summary.approvalInbox) : ADMIN_NO_VALUE}
+              value={
+                can === undefined ||
+                (inboxData.isLoading && inboxData.items.length === 0) ||
+                (inboxData.hasError && inboxData.items.length === 0)
+                  ? ADMIN_NO_VALUE
+                  : String(inboxData.items.length)
+              }
               title="Approval Inbox"
               icon="clipboard"
               titlePosition="bottom"
@@ -620,14 +635,16 @@ export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
                 </View>
               ))}
             </View>
-            <TouchableOpacity
-              style={styles.zoneFooter}
-              onPress={() => setShowFilterModal(true)}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-            >
-              <Text style={styles.zoneFooterText}>View Zones →</Text>
-            </TouchableOpacity>
+            {canViewZones && onOpenZoneManagement ? (
+              <TouchableOpacity
+                style={styles.zoneFooter}
+                onPress={onOpenZoneManagement}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+              >
+                <Text style={styles.zoneFooterText}>View Zones →</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         )}
 
@@ -741,7 +758,7 @@ export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
               <SearchMagnifierIcon />
               <TextInput
                 style={styles.searchInput}
-                placeholder="Search common or scientific name"
+                placeholder={t(activeMainTab === 'applications' ? 'farmersList.applications.searchPlaceholder' : 'farmersList.searchPlaceholder')}
                 placeholderTextColor={adminColors.placeholder}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -1025,7 +1042,7 @@ export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
       )}
 
       {/* ─── Filter Modal ─── */}
-      <Modal visible={showFilterModal} transparent animationType="fade">
+      <Modal visible={showFilterModal} transparent animationType="fade" onRequestClose={() => setShowFilterModal(false)}>
         <View style={styles.filterModalOverlay}>
           <View style={styles.filterModalCard}>
             <Text style={styles.filterModalTitle}>Filter Farmers</Text>
@@ -1034,7 +1051,7 @@ export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
               <>
                 <Text style={styles.filterSectionLabel}>Zone</Text>
                 <View style={styles.filterChipRow}>
-                  {['All', 'Coonoor', 'Ooty', 'Kotagiri'].map((zone) => (
+                  {zoneOptions.map((zone) => (
                     <TouchableOpacity
                       key={zone}
                       style={[

@@ -60,8 +60,8 @@ type TohfaSubFlowTarget =
   | { kind: 'staff'; screen: 'Staff' | 'EditStaffProfile' }
   /** Billing & invoices hub. */
   | { kind: 'billing' }
-  /** Orders module (Work Queue order tasks). */
-  | { kind: 'orders' }
+  /** Orders module (Work Queue order tasks); opens that order when orderId is provided. */
+  | { kind: 'orders'; orderId?: string | undefined }
   /** Listing approval queue (Home "Needs your attention"), or one listing's review when `listingId` is set. */
   | { kind: 'listings'; listingId?: string | undefined }
   /** Purchase orders list / detail / history. */

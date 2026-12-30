@@ -30,6 +30,7 @@ import {
 import { SuperAdminFarmRecordsListScreen } from './SuperAdminFarmRecordsListScreen';
 import { FarmerBankAccountDetailsScreen } from './FarmerBankAccountDetailsScreen';
 import { FarmerPayoutDetailScreen, type PayoutDetailItem } from './FarmerPayoutDetailScreen';
+import { AdminZoneManagementScreen } from '../zones';
 
 export type FarmerManagementSubView =
   | 'overview'
@@ -50,7 +51,8 @@ export type FarmerManagementSubView =
   | 'edit_farmer'
   | 'compliance_tiers'
   | 'payout_bank_details'
-  | 'payout_detail';
+  | 'payout_detail'
+  | 'zones';
 
 export interface FarmerManagementFlowProps {
   can?: Can | undefined;
@@ -122,6 +124,7 @@ export function FarmerManagementFlow({
       edit_rating_categories: 'scorecard',
       payout_bank_details: 'farmer_detail',
       payout_detail: 'farmer_detail',
+      zones: 'overview',
     };
     const target = targets[subView];
     if (target === undefined) return false;
@@ -324,6 +327,15 @@ export function FarmerManagementFlow({
     );
   }
 
+  if (subView === 'zones') {
+    return (
+      <AdminZoneManagementScreen
+        can={can}
+        onBack={() => setSubView('overview')}
+      />
+    );
+  }
+
   if (subView === 'scorecard' && selectedFarmer) {
     return (
       <AdminRatingScorecardScreen
@@ -516,6 +528,7 @@ export function FarmerManagementFlow({
       onOpenFarmRecords={() => setSubView('records_list')}
       onOpenVerificationCompliance={() => setSubView('compliance')}
       onOpenApprovalInbox={onOpenApprovalInbox}
+      onOpenZoneManagement={() => setSubView('zones')}
       // No farmer is chosen yet, and none is invented: the admin picks one from the live list.
       onOpenSubscriptionOverview={() => setSubView('all_farmers')}
     />

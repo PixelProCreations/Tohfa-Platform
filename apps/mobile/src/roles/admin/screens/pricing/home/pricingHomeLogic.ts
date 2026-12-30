@@ -44,7 +44,7 @@ export const HOME_KPI_CARDS: readonly HomeKpiCard[] = [
   { id: 'ceilingCompliance', titleKey: 'pricingCeiling.home.kpi.ceilingCompliance', icon: 'orders', code: RETAIL_PRICE_VIEW, target: 'retail', format: 'percent' },
   { id: 'categoriesAndGrades', titleKey: 'pricingCeiling.home.kpi.categoriesGrades', icon: 'inventory', code: FAIR_PRICE_VIEW, target: 'categories', format: 'count' },
   { id: 'recentChanges7d', titleKey: 'pricingCeiling.home.kpi.recentChanges', icon: 'receiving', code: FAIR_PRICE_VIEW, target: 'history', format: 'count' },
-  { id: 'activeFairPrices', titleKey: 'pricingCeiling.home.kpi.activeFairPrices', icon: 'receiving', code: FAIR_PRICE_VIEW, target: 'history', format: 'count' },
+  { id: 'activeFairPrices', titleKey: 'pricingCeiling.home.kpi.activeFairPrices', icon: 'receiving', code: FAIR_PRICE_VIEW, target: 'fairPrice', format: 'count' },
 ];
 
 /**

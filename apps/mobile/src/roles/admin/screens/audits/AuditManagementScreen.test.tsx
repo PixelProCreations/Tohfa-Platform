@@ -38,6 +38,7 @@ vi.mock('@tohfa/mobile-ui', async () => {
 
 const hooks = vi.hoisted(() => ({ useAuditCompliance: vi.fn(), useAuditList: vi.fn() }));
 vi.mock('./useAuditsData', () => hooks);
+vi.mock('../../api/profileHooks', () => ({ useMyAdminAccount: () => ({ data: undefined }) }));
 
 import { AuditManagementScreen, type AuditManagementScreenProps } from './AuditManagementScreen';
 import { OverviewDashboardCard } from '../../components/OverviewDashboardCard';
