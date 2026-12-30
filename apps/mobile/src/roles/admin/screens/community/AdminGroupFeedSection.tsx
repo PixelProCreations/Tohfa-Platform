@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
-  Linking,
-  Modal,
   StyleSheet,
   Text,
   TextInput,
@@ -22,12 +20,12 @@ import {
   type AdminGroupPostDto,
 } from '../../api/learning';
 import { adminErrorKey } from '../../api/errors';
+import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import { t } from '../../i18n';
 import {
   adminColors,
   adminRadius,
   adminShadow,
-  adminSpacing,
   adminType,
 } from '../../theme';
 import {
@@ -127,7 +125,8 @@ export function AdminGroupFeedSection({ groupId, allowed }: AdminGroupFeedSectio
   const [commentDraftByPost, setCommentDraftByPost] = useState<Record<string, string>>({});
   const [commentSubmittingByPost, setCommentSubmittingByPost] = useState<Record<string, boolean>>({});
 
-  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  // Images and PDFs open in the shared in-app viewer, never the browser.
+  const preview = useAdminDocumentPreview();
   const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
 
   const loadFeed = useCallback(async (signal?: AbortSignal) => {
@@ -255,13 +254,20 @@ export function AdminGroupFeedSection({ groupId, allowed }: AdminGroupFeedSectio
     [commentDraftByPost, commentSubmittingByPost, groupId],
   );
 
-  const openMediaAttachment = useCallback((url: string, mimeType: string) => {
-    if (isAdminGroupImageMimeType(mimeType)) {
-      setPreviewImageUrl(url);
-    } else {
-      void Linking.openURL(url);
-    }
-  }, []);
+  const { open: openPreview } = preview;
+  const openMediaAttachment = useCallback(
+    (postId: string, url: string, mimeType: string) => {
+      openPreview({
+        key: postId,
+        source: { url },
+        contentType: mimeType,
+        title: isAdminGroupImageMimeType(mimeType)
+          ? t('community.groupFeed.imageAttachment')
+          : t('community.groupFeed.pdfAttachment'),
+      });
+    },
+    [openPreview],
+  );
 
   if (!allowed) return null;
 
@@ -429,7 +435,7 @@ export function AdminGroupFeedSection({ groupId, allowed }: AdminGroupFeedSectio
                 {post.media !== null ? (
                   isAdminGroupImageMimeType(post.media.mimeType) ? (
                     <TouchableOpacity
-                      onPress={() => openMediaAttachment(post.media!.url, post.media!.mimeType)}
+                      onPress={() => openMediaAttachment(post.id, post.media!.url, post.media!.mimeType)}
                       activeOpacity={0.9}
                       accessibilityRole="button"
                       testID={`community.groupFeed.postImage.${post.id}`}
@@ -443,7 +449,7 @@ export function AdminGroupFeedSection({ groupId, allowed }: AdminGroupFeedSectio
                   ) : (
                     <TouchableOpacity
                       style={styles.postDocPill}
-                      onPress={() => openMediaAttachment(post.media!.url, post.media!.mimeType)}
+                      onPress={() => openMediaAttachment(post.id, post.media!.url, post.media!.mimeType)}
                       activeOpacity={0.8}
                       accessibilityRole="button"
                       testID={`community.groupFeed.postDoc.${post.id}`}
@@ -521,27 +527,7 @@ export function AdminGroupFeedSection({ groupId, allowed }: AdminGroupFeedSectio
         </View>
       )}
 
-      {/* Fullscreen Image Preview */}
-      <Modal
-        visible={previewImageUrl !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPreviewImageUrl(null)}
-      >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setPreviewImageUrl(null)}
-        >
-          {previewImageUrl !== null ? (
-            <Image
-              source={{ uri: previewImageUrl }}
-              style={styles.modalImage}
-              resizeMode="contain"
-            />
-          ) : null}
-        </TouchableOpacity>
-      </Modal>
+      {preview.viewer}
 
       <AdminConfirmDialog
         visible={confirmDeletePostId !== null}
@@ -838,16 +824,5 @@ const styles = StyleSheet.create({
     ...adminType.caption,
     color: adminColors.onBrand,
     fontSize: 11.5,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: adminColors.toast.bg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: adminSpacing.lg,
-  },
-  modalImage: {
-    width: '100%',
-    height: '80%',
   },
 });

@@ -1,7 +1,11 @@
 import { useEffect, useReducer, useRef } from 'react';
 import type { ScrollViewInstance } from 'react-native';
 import { validateStep } from '../validation';
-import type { Step1PersonalData } from '../../../storage/registrationDraft';
+import {
+  hasServerApplication,
+  useRegistrationDraftStore,
+  type Step1PersonalData,
+} from '../../../storage/registrationDraft';
 import { requestOtp, verifyOtp, renderOtpState } from '../../../api/auth';
 import { formatErrorMessage } from '../../../../../shell/api/client';
 import { OTP_CODE_LENGTH } from '../../../../../shell/otp';
@@ -17,8 +21,18 @@ import { collectStep1Errors } from './validate';
 export function useStep1Form(
   initialData: Step1PersonalData | undefined,
   onSave: (data: Step1PersonalData) => void,
+  onDraftChange?: (data: Step1PersonalData) => void,
 ) {
-  const [state, dispatch] = useReducer(step1Reducer, initialData, initStep1State);
+  // BUG-07: read once at mount -- a number verified earlier this session stays verified when
+  // the farmer comes Back to this step. Bug sheet (Edit from review asked for the OTP again):
+  // the number step 1 was already COMPLETED with for a server application is proved too, also
+  // after an app restart, where the session memory is gone.
+  const { verifiedMobileThisSession: sessionVerifiedMobile, draft } = useRegistrationDraftStore.getState();
+  const savedApplicationMobile =
+    hasServerApplication(draft) && draft.step1?.mobile ? draft.step1.mobile : null;
+  const [state, dispatch] = useReducer(step1Reducer, initialData, (data) =>
+    initStep1State(data, sessionVerifiedMobile, savedApplicationMobile),
+  );
   const scrollRef = useRef<ScrollViewInstance>(null);
 
   const set = (patch: Partial<Step1State>) => dispatch({ type: 'patch', patch });
@@ -47,6 +61,36 @@ export function useStep1Form(
       dispatch({ type: 'patch', patch: { challengeId: null, otp: '' } });
     }
   }, [formattedMobile, state.challengeId, state.verifiedMobile]);
+
+  // BUG-07: remember the proved number for the rest of the session (memory only, never disk).
+  useEffect(() => {
+    if (state.verifiedMobile !== null) {
+      useRegistrationDraftStore.getState().markMobileVerified(state.verifiedMobile);
+    }
+  }, [state.verifiedMobile]);
+
+  // Bug sheet "can't see what I entered on a step": keep what is typed, unvalidated, so Back and
+  // reopening show it. The store strips the full Aadhaar before keeping it (BR-33b).
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  useEffect(() => {
+    onDraftChangeRef.current?.({
+      fullName: state.fullName,
+      mobile: state.mobileNumber ? formattedMobile : '',
+      dob: state.dob,
+      gender: state.gender,
+      ...(state.savedAadhaarLast4 ? { aadhaarLast4: state.savedAadhaarLast4 } : {}),
+      addressLine1: state.addressLine1,
+      village: state.village,
+      taluk: state.taluk,
+      district: state.district,
+      pincode: state.pincode,
+      ...(state.zoneId ? { zoneId: state.zoneId } : {}),
+    });
+  }, [
+    state.fullName, state.mobileNumber, formattedMobile, state.dob, state.gender, state.savedAadhaarLast4,
+    state.addressLine1, state.village, state.taluk, state.district, state.pincode, state.zoneId,
+  ]);
 
   useEffect(() => {
     const timer = setInterval(() => dispatch({ type: 'patch', patch: { now: Date.now() } }), 1000);
@@ -116,7 +160,7 @@ export function useStep1Form(
   }
 
   async function handleContinue() {
-    const { errors, cleanAadhaar, cleanPin } = collectStep1Errors(state, isMobileVerified);
+    const { errors, aadhaarLast4, cleanPin } = collectStep1Errors(state, isMobileVerified);
 
     if (Object.keys(errors).length > 0) {
       set({ fieldErrors: errors });
@@ -148,7 +192,7 @@ export function useStep1Form(
       // logged. `aadhaarNumber`/`cleanAadhaar` stay local, purely so this screen can
       // validate the 12-digit format the farmer typed; only the last 4 digits are
       // ever sent or saved into the draft.
-      aadhaarLast4: cleanAadhaar.slice(-4),
+      aadhaarLast4,
       addressLine1: state.addressLine1.trim(),
       village: state.village.trim(),
       taluk: state.taluk.trim(),

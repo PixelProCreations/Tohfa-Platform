@@ -13,6 +13,7 @@ export type NotificationTemplateCode =
   | 'LISTING_QUALITY_REJECTED'
   | 'LISTING_GOODS_RETURNED'
   | 'PAYOUT_RELEASED'
+  | 'PAYOUT_PAID'
   | 'PAYOUT_REJECTED'
   | 'PAYOUT_INTIMATED'
   | 'ORDER_CONFIRMED'
@@ -30,6 +31,26 @@ export interface DeepLinkMapping {
 }
 
 export type DeepLinkResolver = (data: Record<string, unknown>) => DeepLinkMapping;
+
+function goodsReceiptLink(data: Record<string, unknown>): DeepLinkMapping {
+  const grnNumber = String(data['grnNumber'] ?? '');
+  return {
+    app: 'farmer-mobile',
+    screen: 'MainTabs',
+    url: `tohfa-farmer://app/main-tabs?tab=Listings&grn=${encodeURIComponent(grnNumber)}`,
+    params: { tab: 'Listings', grnNumber },
+  };
+}
+
+function payoutLink(data: Record<string, unknown>): DeepLinkMapping {
+  const payoutId = String(data['payoutId'] ?? '');
+  return {
+    app: 'farmer-mobile',
+    screen: 'MainTabs',
+    url: `tohfa-farmer://app/main-tabs?tab=Wallet&payoutId=${encodeURIComponent(payoutId)}`,
+    params: { tab: 'Wallet', payoutId },
+  };
+}
 
 /** BR-335: the listings tab, where the farmer opens the listing named in `params`. */
 const farmerListing: DeepLinkResolver = (data) => {
@@ -86,34 +107,12 @@ export const NOTIFICATION_DEEP_LINKS: Record<NotificationTemplateCode, DeepLinkR
       params: { listingId },
     };
   },
-  GOODS_RECEIVED: (data) => {
-    const grnNumber = String(data['grnNumber'] ?? '');
-    return {
-      app: 'farmer-mobile',
-      screen: 'MainTabs',
-      url: `tohfa-farmer://app/main-tabs?tab=Listings&grn=${encodeURIComponent(grnNumber)}`,
-      params: { tab: 'Listings', grnNumber },
-    };
-  },
+  GOODS_RECEIVED: (data) => goodsReceiptLink(data),
   // BR-321: a delivery received short lands on the same farmer screen as a normal receipt.
-  GOODS_RECEIPT_SHORT: (data) => {
-    const grnNumber = String(data['grnNumber'] ?? '');
-    return {
-      app: 'farmer-mobile',
-      screen: 'MainTabs',
-      url: `tohfa-farmer://app/main-tabs?tab=Listings&grn=${encodeURIComponent(grnNumber)}`,
-      params: { tab: 'Listings', grnNumber },
-    };
-  },
-  PAYOUT_RELEASED: (data) => {
-    const payoutId = String(data['payoutId'] ?? '');
-    return {
-      app: 'farmer-mobile',
-      screen: 'MainTabs',
-      url: `tohfa-farmer://app/main-tabs?tab=Wallet&payoutId=${encodeURIComponent(payoutId)}`,
-      params: { tab: 'Wallet', payoutId },
-    };
-  },
+  GOODS_RECEIPT_SHORT: (data) => goodsReceiptLink(data),
+  PAYOUT_RELEASED: (data) => payoutLink(data),
+  // BR-351: the paid notice opens the same payout as the approval notice.
+  PAYOUT_PAID: (data) => payoutLink(data),
   PAYOUT_REJECTED: (data) => {
     const payoutId = String(data['payoutId'] ?? '');
     return {

@@ -6,6 +6,18 @@ export type TicketStatus = z.infer<typeof ticketStatusEnum>;
 export const ticketPriorityEnum = z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']);
 export type TicketPriority = z.infer<typeof ticketPriorityEnum>;
 
+export const farmerTicketPriorityEnum = z.enum(['NORMAL', 'HIGH', 'URGENT']);
+export type FarmerTicketPriority = z.infer<typeof farmerTicketPriorityEnum>;
+
+export const SUPPORT_MAX_ATTACHMENTS = 5;
+export const SUPPORT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+
+export const supportTicketAttachmentInput = z.object({
+  uploadId: z.string().uuid(),
+  fileName: z.string().trim().min(1).max(200).optional(),
+}).strict();
+export type SupportTicketAttachmentInput = z.infer<typeof supportTicketAttachmentInput>;
+
 export const ticketIdParams = z.object({
   id: z.string().uuid(),
 }).strict();
@@ -17,12 +29,11 @@ export const listMyTicketsQuery = z.object({
   page: z.coerce.number().int().min(1).max(10000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   status: ticketStatusEnum.optional(),
+  categoryCode: z.string().trim().max(64).optional(),
+  search: z.string().trim().max(100).optional(),
 }).strict();
 export type ListMyTicketsQuery = z.infer<typeof listMyTicketsQuery>;
 
-// Free-text limits follow the rest of the API: 2000 for long text (calendar, pest, audits), 500 for a
-// reason/remark (audits, livestock). Priority is triage, so it is not a farmer input: new tickets are
-// NORMAL and `.strict()` turns a supplied `priority` into a 422.
 export const SUPPORT_TEXT_MAX = 2000;
 export const SUPPORT_REASON_MAX = 500;
 export const SUPPORT_CATEGORY_CODE_MAX = 64;
@@ -31,15 +42,18 @@ export const createSupportTicketBody = z.object({
   categoryCode: z.string().trim().min(1).max(SUPPORT_CATEGORY_CODE_MAX),
   subject: z.string().trim().min(1).max(250),
   description: z.string().trim().min(1).max(SUPPORT_TEXT_MAX),
+  priority: farmerTicketPriorityEnum.default('NORMAL'),
   attachmentUrl: z.string().trim().nullable().optional(),
+  attachments: z.array(supportTicketAttachmentInput).max(SUPPORT_MAX_ATTACHMENTS).default([]),
 }).strict();
-export type CreateSupportTicketBody = z.infer<typeof createSupportTicketBody>;
+export type CreateSupportTicketBody = z.input<typeof createSupportTicketBody>;
 
 export const sendTicketMessageBody = z.object({
   message: z.string().trim().min(1).max(SUPPORT_TEXT_MAX),
   attachmentUrl: z.string().trim().nullable().optional(),
+  attachments: z.array(supportTicketAttachmentInput).max(SUPPORT_MAX_ATTACHMENTS).default([]),
 }).strict();
-export type SendTicketMessageBody = z.infer<typeof sendTicketMessageBody>;
+export type SendTicketMessageBody = z.input<typeof sendTicketMessageBody>;
 
 // ── Admin Schemas ────────────────────────────────────────────────────────────
 
@@ -75,6 +89,26 @@ export const supportTicketCategoryResponse = z.object({
 });
 export type SupportTicketCategoryResponse = z.infer<typeof supportTicketCategoryResponse>;
 
+export const supportTicketAttachmentResponse = z.object({
+  id: z.string().uuid(),
+  uploadId: z.string().uuid(),
+  fileName: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number().int(),
+  fileUrl: z.string(),
+  createdAt: z.string(),
+});
+export type SupportTicketAttachmentResponse = z.infer<typeof supportTicketAttachmentResponse>;
+
+export const farmerSupportTicketCountsResponse = z.object({
+  all: z.number().int(),
+  open: z.number().int(),
+  inProgress: z.number().int(),
+  resolved: z.number().int(),
+  closed: z.number().int(),
+});
+export type FarmerSupportTicketCountsResponse = z.infer<typeof farmerSupportTicketCountsResponse>;
+
 // Admin shape: full fields, including who it is assigned to and who sent each message.
 export const supportTicketSummaryResponse = z.object({
   id: z.string().uuid(),
@@ -84,6 +118,7 @@ export const supportTicketSummaryResponse = z.object({
   subject: z.string(),
   description: z.string(),
   attachmentUrl: z.string().nullable(),
+  attachments: z.array(supportTicketAttachmentResponse),
   status: ticketStatusEnum,
   priority: ticketPriorityEnum,
   assignedToUserId: z.string().uuid().nullable(),
@@ -102,6 +137,7 @@ export const supportTicketMessageResponse = z.object({
   senderRole: z.string(),
   message: z.string(),
   attachmentUrl: z.string().nullable(),
+  attachments: z.array(supportTicketAttachmentResponse),
   createdAt: z.string(),
 });
 export type SupportTicketMessageResponse = z.infer<typeof supportTicketMessageResponse>;

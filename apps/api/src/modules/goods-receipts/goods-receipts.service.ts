@@ -727,6 +727,9 @@ export function createGoodsReceiptsService(
       if (offer !== null) {
         await events.publish('counter_offer.received', {
           ...about,
+          // BR-350 / BR-352: the offer is the occurrence; the text shows the listing number.
+          listingNumber: lot.listingNumber,
+          counterOfferId: offer.id,
           offerPrice: offer.pricePerKg,
           originalPrice: lot.agreedPricePerKg,
         });
@@ -1488,9 +1491,12 @@ export function createGoodsReceiptsService(
       if (outcome.replayed) return outcome.offer;
 
       // After commit, like the listing counter-offer: a failing subscriber never rolls the offer back.
+      // BR-350: the offer id is the occurrence; the listing may already have had a notified offer.
       await eventBus.publish('counter_offer.received', {
         userId: outcome.target.ownerUserId,
         listingId: outcome.target.listingId,
+        listingNumber: outcome.target.listingNumber,
+        counterOfferId: outcome.offer.id,
         offerPrice: outcome.offer.pricePerKg,
         originalPrice: outcome.target.agreedPricePerKg,
       });

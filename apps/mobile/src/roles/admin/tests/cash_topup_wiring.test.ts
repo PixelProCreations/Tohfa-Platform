@@ -18,7 +18,6 @@ import { describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { WALLET_WAREHOUSES } from '../screens/warehouse/wallet-cashtopup/fixtures';
 
 const SRC = path.join(__dirname, '..', '..', '..');
 /** Line endings normalised: a checkout with CRLF must not change what the scans match. */

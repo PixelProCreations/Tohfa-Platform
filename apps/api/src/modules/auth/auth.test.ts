@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
@@ -841,6 +841,84 @@ describe('Auth Module & BR-32 Test Contract', () => {
       expect(result.requiresRoleSelection).toBe(false);
       expect(result.accessToken).toBeTypeOf('string');
     });
+  });
+
+  describe('logout revokes only the current session (openapi /auth/logout)', () => {
+    // The contract is "Revoke the current session". Signing out on one phone must not sign the
+    // same user out of every other device -- that is what password change/reset is for.
+    it('revokes the caller session and leaves the user\'s other sessions alive', async () => {
+      const revoked: string[] = [];
+      let revokeAllCalls = 0;
+      const service = createAuthService(
+        mockRepo({
+          revokeSession: async (_db, sessionId) => {
+            revoked.push(sessionId);
+          },
+          revokeAllUserSessions: async () => {
+            revokeAllCalls += 1;
+          },
+        }),
+      );
+      await service.logout({ ...anActor({ userId: 'u-logout' }), sessionId: 'session-current' });
+      expect(revoked).toEqual(['session-current']);
+      expect(revokeAllCalls).toBe(0);
+    });
+  });
+
+  describe('BR-142.3: password login does not enumerate accounts', () => {
+    // An unknown mobile, or an account without a password, must cost the same bcrypt work as a
+    // wrong password. Returning before bcrypt.compare answered ~250 ms faster on the dev stack,
+    // which tells an attacker which numbers hold a password-bearing account even though the
+    // 401 body is identical.
+    it(
+      'BR-142.3: an unknown mobile still runs one bcrypt compare before the identical 401',
+      async () => {
+        const spy = vi.spyOn(bcrypt, 'compare');
+        try {
+          const service = createAuthService(mockRepo({ findUserByMobile: async () => null }));
+          await expect(service.login({ mobile: '+919777000001', password: 'WrongPass123' })).rejects.toMatchObject({
+            code: 'UNAUTHENTICATED',
+          });
+          expect(spy).toHaveBeenCalledTimes(1);
+        } finally {
+          spy.mockRestore();
+        }
+      },
+      BCRYPT_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      'BR-142.3: an account without a password still runs one bcrypt compare before the identical 401',
+      async () => {
+        const spy = vi.spyOn(bcrypt, 'compare');
+        try {
+          const service = createAuthService(
+            mockRepo({
+              findUserByMobile: async () => ({
+                id: '00000000-0000-4000-8000-000000000102',
+                mobile: '+919777000002',
+                email: null,
+                password_hash: null,
+                full_name: 'No Password Farmer',
+                preferred_locale: 'en',
+                user_type: 'FARMER',
+                status: 'ACTIVE',
+                mfa_enabled: false,
+                last_login_at: null,
+                created_at: new Date(),
+              }),
+            }),
+          );
+          await expect(service.login({ mobile: '+919777000002', password: 'WrongPass123' })).rejects.toMatchObject({
+            code: 'UNAUTHENTICATED',
+          });
+          expect(spy).toHaveBeenCalledTimes(1);
+        } finally {
+          spy.mockRestore();
+        }
+      },
+      BCRYPT_TEST_TIMEOUT_MS,
+    );
   });
 
   describe('resetPassword()', () => {

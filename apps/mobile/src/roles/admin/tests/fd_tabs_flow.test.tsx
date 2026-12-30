@@ -17,7 +17,7 @@ vi.mock('react-native', () => ({
   TouchableOpacity: 'TouchableOpacity',
   View: 'View',
 }));
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView', Icon: 'Icon' }));
+vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView', Icon: 'Icon', buildThemeForRole: () => ({}) }));
 
 const hooks = vi.hoisted(() => ({ useFarmerList: vi.fn() }));
 vi.mock('../api/farmerHooks', () => ({ useFarmerList: hooks.useFarmerList }));

@@ -41,6 +41,7 @@
   "moduleWiring.payout.batchSubtitle": "தொகுதி சுருக்கம்",
   "moduleWiring.payout.statusHead": "பணம் வழங்கல் நிலை",
   "moduleWiring.payout.reason": "காரணம்: {{reason}}",
+  "moduleWiring.payout.failureReason": "தோல்விக்கான காரணம்: {{reason}}",
   "moduleWiring.payout.details": "பணம் வழங்கல்",
   "moduleWiring.payout.ref": "பணம் வழங்கல் குறிப்பு",
   "moduleWiring.payout.farmer": "விவசாயி",

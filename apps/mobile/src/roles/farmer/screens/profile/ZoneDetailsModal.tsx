@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { formKeyboardBehavior } from '../../utils/formKeyboard';
 import type { TextInputInstance } from 'react-native';
 import { ModalSafeArea } from '@tohfa/mobile-ui';
 import { authPalette as P, useTheme, colors, typography, weights, spacing, radius, MIN_TOUCH_TARGET } from '../../theme';
@@ -88,7 +89,7 @@ export function ZoneDetailsModal({ editor }: ZoneDetailsModalProps) {
       onRequestClose={editor.closeDetails}
     >
       <ModalSafeArea style={styles.modalSafeRoot}>
-      <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.modalRoot} behavior={formKeyboardBehavior(Platform.OS)}>
         <View style={styles.modalScrim} pointerEvents="none" />
         <View style={styles.detailsCard}>
           <Text style={[styles.detailsTitle, { color: colors.textDark }]}>{t('farmer.zones.add.details.title')}</Text>

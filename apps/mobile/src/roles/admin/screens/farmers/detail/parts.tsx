@@ -53,6 +53,7 @@ export function TableRowView({ row, last }: { row: DetailRow; last: boolean }) {
       <Text style={s.tableLabel}>{row.label}</Text>
       <View style={s.tableValueWrap}>
         <Text style={[s.tableValue, color !== undefined && { color }]}>{row.value}</Text>
+        {row.chip !== undefined ? <Pill label={row.chip.label} tone={row.chip.tone} /> : null}
         {row.locked ? <LockedPill /> : null}
       </View>
     </View>

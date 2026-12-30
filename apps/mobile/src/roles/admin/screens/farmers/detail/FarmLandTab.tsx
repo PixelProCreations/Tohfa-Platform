@@ -3,9 +3,13 @@
  *
  * One card per land location of the farmer's single operation, with its plots
  * underneath. The boundary is shown only as "Boundary recorded / No boundary";
- * no GPS or centroid is drawn (landLocationCards never copies it). The design's
- * plot code, "Verified" status and submitted date have no API: the card title
- * is the location name and the date is the dash.
+ * no boundary geometry is drawn. The design's plot code and "Verified" status
+ * have no API: the card title is the location name. The card date is the
+ * location's createdAt ("Added", BR-108i). The header carries a summary line
+ * (total declared acres of the locations, location and plot counts) and the
+ * farming type. Declared and drawn-boundary areas are both shown; no mismatch
+ * is flagged because no tolerance exists in rules.md or system_config.
+ * Notes are free text rendered in a <Text> (never parsed as markup).
  *
  * Preview / Verify / Flag a discrepancy / Request a correction and the FMB
  * Sketch "View" are ported as designed (owner: "just bring the design") and
@@ -18,8 +22,8 @@ import type { FarmerDetailView } from '../../../api/farmerTypes';
 import { t } from '../../../i18n';
 import { adminColors } from '../../../theme';
 import { DocumentIcon, MapIcon } from './icons';
-import { landLocationCards, type DesignActionKind, type FarmerDetailAccess } from './model';
-import { EmptyCard, Pill, SectionTitle } from './parts';
+import { farmLandHeader, landLocationCards, type DesignActionKind, type FarmerDetailAccess } from './model';
+import { DetailsTable, EmptyCard, Pill, SectionTitle } from './parts';
 import { detailStyles as s } from './styles';
 
 export function ActionLink({ label, onPress }: { label: string; onPress: () => void }) {
@@ -42,10 +46,15 @@ export function FarmLandTab({
   onOpenFarmMap?: (() => void) | undefined;
 }) {
   const cards = landLocationCards(farmer);
+  const header = farmLandHeader(farmer);
   const boundaryCount = farmer.landLocations.filter((l) => l.hasBoundary).length;
   return (
     <>
       <SectionTitle>{t('farmerDetail.farm.title')}</SectionTitle>
+      {header.summary !== null ? <Text style={s.plotLine}>{header.summary}</Text> : null}
+      {header.farmingType !== null ? (
+        <DetailsTable rows={[{ label: t('farmerDetail.farm.farmingType'), value: header.farmingType }]} />
+      ) : null}
       {cards.length === 0 ? <EmptyCard text={t('farmerDetail.farm.empty')} /> : null}
       {cards.map((card) => (
         <View key={card.id} style={s.plotCard}>
@@ -59,10 +68,19 @@ export function FarmLandTab({
               />
             </View>
           </View>
+          {card.address !== null ? <Text style={s.plotLine}>{card.address}</Text> : null}
           <Text style={s.plotLine}>{card.location}</Text>
           {card.coordinates !== '' ? <Text style={s.plotSubMeta}>{card.coordinates}</Text> : null}
           <Text style={s.plotLine}>{card.meta}</Text>
-          <Text style={s.plotSubDate}>{t('farmerDetail.farm.submitted', { date: card.submitted })}</Text>
+          {card.boundaryArea !== null ? <Text style={s.plotLine}>{card.boundaryArea}</Text> : null}
+          {card.waterSources !== null ? <Text style={s.plotLine}>{card.waterSources}</Text> : null}
+          {card.notes !== null ? (
+            <View>
+              <Text style={s.plotSubTitle}>{t('farmerDetail.farm.notesLabel')}</Text>
+              <Text style={s.plotLine}>{card.notes}</Text>
+            </View>
+          ) : null}
+          <Text style={s.plotSubDate}>{t('farmerDetail.farm.added', { date: card.added })}</Text>
 
           <View style={s.plotSubList}>
             <Text style={s.plotSubTitle}>{t('farmerDetail.farm.plotsTitle')}</Text>

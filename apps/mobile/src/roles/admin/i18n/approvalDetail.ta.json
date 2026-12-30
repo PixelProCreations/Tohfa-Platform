@@ -1,0 +1,36 @@
+{
+  "approvalDetail.ok": "சரி",
+  "approvalDetail.retry": "மீண்டும் முயற்சிக்கவும்",
+  "approvalDetail.loading": "விவரங்கள் ஏற்றப்படுகின்றன...",
+  "approvalDetail.noAccess": "இந்த உருப்படியைப் பார்க்க உங்களுக்கு அனுமதி இல்லை.",
+  "approvalDetail.notFound": "இந்த உருப்படியைக் கண்டுபிடிக்க முடியவில்லை.",
+  "approvalDetail.working": "செயல்படுகிறது...",
+
+  "approvalDetail.grade.GRADE_1": "தரம் 1",
+  "approvalDetail.grade.GRADE_2": "தரம் 2",
+  "approvalDetail.grade.GRADE_3": "தரம் 3",
+  "approvalDetail.grade.REJECT": "நிராகரிப்பு தரம்",
+
+  "approvalDetail.inbox.payoutTitle": "{{code}} · {{farmer}} · {{value}}",
+
+  "approvalDetail.payout.perKg": "{{price}}/கிலோ",
+  "approvalDetail.payout.currency": "INR (₹)",
+  "approvalDetail.payout.byOn": "{{who}} · {{when}}",
+  "approvalDetail.payout.statusLine": "{{status}} · {{amount}}",
+  "approvalDetail.payout.dual.notRequired": "ஒற்றை ஒப்புதல் (அதிக மதிப்பு வரம்புக்குள்)",
+  "approvalDetail.payout.dual.awaiting": "இரண்டாவது Super Admin ஒப்புதல் தேவை",
+  "approvalDetail.payout.dual.awaitingWith": "இரண்டாவது Super Admin ஒப்புதல் தேவை ({{count}} பதிவாகியுள்ளது)",
+  "approvalDetail.payout.dual.recorded": "இரட்டை ஒப்புதல் · {{count}} பதிவாகியுள்ளது",
+  "approvalDetail.payout.event.requested": "பணப்பட்டுவாடா கோரப்பட்டது",
+  "approvalDetail.payout.event.approved": "ஒப்புதல் பதிவு செய்யப்பட்டது",
+  "approvalDetail.payout.reasonHeading": "நிராகரிப்புக்கான காரணம்",
+  "approvalDetail.payout.reasonPlaceholder": "இந்த பணப்பட்டுவாடா ஏன் நிராகரிக்கப்படுகிறது? கோரியவர் இதைப் பார்ப்பார்.",
+  "approvalDetail.payout.reasonHint": "குறைந்தது {{min}} எழுத்துகள் உள்ளிடவும்.",
+  "approvalDetail.payout.confirmReject": "நிராகரிப்பை உறுதிசெய்",
+  "approvalDetail.payout.approved.title": "பணப்பட்டுவாடா ஒப்புதல் பெற்றது",
+  "approvalDetail.payout.approved.body": "{{code}} ஒப்புதல் பெற்று செயலாக்கப்படுகிறது.",
+  "approvalDetail.payout.recorded.title": "ஒப்புதல் பதிவு செய்யப்பட்டது",
+  "approvalDetail.payout.recorded.body": "{{code}} க்கான உங்கள் ஒப்புதல் பதிவு செய்யப்பட்டது. இரண்டாவது ஒப்புதல் வந்தவுடன் விடுவிக்கப்படும்.",
+  "approvalDetail.payout.rejected.title": "பணப்பட்டுவாடா நிராகரிக்கப்பட்டது",
+  "approvalDetail.payout.rejected.body": "{{code}} நிராகரிக்கப்பட்டது. கோரியவருக்கு தெரிவிக்கப்படும்."
+}

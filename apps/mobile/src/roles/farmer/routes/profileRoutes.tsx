@@ -4,10 +4,15 @@ import { CertificationsScreen } from '../screens/certifications/CertificationsSc
 import { CertificateDocumentScreen } from '../screens/certifications/CertificateDocumentScreen';
 import { EditCertificationScreen } from '../screens/certifications/EditCertificationScreen';
 import { NotificationsScreen } from '../screens/notifications/NotificationsScreen';
+import { AnnouncementsScreen } from '../screens/notifications/AnnouncementsScreen';
 import { AuditsScreen } from '../screens/audits/AuditsScreen';
 import { AuditResultScreen } from '../screens/audits/AuditResultScreen';
 import { ChangePasswordScreen } from '../screens/profile/ChangePasswordScreen';
 import { AboutSupportScreen } from '../screens/profile/AboutSupportScreen';
+import { CreateSupportTicketScreen } from '../screens/profile/CreateSupportTicketScreen';
+import { SupportTicketsListScreen } from '../screens/profile/SupportTicketsListScreen';
+import { SupportTicketDetailScreen } from '../screens/profile/SupportTicketDetailScreen';
+import { AddTicketReplyScreen } from '../screens/profile/AddTicketReplyScreen';
 import { PersonalDetailsScreen } from '../screens/profile/PersonalDetailsScreen';
 import { FarmRatingsScreen } from '../screens/profile/FarmRatingsScreen';
 import { stringParam } from './routeParams';
@@ -72,19 +77,30 @@ export const renderProfileRoute: FarmerRouteRenderer = ({ screen, params, naviga
       return (
         <NotificationsScreen
           onBack={goBack}
-          onNavigateToCounterOffer={(listingId) => {
-            // Only the id is known here; CounterOfferScreen resolves the real
-            // listing from the farmer's own listings (no GET /listings/{id}).
-            setSelectedListing(null);
-            if (listingId) {
-              navigate('CounterOffer', { listingId });
-            } else {
-              nav.setCurrentTab('Listings');
-              navigate('MainTabs');
+          onOpenAnnouncements={() => navigate('Announcements')}
+          onOpenTarget={(target) => {
+            switch (target.screen) {
+              case 'CounterOffer':
+                // Only the id is known here; CounterOfferScreen resolves the real
+                // listing from the farmer's own listings (no GET /listings/{id}).
+                setSelectedListing(null);
+                navigate('CounterOffer', target.params);
+                return;
+              case 'MainTabs':
+                nav.setCurrentTab(target.tab);
+                navigate('MainTabs');
+                return;
+              case 'ApplicationStatus':
+                navigate('ApplicationStatus', target.params);
+                return;
+              default:
+                navigate(target.screen);
             }
           }}
         />
       );
+    case 'Announcements':
+      return <AnnouncementsScreen onBack={goBack} />;
     case 'AuditResult':
       return (
         <AuditResultScreen
@@ -102,7 +118,45 @@ export const renderProfileRoute: FarmerRouteRenderer = ({ screen, params, naviga
     case 'FarmRatings':
       return <FarmRatingsScreen onNavigateBack={goBack} />;
     case 'AboutSupport':
-      return <AboutSupportScreen onBack={goBack} />;
+      return (
+        <AboutSupportScreen
+          onBack={goBack}
+          onNavigateToCreateTicket={() => navigate('CreateSupportTicket')}
+          onNavigateToTickets={() => navigate('SupportTickets')}
+        />
+      );
+    case 'CreateSupportTicket':
+      return (
+        <CreateSupportTicketScreen
+          onBack={() => goBack('AboutSupport')}
+          onTicketCreated={(ticketId) => navigate('SupportTicketDetail', { ticketId })}
+        />
+      );
+    case 'SupportTickets':
+      return (
+        <SupportTicketsListScreen
+          onBack={() => goBack('AboutSupport')}
+          onSelectTicket={(ticketId) => navigate('SupportTicketDetail', { ticketId })}
+          onNavigateToCreateTicket={() => navigate('CreateSupportTicket')}
+        />
+      );
+    case 'SupportTicketDetail':
+      return (
+        <SupportTicketDetailScreen
+          ticketId={stringParam(params['ticketId']) ?? ''}
+          onBack={() => goBack('SupportTickets')}
+          onNavigateToReply={(ticketId) => navigate('AddSupportTicketReply', { ticketId })}
+        />
+      );
+    case 'AddSupportTicketReply':
+      return (
+        <AddTicketReplyScreen
+          ticketId={stringParam(params['ticketId']) ?? ''}
+          onBack={goBack}
+          onViewTicketDetails={(ticketId) => navigate('SupportTicketDetail', { ticketId })}
+          onCloseSuccess={() => navigate('SupportTickets')}
+        />
+      );
     case 'ChangePassword':
       return <ChangePasswordScreen onBack={goBack} onSuccess={() => navigate('PasswordChangedSuccess')} />;
     default:

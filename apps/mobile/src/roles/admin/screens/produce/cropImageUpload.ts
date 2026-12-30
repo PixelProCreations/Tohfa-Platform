@@ -127,7 +127,7 @@ export function uploadCropImage(file: PickedCropImage, onProgress?: (pct: number
  * photos (BR-314, ../warehouse/receiving-qc/qcPhotoUpload.ts). All sign the same
  * three content types under the same shared size limit.
  */
-export type PickedImagePurpose = Extract<UploadPurpose, 'CROP_IMAGE' | 'ARTICLE_IMAGE' | 'QC_PHOTO'>;
+export type PickedImagePurpose = Extract<UploadPurpose, 'CROP_IMAGE' | 'ARTICLE_IMAGE' | 'QC_PHOTO' | 'DAILY_TIP_IMAGE'>;
 
 /** Signs and PUTs a picked image under `purpose`. Never throws: a failure comes back classified. */
 export async function uploadPickedImageAs(

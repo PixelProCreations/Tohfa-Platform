@@ -250,7 +250,29 @@ export interface PayoutAuditEvent {
   details: unknown;
 }
 
+/** One recorded approval of a payout (payout_approvals), oldest first. */
+export interface PayoutApprovalEntry {
+  approverId: string;
+  approverName: string | null;
+  approverRoleCode: string;
+  approvedAt: string;
+}
+
 export interface PayoutDetailResponse extends PayoutListItem {
+  /**
+   * BR-31: true when the amount is above the dual-approval threshold, decided by the
+   * server when the payout was created. A client reads this instead of comparing
+   * the amount against its own copy of the threshold.
+   */
+  requiresDualApproval: boolean;
+  /** The initiator's user id; BR-31 forbids this user approving. */
+  initiatedBy: string | null;
+  /** Every approval recorded so far (distinct approvers, never the initiator). */
+  approvals: PayoutApprovalEntry[];
+  mode: string | null;
+  gatewayPayoutId: string | null;
+  paidAt: string | null;
+  bankReference: string | null;
   farmerContact: string | null;
   farmerCode: string | null;
   verifiedPayoutAccount: string | null;
@@ -269,6 +291,43 @@ export interface PayoutDetailResponse extends PayoutListItem {
   calculationReference: string;
   approvalStatus: string;
   approver: string | null;
+  /** Why an admin rejected the payout. Never an approval note and never a gateway failure (BR-31, BR-356). */
   rejectionReason: string | null;
+  /** Why the transfer failed; set only while the status is FAILED (BR-356). */
+  failureReason: string | null;
   auditTrail: PayoutAuditEvent[];
+}
+
+// ---------------------------------------------------------------------------
+// GET /farmers/me/payouts (BR-356)
+// ---------------------------------------------------------------------------
+
+export const listMyPayoutsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional().default(20),
+  cursor: z
+    .string()
+    .max(512)
+    .refine((raw) => decodeKeysetCursor(CURSOR_TAGS.farmerPayouts, raw) !== null, { message: 'Invalid cursor.' })
+    .optional(),
+});
+export type ListMyPayoutsQuery = z.infer<typeof listMyPayoutsQuerySchema>;
+
+/** What a farmer sees of their own payout: an allow-list, so no approver, initiator or approval note. */
+export interface FarmerPayout {
+  id: string;
+  payoutNumber: string;
+  amount: string;
+  status: PayoutStatus;
+  mode: string | null;
+  accountLast4: string | null;
+  requestedAt: string;
+  paidAt: string | null;
+  bankReference: string | null;
+  failureReason: string | null;
+  rejectionReason: string | null;
+}
+
+export interface ListMyPayoutsResponse {
+  items: FarmerPayout[];
+  page: { nextCursor: string | null; hasMore: boolean };
 }

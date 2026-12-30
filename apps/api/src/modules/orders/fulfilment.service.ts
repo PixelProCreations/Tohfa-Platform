@@ -954,14 +954,14 @@ export function createFulfilmentService(opts: {
     async cancelOrder(actor, scope, orderId, input, idempotencyKey) {
       const key = requireIdempotencyKey(idempotencyKey);
       const warehouseScope = getWarehouseScope(actor);
-      return await runTx(async (tx) => {
+      const outcome = await runTx(async (tx) => {
         const idem = await beginIdempotent<AdminOrderDetailResponse>(idempotency, tx, {
           actorUserId: actor.userId,
           key,
           operation: OPERATION.cancel,
           request: { orderId, body: input },
         });
-        if (idem.replay) return idem.response;
+        if (idem.replay) return { replayed: true as const, response: idem.response };
 
         const order = await repo.findOrderForFulfilment(tx, orderId, warehouseScope);
         if (!order || !warehouseVisible(scope, order.warehouseId)) {
@@ -1018,8 +1018,14 @@ export function createFulfilmentService(opts: {
         }
         const response = toAdminOrderDetail(record);
         await idem.complete(response);
-        return response;
+        return { replayed: false as const, response };
       });
+      // BR-163: tell the customer after commit, once (a replay announced nothing new). The admin's
+      // free-text reason stays internal: the event carries only that TOHFA cancelled it.
+      // NOTE: this path moves no money (no refund, payment_status unchanged); see the live-check
+      // report. The notification therefore promises no refund.
+      if (!outcome.replayed) await events.publish('order.cancelled', orderId, { cancelledBy: 'ADMIN' });
+      return outcome.response;
     },
 
     async createOrderIssue(actor, scope, orderId, input, idempotencyKey) {

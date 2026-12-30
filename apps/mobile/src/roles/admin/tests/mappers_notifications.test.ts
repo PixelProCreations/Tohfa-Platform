@@ -118,6 +118,7 @@ describe('toSystemMessageItem', () => {
   const message: SystemMessageDto = {
     id: 'm-1',
     scope: 'WAREHOUSE',
+    type: 'MAINTENANCE',
     title: 'Maintenance',
     body: 'The system will be down tonight.',
     locale: 'en',

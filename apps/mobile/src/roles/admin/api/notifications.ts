@@ -53,10 +53,15 @@ export interface MarkAllReadResult {
   updated: number;
 }
 
+/** docs/openapi.yaml `SystemMessage.type` (BR-134, an UNCONFIRMED value set; same as AdminAnnouncement.type). */
+export type SystemMessageType = 'GENERAL' | 'MAINTENANCE' | 'ALERT' | 'PROMOTION';
+
 /** docs/openapi.yaml `SystemMessage`. Carries no warehouse, zone or role id. */
 export interface SystemMessageDto {
   id: string;
   scope: 'SYSTEM_WIDE' | 'WAREHOUSE' | 'ROLE';
+  /** docs/openapi.yaml SystemMessage.type (BR-134): GENERAL when written without one. */
+  type: SystemMessageType;
   title: string;
   body: string;
   locale: ApiLocale;

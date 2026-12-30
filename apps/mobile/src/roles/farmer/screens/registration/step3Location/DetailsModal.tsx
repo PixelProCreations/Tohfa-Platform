@@ -8,6 +8,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { formKeyboardBehavior } from '../../../utils/formKeyboard';
 import type { TextInputInstance } from 'react-native';
 import { ModalSafeArea } from '@tohfa/mobile-ui';
 import { useTheme } from '../../../theme';
@@ -98,7 +99,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
       <ModalSafeArea style={styles.modalSafeRoot}>
       <KeyboardAvoidingView
         style={styles.modalRoot}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={formKeyboardBehavior(Platform.OS)}
       >
         <View style={styles.modalScrim} pointerEvents="none" />
         <View style={styles.detailsCard}>

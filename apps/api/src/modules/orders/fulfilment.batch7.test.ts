@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { eventBus } from '../../events/bus.js';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { signAccessToken } from '../../auth/jwt.js';
@@ -177,6 +178,29 @@ describeIfDatabase('Batch 7 Orders Parity & Write Endpoints (BR-151, BR-152, BR-
         [orderId],
       );
       expect(audit.rows.length).toBeGreaterThan(0);
+    });
+
+    it('BR-163: an admin cancel publishes order.cancelled to the customer with cancelledBy ADMIN, once; a replay publishes nothing', async () => {
+      const { orderId, orderNumber } = await createTestOrder(warehouseId1, 'CONFIRMED');
+      const idemKey = newId();
+      const seen: unknown[] = [];
+      const unsub = eventBus.subscribe('order.cancelled', (p) => {
+        if (p.orderId === orderId) seen.push(p);
+      });
+      try {
+        for (let i = 0; i < 2; i += 1) {
+          const res = await request(app)
+            .post(`/v1/admin/orders/${orderId}/cancel`)
+            .set('Authorization', `Bearer ${subWhAdminToken1}`)
+            .set('Idempotency-Key', idemKey)
+            .send({ reason: 'Internal note the customer must not see' });
+          expect(res.status).toBe(200);
+        }
+        expect(seen).toEqual([expect.objectContaining({ orderId, orderNumber, cancelledBy: 'ADMIN' })]);
+        expect(JSON.stringify(seen)).not.toContain('Internal note');
+      } finally {
+        unsub();
+      }
     });
 
     it('BR-151b: enforces warehouse scope (404 for order belonging to another warehouse)', async () => {

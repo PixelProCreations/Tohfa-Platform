@@ -110,6 +110,33 @@ export function readUrlOfDocumentId(
   return hasDocumentFile(doc) ? (doc?.readUrl ?? null) : null;
 }
 
+/**
+ * BR-215e: the signed read URL of the application document with this
+ * documentKey in a fresh GET /admin/farmer-applications/{id}; null when the
+ * document is gone or the server minted none (its fileUrl is not one of the
+ * application's uploads). Never the document's `fileUrl`: that is the unsigned
+ * public URL the storage read route refuses (BR-54c).
+ */
+export function readUrlOfApplicationDocument(
+  items: readonly { documentKey: string; readUrl: string | null }[] | null | undefined,
+  documentKey: string,
+): string | null {
+  const doc = items?.find((item) => item.documentKey === documentKey);
+  return hasDocumentFile(doc) ? (doc?.readUrl ?? null) : null;
+}
+
+/**
+ * The lab-report read URL of the plot with this id in a fresh soil-tests list
+ * (GET /admin/farmers/{id}/soil-tests, 15-minute links, BR-248b); null when
+ * the plot is gone or has no report.
+ */
+export function readUrlOfSoilPlot(
+  items: readonly { plotId: string; labReport: { readUrl: string } | null }[],
+  plotId: string,
+): string | null {
+  return items.find((item) => item.plotId === plotId)?.labReport?.readUrl ?? null;
+}
+
 /** The first document of `docType`: the one a per-type row ("Identity proof: on file") stands for. */
 export function firstDocumentOfType<T extends { docType: string }>(
   items: readonly T[] | null | undefined,

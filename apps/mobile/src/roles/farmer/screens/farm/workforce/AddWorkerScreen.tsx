@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { formKeyboardBehavior } from '../../../utils/formKeyboard';
 import { SafeAreaView } from '@tohfa/mobile-ui';
 import { AvatarSection } from './addWorker/AvatarSection';
 import { DatePickerModal } from './addWorker/DatePickerModal';
@@ -57,7 +58,7 @@ export function AddWorkerScreen(props: AddWorkerScreenProps): React.JSX.Element 
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" />
-      <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.container} behavior={formKeyboardBehavior(Platform.OS)}>
         <WorkerHeader isEditing={isEditing} name={state.name} onBack={onBack} onCancel={onCancel} />
 
         <ScrollView

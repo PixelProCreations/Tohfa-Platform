@@ -122,6 +122,9 @@ function PayoutBody({ payout }: { payout: PayoutDetailDto }) {
           {payout.rejectionReason ? (
             <Text style={styles.transStatusSub}>{t('moduleWiring.payout.reason', { reason: payout.rejectionReason })}</Text>
           ) : null}
+          {payout.failureReason ? (
+            <Text style={styles.transStatusSub}>{t('moduleWiring.payout.failureReason', { reason: payout.failureReason })}</Text>
+          ) : null}
         </View>
       </View>
 

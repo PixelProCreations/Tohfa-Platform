@@ -9,7 +9,9 @@
  * loads the next page. Two views on the same tab style: listings awaiting
  * review (PENDING_APPROVAL) and countered ones (COUNTER_OFFERED, offer
  * embedded), which otherwise drop out of the queue. With `focus` the screen
- * shows the one listing the host opened (GET /admin/listings/{id}).
+ * shows the one listing the host opened (GET /admin/listings/{id}), with its
+ * reference, status, submitted date and rounds under the card. Grade tabs carry
+ * the count of loaded rows; pulling down re-reads what is shown.
  *
  * Destination (BR-332, listingsLogic approveDestinationMode): a host-given
  * warehouse is used as is; a caller with `warehouse.all.view` picks one here
@@ -29,12 +31,13 @@
  * retry), empty, no access, and the action error banner.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { BackHandler, ScrollView, Text, TouchableOpacity, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { BackHandler, RefreshControl, ScrollView, Text, TouchableOpacity, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Icon, SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
 import { adminErrorKey } from '../../api/errors';
-import type { ListingQueueRow } from '../../api/listings';
+import type { AdminListingDto, ListingQueueRow } from '../../api/listings';
 import { useWarehouseOptions } from '../warehouse/shared/useWarehouseOptions';
 import { useApproveListing, useListingQueue, useRejectListing, useSendCounterOffer } from '../../api/listingsHooks';
+import { AdminStatusBadge } from '../../components/AdminStatusBadge';
 import type { ToastData } from '../../components/TohfaToast';
 import { t } from '../../i18n';
 import type { Can } from '../../permissions/can';
@@ -56,9 +59,12 @@ import {
   approvalTerms,
   approveBodyFor,
   approveDestinationMode,
+  countByGrade,
   filterByGrade,
   GRADE_TABS,
   listingAccess,
+  listingDetailLines,
+  listingStatusTone,
   LISTING_VIEWS,
   needsApproveConfirm,
   VIEW_STATUS,
@@ -73,7 +79,11 @@ const LOAD_MORE_EDGE = adminSpacing.modalGap * 2;
 /** One listing the host opened (ListingsFlow reads it with useAdminListing). */
 export interface FocusedListing {
   row: ListingQueueRow | undefined;
+  /** The listing as sent, for the details panel under the card. */
+  dto?: AdminListingDto | undefined;
   isLoading: boolean;
+  /** A pull-to-refresh reload in flight. */
+  isRefreshing?: boolean | undefined;
   error: unknown;
   refresh: () => void;
 }
@@ -137,6 +147,9 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
         ? []
         : [focus.row]
       : filterByGrade(list.items, grade);
+
+  const counts = countByGrade(list.items);
+  const refreshing = focused ? focus.isRefreshing === true : list.isRefreshing;
 
   const sendApprove = (row: ListingQueueRow) => {
     if (destination === null) return;
@@ -210,6 +223,11 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
         contentContainerStyle={styles.scrollContent}
         onScroll={onScroll}
         scrollEventThrottle={200}
+        refreshControl={
+          access.view ? (
+            <RefreshControl refreshing={refreshing} onRefresh={refreshShown} colors={[adminColors.brand]} tintColor={adminColors.brand} />
+          ) : undefined
+        }
         testID="listingsAdmin.scroll"
       >
         <Text style={styles.title}>{t('listingsAdmin.title')}</Text>
@@ -243,13 +261,16 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
                   <TouchableOpacity
                     key={tab}
                     onPress={() => setGrade(tab)}
-                    style={[styles.tab, isActive && styles.tabActive]}
+                    style={[styles.tab, styles.gradeTab, isActive && styles.tabActive]}
                     activeOpacity={0.7}
                     accessibilityRole="button"
                     accessibilityState={{ selected: isActive }}
                     testID={`listingsAdmin.tab.${tab}`}
                   >
                     <Text style={[styles.tabText, isActive && styles.tabTextActive]}>{gradeLabel(tab)}</Text>
+                    <View style={[styles.tabCount, isActive && styles.tabCountActive]}>
+                      <Text style={[styles.tabCountText, isActive && styles.tabCountTextActive]}>{counts[tab]}</Text>
+                    </View>
                   </TouchableOpacity>
                 );
               })}
@@ -320,6 +341,7 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
               />
             ))}
           </View>
+          {focused && focus.dto !== undefined ? <ListingDetailLines dto={focus.dto} /> : null}
         </QueueBody>
 
         <View style={styles.bottomSpacer} />
@@ -397,6 +419,31 @@ function QueueBody({ viewAllowed, isLoading, error, isEmpty, emptyText, onRetry,
   }
   if (isEmpty) return <StateBox text={emptyText} />;
   return <>{children}</>;
+}
+
+/** The single-listing view's extra lines: what the queue card does not show. A value the API did not send is the dash. */
+function ListingDetailLines({ dto }: { dto: AdminListingDto }) {
+  const tone = listingStatusTone(dto.status);
+  return (
+    <View style={styles.detailBox} testID="listingsAdmin.detail.lines">
+      <Text style={styles.detailHeading} accessibilityRole="header">
+        {t('listingsAdmin.detail.title')}
+      </Text>
+      <Text style={styles.detailReference} testID="listingsAdmin.detail.reference">
+        {dto.listingNumber ?? t('listingsAdmin.noValue')}
+      </Text>
+      {listingDetailLines(dto, new Date()).map((line) => (
+        <View key={line.id} style={styles.detailRow} testID={`listingsAdmin.detail.${line.id}`}>
+          <Text style={styles.detailLabel}>{t(line.label)}</Text>
+          {line.id === 'status' ? (
+            <AdminStatusBadge label={line.value} tone={tone === 'neutral' ? undefined : tone} style={styles.detailBadge} />
+          ) : (
+            <Text style={styles.detailValue}>{line.value}</Text>
+          )}
+        </View>
+      ))}
+    </View>
+  );
 }
 
 function StateBox({ text, detail, hint }: { text: string; detail?: string | null; hint?: string }) {

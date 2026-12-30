@@ -217,14 +217,17 @@ export function TohfaEmptyCard({ text }: { text: string }) {
 export function TohfaWarehouseList({
   items,
   onPress,
+  onPressItem,
 }: {
   items: readonly TohfaWarehouseView[];
+  /** The whole card (all warehouses). */
   onPress?: (() => void) | undefined;
+  /** One warehouse row: opens that warehouse. Without it rows are not pressable on their own. */
+  onPressItem?: ((warehouseId: string) => void) | undefined;
 }) {
-  const rows = items.map((w, i) => (
-    <React.Fragment key={w.id}>
-      {i > 0 ? <View style={styles.summaryDivider} /> : null}
-      <View testID={`home.warehouse.row.${w.id}`} style={styles.warehouseRow}>
+  const rows = items.map((w, i) => {
+    const body = (
+      <>
         <View style={styles.warehouseTextCol}>
           <Text style={styles.warehouseName}>{w.name}</Text>
           <Text style={styles.warehouseMeta}>{w.meta}</Text>
@@ -232,9 +235,30 @@ export function TohfaWarehouseList({
         <View style={styles.warehouseBadgePill}>
           <Text style={styles.warehouseBadgeText}>{w.kindLabel}</Text>
         </View>
-      </View>
-    </React.Fragment>
-  ));
+      </>
+    );
+    return (
+      <React.Fragment key={w.id}>
+        {i > 0 ? <View style={styles.summaryDivider} /> : null}
+        {onPressItem ? (
+          <TouchableOpacity
+            testID={`home.warehouse.row.${w.id}`}
+            style={styles.warehouseRow}
+            onPress={() => onPressItem(w.id)}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel={w.name}
+          >
+            {body}
+          </TouchableOpacity>
+        ) : (
+          <View testID={`home.warehouse.row.${w.id}`} style={styles.warehouseRow}>
+            {body}
+          </View>
+        )}
+      </React.Fragment>
+    );
+  });
   if (!onPress) return <View style={styles.summaryListCard}>{rows}</View>;
   return (
     <TouchableOpacity

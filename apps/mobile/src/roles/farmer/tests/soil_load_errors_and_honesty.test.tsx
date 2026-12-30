@@ -432,9 +432,12 @@ describe('Upload Soil Test: water sources are never a sample placeholder', () =>
     expect(api().state.waterSourcesText).not.toMatch(/Borewell|Rainwater/);
   });
 
-  it('the form box shows a dash when there are no water sources', async () => {
+  it('the form box shows "Not set" (not a sample, not a bare dash) when there are no water sources', async () => {
     const tree = await mount(<WaterContextBox waterSourcesText="" />);
-    expect(renderedText(tree.toJSON())).toContain('—');
+    const text = renderedText(tree.toJSON());
+    expect(text).toContain(st('water.notSet'));
+    expect(text).not.toContain('Borewell');
+    expect(text).not.toContain('—');
   });
 
   it('the success modal shows a dash for water source when there are none', async () => {

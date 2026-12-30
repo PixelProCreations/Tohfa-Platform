@@ -39,6 +39,9 @@ describeIfDatabase('BR-245: counter-offer expiry reminder (PostgreSQL)', () => {
     );
     return id;
   }
+  async function offerId(listingId: string): Promise<string> {
+    return (await pool.query<{ id: string }>('SELECT id FROM counter_offers WHERE listing_id = $1', [listingId])).rows[0]!.id;
+  }
   /** Runs the sweep and returns this test's reminders: other rows in the database are not ours. */
   async function sweep() {
     const publish = vi.spyOn(eventBus, 'publish').mockResolvedValue(undefined as never);
@@ -99,14 +102,23 @@ describeIfDatabase('BR-245: counter-offer expiry reminder (PostgreSQL)', () => {
     await offer('ADMIN', 6 * HOUR);
     await offer('FARMER', 3 * HOUR);
     await offer('ADMIN', 3 * HOUR, 'ACCEPTED');
-    expect(await sweep()).toEqual([{ userId, listingId: due, hoursRemaining: 3 }]);
+    expect(await sweep()).toEqual([
+      { userId, listingId: due, listingNumber: `LST-245-${due.slice(0, 8)}`, counterOfferId: await offerId(due), hoursRemaining: 3 },
+    ]);
   });
 
   it('BR-245: once the reminder is delivered, the next sweeps do not send it again', async () => {
     const due = await offer('ADMIN', 3 * HOUR);
     expect(await sweep()).toHaveLength(1);
     // Delivered for real, so the key under test is the one the notification service writes.
-    const row = await notificationsService.handleDomainEvent('counter_offer.expiring', { userId, listingId: due, hoursRemaining: 3 });
+    // BR-350: that key names the offer, not the listing.
+    const row = await notificationsService.handleDomainEvent('counter_offer.expiring', {
+      userId,
+      listingId: due,
+      listingNumber: `LST-245-${due.slice(0, 8)}`,
+      counterOfferId: await offerId(due),
+      hoursRemaining: 3,
+    });
     expect(row).not.toBeNull();
     expect(await sweep()).toEqual([]);
   });

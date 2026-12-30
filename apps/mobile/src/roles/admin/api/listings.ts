@@ -5,7 +5,6 @@
  *   POST /admin/listings/{id}/approve        listing.approve            (BR-07, BR-29, BR-119)
  *   POST /admin/listings/{id}/reject         listing.reject             (BR-29)
  *   POST /admin/listings/{id}/counter-offers listing.counter_offer.send (BR-07, BR-10, BR-11, BR-29)
- *
  *   GET  /admin/listings/{id}                listing.queue.view_pending (one listing opened from Farmer Admin Home)
  *
  * Idempotency: the spec declares a REQUIRED Idempotency-Key on all three
@@ -74,6 +73,8 @@ export interface AdminCounterOfferDto {
 /** openapi `AdminListing` (Listing + farmer fields). Optional members are optional in the spec. */
 export interface AdminListingDto {
   id: string;
+  /** Human reference, e.g. LST-2026-0040. */
+  listingNumber?: string | undefined;
   cropId: string;
   cropName?: string | undefined;
   grade: string;

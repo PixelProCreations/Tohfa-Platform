@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import DocumentPicker from '../../../../native/documentPicker';
 import { formatErrorMessage } from '../../../../../../shell/api/client';
 import { t } from '../../../../../../i18n/farmer';
@@ -17,6 +17,12 @@ import { addOneYear, formatSoilDate, toIsoDate } from './dateUtils';
 import { st } from './i18n';
 import { useFieldValidation } from '../../../../utils/validation';
 import { SOIL_TEST_FIELD_ORDER, soilTestRules } from './validation';
+import {
+  clearSoilTestDraft,
+  peekSoilTestDraft,
+  saveSoilTestDraft,
+  type SoilTestDraft,
+} from '../../../../storage/soilTestDraft';
 
 const SIZE_DECIMALS = 1;
 const MIME_PDF = 'application/pdf';
@@ -124,7 +130,7 @@ const initialState: SoilTestFormState = {
   plotLoading: true,
   plotLoadError: null,
   plotLoadFailed: false,
-  // Empty until the farm's real water sources load; the UI renders EMPTY_VALUE.
+  // Empty until the farm's real water sources load; the UI renders "Not set".
   // This used to default to "Borewell · Rainwater harvesting", which a farmer
   // with no recorded sources saw (and had saved into the success modal) as theirs.
   waterSourcesText: '',
@@ -144,6 +150,14 @@ function waterSourcesTextFor(farms: readonly Farm[], farmId: string): string {
   return (farm?.waterSources ?? []).join(PRESET_WATER_SOURCES_SEPARATOR);
 }
 
+/** The form values a draft carries back from the water-source editor (see storage/soilTestDraft.ts). */
+function stateFromDraft(draft: SoilTestDraft | null): SoilTestFormState {
+  if (!draft) return initialState;
+  const { routeFarmId: _routeFarmId, plotId: _plotId, ...values } = draft;
+  // The zone is applied once the farm's zones have loaded (the zones effect).
+  return { ...initialState, ...values };
+}
+
 type Action = { type: 'patch'; patch: Partial<SoilTestFormState> };
 
 function reducer(state: SoilTestFormState, action: Action): SoilTestFormState {
@@ -155,6 +169,8 @@ interface Options {
   farmId: string;
   onBack?: (() => void) | undefined;
   onSave?: (() => void) | undefined;
+  /** Opens the farm's water-source editor (Field Context) for the farm chosen in the form. */
+  onEditWaterSources?: ((farmId: string) => void) | undefined;
 }
 
 /**
@@ -164,8 +180,18 @@ interface Options {
  * save/load flows update related fields (loading + error + plot id, saving +
  * error) together instead of as a cascade of separate renders.
  */
-export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
-  const [state, dispatch] = useReducer(reducer, initialState);
+export function useSoilTestForm({ farmId, onBack, onSave, onEditWaterSources }: Options) {
+  // Back from the water-source editor remounts this form: start from the draft
+  // saved when Edit was tapped, if there is one for this entry.
+  const [restored] = useState(() => peekSoilTestDraft(farmId));
+  const [state, dispatch] = useReducer(reducer, restored, stateFromDraft);
+  /** Farm / zone from the draft, applied once by the load effects below, then dropped. */
+  const restoredFarmId = useRef(restored?.selectedFarmId ?? '');
+  const restoredPlotId = useRef(restored?.plotId ?? '');
+  // Used once: whatever happens next (Save, Cancel, Back) the next new test opens blank.
+  useEffect(() => {
+    clearSoilTestDraft();
+  }, []);
   const patch = useCallback(
     (p: Partial<SoilTestFormState>) => dispatch({ type: 'patch', patch: p }),
     [],
@@ -211,7 +237,12 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
       try {
         const farms = await getFarms();
         if (cancelled) return;
-        const chosen = defaultSoilFarmId(farms, farmId);
+        const draftFarm = restoredFarmId.current;
+        restoredFarmId.current = '';
+        const chosen = draftFarm && farms.some((f) => f.id === draftFarm)
+          ? draftFarm
+          : defaultSoilFarmId(farms, farmId);
+        if (chosen !== draftFarm) restoredPlotId.current = '';
         patch({
           farms,
           farmsLoading: false,
@@ -256,10 +287,12 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
         const plots = await getPlots(selectedFarmId);
         if (cancelled) return;
         const firstPlot = plots[0];
+        const draftPlot = plots.find((p) => p.id === restoredPlotId.current);
+        restoredPlotId.current = '';
         if (!firstPlot) {
           patch({ plotLoadError: st('error.noZones') });
         } else {
-          patch({ plots, plotId: firstPlot.id, plotFarmId: selectedFarmId });
+          patch({ plots, plotId: (draftPlot ?? firstPlot).id, plotFarmId: selectedFarmId });
         }
       } catch (err) {
         if (!cancelled) {
@@ -315,6 +348,30 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
     (name: TextFieldName, value: string) => patch({ [name]: value }),
     [patch],
   );
+
+  /**
+   * Edit on the water source. The router unmounts this form while Field Context
+   * is open, so everything entered is kept as a draft the remounted form starts from.
+   */
+  const editWaterSources = () => {
+    saveSoilTestDraft({
+      routeFarmId: farmId,
+      testDate: state.testDate,
+      nextDue: state.nextDue,
+      organicCarbon: state.organicCarbon,
+      ph: state.ph,
+      ec: state.ec,
+      tds: state.tds,
+      nitrogen: state.nitrogen,
+      phosphorus: state.phosphorus,
+      potassium: state.potassium,
+      limeStatus: state.limeStatus,
+      attachedDoc: state.attachedDoc,
+      selectedFarmId: state.selectedFarmId,
+      plotId: state.plotFarmId === state.selectedFarmId ? state.plotId : '',
+    });
+    onEditWaterSources?.(state.selectedFarmId);
+  };
 
   const handleSuccessModalClose = () => {
     patch({ savedSuccess: null });
@@ -506,6 +563,7 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
     retryFarms,
     selectZone,
     retryZones,
+    editWaterSources,
     handleSuccessModalClose,
     handleSelectTestDate,
     handleSelectNextDue,

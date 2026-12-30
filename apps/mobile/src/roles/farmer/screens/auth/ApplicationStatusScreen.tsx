@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, StyleSheet, Text, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { useTheme, authPalette as P, typography } from '../../theme';
 import {
@@ -8,9 +8,11 @@ import {
 } from '../../api/auth';
 import { getFarmerApplicationDraft } from '../../api/registration';
 import { useRegistrationDraftStore } from '../../storage/registrationDraft';
+import { routeForExistingApplication } from '../../utils/resumeApplication';
 import { ErrorState, Icon, Skeleton, SafeAreaView } from '@tohfa/mobile-ui';
 import { formatErrorMessage } from '../../../../shell/api/client';
-import { t, type TranslationKey } from '../../../../i18n/farmer';
+import { getLocale, t, type TranslationKey } from '../../../../i18n/farmer';
+import { formatSafeDate } from '../../polyfills';
 
 interface ApplicationStatusScreenProps {
   applicationId: string;
@@ -36,12 +38,41 @@ function firstStepForRequestedItems(items: readonly FarmerInfoRequestItem[]): nu
 }
 
 const STEPS = [
-  { key: 'SUBMITTED', title: 'Submitted', sub: 'Just now' },
-  { key: 'DOCS_REVIEW', title: 'Documents Under Review', sub: 'In progress · 1-2 days' },
-  { key: 'FARM_VERIFICATION', title: 'Farm Verification Visit', sub: 'Pending · 2-3 days' },
-  { key: 'AUDIT', title: 'Audit Completed', sub: 'Pending' },
-  { key: 'APPROVED', title: 'Approved', sub: 'Pending' },
-] as const;
+  { key: 'SUBMITTED', titleKey: 'farmer.applicationStatus.step.SUBMITTED' },
+  { key: 'DOCS_REVIEW', titleKey: 'farmer.applicationStatus.step.DOCS_REVIEW' },
+  { key: 'FARM_VERIFICATION', titleKey: 'farmer.applicationStatus.step.FARM_VERIFICATION' },
+  { key: 'AUDIT', titleKey: 'farmer.applicationStatus.step.AUDIT' },
+  { key: 'APPROVED', titleKey: 'farmer.applicationStatus.step.APPROVED' },
+] as const satisfies ReadonlyArray<{ key: string; titleKey: TranslationKey }>;
+
+function formatDate(iso: string): string {
+  return formatSafeDate(iso, getLocale() === 'ta' ? 'ta-IN' : 'en-IN');
+}
+
+/**
+ * BUG-06: when the application reached a timeline step, from the server's own data -- never a
+ * fixed "Just now". `submittedAt` dates the SUBMITTED step (the draft-to-review move is recorded
+ * as a DOCS_REVIEW transition); every other step uses its newest `steps[].reachedAt`.
+ */
+function reachedAtFor(data: ApplicationStatusResponse, key: string): string | null {
+  if (key === 'SUBMITTED') return data.submittedAt ?? null;
+  const hit = (data.steps ?? []).filter((s) => s.status === key).pop();
+  return hit?.reachedAt ?? null;
+}
+
+function stepSubLabel(reachedAt: string | null, isPassed: boolean, isCurrent: boolean): string {
+  if (isPassed) {
+    return reachedAt !== null
+      ? t('farmer.applicationStatus.step.done', { date: formatDate(reachedAt) })
+      : t('farmer.applicationStatus.step.doneUndated');
+  }
+  if (isCurrent) {
+    return reachedAt !== null
+      ? t('farmer.applicationStatus.step.inProgressSince', { date: formatDate(reachedAt) })
+      : t('farmer.applicationStatus.step.inProgress');
+  }
+  return t('farmer.applicationStatus.step.pending');
+}
 
 export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = ({
   applicationId,
@@ -55,12 +86,25 @@ export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = (
   const [openingDraft, setOpeningDraft] = useState(false);
   const [resubmitError, setResubmitError] = useState<string | null>(null);
   const restoreFullDraft = useRegistrationDraftStore((s) => s.restoreFullDraft);
+  const onNavigateRef = useRef(onNavigate);
+  onNavigateRef.current = onNavigate;
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const res = await fetchApplicationStatus(applicationId);
+      if (res.status === 'DRAFT') {
+        // BR-214g (BUG-10): nothing has been submitted. Never render the "Submitted" timeline
+        // for a draft; reopen the form where the farmer left off.
+        const route = await routeForExistingApplication(applicationId);
+        if (route.name === 'Register') {
+          // Through a ref: the route renderer passes a fresh `onNavigate` arrow every render, and
+          // listing it as a dependency would refetch the status on every render.
+          onNavigateRef.current('Register');
+          return;
+        }
+      }
       setData(res);
     } catch (err: unknown) {
       // A failed GET /farmers/applications/:id/status must surface as a real
@@ -129,14 +173,6 @@ export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = (
           STEPS.findIndex((step) => step.key === data?.status),
         );
 
-  if (loading) {
-    return (
-      <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.bgLight, padding: 24, justifyContent: 'center' }]}>
-        <Skeleton width="100%" height={200} borderRadius={16} />
-      </SafeAreaView>
-    );
-  }
-
   if (error) {
     return (
       <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.bgLight, padding: 24, justifyContent: 'center' }]}>
@@ -144,6 +180,18 @@ export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = (
       </SafeAreaView>
     );
   }
+
+  // `data === null` without an error means a draft is being reopened (BR-214g): keep the
+  // placeholder rather than render a timeline the server never reported.
+  if (loading || data === null) {
+    return (
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.bgLight, padding: 24, justifyContent: 'center' }]}>
+        <Skeleton width="100%" height={200} borderRadius={16} />
+      </SafeAreaView>
+    );
+  }
+
+  const isDraft = data.status === 'DRAFT';
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.bgLight }]}>
@@ -178,7 +226,9 @@ export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = (
             ? t('farmer.applicationStatus.infoRequested.title')
             : isRejected
               ? t('farmer.applicationStatus.rejected.title')
-              : 'Application\nSubmitted!'}
+              : isDraft
+                ? t('farmer.applicationStatus.draft.title')
+                : t('farmer.applicationStatus.submitted.title')}
         </Text>
 
         <Text style={[styles.subtitle, { color: colors.textSubtle }]}>
@@ -186,7 +236,9 @@ export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = (
             ? t('farmer.applicationStatus.infoRequested.subtitle')
             : isRejected
               ? t('farmer.applicationStatus.rejected.subtitle')
-              : 'Your farmer application has been received and\nis now under review.'}
+              : isDraft
+                ? t('farmer.applicationStatus.draft.subtitle')
+                : t('farmer.applicationStatus.submitted.subtitle')}
         </Text>
 
         {isInfoRequested && data?.infoRequest ? (
@@ -234,11 +286,14 @@ export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = (
 
         {/* App ID Card */}
         <View style={[styles.idCard, { borderColor: colors.borderMedium, backgroundColor: colors.white }]}>
-          <Text style={[styles.idLabel, { color: colors.textSubtle }]}>APPLICATION ID</Text>
+          <Text style={[styles.idLabel, { color: colors.textSubtle }]}>{t('farmer.applicationStatus.idLabel')}</Text>
           <Text style={[styles.idValue, { color: colors.brandGreen }]}>{applicationId.toUpperCase()}</Text>
-          <Text style={[styles.idExpected, { color: colors.textSubtle }]}>
-            Expected review: <Text style={{ color: colors.textDark, fontWeight: '700' }}>3 to 5 working days</Text>
-          </Text>
+          {/* BUG-06: the server's own estimate, not a fixed "3 to 5 working days". */}
+          {data.expectedDecisionBy ? (
+            <Text style={[styles.idExpected, { color: colors.textSubtle }]}>
+              {t('farmer.applicationStatus.expectedDecision', { date: formatDate(data.expectedDecisionBy) })}
+            </Text>
+          ) : null}
         </View>
 
         {/* Timeline */}
@@ -246,6 +301,7 @@ export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = (
           {STEPS.map((step, idx) => {
             const isPassed = idx < activeStep;
             const isCurrent = idx === activeStep;
+            const reachedAt = reachedAtFor(data, step.key);
             
             return (
               <View key={step.key} style={styles.timelineItem}>
@@ -255,7 +311,7 @@ export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = (
                       <Icon name="check" size={12} color={P.white} />
                     </View>
                   ) : isCurrent ? (
-                    <View style={[styles.stepCurrentOuter, { backgroundColor: 'rgba(245, 166, 35, 0.2)' }]}>
+                    <View style={[styles.stepCurrentOuter, { backgroundColor: P.amber50 }]}>
                       <View style={[styles.stepCurrentInner, { backgroundColor: P.amberAccent }]} />
                     </View>
                   ) : (
@@ -272,7 +328,7 @@ export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = (
                     styles.stepTitle, 
                     { color: isPassed || isCurrent ? colors.textDark : P.pendingTextGrey, fontWeight: isPassed || isCurrent ? '700' : '600' }
                   ]}>
-                    {step.title}
+                    {t(step.titleKey)}
                   </Text>
                   <Text style={[
                     styles.stepSub,
@@ -280,7 +336,7 @@ export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = (
                   ]}>
                     {isInfoRequested && step.key === 'DOCS_REVIEW'
                       ? t('farmer.applicationStatus.infoRequested.timeline')
-                      : step.sub}
+                      : stepSubLabel(reachedAt, isPassed, isCurrent)}
                   </Text>
                 </View>
               </View>
@@ -291,7 +347,8 @@ export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = (
         {/* Info Box */}
         <View style={styles.infoBox}>
           <Text style={styles.infoBoxText}>
-            <Text style={{ fontWeight: '700' }}>What's next?</Text> A TOHFA representative will call you within 24 hours to confirm your details.
+            <Text style={styles.infoBoxTitle}>{t('farmer.applicationStatus.whatsNextTitle')}</Text>{' '}
+            {t('farmer.applicationStatus.whatsNextBody')}
           </Text>
         </View>
         
@@ -300,7 +357,7 @@ export const ApplicationStatusScreen: React.FC<ApplicationStatusScreenProps> = (
       {/* FOOTER */}
       <View style={[styles.footer, { borderTopColor: colors.borderDivider, backgroundColor: colors.white }]}>
         <TouchableOpacity activeOpacity={0.85} style={[styles.footerBtn, { backgroundColor: colors.brandGreen }]} onPress={handleBackToHome}>
-          <Text style={[styles.footerBtnText, { color: colors.white }]}>Back to Home</Text>
+          <Text style={[styles.footerBtnText, { color: colors.white }]}>{t('farmer.applicationStatus.backToHome')}</Text>
         </TouchableOpacity>
       </View>
 
@@ -334,6 +391,7 @@ const styles = StyleSheet.create({
   stepSub: { fontSize: typography.body },
   infoBox: { backgroundColor: P.noticeBg, borderWidth: 1, borderColor: P.noticeBorder, borderRadius: 8, padding: 16, width: '100%', marginBottom: 16 },
   infoBoxText: { fontSize: typography.body, color: P.noticeText, lineHeight: 20 },
+  infoBoxTitle: { fontWeight: '700' },
   actionCard: {
     width: '100%',
     backgroundColor: P.amber50,

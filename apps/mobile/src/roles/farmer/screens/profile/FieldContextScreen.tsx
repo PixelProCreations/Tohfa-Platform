@@ -12,7 +12,7 @@ function ChevronLeft({ size = 20, color = colors.brandGreen }: { size?: number; 
   );
 }
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -21,10 +21,12 @@ import {
   ScrollView,
   TextInput,
   ActivityIndicator,
+  BackHandler,
 } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
-import { Icon, Skeleton, ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
+import { Icon, Skeleton, ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
 import { useTheme, colors, authPalette as P, typography } from '../../theme';
+import { t } from '../../../../i18n/farmer';
 import { formatErrorMessage } from '../../../../shell/api/client';
 import { getFarms, updateFarm } from '../../api/farms';
 
@@ -46,6 +48,21 @@ const AVAILABLE_WATER_SOURCES = [
   'Municipal / Panchayat water',
   'Farm pond',
 ];
+
+interface SavedContext {
+  waterSources: string[];
+  boundaries: string[];
+  notes: string;
+}
+
+const EMPTY_CONTEXT: SavedContext = { waterSources: [], boundaries: [], notes: '' };
+
+/** Same items regardless of order (a chip removed and re-added is not a change). */
+function sameItems(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(b);
+  return a.every((item) => set.has(item));
+}
 
 interface BoundaryOption {
   id: string;
@@ -165,6 +182,8 @@ export function FieldContextScreen({ farmId, onNavigateBack, onNavigateToZones }
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  /** What the server holds, as last loaded or saved: the baseline for "unsaved changes". */
+  const [savedContext, setSavedContext] = useState<SavedContext>(EMPTY_CONTEXT);
 
   const loadFieldContext = useCallback(async () => {
     if (!farmId) {
@@ -181,9 +200,15 @@ export function FieldContextScreen({ farmId, onNavigateBack, onNavigateToZones }
         setLoadError('This farm could not be found. Go back and choose a farm first.');
         return;
       }
-      setWaterSources(farm.waterSources ?? []);
-      setSelectedBoundaries(farm.landBoundaryContext ?? []);
-      setFarmNotes(farm.notes ?? '');
+      const loaded: SavedContext = {
+        waterSources: farm.waterSources ?? [],
+        boundaries: farm.landBoundaryContext ?? [],
+        notes: farm.notes ?? '',
+      };
+      setWaterSources(loaded.waterSources);
+      setSelectedBoundaries(loaded.boundaries);
+      setFarmNotes(loaded.notes);
+      setSavedContext(loaded);
     } catch (err) {
       setLoadError(formatErrorMessage(err, 'Could not load field context.'));
     } finally {
@@ -227,6 +252,7 @@ export function FieldContextScreen({ farmId, onNavigateBack, onNavigateToZones }
         landBoundaryContext: selectedBoundaries,
         notes: farmNotes,
       });
+      setSavedContext({ waterSources, boundaries: selectedBoundaries, notes: farmNotes });
       onNavigateToZones(farmId);
     } catch (err) {
       setSaveError(formatErrorMessage(err, 'Could not save field context.'));
@@ -234,6 +260,46 @@ export function FieldContextScreen({ farmId, onNavigateBack, onNavigateToZones }
       setSaving(false);
     }
   }
+
+  // A water source picked from the list is only on this screen until Save. Back
+  // (header arrow, Cancel, Android back key) used to drop it without a word, so
+  // the farmer returned to the soil test form believing it was saved and saw
+  // the farm's real, still-empty water sources there. Leaving now asks first.
+  const hasUnsavedChanges =
+    !loading &&
+    !loadError &&
+    (!sameItems(waterSources, savedContext.waterSources) ||
+      !sameItems(selectedBoundaries, savedContext.boundaries) ||
+      farmNotes !== savedContext.notes);
+
+  function requestLeave() {
+    if (!hasUnsavedChanges) {
+      onNavigateBack();
+      return;
+    }
+    appAlert(
+      t('farmer.fieldContext.unsaved.title'),
+      t('farmer.fieldContext.unsaved.message'),
+      [
+        { text: t('farmer.fieldContext.unsaved.keepEditing'), style: 'cancel' },
+        { text: t('farmer.fieldContext.unsaved.discard'), style: 'destructive', onPress: onNavigateBack },
+        { text: t('farmer.common.save'), onPress: () => void handleSave() },
+      ],
+      { tone: 'warning' },
+    );
+  }
+
+  // Latest-registered listener runs first, so this sees the key before the router.
+  const requestLeaveRef = useRef(requestLeave);
+  requestLeaveRef.current = requestLeave;
+  useEffect(() => {
+    if (!hasUnsavedChanges) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      requestLeaveRef.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, [hasUnsavedChanges]);
 
   const renderOptionIcon = (option: BoundaryOption, isSelected: boolean) => {
     const iconColor = isSelected
@@ -280,7 +346,7 @@ export function FieldContextScreen({ farmId, onNavigateBack, onNavigateToZones }
 
       {/* HEADER */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={onNavigateBack} style={styles.backBtn}>
+        <TouchableOpacity testID="field-context-back" onPress={requestLeave} style={styles.backBtn}>
           <ChevronLeft size={20} color={colors.brandGreen} />
         </TouchableOpacity>
         <View style={styles.headerTitleBox}>
@@ -318,6 +384,7 @@ export function FieldContextScreen({ farmId, onNavigateBack, onNavigateToZones }
 
         {/* DROPDOWN TRIGGER */}
         <TouchableOpacity
+          testID="field-context-water-add"
           style={[
             styles.dropdownBtn,
             {
@@ -344,6 +411,7 @@ export function FieldContextScreen({ farmId, onNavigateBack, onNavigateToZones }
               return (
                 <TouchableOpacity
                   key={source}
+                  testID={`field-context-water-option-${source}`}
                   style={[
                     styles.dropdownMenuItem,
                     isSelected && { backgroundColor: P.lightGreen50 },
@@ -539,7 +607,11 @@ export function FieldContextScreen({ farmId, onNavigateBack, onNavigateToZones }
       <View style={[styles.footer, { borderTopColor: colors.borderDivider, backgroundColor: colors.bgLight }]}>
         {saveError ? <Text style={styles.saveErrorText}>{saveError}</Text> : null}
         <View style={styles.footerRow}>
-          <TouchableOpacity style={[styles.cancelBtn, { borderColor: colors.borderLight }]} onPress={onNavigateBack}>
+          <TouchableOpacity
+            testID="field-context-cancel"
+            style={[styles.cancelBtn, { borderColor: colors.borderLight }]}
+            onPress={requestLeave}
+          >
             <Text style={[styles.cancelBtnText, { color: colors.textDark }]}>Cancel</Text>
           </TouchableOpacity>
           <TouchableOpacity

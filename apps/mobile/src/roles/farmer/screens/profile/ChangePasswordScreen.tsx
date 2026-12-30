@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { formKeyboardBehavior } from '../../utils/formKeyboard';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { authPalette as P, colors, typography } from '../../theme';
@@ -137,7 +138,7 @@ export function ChangePasswordScreen({ onBack, onSuccess }: ChangePasswordScreen
       <ScreenStatusBar barStyle="dark-content" backgroundColor={P.weatherCloudWhite} />
       <KeyboardAvoidingView
         style={styles.keyboardContainer}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={formKeyboardBehavior(Platform.OS)}
       >
         {/* ── Top Header ── */}
         <View style={styles.header}>

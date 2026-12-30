@@ -1,5 +1,12 @@
 import React from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+ 
+  ScrollView,
+  Text,
+} from 'react-native';
+import { formKeyboardBehavior } from '../../../utils/formKeyboard';
 import { ScreenStatusBar, appAlert, SafeAreaView } from '@tohfa/mobile-ui';
 import { authPalette as P } from '../../../theme';
 import { t } from '../../../../../i18n/farmer';
@@ -128,7 +135,7 @@ export function RegisterAnimalScreen({
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScreenStatusBar barStyle="dark-content" backgroundColor={P.white} />
-      <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.container} behavior={formKeyboardBehavior(Platform.OS)}>
         <AnimalFormHeader
           title={af('register.title')}
           subtitle={af('register.subtitle')}

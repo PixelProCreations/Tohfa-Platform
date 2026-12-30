@@ -12,9 +12,15 @@
  * "Preview" appears on a document that has a file (the list minted a read
  * URL for it). The URL lives 15 minutes (BR-54c), so a tap re-reads the list
  * and opens the URL from that fresh response, never the one loaded here.
+ *
+ * A certificate with a file gets the same Preview: each tap mints a signed URL
+ * through GET /admin/certifications/{id}/document (certification.view,
+ * BR-142). Both open in the shared in-app viewer, never in the browser: the
+ * browser got the screen's (possibly expired) URL, and a failed fetch there
+ * did nothing at all.
  */
 import React, { useState } from 'react';
-import { Linking, Text, TouchableOpacity, View } from 'react-native';
+import { Text, TouchableOpacity, View } from 'react-native';
 import { getCertificationDocumentUrl, verifyCertification, type CertificationDto, type CertificationListPage } from '../../../api/certifications';
 import { adminErrorKey } from '../../../api/errors';
 import type { LiveFarmerDocuments, LiveAction } from '../../../api/farmerHooks';
@@ -25,6 +31,7 @@ import { t } from '../../../i18n';
 import { adminColors, adminType } from '../../../theme';
 import { freshDocumentReadUrl, hasDocumentFile, readUrlOfDocumentId } from '../../../utils/documentPreview';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
+import type { DocumentPreview } from '@tohfa/mobile-ui';
 import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
 import { documentRows, type DocumentRow, type FarmerDetailAccess } from './model';
 import { EmptyCard, Pill, SectionTitle, TabQueryGate } from './parts';
@@ -76,17 +83,6 @@ export function KycTab({
               <View key={row.id} style={[s.tableRow, i === rows.length - 1 && s.tableRowLast]}>
                 <View style={{ flex: 1 }}>
                   <Text style={s.tableLabel}>{row.label}</Text>
-                  {row.readUrl !== null ? (
-                    <TouchableOpacity
-                      onPress={() => {
-                        if (row.readUrl !== null) void Linking.openURL(row.readUrl);
-                      }}
-                      activeOpacity={0.7}
-                      accessibilityRole="link"
-                    >
-                      <Text style={s.verifyLink}>{t('farmerDetail.kyc.viewDocument')}</Text>
-                    </TouchableOpacity>
-                  ) : null}
                 </View>
                 <View style={s.kycRowRight}>
                   <Pill label={row.status} tone={row.tone} />
@@ -130,6 +126,7 @@ export function KycTab({
                   cert={cert}
                   isLast={i === certifications.items.length - 1}
                   canVerify={access.canVerifyCertification}
+                  preview={preview}
                 />
               ))}
             </View>
@@ -141,7 +138,17 @@ export function KycTab({
   );
 }
 
-function CertificationRow({ cert, isLast, canVerify }: { cert: CertificationDto; isLast: boolean; canVerify: boolean }) {
+function CertificationRow({
+  cert,
+  isLast,
+  canVerify,
+  preview,
+}: {
+  cert: CertificationDto;
+  isLast: boolean;
+  canVerify: boolean;
+  preview: DocumentPreview;
+}) {
   const [verified, setVerified] = useState(false);
   const [idempKey] = useState(() => `cert-v-${cert.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const mutation = useAdminMutation({
@@ -176,23 +183,27 @@ function CertificationRow({ cert, isLast, canVerify }: { cert: CertificationDto;
             {cert.issuedOn ? ` · ${t('farmerDetail.kyc.certIssuedOn')}: ${cert.issuedOn}` : ''}
           </Text>
         ) : null}
-        {cert.documentUrl ? (
-          <TouchableOpacity
-            onPress={() => {
-              void getCertificationDocumentUrl(cert.id).then(({ readUrl }) => Linking.openURL(readUrl));
-            }}
-            activeOpacity={0.7}
-            accessibilityRole="link"
-          >
-            <Text style={s.verifyLink}>{t('farmerDetail.kyc.certViewDoc')}</Text>
-          </TouchableOpacity>
-        ) : null}
         {mutation.error !== null && mutation.error !== undefined ? (
           <Text style={s.errorText}>{t(adminErrorKey(mutation.error))}</Text>
         ) : null}
       </View>
       <View style={s.kycRowRight}>
         <Pill label={statusLabel} tone={tone} />
+        {cert.documentUrl ? (
+          <AdminDocumentPreviewButton
+            preview={preview}
+            previewKey={`cert:${cert.id}`}
+            title={typeLabel}
+            onPress={() =>
+              preview.open({
+                key: `cert:${cert.id}`,
+                source: { getUrl: (signal) => getCertificationDocumentUrl(cert.id, signal).then(({ readUrl }) => readUrl) },
+                title: typeLabel,
+              })
+            }
+            testID={`farmerDetail.kyc.certPreview.${cert.id}`}
+          />
+        ) : null}
         {showVerify ? (
           <TouchableOpacity
             onPress={() => {

@@ -182,9 +182,18 @@ export function FarmerManagementFlow({
     openFromCompliance(cFarmer, 'Ratings');
   };
 
+  /**
+   * "View Audit Record" opens the farmer's audit records (and from there one
+   * record's detail). It used to open the farmer detail on its Farmer Records
+   * tab, which holds diary / farm records, not audits.
+   */
   const handleViewAuditRecord = (cFarmer: ComplianceFarmer) => {
     if (!hasPermission('audit.view') && !hasPermission('farmer.profile.view_all')) return;
-    openFromCompliance(cFarmer, 'Farmer Records');
+    const live = allFarmers.find((f) => f.id === cFarmer.id);
+    if (live === undefined) return;
+    setSelectedFarmer(live);
+    setAuditHistoryReturnView('compliance');
+    setSubView('audit_history');
   };
 
   const handleViewHistory = (cFarmer: ComplianceFarmer) => {
@@ -199,6 +208,8 @@ export function FarmerManagementFlow({
         isLoading={farmerListQuery.isLoading}
         error={farmerListQuery.error}
         onRetry={farmerListQuery.refresh}
+        hasMore={farmerListQuery.hasMore}
+        onLoadMore={farmerListQuery.loadMore}
         onBack={() => setSubView('overview')}
         onSelectRecord={(farmer) => {
           setSelectedFarmer(farmer);
@@ -241,6 +252,7 @@ export function FarmerManagementFlow({
         error={farmerListQuery.error}
         onRetry={farmerListQuery.refresh}
         hasMore={farmerListQuery.hasMore}
+        onLoadMore={farmerListQuery.loadMore}
         warehouseId={warehouseId}
         onBack={() => setSubView('overview')}
         onViewCompliance={handleViewCompliance}

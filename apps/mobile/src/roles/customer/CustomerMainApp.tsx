@@ -29,6 +29,7 @@ import { CustomerSendMoneyScreen } from './screens/CustomerSendMoneyScreen';
 import { CustomerSupportScreen } from './screens/CustomerSupportScreen';
 import { CustomerHelpScreen } from './screens/CustomerHelpScreen';
 import { CustomerNotificationsScreen } from './screens/CustomerNotificationsScreen';
+import { CustomerAnnouncementsScreen } from './screens/CustomerAnnouncementsScreen';
 import { CustomerAccountSettingsScreen } from './screens/CustomerAccountSettingsScreen';
 import { CustomerPrivacyPolicyScreen } from './screens/CustomerPrivacyPolicyScreen';
 import { CustomerTermsScreen } from './screens/CustomerTermsScreen';
@@ -78,6 +79,7 @@ type ScreenName =
   | 'CustomerSupport'
   | 'CustomerHelp'
   | 'CustomerNotifications'
+  | 'CustomerAnnouncements'
   | 'CustomerAccountSettings'
   | 'CustomerPrivacyPolicy'
   | 'CustomerTerms';
@@ -366,6 +368,8 @@ export function CustomerMainApp({
               onBack={goBack}
             />
           )}
+
+          {currentScreen === 'CustomerAnnouncements' && <CustomerAnnouncementsScreen onBack={goBack} />}
 
           {currentScreen === 'CustomerAccountSettings' && (
             <CustomerAccountSettingsScreen

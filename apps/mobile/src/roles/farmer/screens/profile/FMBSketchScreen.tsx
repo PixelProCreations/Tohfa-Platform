@@ -32,7 +32,6 @@ import {
   type FarmBoundaryMapOverlay,
   ScreenStatusBar,
   appAlert,
-  EmptyState,
   SafeAreaView,
 } from '@tohfa/mobile-ui';
 import { colors, useTheme, typography, spacing, radius } from '../../theme';

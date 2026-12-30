@@ -22,6 +22,8 @@ export function rnMock(): Record<string, unknown> {
   return {
     ActivityIndicator: 'ActivityIndicator',
     Alert: { alert: vi.fn() },
+    // The Home bell and the notification list refetch when the app returns to the foreground.
+    AppState: { currentState: 'active', addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
     Animated: {
       View: 'Animated.View',
       ScrollView: 'Animated.ScrollView',

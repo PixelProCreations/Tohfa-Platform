@@ -6,6 +6,14 @@ export interface Step1State {
   gender: string;
   mobileNumber: string;
   aadhaarNumber: string;
+  /**
+   * BR-33b: the last 4 digits already saved for this application (the draft never holds more).
+   * When the farmer reopens step 1 (Edit from review, Back) and leaves the Aadhaar field empty,
+   * these are kept; typing a full 12-digit number replaces them. They used to be put INTO the
+   * 12-digit field, which showed a bare "9012" and then failed the 12-digit check, forcing a
+   * full re-entry.
+   */
+  savedAadhaarLast4: string;
   addressLine1: string;
   village: string;
   taluk: string;
@@ -56,15 +64,36 @@ export function step1Reducer(state: Step1State, action: Step1Action): Step1State
   }
 }
 
-export function initStep1State(initialData: Step1PersonalData | undefined): Step1State {
+/**
+ * `sessionVerifiedMobile` (BUG-07): the number already proved by OTP earlier in this session.
+ * When step 1 reopens (Back from step 2) with that same saved number it starts verified, so the
+ * farmer is not asked for a second OTP. Changing the number still re-arms verification, because
+ * `useStep1Form` compares `verifiedMobile` with the number currently typed.
+ */
+export function initStep1State(
+  initialData: Step1PersonalData | undefined,
+  sessionVerifiedMobile: string | null = null,
+  savedApplicationMobile: string | null = null,
+): Step1State {
   // Clean initial mobile number (strip +91 prefix if already saved)
   const rawMobile = initialData?.mobile ?? '';
+  const formatted = rawMobile !== '' ? formatMobile(rawMobile) : null;
+  // BR-32: a number counts as proved when it was OTP-verified this session, or when it is the
+  // number step 1 was already completed with for a server application -- step 1 cannot complete
+  // without the OTP (useStep1Form.handleContinue), so reopening it from the review screen must
+  // not ask again. A different number is never covered by either.
+  const provedNumbers = [sessionVerifiedMobile, savedApplicationMobile]
+    .filter((m): m is string => m !== null && m !== '')
+    .map(formatMobile);
+  const verifiedMobile = formatted !== null && provedNumbers.includes(formatted) ? formatted : null;
+  const savedLast4 = (initialData?.aadhaarLast4 ?? '').replace(/\D/g, '');
   return {
     fullName: initialData?.fullName ?? '',
     dob: initialData?.dob ?? '',
     gender: initialData?.gender ?? '',
     mobileNumber: rawMobile.replace(/^\+91\s?/, ''),
-    aadhaarNumber: initialData?.aadhaarNumber ?? initialData?.aadhaarLast4 ?? '',
+    aadhaarNumber: (initialData?.aadhaarNumber ?? '').replace(/\D/g, ''),
+    savedAadhaarLast4: /^\d{4}$/.test(savedLast4) ? savedLast4 : '',
     addressLine1: initialData?.addressLine1 ?? '',
     village: initialData?.village ?? '',
     taluk: initialData?.taluk ?? '',
@@ -81,7 +110,7 @@ export function initStep1State(initialData: Step1PersonalData | undefined): Step
     challengeId: null,
     resendAvailableAt: undefined,
     attemptsRemaining: 3,
-    verifiedMobile: null,
+    verifiedMobile,
     sendingOtp: false,
     verifying: false,
     now: Date.now(),

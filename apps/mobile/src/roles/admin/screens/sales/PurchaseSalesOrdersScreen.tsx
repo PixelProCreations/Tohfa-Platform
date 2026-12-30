@@ -504,6 +504,8 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
   if (currentScreen === 'invoiceDetail' && selectedInvoice) {
     return (
       <SalesInvoiceScreen
+        // The invoice screen resolves this order's invoice (GET /admin/orders/{id}) on Download PDF.
+        orderId={selectedInvoice.id}
         orderNumber={selectedInvoice.orderNumber}
         customerName={selectedInvoice.buyerName ?? ADMIN_NO_VALUE}
         invoiceNumber={ADMIN_NO_VALUE}

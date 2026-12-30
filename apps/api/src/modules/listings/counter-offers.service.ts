@@ -22,8 +22,8 @@ import type { Actor } from '../../auth/requireAuth.js';
 import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { beginIdempotent, idempotencyStore, requireIdempotencyKey, type IdempotencyStore } from '../../http/idempotency.js';
 import { eventBus } from '../../events/bus.js';
-import { logger } from '../../logger.js';
 import { AppError } from '../../http/problem.js';
+import { logger } from '../../logger.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { goodsReceiptsService, type GoodsReceiptsService } from '../goods-receipts/goods-receipts.service.js';
 import { getTodayKolkata } from '../pricing/pricing.service.js';
@@ -31,6 +31,7 @@ import { kgToGrams } from '../sales/sales.math.js';
 import { listingAcceptancesService, type ListingAcceptancesService } from './listing-acceptances.service.js';
 import { purchaseOrdersService, type PurchaseOrdersService } from '../purchase-orders/purchase-orders.service.js';
 import type { PurchaseOrderResponse } from '../purchase-orders/purchase-orders.schema.js';
+import { channelDedupePrefix } from '../notifications/notificationDedupe.js';
 import {
   counterOffersRepo,
   isZoneConfined,
@@ -591,9 +592,13 @@ export class CounterOffersService {
     // never roll back the business change (S-15 fault isolation).
     const listing = await this.repo.findAdminListing(this.dbPool, listingId, null);
     if (listing !== null) {
+      // BR-350: keyed on the offer, so round 3 is notified; an idempotent replay returns
+      // the same offer and is deduplicated.
       await eventBus.publish('counter_offer.received', {
         userId: listing.ownerUserId,
         listingId,
+        listingNumber: listing.listingNumber,
+        counterOfferId: outcome.result.id,
         offerPrice: outcome.result.pricePerKg,
         originalPrice: listing.askingPricePerKg,
       });
@@ -1187,50 +1192,35 @@ export class CounterOffersService {
     let offersLapsed = 0;
     let listingsReverted = 0;
 
-    // BR-245 (GAP 2b): Notify farmers once when a PENDING admin counter-offer is within 4h of expiry.
-    // "Once" is read from the IN_APP row the notification service writes for this event (its dedupe
-    // key). The push row cannot serve: dispatch replaces its key with the provider's message id, so
-    // without this check every sweep would push again.
+    // BR-350 rule 4: one counter_offer.expiring per PENDING admin offer inside the reminder window.
+    // The query skips offers whose in-app reminder row (the BR-350 key) already exists, and that
+    // key also makes a concurrent or repeated sweep create no second row. Best effort: a reminder
+    // failure never blocks the lapse below.
     try {
-      const expiringRes = await this.runTx((tx) =>
-        tx.query<{
-          offer_id: string;
-          listing_id: string;
-          owner_user_id: string;
-          expires_at: Date;
-        }>(
-          `SELECT co.id AS offer_id, co.listing_id, f.user_id AS owner_user_id, co.expires_at
-             FROM counter_offers co
-             JOIN produce_listings pl ON pl.id = co.listing_id
-             JOIN farmers f ON f.id = pl.farmer_id
-            WHERE co.status = 'PENDING'
-              AND co.actor = 'ADMIN'
-              AND co.expires_at > now()
-              AND co.expires_at <= now() + interval '4 hours'
-              AND NOT EXISTS (
-                SELECT 1 FROM notifications n
-                 WHERE n.user_id = f.user_id
-                   AND n.provider_message_id =
-                       'in_app:counter_offer.expiring:' || f.user_id::text || ':' || co.listing_id::text
-              )
-            LIMIT $1`,
-          [SWEEP_BATCH],
-        ),
-      );
-      for (const row of expiringRes.rows) {
-        const hoursRemaining = Math.max(
-          1,
-          Math.ceil((row.expires_at.getTime() - Date.now()) / (60 * 60 * 1000)),
-        );
+      // The window is system_config.counter_offer_expiry_reminder_hours (migration 0280 seeded the
+      // earlier hard-coded 4). Missing or not positive: no reminders this run, never a guessed window.
+      const withinHours = await this.repo.getExpiryReminderHours(this.dbPool);
+      if (!Number.isFinite(withinHours) || withinHours <= 0) {
+        throw new Error('system_config.counter_offer_expiry_reminder_hours is missing or invalid');
+      }
+      const due = await this.repo.findOffersDueExpiryReminder(this.dbPool, {
+        withinHours,
+        inAppKeyPrefix: channelDedupePrefix('in_app', 'counter_offer.expiring'),
+        limit: SWEEP_BATCH,
+      });
+      for (const row of due) {
+        const hoursRemaining = Math.max(1, Math.ceil((row.expiresAt.getTime() - Date.now()) / (60 * 60 * 1000)));
         await eventBus.publish('counter_offer.expiring', {
-          userId: row.owner_user_id,
-          listingId: row.listing_id,
+          userId: row.ownerUserId,
+          listingId: row.listingId,
+          listingNumber: row.listingNumber,
+          counterOfferId: row.offerId,
           hoursRemaining,
         });
       }
     } catch (err) {
       // Never block the expiry sweep, but say so: a silent catch hid a broken query here.
-      logger.error({ err }, 'counter-offer expiry reminder failed');
+      logger.error({ err }, 'counter-offer expiry reminder failed; lapsing continues');
     }
 
     for (const offer of expired) {

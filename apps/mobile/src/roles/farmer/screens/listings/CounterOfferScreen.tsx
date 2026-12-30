@@ -27,6 +27,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { formKeyboardBehavior } from '../../utils/formKeyboard';
 import {
   buildCounterBackInput,
   createIdempotencyKeyCache,
@@ -499,7 +500,7 @@ export function CounterOfferScreen({
       >
         <KeyboardAvoidingView
           style={styles.modalBackdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={formKeyboardBehavior(Platform.OS)}
         >
           <View style={styles.modalCard} testID="counterOffer.modal">
             <Text style={styles.modalTitle}>{t('farmer.listings.offer.counterModal.title')}</Text>

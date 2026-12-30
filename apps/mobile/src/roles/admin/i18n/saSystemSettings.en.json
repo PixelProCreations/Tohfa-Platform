@@ -19,7 +19,12 @@
   "saSettings.hub.emergencyExport.title": "Emergency Database Export",
   "saSettings.hub.emergencyExport.subtitle": "Export raw database with reason and warning",
 
-  "saSettings.exportAudit.prompt": "Choose format to export filtered audit logs (P4, P5):",
+  "saSettings.exportAudit.prompt": "Export the audit log with the filters applied on the Audit Log screen as a CSV file?",
+  "saSettings.exportAudit.exporting": "Exporting the audit log…",
+  "saSettings.exportAudit.chooserTitle": "Open the audit log CSV with",
+  "saSettings.exportAudit.failedTitle": "Export failed",
+  "saSettings.exportAudit.tooMany": "Too many audit entries for one file. Narrow the filters (date range, action or module) on the Audit Log screen and try again.",
+  "saSettings.exportAudit.shareFailed": "The CSV was downloaded but no app on this phone could open it.",
   "saSettings.exportAudit.csv": "CSV (.csv)",
   "saSettings.exportAudit.pdf": "PDF (.pdf)",
   "saSettings.exportAudit.json": "JSON (.json)",

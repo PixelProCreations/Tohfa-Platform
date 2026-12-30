@@ -64,7 +64,11 @@ export function useListingQueue(
 export interface LiveListing {
   /** undefined before the answer, or after a failure. */
   row: ListingQueueRow | undefined;
+  /** The listing as sent, for the details panel (reference, status, submitted, rounds, rejection). */
+  dto?: AdminListingDto | undefined;
   isLoading: boolean;
+  /** A pull-to-refresh reload in flight (not the first load). */
+  isRefreshing?: boolean | undefined;
   /** 404 when the listing is outside the caller's zones or gone. */
   error: unknown;
   refresh: () => void;
@@ -76,17 +80,19 @@ export function useAdminListing(listingId: string | undefined, options: Listings
   const query = useAdminQuery<AdminListingDto>(listingKeys.detail(listingId ?? ''), (signal) => getAdminListing(listingId ?? '', signal), {
     enabled,
   });
-  const { data, isPending, error, refetch } = query;
+  const { data, isPending, isRefetching, error, refetch } = query;
   return useMemo(
     () => ({
       row: data === undefined ? undefined : toListingQueueRow(data),
+      dto: data,
       isLoading: enabled && isPending,
+      isRefreshing: enabled && isRefetching,
       error,
       refresh: () => {
         void refetch();
       },
     }),
-    [data, enabled, isPending, error, refetch],
+    [data, enabled, isPending, isRefetching, error, refetch],
   );
 }
 

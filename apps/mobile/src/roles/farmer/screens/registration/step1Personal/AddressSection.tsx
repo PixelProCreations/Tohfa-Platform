@@ -5,9 +5,8 @@ import { s1 } from './i18n';
 import { FieldError, OptionPickerModal, RequiredLabel, type SectionProps } from './parts';
 import { ADDRESS_MAX, PLACE_NAME_MAX } from './validate';
 import { fetchPublicZones } from '../../../api/registration';
+import { formatAadhaarForDisplay, normalizeAadhaarInput } from './aadhaar';
 
-/** The full Aadhaar number: 12 digits plus up to two cosmetic spaces. Never stored (BR-33b). */
-const AADHAAR_INPUT_MAX_LENGTH = 12;
 
 // Proper nouns persisted as-is in the draft; deliberately not translated.
 const DISTRICT_OPTIONS = [
@@ -123,17 +122,30 @@ export const AddressSection: React.FC<SectionProps> = ({ form, styles, colors })
             styles.aadhaarInput,
             errors.aadhaarNumber ? styles.inputError : null,
           ]}
-          value={state.aadhaarNumber}
-          onChangeText={(text) => setField({ aadhaarNumber: text.replace(/[^0-9]/g, '') }, 'aadhaarNumber')}
+          // BUG-09: no `maxLength` here -- it counted the raw text, spaces included, and cut a
+          // pasted "1234 5678 9012" to 10 digits. The digits are extracted first and capped at 12
+          // by `normalizeAadhaarInput`; the field shows them grouped like the card. The full
+          // number stays on this screen (BR-33b): only the last 4 digits are saved.
+          value={formatAadhaarForDisplay(state.aadhaarNumber)}
+          onChangeText={(text) => setField({ aadhaarNumber: normalizeAadhaarInput(text) }, 'aadhaarNumber')}
           keyboardType="number-pad"
-          maxLength={AADHAAR_INPUT_MAX_LENGTH}
-          placeholder={t('farmer.registration.step1.aadhaarPlaceholder')}
+          // A saved Aadhaar shows masked as the placeholder (last 4 only, BR-33b); leaving the
+          // field empty keeps it, typing a full number replaces it.
+          placeholder={
+            state.savedAadhaarLast4
+              ? s1('aadhaarSavedPlaceholder', { last4: state.savedAadhaarLast4 })
+              : t('farmer.registration.step1.aadhaarPlaceholder')
+          }
           placeholderTextColor={colors.placeholder}
         />
         {errors.aadhaarNumber ? (
           <FieldError styles={styles} message={errors.aadhaarNumber} />
         ) : (
-          <Text style={styles.helperText}>{s1('aadhaarHelper')}</Text>
+          <Text style={styles.helperText}>
+            {state.savedAadhaarLast4 && !state.aadhaarNumber
+              ? s1('aadhaarSavedHelper', { last4: state.savedAadhaarLast4 })
+              : s1('aadhaarHelper')}
+          </Text>
         )}
       </View>
 

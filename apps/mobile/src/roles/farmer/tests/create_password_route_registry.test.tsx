@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type React from 'react';
 
 vi.mock('../screens/auth/CreatePasswordScreen', () => ({ CreatePasswordScreen: 'CreatePasswordScreen' }));
+vi.mock('../screens/auth/FarmerGrowthLoader', () => ({ FarmerGrowthLoader: 'FarmerGrowthLoader' }));
 vi.mock('../screens/auth/ApplicationStatusScreen', () => ({ ApplicationStatusScreen: 'ApplicationStatusScreen' }));
 vi.mock('../screens/auth/ForgotPasswordScreen', () => ({ ForgotPasswordScreen: 'ForgotPasswordScreen' }));
 vi.mock('../screens/auth/LoginScreen', () => ({ LoginScreen: 'LoginScreen' }));

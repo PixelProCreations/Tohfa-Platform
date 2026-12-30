@@ -634,7 +634,7 @@ export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
         {/* ─── Quick Access Grid (Only for Super Admin & TOHFA Admin) ─── */}
         {isFullAdmin && (
           <View style={styles.quickAccessSection}>
-            <Text style={styles.sectionTitle}>Quick Access</Text>
+            <Text style={styles.sectionTitle}>{t('superAdmin.farmersManagement.quickAccess')}</Text>
             <View style={styles.quickAccessGrid}>
               <TouchableOpacity
                 style={styles.quickAccessCard}
@@ -646,7 +646,7 @@ export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
                   <DocumentTextIcon size={22} color={adminColors.brand} />
                 </View>
                 <Text style={styles.quickAccessLabel} numberOfLines={2}>
-                  Farm Records
+                  {t('superAdmin.farmersManagement.farmRecords')}
                 </Text>
               </TouchableOpacity>
 
@@ -660,7 +660,7 @@ export const AdminAllFarmersScreen: React.FC<AdminAllFarmersScreenProps> = ({
                   <ShieldCheckIcon size={22} color={adminColors.brand} />
                 </View>
                 <Text style={styles.quickAccessLabel} numberOfLines={2}>
-                  Verification & Compliance
+                  {t('superAdmin.farmersManagement.verificationCompliance')}
                 </Text>
               </TouchableOpacity>
 

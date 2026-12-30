@@ -10,6 +10,7 @@
  * simply `flow: null`.
  */
 import type { FarmersFlowEntry } from '../farmers/flow/farmersFlowNav';
+import type { FinanceSubScreen } from '../finance/FinanceManagementFlow';
 
 /** The design's five bottom tabs (origin/tofhafarmfin-rbac), in its order. */
 export type TohfaShellTab = 'Home' | 'WorkQueue' | 'Inventory' | 'Finance' | 'More';
@@ -30,8 +31,14 @@ export function visibleTohfaTabs(hidden: readonly TohfaShellTab[] = TOHFA_HIDDEN
 /** The tab values the old five-tab shell accepted; callers (App.tsx) still pass them. */
 export type LegacyTohfaAdminTab = 'Dashboard' | 'Farmers' | 'Sales' | 'Reports' | 'Profile';
 
-/** Full-screen sub-flows the shell can open. Each one hides the tab bar. */
-export type TohfaSubFlow =
+/**
+ * Full-screen sub-flows the shell can open. Each one hides the tab bar.
+ * `from` is the flow it was pushed on top of (see the 'push' action): closing
+ * it returns there instead of to the tab.
+ */
+export type TohfaSubFlow = TohfaSubFlowTarget & { from?: TohfaSubFlow | undefined };
+
+type TohfaSubFlowTarget =
   | { kind: 'farmers'; entry: FarmersFlowEntry }
   | { kind: 'pricing' }
   /** `from` = the flow whose bell opened it; back returns there. */
@@ -55,8 +62,8 @@ export type TohfaSubFlow =
   | { kind: 'billing' }
   /** Orders module (Work Queue order tasks). */
   | { kind: 'orders' }
-  /** Listing approval queue ("Produce list" Home quick action). */
-  | { kind: 'listings' }
+  /** Listing approval queue (Home "Needs your attention"), or one listing's review when `listingId` is set. */
+  | { kind: 'listings'; listingId?: string | undefined }
   /** Purchase orders list / detail / history. */
   | { kind: 'purchaseOrders' }
   /** Produce Calendar and Crop Data (screens/produce); the More menu's Produce row opens this. */
@@ -67,6 +74,16 @@ export type TohfaSubFlow =
   | { kind: 'inputs' }
   /** Admin accounts directory (dashboard/admin-accounts/AdminAccountsFlow); the More menu's Admin accounts row opens this. */
   | { kind: 'adminAccounts' }
+  /** The signed-in admin's own profile (Home header Profile button). */
+  | { kind: 'profile' }
+  /** Operations overview (Home "Operations summary"). */
+  | { kind: 'operationsOverview' }
+  /** Produce listings across every status (Home "Produce list" quick action). */
+  | { kind: 'produceListings' }
+  /** HORECA channel orders (Home "Create HORECA & B2B Order"; creation is 501, BR-13). */
+  | { kind: 'horeca' }
+  /** Finance hub opened on one of its sub-screens (Home "Purchases and payouts" -> dues & payouts). */
+  | { kind: 'financeHub'; screen: FinanceSubScreen }
   /** The activity log (auditlog.view); Home's Recent activity opens this. */
   | { kind: 'activityLog' }
   /** Farmer disputes (screens/disputes/DisputesFlow); the More menu's Disputes row (dispute.farmer.mediate) opens this. */
@@ -88,6 +105,8 @@ export interface TohfaShellState {
 export type TohfaShellAction =
   | { type: 'selectTab'; tab: TohfaShellTab }
   | { type: 'open'; flow: TohfaSubFlow }
+  /** Open a flow on top of the open one, so closing it returns there. */
+  | { type: 'push'; flow: TohfaSubFlow }
   | { type: 'closeFlow' }
   | { type: 'back' };
 
@@ -128,11 +147,11 @@ export function initialTohfaShellState(initialTab?: TohfaShellTab | LegacyTohfaA
 /**
  * What Android back does, or null when the shell does not handle it (Home with
  * nothing open: the press falls through to the host app, as before).
- *   sub-flow open -> close it, back on the tab it was opened from
+ *   sub-flow open -> close it, back on the flow it was pushed on, else the tab
  *   other tab     -> Home
  */
 export function tohfaShellBack(state: TohfaShellState): TohfaShellState | null {
-  if (state.flow !== null) return { tab: state.tab, flow: null };
+  if (state.flow !== null) return { tab: state.tab, flow: state.flow.from ?? null };
   if (state.tab !== 'Home') return { tab: 'Home', flow: null };
   return null;
 }
@@ -143,8 +162,10 @@ export function tohfaShellReducer(state: TohfaShellState, action: TohfaShellActi
       return { tab: shownTab(action.tab), flow: null };
     case 'open':
       return { tab: state.tab, flow: action.flow };
+    case 'push':
+      return { tab: state.tab, flow: state.flow === null ? action.flow : { ...action.flow, from: state.flow } };
     case 'closeFlow':
-      return state.flow === null ? state : { tab: state.tab, flow: null };
+      return state.flow === null ? state : { tab: state.tab, flow: state.flow.from ?? null };
     case 'back':
       return tohfaShellBack(state) ?? state;
     default:

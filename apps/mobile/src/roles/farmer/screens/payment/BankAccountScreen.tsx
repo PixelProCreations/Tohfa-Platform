@@ -12,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { formKeyboardBehavior } from '../../utils/formKeyboard';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { t } from '../../../../i18n/farmer';
@@ -354,7 +355,7 @@ export function BankAccountScreen({
 
       <KeyboardAvoidingView
         style={styles.flexOne}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={formKeyboardBehavior(Platform.OS)}
       >
         <ScrollView
           style={styles.scrollContainer}

@@ -8,7 +8,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   __resetEntryRoleForTests,
+  customerRoleCodeFrom,
   forgetEntryRole,
+  needsEntryRoleChoice,
   readEntryRole,
   rememberEntryRole,
   rolesForEntry,
@@ -45,6 +47,40 @@ describe('rolesForEntry', () => {
   it('BR-135: an account with no role rows is passed through unchanged (the server decides, as before)', () => {
     expect(rolesForEntry('FARMER', [])).toEqual({ ok: true, roles: [] });
     expect(rolesForEntry('CUSTOMER', undefined)).toEqual({ ok: true, roles: [] });
+  });
+});
+
+describe('needsEntryRoleChoice (farmer/staff Login asks which side to open)', () => {
+  it('BR-135: a FARMER + CUSTOMER account is asked, whatever order the server listed', () => {
+    expect(needsEntryRoleChoice([FARMER, CUSTOMER])).toBe(true);
+    expect(needsEntryRoleChoice([CUSTOMER, FARMER])).toBe(true);
+  });
+
+  it('BR-135: a FARMER_ADMIN + CUSTOMER account (an elected farmer) is asked too', () => {
+    expect(needsEntryRoleChoice([FARMER_ADMIN, CUSTOMER])).toBe(true);
+    expect(needsEntryRoleChoice([CUSTOMER, FARMER, FARMER_ADMIN])).toBe(true);
+  });
+
+  it('BR-135: a single-side account is not asked (farmer-only, Farmer Admin + farmer, customer-only)', () => {
+    expect(needsEntryRoleChoice([FARMER])).toBe(false);
+    expect(needsEntryRoleChoice([FARMER, FARMER_ADMIN])).toBe(false);
+    expect(needsEntryRoleChoice([CUSTOMER])).toBe(false);
+    expect(needsEntryRoleChoice([])).toBe(false);
+    expect(needsEntryRoleChoice(undefined)).toBe(false);
+  });
+
+  it('BR-135: a staff admin role is never asked, even beside CUSTOMER in a malformed list', () => {
+    expect(needsEntryRoleChoice([SUB_WH_ADMIN])).toBe(false);
+    expect(needsEntryRoleChoice([SUB_WH_ADMIN, CUSTOMER, FARMER])).toBe(false);
+    for (const code of ['SUPER_ADMIN', 'TOHFA_ADMIN', 'MAIN_WH_ADMIN']) {
+      expect(needsEntryRoleChoice([{ code }, CUSTOMER])).toBe(false);
+    }
+  });
+
+  it('BR-135: a CUSTOMER choice selects only a role the server listed, never grants one', () => {
+    expect(customerRoleCodeFrom([FARMER, CUSTOMER])).toBe('CUSTOMER');
+    expect(customerRoleCodeFrom([FARMER])).toBeNull();
+    expect(customerRoleCodeFrom(undefined)).toBeNull();
   });
 });
 

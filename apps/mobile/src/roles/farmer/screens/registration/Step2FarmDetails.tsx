@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   StyleSheet,
@@ -6,7 +6,10 @@ import {
   TextInput,
   TouchableOpacity,
   ScrollView,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
+import { formKeyboardBehavior } from '../../utils/formKeyboard';
 import { colors, spacing, typography, useTheme } from '../../theme';
 import { t } from '../../../../i18n/farmer';
 import { validateStep } from './validation';
@@ -29,6 +32,8 @@ interface Step2Props {
   initialData?: Step2FarmData | undefined;
   onSave: (data: Step2FarmData) => void;
   onBack: () => void;
+  /** Receives the form's values as they are typed, so Back / reopening does not lose them. */
+  onDraftChange?: ((data: Step2FarmData) => void) | undefined;
 }
 
 /**
@@ -111,7 +116,7 @@ const FARMING_TYPES = [
  * "2." or a cleared field has no numeric value, and `Number('')` is 0 -- which would make "not
  * answered yet" indistinguishable from a real zero. They are parsed once, on Continue.
  */
-export const Step2FarmDetails: React.FC<Step2Props> = ({ initialData, onSave, onBack }) => {
+export const Step2FarmDetails: React.FC<Step2Props> = ({ initialData, onSave, onBack, onDraftChange }) => {
   const theme = useTheme();
   const { colors } = theme;
 
@@ -179,8 +184,8 @@ export const Step2FarmDetails: React.FC<Step2Props> = ({ initialData, onSave, on
   const totalAreaError = fieldErrors['totalAreaAcres'];
   const numberOfFarmsError = fieldErrors['numberOfFarms'];
 
-  function handleContinue() {
-    const payload: Step2FarmData = {
+  function currentPayload(): Step2FarmData {
+    return {
       farmName: farmName.trim(),
       typeOfFarming: typeOfFarming.trim(),
       experienceYears: parseOptionalNumber(experienceText),
@@ -192,6 +197,17 @@ export const Step2FarmDetails: React.FC<Step2Props> = ({ initialData, onSave, on
         ? { primaryCrops: initialData.primaryCrops }
         : {}),
     };
+  }
+
+  // Bug sheet "can't see what I entered on a step": unvalidated values survive Back / reopening.
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  useEffect(() => {
+    onDraftChangeRef.current?.(currentPayload());
+  }, [farmName, typeOfFarming, experienceText, totalAreaText, numberOfFarmsText]);
+
+  function handleContinue() {
+    const payload = currentPayload();
 
     const validation = validateStep(2, payload);
     if (!validation.valid) {
@@ -204,7 +220,7 @@ export const Step2FarmDetails: React.FC<Step2Props> = ({ initialData, onSave, on
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.bgLight }]}>
+    <KeyboardAvoidingView behavior={formKeyboardBehavior(Platform.OS)} style={[styles.container, { backgroundColor: colors.bgLight }]}>
       <ScrollView
         style={styles.scrollArea}
         contentContainerStyle={styles.scrollContent}
@@ -470,7 +486,7 @@ export const Step2FarmDetails: React.FC<Step2Props> = ({ initialData, onSave, on
           </Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 };
 
@@ -493,7 +509,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 24,
     paddingTop: 12,
-    paddingBottom: 24,
+    paddingBottom: spacing.xxl,
   },
   fieldGroup: {
     marginBottom: 16,

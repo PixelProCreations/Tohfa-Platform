@@ -44,6 +44,16 @@ export interface AdminRequestsApprovalScreenProps {
   can: Can;
   onBack?: (() => void) | undefined;
   onRequestHandled?: (() => void) | undefined;
+  /**
+   * Show only this request (opened from the Super Admin Approvals Inbox). The
+   * API has no single-request read, so it is picked from the pending list.
+   */
+  focusRequestId?: string | undefined;
+}
+
+/** The rows to draw: all, or only the focused request. */
+export function focusedRequests<T extends { id: string }>(items: readonly T[], focusRequestId: string | undefined): T[] {
+  return focusRequestId === undefined ? [...items] : items.filter((i) => i.id === focusRequestId);
 }
 
 /** The pending list. Under the admin-accounts module so an account write refetches it too. */
@@ -63,7 +73,7 @@ interface DecisionVars {
   note: string | undefined;
 }
 
-export function AdminRequestsApprovalScreen({ can, onBack, onRequestHandled }: AdminRequestsApprovalScreenProps) {
+export function AdminRequestsApprovalScreen({ can, onBack, onRequestHandled, focusRequestId }: AdminRequestsApprovalScreenProps) {
   const gate = requestsGate(can);
   const buttons = requestDecisionButtons(can);
   const lookupTargets = targetLookupEnabled(can);
@@ -122,7 +132,7 @@ export function AdminRequestsApprovalScreen({ can, onBack, onRequestHandled }: A
   } else {
     body = (
       <FlatList
-        data={list.items}
+        data={focusedRequests(list.items, focusRequestId)}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         keyboardShouldPersistTaps="handled"

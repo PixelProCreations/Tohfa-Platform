@@ -184,7 +184,6 @@ async function enableWorkforce(tree: renderer.ReactTestRenderer): Promise<void> 
 
 const addWorkerLabel = () => t('farmer.farmDiary.newEntry.step3.addWorkerButton');
 const addManualLabel = () => t('farmer.farmDiary.newEntry.step3.addManualWorkerButton');
-const addSelectedLabel = () => t('farmer.farmDiary.newEntry.step3.workerPickerAddSelected');
 
 function worker(overrides: Partial<Worker> & Pick<Worker, 'id' | 'name'>): Worker {
   return {

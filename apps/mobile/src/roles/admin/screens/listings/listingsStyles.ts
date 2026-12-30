@@ -46,6 +46,19 @@ export const styles = StyleSheet.create({
   tabActive: { backgroundColor: adminColors.brand, borderColor: adminColors.brand },
   tabText: { ...adminType.body, fontWeight: '600', color: adminColors.muted },
   tabTextActive: { color: adminColors.onBrand, fontWeight: '700' },
+  /** A grade tab with its count of loaded rows beside the label. */
+  gradeTab: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.xs },
+  tabCount: {
+    minWidth: adminSpacing.xl,
+    paddingHorizontal: adminSpacing.xsSm,
+    paddingVertical: adminSpacing.xs / 2,
+    borderRadius: adminRadius.full,
+    backgroundColor: adminColors.canvas,
+    alignItems: 'center',
+  },
+  tabCountActive: { backgroundColor: adminColors.card },
+  tabCountText: { ...adminType.caption, color: adminColors.muted },
+  tabCountTextActive: { color: adminColors.brandDeep },
   listingList: { gap: adminSpacing.sm },
   listingCard: {
     flexDirection: 'row',
@@ -118,6 +131,40 @@ export const styles = StyleSheet.create({
     borderRadius: adminRadius.xs,
   },
   disabled: { opacity: 0.5 },
+
+  // BR-29: why a routed-away row has no buttons
+  noteInfo: {
+    backgroundColor: adminColors.info.bg,
+    borderRadius: adminRadius.md,
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.xs,
+  },
+  noteInfoText: { ...adminType.caption, color: adminColors.info.text },
+
+  // Single listing: details panel under the card
+  detailBox: {
+    marginTop: adminSpacing.md,
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.lg,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    paddingHorizontal: adminSpacing.md,
+    paddingTop: adminSpacing.md,
+  },
+  detailHeading: { ...adminType.sectionHead, color: adminColors.brandDeep, marginBottom: adminSpacing.xs },
+  detailReference: { ...adminType.caption, color: adminColors.muted, marginBottom: adminSpacing.sm },
+  detailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: adminSpacing.md,
+    paddingVertical: adminSpacing.md,
+    borderTopWidth: 1,
+    borderTopColor: adminColors.border,
+  },
+  detailLabel: { ...adminType.readableMeta, color: adminColors.muted, flex: 1 },
+  detailValue: { ...adminType.readableLabel, color: adminColors.ink, flex: 1.4, textAlign: 'right' },
+  detailBadge: { alignSelf: 'center' },
   bottomSpacer: { height: ROUND },
 
   // States and errors (not in the design: loading / error / empty / no access)

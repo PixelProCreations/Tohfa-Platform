@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireActor, requireAuth } from '../../auth/requireAuth.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
 import { getValidated, validate } from '../../http/validate.js';
-import { requirePermission } from '../../rbac/requirePermission.js';
+import { requirePermission, requireScope } from '../../rbac/requirePermission.js';
 import {
   payoutDuesQuerySchema,
   createPayoutSchema,
@@ -14,6 +14,7 @@ import {
   markPayoutPaidSchema,
   exportPayoutsQuerySchema,
   listPayoutsQuerySchema,
+  listMyPayoutsQuerySchema,
   payoutIdParamSchema,
 } from './payouts.schema.js';
 import { payoutsService } from './payouts.service.js';
@@ -24,6 +25,23 @@ const idParamSchema = z.object({
 
 export const payoutDuesRouter: Router = Router();
 export const payoutsRouter: Router = Router();
+export const farmerPayoutsRouter: Router = Router();
+
+// ---------------------------------------------------------------------------
+// GET /farmers/me/payouts (BR-356)
+// ---------------------------------------------------------------------------
+
+farmerPayoutsRouter.get(
+  '/',
+  requireAuth,
+  requirePermission('payout.view_own'),
+  validate({ query: listMyPayoutsQuerySchema }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const query = getValidated(req, 'query', listMyPayoutsQuerySchema);
+    res.status(200).json(await payoutsService.listMyPayouts(scope, query));
+  }),
+);
 
 // ---------------------------------------------------------------------------
 // GET /admin/payout-dues

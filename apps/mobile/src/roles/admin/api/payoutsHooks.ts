@@ -14,6 +14,7 @@
 import { useMemo } from 'react';
 import {
   approvePayout,
+  getPayoutDetail,
   listPayouts,
   PAYOUT_AWAITING_STATUS,
   payoutApproveFingerprint,
@@ -27,6 +28,7 @@ import {
   type IntimatePayoutBody,
   type BulkPayoutsBody,
   type BulkPayoutsResult,
+  type PayoutDetailDto,
   type PayoutDto,
   type PayoutIntimateResult,
   type PayoutListPage,
@@ -52,6 +54,27 @@ export function useAwaitingPayout(options: PayoutsHookOptions = {}) {
     { enabled },
   );
   return { payout: query.data?.items[0], isLoading: enabled && query.isPending, error: query.error };
+}
+
+/**
+ * payout.view: one payout's detail (GET /admin/payouts/{id}). Keyed under the
+ * payouts module, so an approve / reject here refetches it.
+ */
+export function usePayoutDetail(payoutId: string | undefined, options: PayoutsHookOptions = {}) {
+  const enabled = (options.enabled ?? true) && payoutId !== undefined;
+  const query = useAdminQuery<PayoutDetailDto>(
+    adminKeys.scoped(PAYOUTS_MODULE, undefined, { resource: 'detail', id: payoutId ?? '' }),
+    (signal) => getPayoutDetail(payoutId ?? '', signal),
+    { enabled },
+  );
+  return {
+    detail: query.data,
+    isLoading: enabled && query.isPending,
+    error: query.error,
+    refresh: () => {
+      void query.refetch();
+    },
+  };
 }
 
 export interface PayoutApproval {

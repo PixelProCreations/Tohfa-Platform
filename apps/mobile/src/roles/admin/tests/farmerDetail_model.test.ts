@@ -14,9 +14,11 @@ import type {
   FarmerDocumentView,
   FarmerRatingView,
   FarmerSoilPlotView,
+  FarmerSoilTestView,
   FarmerSubscriptionView,
   PayoutDestinationView,
 } from '../api/farmerTypes';
+import { formatAdminDay } from '../utils/datetime';
 import en from '../i18n/farmerDetail.en.json';
 import {
   accountBadge,
@@ -34,6 +36,7 @@ import {
   farmerDetailViewState,
   isNotFoundError,
   kycBadge,
+  farmLandHeader,
   landLocationCards,
   maskAadhaar,
   normalizeDetailTab,
@@ -42,8 +45,11 @@ import {
   ratingCategoryRows,
   ratingHero,
   ratingTierCapsule,
+  farmingTypeLabel,
   auditRows,
   soilCards,
+  soilGroups,
+  soilLabelTone,
   subscriptionRows,
 } from '../screens/farmers/detail/model';
 
@@ -92,6 +98,10 @@ function farmer(over: Partial<FarmerDetailView> = {}): FarmerDetailView {
         hasBoundary: true,
         boundary: null,
         isPrimary: true,
+        createdAt: '2026-03-01T04:30:00Z',
+        waterSources: [],
+        notes: null,
+        boundaryAreaAcres: null,
         plots: [{ id: 'p-1', name: 'Bed A', areaAcres: 0.5, soilType: 'Clay loam', irrigationType: 'Drip', sunExposure: null }],
       },
     ],
@@ -301,6 +311,74 @@ describe('Personal tab', () => {
     expect(JSON.stringify(rows)).not.toMatch(/Natural|Mixed vegetable|Coonoor|Ramesh/);
   });
 
+  const farmProfileRow = (over: Partial<FarmerDetailView>): string | undefined =>
+    personalRows(farmer(over)).find((r) => r.label === en['farmerDetail.personal.farmProfile'])?.value;
+
+  it('BR-108h: Farm profile reads as farms · acres · crops · water from the API summary', () => {
+    expect(farmProfileRow({ farmProfile: { farmCount: 2, totalAreaAcres: 5.5, cropNames: ['Tea', 'Coffee'], waterSources: ['Stream', 'Open well'] } })).toBe(
+      '2 farms · 5.5 acres · Tea, Coffee · Water: Stream, Open well',
+    );
+  });
+
+  it('BR-108h: one farm is singular, area is rounded to two places, more than three crops collapse to +N', () => {
+    expect(
+      farmProfileRow({
+        farmProfile: { farmCount: 1, totalAreaAcres: 4.3333, cropNames: ['Beans', 'Beetroot', 'Cabbage', 'Carrot', 'Potato'], waterSources: [] },
+      }),
+    ).toBe('1 farm · 4.33 acres · Beans, Beetroot, Cabbage +2');
+  });
+
+  it('BR-108h: missing parts are skipped; a dash only when there is truly no farm data', () => {
+    expect(farmProfileRow({ farmProfile: { farmCount: 1, totalAreaAcres: null, cropNames: [], waterSources: [] } })).toBe('1 farm');
+    expect(farmProfileRow({ farmProfile: { farmCount: 0, totalAreaAcres: null, cropNames: [], waterSources: [] } })).toBe(DASH);
+    expect(farmProfileRow({ farmProfile: null })).toBe(DASH);
+  });
+
+  it('Personal tab: email, DOB, gender and experience rows, in order, with values', () => {
+    const rows = personalRows(
+      farmer({ email: 'lakshmi@example.com', dob: '1984-03-09', gender: 'FEMALE', farmingExperienceYears: 12 }),
+    );
+    expect(rows.map((r) => r.label)).toEqual([
+      en['farmerDetail.personal.name'],
+      en['farmerDetail.personal.farmerId'],
+      en['farmerDetail.personal.phone'],
+      en['farmerDetail.personal.email'],
+      en['farmerDetail.personal.aadhaar'],
+      en['farmerDetail.personal.dob'],
+      en['farmerDetail.personal.gender'],
+      en['farmerDetail.personal.address'],
+      en['farmerDetail.personal.zone'],
+      en['farmerDetail.personal.farmingType'],
+      en['farmerDetail.personal.experience'],
+      en['farmerDetail.personal.farmProfile'],
+      en['farmerDetail.personal.registered'],
+    ]);
+    const by = Object.fromEntries(rows.map((r) => [r.label, r.value]));
+    expect(by[en['farmerDetail.personal.email']]).toBe('lakshmi@example.com');
+    expect(by[en['farmerDetail.personal.dob']]).toBe(formatAdminDay('1984-03-09'));
+    expect(by[en['farmerDetail.personal.gender']]).toBe(en['farmerDetail.personal.gender.FEMALE']);
+    expect(by[en['farmerDetail.personal.experience']]).toBe('12 years');
+  });
+
+  it('Personal tab: experience is singular for 1 and 0 is a value, not a dash', () => {
+    const exp = (n: number | null): string | undefined =>
+      personalRows(farmer({ farmingExperienceYears: n })).find((r) => r.label === en['farmerDetail.personal.experience'])?.value;
+    expect(exp(1)).toBe('1 year');
+    expect(exp(0)).toBe('0 years');
+    expect(exp(null)).toBe(DASH);
+  });
+
+  it('Personal tab: each gender enum value has a label; null/blank email/dob show the dash', () => {
+    for (const g of ['MALE', 'FEMALE', 'OTHER', 'UNDISCLOSED'] as const) {
+      const v = personalRows(farmer({ gender: g })).find((r) => r.label === en['farmerDetail.personal.gender'])?.value;
+      expect(v).toBe(en[`farmerDetail.personal.gender.${g}` as keyof typeof en]);
+    }
+    const by = Object.fromEntries(personalRows(farmer({ email: '  ', dob: null, gender: null })).map((r) => [r.label, r.value]));
+    expect(by[en['farmerDetail.personal.email']]).toBe(DASH);
+    expect(by[en['farmerDetail.personal.dob']]).toBe(DASH);
+    expect(by[en['farmerDetail.personal.gender']]).toBe(DASH);
+  });
+
   it('a DISABLED farmer is shown as Disabled, never as Pending', () => {
     expect(accountBadge('disabled')).toEqual({ label: en['farmerDetail.status.disabled'], tone: 'danger' });
     expect(accountBadge('active').tone).toBe('success');
@@ -316,9 +394,19 @@ describe('Personal tab', () => {
 
   it("the rating tier capsule shows the API's 0-100 score and tier label (Dev behaviour, not converted to stars)", () => {
     expect(ratingTierCapsule(farmer())).toBe('★ 74 · Good');
-    expect(ratingTierCapsule(farmer({ overallRating: null, ratingTierLabel: null }))).toBe(`★ ${DASH}`);
+    expect(ratingTierCapsule(farmer({ overallRating: null, ratingTierLabel: null }))).toBe('★ Not rated');
   });
 });
+
+describe('header farming-type pill', () => {
+  it("shows the farmer's registered farming type, and a dash only when it is absent", () => {
+    expect(farmingTypeLabel(farmer({ farmingType: 'Organic' }))).toBe('Organic');
+    expect(farmingTypeLabel(farmer({ farmingType: null }))).toBe(DASH);
+    expect(farmingTypeLabel(farmer({ farmingType: '  ' }))).toBe(DASH);
+  });
+});
+
+const LOC = farmer().landLocations[0]!;
 
 describe('Farm & land tab', () => {
   it('cards come from the land locations, plots read-only; admin sees coordinates from centroid', () => {
@@ -335,23 +423,99 @@ describe('Farm & land tab', () => {
     expect(cards[0]?.coordinates).toBe('');
   });
 
-  it('plot codes and the submitted date have no API: a dash, never PLT-00124-1', () => {
+  it('plot codes have no API: never PLT-00124-1', () => {
     const card = landLocationCards(farmer())[0];
-    expect(card?.submitted).toBe(DASH);
     expect(JSON.stringify(card)).not.toMatch(/PLT-|Tomato|Rectangular/);
   });
 
+  it('BR-108i: the card date is the location createdAt ("Added"), formatted like every admin day; the dash only when absent', () => {
+    expect(landLocationCards(farmer())[0]?.added).toBe(formatAdminDay('2026-03-01T04:30:00Z'));
+    expect(landLocationCards(farmer({ landLocations: [{ ...LOC, createdAt: null }] }))[0]?.added).toBe(DASH);
+    expect(en['farmerDetail.farm.added']).toContain('{{date}}');
+  });
+
+  it('BR-108i: water sources, notes, address and boundary area are shown only when present', () => {
+    const empty = landLocationCards(farmer())[0]!;
+    expect(empty).toMatchObject({ waterSources: null, notes: null, address: null, boundaryArea: null });
+    const full = landLocationCards(
+      farmer({ landLocations: [{ ...LOC, waterSources: ['Stream', 'Open well'], notes: '  Terraced <b>slope</b>  ', address: ' 4 Tea Estate Road ', boundaryAreaAcres: 2.4 }] }),
+    )[0]!;
+    expect(full.waterSources).toBe(en['farmerDetail.farm.water'].replace('{{sources}}', 'Stream, Open well'));
+    // Plain text, rendered in a <Text>: never parsed as markup.
+    expect(full.notes).toBe('Terraced <b>slope</b>');
+    expect(full.address).toBe('4 Tea Estate Road');
+    expect(full.boundaryArea).toBe(en['farmerDetail.farm.boundaryArea'].replace('{{value}}', '2.4'));
+    // Both areas are shown; no tolerance exists in rules.md or system_config, so no mismatch is judged.
+    expect(full.meta).toContain('2.5');
+    expect(JSON.stringify(full)).not.toMatch(/mismatch/i);
+  });
+
+  it('summary line: total acres from the land locations (never adding plots), location and plot counts', () => {
+    const two = farmer({
+      landLocations: [
+        { ...LOC, areaAcres: 2.5 },
+        { ...LOC, id: 'loc-2', areaAcres: 1.234, plots: [] },
+        { ...LOC, id: 'loc-3', areaAcres: null },
+      ],
+    });
+    const header = farmLandHeader(two);
+    expect(header.summary).toBe(
+      [
+        en['farmerDetail.farm.acres'].replace('{{value}}', '3.73'),
+        en['farmerDetail.farm.summary.locationsOther'].replace('{{count}}', '3'),
+        en['farmerDetail.farm.summary.plotsOther'].replace('{{count}}', '2'),
+      ].join(' · '),
+    );
+    expect(farmLandHeader(farmer()).summary).toBe(
+      [
+        en['farmerDetail.farm.acres'].replace('{{value}}', '2.5'),
+        en['farmerDetail.farm.summary.locationsOne'].replace('{{count}}', '1'),
+        en['farmerDetail.farm.summary.plotsOne'].replace('{{count}}', '1'),
+      ].join(' · '),
+    );
+    expect(farmLandHeader(farmer({ landLocations: [] })).summary).toBeNull();
+  });
+
+  it('the farming type is shown in the tab header when the farmer recorded one, hidden otherwise', () => {
+    expect(farmLandHeader(farmer({ farmingType: ' Organic ' })).farmingType).toBe('Organic');
+    expect(farmLandHeader(farmer({ farmingType: null })).farmingType).toBeNull();
+    expect(farmLandHeader(farmer({ farmingType: '  ' })).farmingType).toBeNull();
+  });
+
+  const TEST: FarmerSoilTestView = {
+    testDate: '2026-12-07',
+    nextDueDate: '2027-12-07',
+    ph: 6.5,
+    organicCarbonPct: 0.75,
+    ecDsPerM: 0.45,
+    tdsPpm: 225,
+    nitrogenKgPerHa: 280,
+    phosphorusKgPerHa: 24,
+    potassiumKgPerHa: 195,
+    limeStatus: 'Slight',
+    phLabel: 'Neutral',
+    organicCarbonLabel: 'Medium',
+    ecLabel: 'Normal',
+    tdsLabel: 'Normal',
+    nitrogenLabel: 'Medium',
+    phosphorusLabel: 'High',
+    potassiumLabel: 'Medium',
+  };
+  const NOW = new Date('2026-12-21T06:00:00.000Z');
+  const soilPlot = (over: Partial<FarmerSoilPlotView> = {}): FarmerSoilPlotView => ({
+    plotId: 'p-1',
+    plotName: 'Bed A',
+    farmId: 'farm-1',
+    farmName: 'Hill Farm',
+    soilType: 'Clay loam',
+    sampleDate: '2026-12-07',
+    latestTest: TEST,
+    reportUrl: 'https://blob.test/signed/1',
+    ...over,
+  });
+
   it('BR-248: one Soil card per plot with its title, latest sample date and soil type from the API', () => {
-    const plot: FarmerSoilPlotView = {
-      plotId: 'p-1',
-      plotName: 'Bed A',
-      farmId: 'farm-1',
-      farmName: 'Hill Farm',
-      soilType: 'Clay loam',
-      sampleDate: '2026-04-01',
-      reportUrl: 'https://blob.test/signed/1',
-    };
-    const [card] = soilCards([plot]);
+    const [card] = soilCards([soilPlot()], NOW);
     expect(card?.key).toBe('p-1');
     expect(card?.title).toBe('Bed A');
     expect(card?.soilType).toBe('Clay loam');
@@ -359,15 +523,96 @@ describe('Farm & land tab', () => {
     expect(card?.reportUrl).toBe('https://blob.test/signed/1');
   });
 
-  it('BR-248c: a plot with no soil test shows a dash for the sample date and no report link', () => {
-    const [card] = soilCards([
-      { plotId: 'p-2', plotName: ' ', farmId: 'farm-1', farmName: 'Hill Farm', soilType: null, sampleDate: null, reportUrl: null },
-    ]);
+  it('BR-248c: a plot with no soil test says "Not tested yet", keeps soil type and has no readings or due date', () => {
+    const [card] = soilCards(
+      [soilPlot({ plotId: 'p-2', plotName: ' ', soilType: 'Red soil', sampleDate: null, latestTest: null, reportUrl: null })],
+      NOW,
+    );
+    expect(card?.tested).toBe(false);
+    expect(card?.notTestedText).toBe(en['farmerDetail.soil.notTested']);
+    expect(card?.readings).toEqual([]);
+    expect(card?.nextDue).toBeNull();
     expect(card?.sampleDate).toBe(DASH);
-    expect(card?.soilType).toBe(DASH);
+    expect(card?.soilType).toBe('Red soil');
     expect(card?.title).toBe(DASH);
     expect(card?.reportUrl).toBeNull();
-    expect(soilCards([])).toEqual([]);
+    expect(soilCards([], NOW)).toEqual([]);
+  });
+
+  it('soilCards chips take the tone of their server label', () => {
+    const [card] = soilCards([soilPlot()], NOW);
+    for (const r of card?.readings ?? []) {
+      if (r.chip) expect(r.chip.tone).toBe(soilLabelTone(r.chip.label));
+    }
+  });
+
+  it('BR-40: readings carry the server label as the chip and the schema units, in a fixed order', () => {
+    const [card] = soilCards([soilPlot()], NOW);
+    expect(card?.tested).toBe(true);
+    expect(card?.readings.map((r) => [r.label, r.value, r.chip?.label])).toEqual([
+      [en['farmerDetail.soil.ph'], '6.5', 'Neutral'],
+      [en['farmerDetail.soil.organicCarbon'], '0.75 %', 'Medium'],
+      [en['farmerDetail.soil.ec'], '0.45 dS/m', 'Normal'],
+      [en['farmerDetail.soil.tds'], '225 ppm', 'Normal'],
+      [en['farmerDetail.soil.nitrogen'], '280 kg/ha', 'Medium'],
+      [en['farmerDetail.soil.phosphorus'], '24 kg/ha', 'High'],
+      [en['farmerDetail.soil.potassium'], '195 kg/ha', 'Medium'],
+      [en['farmerDetail.soil.lime'], 'Slight', undefined],
+    ]);
+  });
+
+  it('BR-40: null optional readings are skipped, never invented', () => {
+    const bare: FarmerSoilTestView = {
+      ...TEST,
+      tdsPpm: null,
+      tdsLabel: null,
+      nitrogenKgPerHa: null,
+      nitrogenLabel: null,
+      phosphorusKgPerHa: null,
+      phosphorusLabel: null,
+      potassiumKgPerHa: null,
+      potassiumLabel: null,
+      limeStatus: null,
+    };
+    const [card] = soilCards([soilPlot({ latestTest: bare })], NOW);
+    expect(card?.readings.map((r) => r.label)).toEqual([
+      en['farmerDetail.soil.ph'],
+      en['farmerDetail.soil.organicCarbon'],
+      en['farmerDetail.soil.ec'],
+    ]);
+  });
+
+  it('the next test due date is plain when in the future, flagged Overdue when past, absent when missing', () => {
+    const [future] = soilCards([soilPlot()], NOW);
+    expect(future?.nextDue?.label).toBe(en['farmerDetail.soil.nextDue']);
+    expect(future?.nextDue?.chip).toBeUndefined();
+    expect(future?.nextDue?.tone).toBeUndefined();
+
+    const [past] = soilCards([soilPlot({ latestTest: { ...TEST, nextDueDate: '2026-12-01' } })], NOW);
+    expect(past?.nextDue?.chip).toEqual({ label: en['farmerDetail.soil.overdue'], tone: 'warning' });
+    expect(past?.nextDue?.tone).toBe('warning');
+
+    // due today is not overdue (IST calendar day of NOW is 2026-12-21)
+    const [today] = soilCards([soilPlot({ latestTest: { ...TEST, nextDueDate: '2026-12-21' } })], NOW);
+    expect(today?.nextDue?.chip).toBeUndefined();
+
+    const [missing] = soilCards([soilPlot({ latestTest: { ...TEST, nextDueDate: '' } })], NOW);
+    expect(missing?.nextDue).toBeNull();
+  });
+
+  it('plots are grouped under their farm in first-seen order, falling back when the farm name is blank', () => {
+    const groups = soilGroups(
+      [
+        soilPlot({ plotId: 'a', farmId: 'f1', farmName: 'Hill Farm' }),
+        soilPlot({ plotId: 'b', farmId: 'f2', farmName: '  ' }),
+        soilPlot({ plotId: 'c', farmId: 'f1', farmName: 'Hill Farm' }),
+      ],
+      NOW,
+    );
+    expect(groups.map((g) => [g.farmId, g.farmName, g.cards.map((c) => c.key)])).toEqual([
+      ['f1', 'Hill Farm', ['a', 'c']],
+      ['f2', DASH, ['b']],
+    ]);
   });
 });
 
@@ -492,5 +737,21 @@ describe('DESIGN-ONLY actions (Disable, Deactivate, plot/soil Verify, Flag, Requ
   it('close resets to idle', () => {
     const s = designActionReducer({ ...DESIGN_ACTION_IDLE, kind: 'flag', reason: 'x' }, { type: 'close' });
     expect(s).toEqual(DESIGN_ACTION_IDLE);
+  });
+});
+
+describe('soilLabelTone (presentation tone of the server label only, BR-40)', () => {
+  it('maps good-like labels to success, case-insensitively', () => {
+    for (const l of ['Good', 'GOOD', ' good ', 'Normal', 'Optimal', 'Adequate']) expect(soilLabelTone(l)).toBe('success');
+  });
+  it('maps medium-like labels to warning', () => {
+    for (const l of ['Medium', 'MEDIUM', 'Moderate', 'Fair', 'Slight']) expect(soilLabelTone(l)).toBe('warning');
+  });
+  it('maps low/high/poor-like labels to danger', () => {
+    for (const l of ['Low', 'High', 'POOR', 'Acidic', 'Alkaline', 'Saline', 'Deficient', 'Excess', 'Critical'])
+      expect(soilLabelTone(l)).toBe('danger');
+  });
+  it('keeps unknown, empty and null labels neutral', () => {
+    for (const l of ['Whatever', '', '   ', null, undefined]) expect(soilLabelTone(l)).toBe('neutral');
   });
 });

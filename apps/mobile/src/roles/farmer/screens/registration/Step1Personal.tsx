@@ -1,13 +1,14 @@
 import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   View,
   Text,
   TouchableOpacity,
   ScrollView,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
+import { formKeyboardBehavior } from '../../utils/formKeyboard';
 import { useTheme } from '../../theme';
 import { t } from '../../../../i18n/farmer';
 import type { Step1PersonalData } from '../../storage/registrationDraft';
@@ -21,12 +22,14 @@ interface Step1Props {
   initialData?: Step1PersonalData | undefined;
   onSave: (data: Step1PersonalData) => void;
   onBack?: (() => void) | undefined;
+  /** Receives the form's values as they are typed, so Back / reopening does not lose them. */
+  onDraftChange?: ((data: Step1PersonalData) => void) | undefined;
 }
 
-export const Step1Personal: React.FC<Step1Props> = ({ initialData, onSave }) => {
+export const Step1Personal: React.FC<Step1Props> = ({ initialData, onSave, onDraftChange }) => {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const form = useStep1Form(initialData, onSave);
+  const form = useStep1Form(initialData, onSave, onDraftChange);
   const { verifying } = form.state;
 
   const sectionProps = {
@@ -42,10 +45,7 @@ export const Step1Personal: React.FC<Step1Props> = ({ initialData, onSave }) => 
 
   return (
     <View style={styles.container}>
-      <KeyboardAvoidingView
-        style={styles.keyboardContainer}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
+      <KeyboardAvoidingView behavior={formKeyboardBehavior(Platform.OS)} style={styles.keyboardContainer}>
         <ScrollView
           ref={form.scrollRef}
           style={styles.scrollArea}

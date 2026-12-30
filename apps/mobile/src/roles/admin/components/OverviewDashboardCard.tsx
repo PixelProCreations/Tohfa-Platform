@@ -516,8 +516,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
+    // Row gap only. A columnGap next to two 48.5% cards leaves ~0dp of slack,
+    // so pixel rounding on some devices (e.g. 1080px / ~2.75 density) pushes the
+    // second card to the next row. space-between already supplies the column gap.
     rowGap: 12,
-    columnGap: 10,
   },
   card: {
     width: '48.5%',

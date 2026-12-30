@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { formKeyboardBehavior } from '../../utils/formKeyboard';
 import { ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { t } from '../../../../i18n/farmer';
@@ -249,7 +250,7 @@ export function ContentDetailScreen({
 
       <KeyboardAvoidingView
         style={styles.keyboardContainer}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={formKeyboardBehavior(Platform.OS)}
       >
         <ScrollView
           style={styles.scrollView}

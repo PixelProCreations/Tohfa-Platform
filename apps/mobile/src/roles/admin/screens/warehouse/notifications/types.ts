@@ -21,6 +21,7 @@
  * and do (Main only).
  */
 import type { AdminTone } from '../../../theme';
+import type { TaskRow } from '../dashboard-home-more/mappers_dashboardHome';
 
 export type {
   PermissionCheck,
@@ -133,12 +134,16 @@ export interface ApprovalAlertItem {
 
 /**
  * One system message (announcement) visible to the viewer (GET /system-messages,
- * BR-65). Only what the API carries: it has no message type / category and no
- * human message number (a uuid and a SYSTEM_WIDE / WAREHOUSE / ROLE scope), so
- * the design's "Message Type" and "Message ID" have no field here.
+ * BR-65). Only what the API carries: the design's "Message Type" is the
+ * localised SystemMessage.type (BR-134) and "Message ID" is the uuid (there is
+ * no human message number). The scope is never shown.
  */
 export interface SystemMessageRow {
   id: string;
+  /** First 8 hex digits of the uuid, upper-case (the list card). */
+  shortId: string;
+  /** Localised SystemMessage.type, or the dash for a value the app does not know. */
+  typeLabel: string;
   title: string;
   message: string;
   /** The viewer's own read state (read state is per user). */
@@ -150,12 +155,20 @@ export interface SystemMessageRow {
 }
 
 /** Routes of NotificationsFlow. The old App.tsx keys map onto these (NOTIFICATIONS_ROUTE_ENTRY). */
-export type NotificationsRoute = 'Notifications' | 'NotificationDetail' | 'ApprovalAlerts' | 'SystemMessages';
+export type NotificationsRoute =
+  | 'Notifications'
+  | 'NotificationDetail'
+  | 'ApprovalAlerts'
+  | 'SystemMessages'
+  | 'Tasks'
+  | 'TaskDetail';
 
 /** Params a NotificationsFlow route can carry. */
 export interface NotificationsRouteParams {
   /** The notification a detail screen shows. */
   notification?: NotificationItem | undefined;
+  /** The task a TaskDetail route shows (the row the task list loaded). */
+  task?: TaskRow | undefined;
   /** Filter tab the list opens on (System Messages / Message History keys open 'System' / 'Messages'). */
   filter?: NotificationFilter | undefined;
 }

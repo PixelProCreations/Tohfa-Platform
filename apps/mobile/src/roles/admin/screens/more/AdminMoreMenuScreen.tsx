@@ -19,7 +19,14 @@ import type { Can } from '../../permissions/can';
 import { t } from '../../i18n';
 import { adminColors } from '../../theme';
 import { BackArrowWhiteIcon, ChevronRightIcon, MORE_ROW_ICONS } from './moreMenuIcons';
-import { moreRowDef, visibleMoreRows, type MoreRowHandlers, type MoreRowId } from './moreMenuRows';
+import {
+  MORE_GROUPS,
+  groupMoreRows,
+  moreRowDef,
+  visibleMoreRows,
+  type MoreRowHandlers,
+  type MoreRowId,
+} from './moreMenuRows';
 import { moreMenuStyles as styles } from './moreMenuStyles';
 
 export type { MoreRowId } from './moreMenuRows';
@@ -36,6 +43,18 @@ export interface AdminMoreMenuScreenProps {
   /** True when /auth/me says the user holds more than one role. */
   canSwitchRole?: boolean;
   onLogout: () => void;
+  /**
+   * Draw the rows under the Super Admin More screen's section headers
+   * (Farm & Produce, Sales & Money, People, System). Off by default so the
+   * other admin hosts keep the flat list they were designed with.
+   */
+  grouped?: boolean | undefined;
+}
+
+function groupTitleKey(id: (typeof MORE_GROUPS)[number]['id']) {
+  const def = MORE_GROUPS.find((g) => g.id === id);
+  if (!def) throw new Error(`Unknown More group: ${id}`);
+  return def.titleKey;
 }
 
 export function AdminMoreMenuScreen({
@@ -45,6 +64,7 @@ export function AdminMoreMenuScreen({
   hiddenRows,
   canSwitchRole,
   onLogout,
+  grouped = false,
 }: AdminMoreMenuScreenProps) {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -76,6 +96,30 @@ export function AdminMoreMenuScreen({
     }
   };
 
+  const renderRow = (id: MoreRowId) => {
+    const Icon = MORE_ROW_ICONS[id];
+    const label = t(moreRowDef(id).labelKey);
+    return (
+      <TouchableOpacity
+        key={id}
+        testID={`moreMenu.row.${id}`}
+        style={styles.menuItemCard}
+        onPress={() => onPressRow(id)}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+      >
+        <View style={styles.menuItemLeft}>
+          <View style={styles.menuIconBox}>
+            <Icon />
+          </View>
+          <Text style={[styles.menuItemLabel, id === 'logout' && styles.menuItemLabelDanger]}>{label}</Text>
+        </View>
+        <ChevronRightIcon />
+      </TouchableOpacity>
+    );
+  };
+
   return (
     <SafeAreaView style={styles.root}>
       <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
@@ -95,31 +139,18 @@ export function AdminMoreMenuScreen({
       </View>
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <View style={styles.menuContainer}>
-          {rows.map((id) => {
-            const Icon = MORE_ROW_ICONS[id];
-            const label = t(moreRowDef(id).labelKey);
-            return (
-              <TouchableOpacity
-                key={id}
-                testID={`moreMenu.row.${id}`}
-                style={styles.menuItemCard}
-                onPress={() => onPressRow(id)}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel={label}
-              >
-                <View style={styles.menuItemLeft}>
-                  <View style={styles.menuIconBox}>
-                    <Icon />
-                  </View>
-                  <Text style={[styles.menuItemLabel, id === 'logout' && styles.menuItemLabelDanger]}>{label}</Text>
-                </View>
-                <ChevronRightIcon />
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+        {grouped ? (
+          groupMoreRows(rows).map(({ group, rows: groupRows }) => (
+            <View key={group} testID={`moreMenu.groupBox.${group}`} style={styles.groupContainer}>
+              <Text testID={`moreMenu.group.${group}`} style={styles.groupHeader} accessibilityRole="header">
+                {t(groupTitleKey(group))}
+              </Text>
+              <View style={styles.menuContainer}>{groupRows.map(renderRow)}</View>
+            </View>
+          ))
+        ) : (
+          <View style={styles.menuContainer}>{rows.map(renderRow)}</View>
+        )}
 
         <View style={styles.bottomSpacer} />
       </ScrollView>

@@ -7,7 +7,8 @@ import { AppError } from '../../http/problem.js';
 import { beginIdempotent, idempotencyStore, requireIdempotencyKey, type IdempotencyStore } from '../../http/idempotency.js';
 import { writeAuditLog } from '../../audit/auditLog.js';
 import { eventBus } from '../../events/bus.js';
-import { payoutsRepo, type PayoutRepo, type PayoutRow } from './payouts.repo.js';
+import { logger } from '../../logger.js';
+import { failureReasonOf, payoutsRepo, type PayoutRepo, type PayoutRow } from './payouts.repo.js';
 import type {
   PayoutDue,
   PayoutDuesTotals,
@@ -25,6 +26,8 @@ import type {
   ListPayoutsQuery,
   ListPayoutsResponse,
   PayoutDetailResponse,
+  ListMyPayoutsQuery,
+  ListMyPayoutsResponse,
 } from './payouts.schema.js';
 
 // ---------------------------------------------------------------------------
@@ -99,6 +102,9 @@ export interface PayoutsService {
     scope: ResolvedScope,
     payoutId: string,
   ): Promise<PayoutDetailResponse>;
+
+  /** BR-356: the caller's own payouts. */
+  listMyPayouts(scope: ResolvedScope, query: ListMyPayoutsQuery): Promise<ListMyPayoutsResponse>;
 }
 
 // ---------------------------------------------------------------------------
@@ -126,7 +132,7 @@ function toResponse(
         ? approvals[approvals.length - 1]!.approved_at.toISOString()
         : null,
     gatewayPayoutId: payout.gateway_payout_id ?? null,
-    failureReason: payout.failure_reason ?? null,
+    failureReason: failureReasonOf(payout),
     rejectedBy: payout.rejected_by ?? null,
     rejectedAt: payout.rejected_at ? new Date(payout.rejected_at).toISOString() : null,
     rejectionReason: payout.rejection_reason ?? null,
@@ -682,7 +688,7 @@ export function createPayoutsService(
         });
       }
 
-      return runTx(async (tx) => {
+      const outcome = await runTx(async (tx) => {
         // Claim first, as approve does: a replay returns the original body
         // instead of the 409 the now-PAID payout would otherwise give.
         const idem = await beginIdempotent<PayoutResponse>(idempotency, tx, {
@@ -691,7 +697,7 @@ export function createPayoutsService(
           operation: 'payout.mark_paid',
           request: { payoutId, bankReference: input.bankReference, paidAt: input.paidAt ?? null },
         });
-        if (idem.replay) return idem.response;
+        if (idem.replay) return { replayed: true as const, response: idem.response };
 
         // Row lock: two admins recording the same transfer must not both pass
         // the APPROVED check.
@@ -745,8 +751,13 @@ export function createPayoutsService(
         const final = await repo.findPayoutById(tx, payoutId);
         const result = toResponse(final!.payout, final!.approvals);
         await idem.complete(result);
-        return result;
+        return { replayed: false as const, response: result };
       });
+
+      // BR-351: the money has actually left: tell the farmer now (after commit, once; a replay
+      // announced it already). payout.released was only the approval.
+      if (!outcome.replayed) await publishPayoutPaid(db, repo.getFarmerUserId.bind(repo), outcome.response);
+      return outcome.response;
     },
 
     // -------------------------------------------------------------------
@@ -1001,7 +1012,39 @@ export function createPayoutsService(
       }
       return detail;
     },
+
+    async listMyPayouts(scope, query): Promise<ListMyPayoutsResponse> {
+      // BR-356a: fail closed, as for earnings (BR-354e). The farmer id is the lookup key and comes
+      // from the scope only, so no request can name another farmer.
+      if (!scope.farmerId) {
+        throw new AppError('NOT_FOUND', { detail: 'No farmer payouts are available for the current actor.' });
+      }
+      return repo.listFarmerPayouts(db, scope.farmerId, query);
+    },
   };
+}
+
+/**
+ * BR-351: payout.paid to the farmer's user, best effort: a lookup or subscriber failure is logged
+ * and never undoes the committed PAID status.
+ */
+async function publishPayoutPaid(
+  db: Executor,
+  getFarmerUserId: (db: Executor, farmerId: string) => Promise<string | null>,
+  payout: { id: string; farmerId: string; amount: string; payoutNumber: string },
+): Promise<void> {
+  try {
+    const userId = await getFarmerUserId(db, payout.farmerId);
+    if (userId === null) return;
+    await eventBus.publish('payout.paid', {
+      userId,
+      payoutId: payout.id,
+      amount: payout.amount,
+      reference: payout.payoutNumber,
+    });
+  } catch (err) {
+    logger.warn({ err, payoutId: payout.id }, 'payout.paid not published (payout unaffected)');
+  }
 }
 
 // Singleton for production
@@ -1021,8 +1064,10 @@ export async function pollProcessingPayouts(
     id: string;
     payout_number: string;
     gateway_payout_id: string | null;
+    farmer_id: string;
+    amount: string;
   }>(
-    `SELECT id, payout_number, gateway_payout_id
+    `SELECT id, payout_number, gateway_payout_id, farmer_id, amount::text AS amount
        FROM payouts
       WHERE status = 'PROCESSING'
       ORDER BY updated_at ASC
@@ -1036,7 +1081,7 @@ export async function pollProcessingPayouts(
     const outcome = await checkGateway(row.gateway_payout_id);
     if (outcome === 'PENDING') continue;
 
-    await withTransaction(async (tx) => {
+    const becamePaid = await withTransaction(async (tx) => {
       if (outcome === 'SETTLED') {
         const upd = await tx.query(
           `UPDATE payouts SET status = 'PAID', paid_at = now(), updated_at = now()
@@ -1055,6 +1100,7 @@ export async function pollProcessingPayouts(
             after: { status: 'PAID' },
             changedFields: ['status', 'paidAt'],
           });
+          return true;
         }
       } else {
         const upd = await tx.query(
@@ -1076,7 +1122,17 @@ export async function pollProcessingPayouts(
           });
         }
       }
+      return false;
     });
+    // BR-351: only the run that actually moved it to PAID announces it (a second poll finds it PAID).
+    if (becamePaid) {
+      await publishPayoutPaid(pool, payoutsRepo.getFarmerUserId.bind(payoutsRepo), {
+        id: row.id,
+        farmerId: row.farmer_id,
+        amount: row.amount,
+        payoutNumber: row.payout_number,
+      });
+    }
   }
 
   return { scanned: res.rows.length, settled, failed };

@@ -266,6 +266,9 @@ export function setOnAuthFailure(callback: (() => void) | null): void {
  * and resend would only repeat the failure (and could sign the user out).
  * `/auth/customer/otp/*` is the passwordless customer login (BR-153): a wrong
  * OTP there is 401 OTP_INVALID and must never trigger refresh/sign-out.
+ * `/auth/reset-password` answers a wrong reset code the same way (401
+ * OTP_INVALID) and is called signed out, so a refresh there always fails and
+ * would drop the user on Welcome instead of showing the error.
  */
 export const AUTH_SKIP_REFRESH_PATHS: readonly string[] = [
   '/auth/login',
@@ -273,6 +276,7 @@ export const AUTH_SKIP_REFRESH_PATHS: readonly string[] = [
   '/auth/otp',
   '/auth/customer/otp',
   '/auth/me/change-password',
+  '/auth/reset-password',
 ];
 
 export function isAuthEndpoint(path: string): boolean {

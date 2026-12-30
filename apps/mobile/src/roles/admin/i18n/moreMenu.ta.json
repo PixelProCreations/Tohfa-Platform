@@ -2,5 +2,12 @@
   "moreMenu.row.admin_accounts": "நிர்வாகி கணக்குகள்",
   "moreMenu.row.zones": "மண்டலங்கள்",
   "moreMenu.row.market": "சந்தை திறப்பு / மூடல்",
-  "moreMenu.row.approvals": "ஒப்புதல் பெட்டி"
+  "moreMenu.row.approvals": "ஒப்புதல் பெட்டி",
+  "moreMenu.row.staff": "ஊழியர் மேலாண்மை",
+  "moreMenu.row.disputes": "சர்ச்சைகள்",
+  "moreMenu.row.community": "சமூகம் & அறிவு மேலாண்மை",
+  "moreMenu.group.farmProduce": "பண்ணை & விளைபொருள்",
+  "moreMenu.group.salesMoney": "விற்பனை & பணம்",
+  "moreMenu.group.people": "நபர்கள்",
+  "moreMenu.group.system": "அமைப்பு"
 }

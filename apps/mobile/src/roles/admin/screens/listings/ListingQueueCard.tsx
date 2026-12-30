@@ -5,7 +5,8 @@
  * value the API did not send renders as the dash.
  *
  * Each action button is drawn only with its own code (`access`), and the row
- * is hidden for a BR-29 routed-away listing (the design's isOwnListing).
+ * is hidden for a BR-29 routed-away listing (the design's isOwnListing), and a
+ * note says why.
  * Approve is drawn but disabled while no destination is known (a picker
  * caller that has not chosen). A countered listing also shows whose turn it
  * is and the live offer; a listing no longer pending or countered has no
@@ -102,6 +103,12 @@ export function ListingQueueCard({ row, access, canApprove, busy, onApprove, onC
             <Text style={styles.gradeBadgeText}>{row.grade === null ? dash : gradeLabel(row.grade)}</Text>
           </View>
         </View>
+
+        {row.routedAway ? (
+          <View style={styles.noteInfo}>
+            <Text style={styles.noteInfoText}>{t('listingsAdmin.card.routedAway')}</Text>
+          </View>
+        ) : null}
 
         {showActions ? (
           <View style={styles.actionRow}>

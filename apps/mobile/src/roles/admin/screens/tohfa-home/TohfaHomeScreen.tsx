@@ -62,6 +62,7 @@ import {
   tohfaOpsRows,
   tohfaPhaseBadge,
   tohfaSalesRows,
+  tohfaControlVisible,
   tohfaWarehouseViews,
   tohfaWeatherDisplay,
   visibleTohfaActions,
@@ -101,6 +102,8 @@ export interface TohfaHomeScreenProps extends TohfaHomeCallbacks {
   unreadCount?: number | undefined;
   /** The clock, for tests. Defaults to now. */
   now?: Date | undefined;
+  /** One warehouse in the Warehouse summary (or a warehouse search hit): opens that warehouse. Gated on warehouse.all.view. */
+  onOpenWarehouse?: ((warehouseId: string) => void) | undefined;
 }
 
 /** Pressing a design control whose destination is not wired yet: a note, never a fake success. */
@@ -159,6 +162,9 @@ export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
   const onOpenFinance = press(TOHFA_FINANCE_GATE);
   const onOpenOps = press(TOHFA_OPS_GATE);
   const onOpenWarehouse = press(WAREHOUSE_SECTION_GATE);
+  // A single warehouse opens that warehouse; the section itself (and its "Open") opens the Inventory tab.
+  const onOpenOneWarehouse =
+    props.onOpenWarehouse && tohfaControlVisible(WAREHOUSE_SECTION_GATE, can) ? props.onOpenWarehouse : undefined;
 
   const searchResults = useMemo<AdminHeaderSearchResult[]>(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -219,7 +225,8 @@ export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
             subtitle: wh.meta,
             onPress: () => {
               setSearchQuery('');
-              onOpenWarehouse();
+              if (onOpenOneWarehouse) onOpenOneWarehouse(wh.id);
+              else onOpenWarehouse();
             },
           });
         }
@@ -240,7 +247,7 @@ export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
       }
     });
     return results;
-  }, [searchQuery, actions, attentionItems, warehouseItems, activityRows, onOpenOps, onOpenSales, onOpenWarehouse]);
+  }, [searchQuery, actions, attentionItems, warehouseItems, activityRows, onOpenOps, onOpenSales, onOpenWarehouse, onOpenOneWarehouse]);
 
   return (
     <SafeAreaView style={styles.root}>
@@ -403,7 +410,7 @@ export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
         <View style={styles.sectionContainer}>
           <TohfaSectionHeader title={t('tohfaHome.warehouse.title')} onOpen={warehouseItems.length > 0 ? onOpenWarehouse : undefined} />
           {warehouseItems.length > 0 ? (
-            <TohfaWarehouseList items={warehouseItems} onPress={onOpenWarehouse} />
+            <TohfaWarehouseList items={warehouseItems} onPress={onOpenWarehouse} onPressItem={onOpenOneWarehouse} />
           ) : (
             <TohfaEmptyCard text={t('tohfaHome.warehouse.empty')} />
           )}

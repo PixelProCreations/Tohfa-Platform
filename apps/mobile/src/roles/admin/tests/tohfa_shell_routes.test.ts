@@ -108,3 +108,23 @@ describe('switch-role target', () => {
     expect(tohfaSwitchRoleTarget(['B', 'A'], 'A')).toBe('B');
   });
 });
+
+describe('nested sub-flows (bug sheet #14, #17: a screen opened from a sub-flow returns to it)', () => {
+  it('push opens a flow on top of the open one; close and back return to the parent, then the tab', () => {
+    let s = tohfaShellReducer(HOME, { type: 'open', flow: { kind: 'produceListings' } });
+    s = tohfaShellReducer(s, { type: 'push', flow: { kind: 'listings', listingId: 'l-1' } });
+    expect(s.flow).toMatchObject({ kind: 'listings', listingId: 'l-1', from: { kind: 'produceListings' } });
+    s = tohfaShellReducer(s, { type: 'closeFlow' });
+    expect(s.flow).toMatchObject({ kind: 'produceListings' });
+    s = tohfaShellReducer(s, { type: 'push', flow: { kind: 'audits' } });
+    expect(tohfaShellBack(s)?.flow).toMatchObject({ kind: 'produceListings' });
+    s = tohfaShellReducer(s, { type: 'back' });
+    s = tohfaShellReducer(s, { type: 'back' });
+    expect(s).toEqual(HOME);
+  });
+
+  it('push with no open flow is a plain open', () => {
+    const s = tohfaShellReducer(HOME, { type: 'push', flow: { kind: 'audits' } });
+    expect(s).toEqual({ tab: 'Home', flow: { kind: 'audits' } });
+  });
+});

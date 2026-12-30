@@ -27,7 +27,6 @@ import type {
   FarmerDetailView,
   FarmerDocumentView,
   FarmerRatingView,
-  FarmerSoilPlotView,
   FarmerSubscriptionView,
   FarmerUiStatus,
   PayoutDestinationView,
@@ -35,7 +34,10 @@ import type {
 import { hasKey, t, type TranslationKey } from '../../../i18n';
 import type { Can } from '../../../permissions/can';
 import type { AdminTone } from '../../../theme';
-import { formatAdminDay } from '../../../utils/datetime';
+import { dayOrDash, noValue, orDash, present, type DetailRow } from './values';
+
+export { noValue, type DetailRow };
+export { soilCards, soilGroups, soilLabelTone, type SoilCard, type SoilFarmGroup } from './soilModel';
 
 // ---------------------------------------------------------------------------
 // Access
@@ -215,21 +217,6 @@ export function detailTabLabel(tab: FarmerDetailTab): string {
 // Shared value helpers
 // ---------------------------------------------------------------------------
 
-export function noValue(): string {
-  return t('farmerDetail.noValue');
-}
-
-function orDash(value: string | null | undefined): string {
-  if (value === null || value === undefined) return noValue();
-  const trimmed = value.trim();
-  return trimmed === '' ? noValue() : trimmed;
-}
-
-function dayOrDash(iso: string | null | undefined): string {
-  if (iso === null || iso === undefined) return noValue();
-  return orDash(formatAdminDay(iso));
-}
-
 function numberOrDash(value: number | null | undefined): string {
   return value === null || value === undefined ? noValue() : String(value);
 }
@@ -237,14 +224,6 @@ function numberOrDash(value: number | null | undefined): string {
 export interface Badge {
   label: string;
   tone: AdminTone;
-}
-
-export interface DetailRow {
-  label: string;
-  value: string;
-  /** Dev's "Locked" pill (mobile, Aadhaar: BR-33). */
-  locked?: boolean;
-  tone?: AdminTone;
 }
 
 // ---------------------------------------------------------------------------
@@ -280,10 +259,17 @@ export function certificationBadge(c: FarmerCertificationView): Badge | null {
 
 /** Dev's rating capsule: the API's 0-100 score and the server's tier label (not converted to stars). */
 export function ratingTierCapsule(f: Pick<FarmerDetailView, 'overallRating' | 'ratingTierLabel'>): string {
+  // A rating exists only after a completed audit; until then say so rather than show a bare dash.
+  if (f.overallRating === null) return t('farmerDetail.rating.capsuleNotRated');
   const score = numberOrDash(f.overallRating);
   return f.ratingTierLabel === null
     ? t('farmerDetail.rating.capsule', { score })
     : t('farmerDetail.rating.capsuleTier', { score, tier: f.ratingTierLabel });
+}
+
+/** The header's farming-type pill: the registration's own answer (BR-302), a dash only when absent. */
+export function farmingTypeLabel(f: Pick<FarmerDetailView, 'farmingType'>): string {
+  return orDash(f.farmingType);
 }
 
 export function sinceLabel(f: Pick<FarmerDetailView, 'registeredAt'>): string {
@@ -302,18 +288,59 @@ export function addressLabel(a: FarmerAddressView): string {
   return parts.length === 0 ? noValue() : parts.join(', ');
 }
 
+function genderOrDash(gender: FarmerDetailView['gender']): string {
+  return gender === null ? noValue() : t(`farmerDetail.personal.gender.${gender}`);
+}
+
+/** The catalogue has no plural runtime, so singular/plural are two keys. 0 is a real answer, not a dash. */
+function experienceOrDash(years: number | null): string {
+  if (years === null) return noValue();
+  return t(years === 1 ? 'farmerDetail.personal.yearsOne' : 'farmerDetail.personal.yearsOther', { count: years });
+}
+
+/** How many crop names the Farm profile row spells out before collapsing the rest to "+N". */
+const FARM_PROFILE_CROPS_SHOWN = 3;
+
+/**
+ * BR-108h: "2 farms · 5.5 acres · Tea, Coffee · Water: Stream". Each part is skipped when the API
+ * has nothing for it; the dash only when no part is left (no live farm and nothing else recorded).
+ */
+export function farmProfileLabel(f: Pick<FarmerDetailView, 'farmProfile'>): string {
+  const p = f.farmProfile;
+  if (p === null) return noValue();
+  const farms =
+    p.farmCount > 0
+      ? t(p.farmCount === 1 ? 'farmerDetail.personal.farmProfile.farmsOne' : 'farmerDetail.personal.farmProfile.farmsOther', { count: p.farmCount })
+      : null;
+  const area = p.totalAreaAcres === null ? null : acres(Math.round(p.totalAreaAcres * 100) / 100);
+  const shown = p.cropNames.slice(0, FARM_PROFILE_CROPS_SHOWN).join(', ');
+  const hidden = p.cropNames.length - FARM_PROFILE_CROPS_SHOWN;
+  const crops =
+    p.cropNames.length === 0
+      ? null
+      : hidden > 0
+        ? t('farmerDetail.personal.farmProfile.cropsMore', { crops: shown, count: hidden })
+        : shown;
+  const water = p.waterSources.length === 0 ? null : t('farmerDetail.personal.farmProfile.water', { sources: p.waterSources.join(', ') });
+  return joinDot([farms, area, crops, water]);
+}
+
 /** The Personal tab table: the design's rows plus Dev's masked Aadhaar row; mobile and Aadhaar locked. */
 export function personalRows(f: FarmerDetailView): DetailRow[] {
   return [
     { label: t('farmerDetail.personal.name'), value: orDash(f.name) },
     { label: t('farmerDetail.personal.farmerId'), value: orDash(f.farmerCode) },
     { label: t('farmerDetail.personal.phone'), value: orDash(f.mobile), locked: true },
+    { label: t('farmerDetail.personal.email'), value: orDash(f.email) },
     { label: t('farmerDetail.personal.aadhaar'), value: maskAadhaar(f.aadhaarLast4), locked: true },
+    { label: t('farmerDetail.personal.dob'), value: dayOrDash(f.dob) },
+    { label: t('farmerDetail.personal.gender'), value: genderOrDash(f.gender) },
     { label: t('farmerDetail.personal.address'), value: addressLabel(f.address) },
     { label: t('farmerDetail.personal.zone'), value: orDash(f.zoneName) },
-    // farmProfile has no API source; farmingType is from the farmer's registration.
+    // farmingType is from the farmer's registration; farmProfile is the BR-108h live-farm summary.
     { label: t('farmerDetail.personal.farmingType'), value: orDash(f.farmingType) },
-    { label: t('farmerDetail.personal.farmProfile'), value: noValue() },
+    { label: t('farmerDetail.personal.experience'), value: experienceOrDash(f.farmingExperienceYears) },
+    { label: t('farmerDetail.personal.farmProfile'), value: farmProfileLabel(f) },
     { label: t('farmerDetail.personal.registered'), value: dayOrDash(f.registeredAt) },
   ];
 }
@@ -344,8 +371,19 @@ export interface LandLocationCard {
   location: string;
   coordinates: string;
   meta: string;
-  /** No API: always the dash. */
-  submitted: string;
+  /** BR-108i: the day the location was added (`createdAt`); the dash only when an older API sent none. */
+  added: string;
+  /** The location's own address line; null hides the line. */
+  address: string | null;
+  /** BR-108i: "Water: …"; null hides the line. */
+  waterSources: string | null;
+  /** BR-108i: farmer's free-text notes, trimmed; plain text only. Null hides the line. */
+  notes: string | null;
+  /**
+   * BR-108i: the drawn boundary's area, shown next to the declared area in `meta`. No mismatch is
+   * judged: no tolerance exists in rules.md or system_config (BR-108 rule 3b).
+   */
+  boundaryArea: string | null;
   hasBoundary: boolean;
   isPrimary: boolean;
   plots: PlotLine[];
@@ -360,6 +398,8 @@ function joinDot(parts: readonly (string | null)[]): string {
   return kept.length === 0 ? noValue() : kept.join(' · ');
 }
 
+const roundAcres = (value: number): number => Math.round(value * 100) / 100;
+
 /** One card per land location. Admin view: centroid shown as coordinates. */
 export function landLocationCards(f: Pick<FarmerDetailView, 'landLocations'>): LandLocationCard[] {
   return f.landLocations.map((loc) => ({
@@ -368,7 +408,15 @@ export function landLocationCards(f: Pick<FarmerDetailView, 'landLocations'>): L
     location: joinDot([loc.village, loc.taluk, loc.district]),
     coordinates: loc.centroid !== null ? `${loc.centroid.lat.toFixed(5)}, ${loc.centroid.lng.toFixed(5)}` : '',
     meta: joinDot([acres(loc.areaAcres), loc.surveyNumber === null ? null : t('farmerDetail.farm.survey', { value: loc.surveyNumber })]),
-    submitted: noValue(),
+    added: dayOrDash(loc.createdAt),
+    address: present(loc.address),
+    waterSources: (() => {
+      const sources = loc.waterSources.map((w) => w.trim()).filter((w) => w !== '');
+      return sources.length === 0 ? null : t('farmerDetail.farm.water', { sources: sources.join(', ') });
+    })(),
+    notes: present(loc.notes),
+    boundaryArea:
+      loc.boundaryAreaAcres === null ? null : t('farmerDetail.farm.boundaryArea', { value: roundAcres(loc.boundaryAreaAcres) }),
     hasBoundary: loc.hasBoundary,
     isPrimary: loc.isPrimary,
     plots: loc.plots.map((p) => ({
@@ -379,25 +427,32 @@ export function landLocationCards(f: Pick<FarmerDetailView, 'landLocations'>): L
   }));
 }
 
-/** One design Soil card, filled for one plot (BR-248). */
-export interface SoilCard {
-  key: string;
-  title: string;
-  sampleDate: string;
-  soilType: string;
-  /** The signed lab report link; null hides "View report". */
-  reportUrl: string | null;
+export interface FarmLandHeader {
+  /** "3.73 acres · 3 land locations · 2 plots"; null when there is no land location. */
+  summary: string | null;
+  /** The farmer's recorded farming type; null hides the row. */
+  farmingType: string | null;
 }
 
-/** The design card repeated per plot: a never-tested plot shows the dash for its sample date (BR-248c). */
-export function soilCards(plots: readonly FarmerSoilPlotView[]): SoilCard[] {
-  return plots.map((p) => ({
-    key: p.plotId,
-    title: orDash(p.plotName),
-    sampleDate: dayOrDash(p.sampleDate),
-    soilType: orDash(p.soilType),
-    reportUrl: p.reportUrl,
-  }));
+/**
+ * The Farm & land tab header. Total acres is the sum of the LOCATIONS' declared areas (plots sit
+ * inside a location, so adding them would count land twice); a location without an area adds
+ * nothing. It equals `farmProfile.totalAreaAcres` (both sum live farms' `area_acres`), but is
+ * computed here so it always matches the cards shown below it.
+ */
+export function farmLandHeader(f: Pick<FarmerDetailView, 'landLocations' | 'farmingType'>): FarmLandHeader {
+  const locations = f.landLocations;
+  const areas = locations.map((l) => l.areaAcres).filter((a): a is number => a !== null);
+  const plotCount = locations.reduce((n, l) => n + l.plots.length, 0);
+  const summary =
+    locations.length === 0
+      ? null
+      : joinDot([
+          areas.length === 0 ? null : acres(roundAcres(areas.reduce((a, b) => a + b, 0))),
+          t(locations.length === 1 ? 'farmerDetail.farm.summary.locationsOne' : 'farmerDetail.farm.summary.locationsOther', { count: locations.length }),
+          t(plotCount === 1 ? 'farmerDetail.farm.summary.plotsOne' : 'farmerDetail.farm.summary.plotsOther', { count: plotCount }),
+        ]);
+  return { summary, farmingType: present(f.farmingType) };
 }
 
 // ---------------------------------------------------------------------------

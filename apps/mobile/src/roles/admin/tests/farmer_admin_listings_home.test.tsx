@@ -41,6 +41,7 @@ vi.mock('react-native', () => ({
   Platform: { OS: 'android', select: (o: Record<string, unknown>) => o['android'] ?? o['default'] },
   Pressable: 'Pressable',
   ScrollView: 'ScrollView',
+  RefreshControl: 'RefreshControl',
   StyleSheet: { create: (s: Record<string, unknown>) => s, flatten: (s: unknown) => s, absoluteFill: {}, hairlineWidth: 1 },
   Text: 'Text',
   TextInput: 'TextInput',

@@ -7,10 +7,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import renderer, { act, type ReactTestInstance } from 'react-test-renderer';
+import type * as LearningApi from '../api/learning';
 
 const getArticle = vi.hoisted(() => vi.fn());
 vi.mock('../api/learning', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../api/learning')>()),
+  ...(await importOriginal<typeof LearningApi>()),
   getArticle,
 }));
 vi.mock('react-native', async () => {

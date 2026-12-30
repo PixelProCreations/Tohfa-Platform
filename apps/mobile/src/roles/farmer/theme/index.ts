@@ -448,6 +448,25 @@ export const authPalette = {
   darkForestBanner: '#0d3326',
   avatarMintBg: '#d1eae0',
   waveformBarBg: '#c3e5d4',
+
+  // Farmer post-login growth loader (screens/auth/FarmerGrowthLoader.tsx):
+  // a naturalistic foliage ramp (deep crown shade -> sunlit leaf tips, olive
+  // rather than Material green so the tree reads as real, not cartoon) and
+  // a bark ramp (fissure -> sunlit ridge).
+  growthLeafCore: '#1d3518',
+  growthLeafDeep: '#28461f',
+  growthLeafShade: '#335726',
+  growthLeafMid: '#40692c',
+  growthLeafMidLight: '#4f7c33',
+  growthLeafLight: '#64903b',
+  growthLeafSun: '#80a848',
+  growthLeafSunTip: '#a2c063',
+  growthLeafFallen: '#9a8a4a',
+  growthBarkFissure: '#271b13',
+  growthBarkDark: '#3a2a1e',
+  growthBarkMid: '#584030',
+  growthBarkLight: '#7b5e45',
+  growthBarkRidge: '#a08467',
 } as const;
 
 export const theme = {

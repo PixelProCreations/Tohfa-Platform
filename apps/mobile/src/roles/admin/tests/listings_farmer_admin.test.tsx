@@ -33,6 +33,7 @@ vi.mock('react-native', () => ({
   Pressable: 'Pressable',
   SafeAreaView: 'SafeAreaView',
   ScrollView: 'ScrollView',
+  RefreshControl: 'RefreshControl',
   StatusBar: 'StatusBar',
   StyleSheet: { create: (s: Record<string, unknown>) => s, flatten: (s: unknown) => s, hairlineWidth: 1 },
   Text: 'Text',

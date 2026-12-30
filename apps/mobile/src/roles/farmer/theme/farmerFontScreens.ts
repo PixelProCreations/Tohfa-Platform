@@ -34,6 +34,9 @@ const FARMER_FONT_SCREENS: ReadonlySet<string> = new Set([
   'EditPlanting', 'MachineryList', 'AddMachinery', 'EditMachinery', 'RemoveItem',
   'DailyAttendance', 'LearningHub', 'ContentDetail', 'Groups', 'GroupDetail', 'CommunityDetail', 'AboutSupport',
   'ChangePassword', 'Settings',
+  // The farmer post-login loader (screens/auth/FarmerGrowthLoader.tsx). The customer's loader,
+  // 'CustomerLoadingMarket', is customer-owned and deliberately not listed.
+  'PostLoginLoading',
 ]);
 
 export function isFarmerFontScreen(screen: string): boolean {

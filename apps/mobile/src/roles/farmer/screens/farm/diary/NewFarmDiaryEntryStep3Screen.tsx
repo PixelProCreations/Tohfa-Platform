@@ -132,20 +132,6 @@ function CloseWhiteIcon({ size = 10, color = P.white }: { size?: number; color?:
   );
 }
 
-function ChevronDownIcon({ size = 18, color = P.slate500 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M6 9l6 6 6-6"
-        stroke={color}
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
 function PlusCircleIcon({ size = 18, color = P.twGreen800 }: { size?: number; color?: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">

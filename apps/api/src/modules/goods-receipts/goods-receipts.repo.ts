@@ -159,6 +159,8 @@ export interface InsertCounterOfferData {
 /** The listing a receipt's quality counter-offer negotiates on, locked for the transaction. */
 export interface QualityNegotiationTarget {
   listingId: string;
+  /** BR-352: the listing number shown in the farmer's notification. */
+  listingNumber: string;
   listingStatus: string;
   listingVersion: number;
   /** users.id of the farmer who owns the listing: the notification recipient. */
@@ -190,6 +192,8 @@ export interface DeliveredLot {
   acceptedQtyKg: string;
   rejectedQtyKg: string;
   listingId: string;
+  /** BR-352: shown in the farmer's notification. */
+  listingNumber: string;
   listingStatus: string;
   listingVersion: number;
   cropId: string;
@@ -919,6 +923,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
   ): Promise<QualityNegotiationTarget | null> {
     const result = await tx.query<QualityNegotiationTarget>(
       `SELECT l.id AS "listingId",
+              l.listing_number AS "listingNumber",
               l.status AS "listingStatus",
               l.version AS "listingVersion",
               f.user_id AS "ownerUserId",
@@ -952,7 +957,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
       `SELECT gr.id AS "goodsReceiptId", gr.status, gr.purchase_order_id AS "purchaseOrderId",
               gr.warehouse_id AS "warehouseId", gr.farmer_id AS "farmerId", f.user_id AS "ownerUserId",
               gr.accepted_qty_kg::text AS "acceptedQtyKg", gr.rejected_qty_kg::text AS "rejectedQtyKg",
-              l.id AS "listingId", l.status AS "listingStatus", l.version AS "listingVersion",
+              l.id AS "listingId", l.listing_number AS "listingNumber", l.status AS "listingStatus", l.version AS "listingVersion",
               l.crop_id AS "cropId", c.name AS "cropName", l.grade,
               a.price_per_kg::text AS "agreedPricePerKg", a.committed_by AS "committedBy",
               a.expected_delivery_date::text AS "expectedDeliveryDate",

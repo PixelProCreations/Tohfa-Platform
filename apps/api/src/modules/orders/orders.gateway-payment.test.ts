@@ -35,6 +35,7 @@ import { createOrderPaymentService, type GatewayKeys } from './orders.payment.se
 import type { CartCheckoutItem, OrderRecord, OrdersRepo } from './orders.repo.js';
 import type { LockedOrderRow, OrderGatewayPaymentRow, OrderPaymentRepo } from './orders.payment.repo.js';
 import type { CheckoutRequest, PaymentMethod } from './orders.schema.js';
+import type { OrderEventExtra } from './orders.events.js';
 
 const SECRET = 'unit_test_key_secret';
 const sign = (orderId: string, paymentId: string, secret = SECRET) =>
@@ -60,6 +61,8 @@ function world(opts: {
   fetched?: Partial<PaymentCapturedPayload> | null | 'throw';
   gatewayFails?: boolean;
   stockFailsOnConvert?: boolean;
+  /** Runs just before the stock failure is thrown (a rival confirm winning the race). */
+  beforeStockFail?: (orders: Map<string, { record: OrderRecord }>) => void;
   now?: Date;
 } = {}) {
   let clock = opts.now ?? new Date('2026-12-15T10:00:00.000Z');
@@ -71,7 +74,7 @@ function world(opts: {
   const customerUserId = newId();
   const actor: Actor = { userId: customerUserId, roles: [{ code: 'CUSTOMER' }], farmerId: null, customerId: newId() };
   const writes: string[] = [];
-  const published: Array<[string, string]> = [];
+  const published: Array<[string, string] | [string, string, OrderEventExtra]> = [];
   const gatewayCalls: Array<{ amountPaise: number; receipt: string }> = [];
   const orders = new Map<string, StoredOrder>();
   const cartId = newId();
@@ -130,6 +133,7 @@ function world(opts: {
     },
     async convertAllocationsAndAppendStockLedger(_db: unknown, lines: CartCheckoutItem[], orderId: string) {
       if (opts.stockFailsOnConvert) {
+        opts.beforeStockFail?.(orders as never);
         throw new AppError('STOCK_UNAVAILABLE', { detail: 'gone' });
       }
       writes.push(`convert:${orderId}:${lines.length}`);
@@ -244,7 +248,12 @@ function world(opts: {
       return { id: newId(), invoiceNumber: 'TOH/2026-27/R/000009' } as never;
     },
   };
-  const events = { publish: async (name: string, id: string) => { published.push([name, id]); } };
+  // BR-163: order.cancelled also carries who/what cancelled it (a code), recorded as the third element.
+  const events = {
+    publish: async (name: string, id: string, extra?: OrderEventExtra) => {
+      published.push(extra === undefined ? [name, id] : [name, id, extra]);
+    },
+  };
   const deps = {
     paymentRepo, gateway, gatewayKeys: () => keys, now: () => clock, invoices, events,
   };
@@ -508,7 +517,24 @@ describe('BR-316: POST /orders/{id}/payment/verify confirms through the one conf
     expect(stored.status).toBe('CANCELLED');
     expect(stored.paymentStatus).toBe('REFUND_DUE');
     expect(w.writes).toContain(`hold.released:${order.id}`);
-    expect(w.published).toEqual([['order.cancelled', order.id]]);
+    expect(w.published).toEqual([['order.cancelled', order.id, { cancelledBy: 'STOCK_UNAVAILABLE' }]]);
+  });
+});
+
+describe('BR-316: order.cancelled is published only when the call really cancelled the order', () => {
+  it('BR-316: a stock failure that loses the race to a confirmation publishes no order.cancelled and leaves the order CONFIRMED', async () => {
+    const w = world({
+      stockFailsOnConvert: true,
+      beforeStockFail: (orders) => {
+        for (const o of orders.values()) { o.record.status = 'CONFIRMED'; o.record.paymentStatus = 'PAID'; }
+      },
+    });
+    const order = await placePending(w);
+    const gid = order.payment!.gatewayOrderId;
+    const result = await w.service.verifyPayment(w.actor, aScope(), order.id, { razorpayOrderId: gid, razorpayPaymentId: 'pay_r', razorpaySignature: sign(gid, 'pay_r') });
+    expect(w.published.filter((e) => e[0] === 'order.cancelled')).toEqual([]);
+    expect(w.orders.get(order.id)!.record.status).toBe('CONFIRMED');
+    expect(result).toBeDefined();
   });
 });
 
@@ -522,7 +548,7 @@ describe('BR-317: an unpaid gateway order is cancelled by the customer or expire
     expect(w.writes.filter((x) => x.startsWith('hold.released'))).toEqual([`hold.released:${order.id}`]);
     expect(w.writes).toContain('history:PENDING_PAYMENT->CANCELLED');
     expect(w.writes).not.toContain('restock');
-    expect(w.published).toEqual([['order.cancelled', order.id]]);
+    expect(w.published).toEqual([['order.cancelled', order.id, { cancelledBy: 'CUSTOMER' }]]);
     // A second cancel is 409 ORDER_NOT_AWAITING_PAYMENT and releases nothing again.
     await expect(w.service.cancelOwnOrder(w.actor, aScope(), order.id, 'again')).rejects.toMatchObject({ code: 'ORDER_NOT_AWAITING_PAYMENT', status: 409 });
     expect(w.writes.filter((x) => x.startsWith('hold.released'))).toHaveLength(1);
@@ -553,7 +579,7 @@ describe('BR-317: an unpaid gateway order is cancelled by the customer or expire
     expect(await w.payments.expireUnpaidOrders(100)).toEqual({ scanned: 0, expired: 0 });
     expect(w.orders.get(early.id)!.record.status).toBe('CANCELLED');
     expect(w.writes.filter((x) => x.startsWith('hold.released'))).toEqual([`hold.released:${early.id}`]);
-    expect(w.published).toEqual([['order.cancelled', early.id]]);
+    expect(w.published).toEqual([['order.cancelled', early.id, { cancelledBy: 'PAYMENT_EXPIRED' }]]);
     expect(audits.some((a) => a.actionCode === 'order.payment.expire' && a.actorType === 'JOB')).toBe(true);
   });
 

@@ -175,6 +175,12 @@ export const adminFarmerLandLocation = z.object({
   boundary: z.record(z.unknown()).nullable(),
   isPrimary: z.boolean(),
   createdAt: z.string(),
+  /** BR-108i: trimmed, blanks dropped, recorded order; [] when none. */
+  waterSources: z.array(z.string()),
+  /** BR-108i: trimmed free text; null when blank. */
+  notes: z.string().nullable(),
+  /** BR-108i: the area of the drawn boundary, so it can be compared with the declared `areaAcres`. */
+  boundaryAreaAcres: z.number().nullable(),
   plots: z.array(adminFarmerPlot),
 });
 export type AdminFarmerLandLocation = z.infer<typeof adminFarmerLandLocation>;
@@ -197,6 +203,22 @@ export const adminFarmerCertificationSummary = z.object({
   nextQualifyingExpiry: z.string().nullable(),
 });
 export type AdminFarmerCertificationSummary = z.infer<typeof adminFarmerCertificationSummary>;
+
+/**
+ * BR-108h. A read-time summary of the farmer's live farms, built from `farms`, `plots`,
+ * `farm_crops` and `crop_master` (never from the registration JSON). An explicit allow-list:
+ * counts, total area, crop names and water sources only. No farm name, survey number,
+ * centroid, boundary or storage key may be added here.
+ */
+export const adminFarmerFarmProfile = z
+  .object({
+    farmCount: z.number().int().min(0),
+    totalAreaAcres: z.number().nullable(),
+    cropNames: z.array(z.string()),
+    waterSources: z.array(z.string()),
+  })
+  .strict();
+export type AdminFarmerFarmProfile = z.infer<typeof adminFarmerFarmProfile>;
 
 export const adminFarmerDetail = z.object({
   id: z.string().uuid(),
@@ -228,6 +250,7 @@ export const adminFarmerDetail = z.object({
   isMarketBlocked: z.boolean(),
   marketBlockReason: z.string().nullable(),
   landLocations: z.array(adminFarmerLandLocation),
+  farmProfile: adminFarmerFarmProfile,
   certificationSummary: adminFarmerCertificationSummary,
   rating: z.object({ overallRating: z.number().nullable(), ratingTier: adminFarmerRatingTier.nullable() }),
   approvedAt: z.string().nullable(),

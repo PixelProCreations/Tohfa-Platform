@@ -32,7 +32,11 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ challe
       await resetPassword({ challengeId, code, newPassword: password });
       onNavigate('PasswordChangedSuccess');
     } catch (err: unknown) {
-      if (err instanceof ApiError) {
+      if (err instanceof ApiError && err.is('VALIDATION_FAILED')) {
+        // The length policy is the server's (10..128); name it, like Create Password does,
+        // rather than "check the highlighted details" on a form that highlights nothing.
+        setErrorMsg(t('farmer.auth.password.policy'));
+      } else if (err instanceof ApiError) {
         setErrorMsg(t(`error.${err.problem.code}` as unknown as Parameters<typeof t>[0]) || t('error.generic'));
       } else {
         setErrorMsg(t('error.generic'));

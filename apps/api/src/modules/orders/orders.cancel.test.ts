@@ -132,6 +132,40 @@ describeIfDatabase('orders', () => {
     }
   });
 
+  it('BR-163: a customer cancel publishes order.cancelled with cancelledBy CUSTOMER and, for the wallet refund, wallet.credited with the refunded amount, the new balance and the order number', async () => {
+    const orderId = newId();
+    const orderNumber = `ORD-${orderId.slice(0, 8)}`;
+    await pool.query(
+      `INSERT INTO orders (id, order_number, customer_id, warehouse_id, status, payment_status, payment_method, subtotal, total_amount)
+       VALUES ($1, $2, $3, $4, 'CONFIRMED', 'PAID', 'WALLET', 20.00, 20.00)`,
+      [orderId, orderNumber, customerId, warehouseId],
+    );
+    const before = await pool.query<{ balance: string }>(`SELECT balance::text AS balance FROM wallets WHERE id = $1`, [walletId]);
+    const cancelled: unknown[] = [];
+    const credited: unknown[] = [];
+    const unsubs = [
+      eventBus.subscribe('order.cancelled', (p) => {
+        if (p.orderId === orderId) cancelled.push(p);
+      }),
+      eventBus.subscribe('wallet.credited', (p) => {
+        if (p.userId === customerUserId) credited.push(p);
+      }),
+    ];
+    try {
+      const res = await request(server)
+        .post(`/v1/orders/${orderId}/cancel`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ reason: 'Changed my mind' });
+      expect(res.status).toBe(200);
+
+      const expectedBalance = (Number(before.rows[0]!.balance) + 20).toFixed(2);
+      expect(cancelled).toEqual([{ userId: customerUserId, orderId, orderNumber, cancelledBy: 'CUSTOMER' }]);
+      expect(credited).toEqual([{ userId: customerUserId, amount: '20.00', balance: expectedBalance, reference: orderNumber }]);
+    } finally {
+      for (const u of unsubs) u();
+    }
+  });
+
   it('BR-247: refuses cancellation once order is PACKED (409) and hides other customer orders (404)', async () => {
     const packedRes = await request(server)
       .post(`/v1/orders/${packedOrderId}/cancel`)

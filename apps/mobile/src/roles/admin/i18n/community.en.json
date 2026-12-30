@@ -198,6 +198,7 @@
   "community.groupFeed.sendReply": "Reply",
   "community.groupFeed.openMedia": "Open attachment",
   "community.groupFeed.pdfAttachment": "PDF Document",
+  "community.groupFeed.imageAttachment": "Photo",
   "community.groupFeed.adminBadge": "Admin",
   "community.groupFeed.farmerBadge": "Farmer",
   "community.groupFeed.you": "You",

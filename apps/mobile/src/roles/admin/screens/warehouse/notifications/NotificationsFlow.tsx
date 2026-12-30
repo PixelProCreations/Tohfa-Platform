@@ -29,6 +29,12 @@
  * mark-read are offered on their codes (systemMessageAccess): those are the
  * interim codes the endpoints declare, checked here in the flow so the list
  * and detail screens stay ungated (every role holds notification.own.*).
+ *
+ * Assigned Tasks (D-17): on task.own.view the list offers an entry with the
+ * open count (GET /admin/tasks/summary) that opens the Home Task / Action
+ * Center and its detail (GET /admin/tasks, Mark as done = POST
+ * /admin/tasks/{itemKey}/done, BR-77/78), in this flow's scope. Those screens
+ * are reused as they are, so the menu and the Home card show the same tasks.
  */
 import React, { useEffect, useState } from 'react';
 import { Alert } from 'react-native';
@@ -40,9 +46,12 @@ import { ApprovalAlertsScreen, type AlertStateFilter } from './ApprovalAlertsScr
 import { NotificationDetailScreen } from './NotificationDetailScreen';
 import { NOTIFICATION_CODES, liveFilterOf, type LiveNotificationFilter } from './NotificationParts';
 import { NotificationsScreen } from './NotificationsScreen';
-import { systemMessageAccess } from './mappers';
+import { TaskActionCenterScreen } from '../dashboard-home-more/TaskActionCenterScreen';
+import { TaskDetailScreen } from '../dashboard-home-more/TaskDetailScreen';
+import { systemMessageAccess, taskAccess, taskEntrySubtitle } from './mappers';
 import { SystemMessagesScreen } from './SystemMessagesScreen';
 import {
+  useOpenTaskCount,
   useAlertList,
   useDismissAlert,
   useMarkAllNotificationsRead,
@@ -126,6 +135,7 @@ export function NotificationsFlow({
 
   const common = { scope, can, onBack: back, onTabChange };
   const systemMessages = systemMessageAccess(can);
+  const tasksAllowed = taskAccess(can);
 
   switch (current.screen) {
     case 'Notifications':
@@ -137,8 +147,16 @@ export function NotificationsFlow({
           onSelectNotification={(item) => navigate('NotificationDetail', { notification: item })}
           onOpenTarget={onOpenTarget}
           onOpenSystemMessages={systemMessages.view ? () => navigate('SystemMessages') : undefined}
+          tasksAllowed={tasksAllowed}
+          onOpenTasks={tasksAllowed ? () => navigate('Tasks') : undefined}
         />
       );
+    case 'Tasks':
+      return <TaskActionCenterScreen {...common} onOpenTask={(task) => navigate('TaskDetail', { task })} />;
+    case 'TaskDetail':
+      // Mark as done (BR-78) is the Home detail's own action; on success it
+      // goes back to the list, which refetches (every 'tasks' query is invalidated).
+      return <TaskDetailScreen {...common} task={params.task} />;
     case 'NotificationDetail':
       return <NotificationDetailScreen {...common} notification={params.notification} onOpenTarget={onOpenTarget} />;
     case 'ApprovalAlerts':
@@ -175,6 +193,8 @@ function LiveNotificationsRoute({
   onSelectNotification,
   onOpenTarget,
   onOpenSystemMessages,
+  tasksAllowed,
+  onOpenTasks,
   ...common
 }: RouteCommon & {
   filter: LiveNotificationFilter;
@@ -182,8 +202,11 @@ function LiveNotificationsRoute({
   onSelectNotification: (item: NotificationItem) => void;
   onOpenTarget?: ((target: NotificationTarget, item: NotificationItem) => void) | undefined;
   onOpenSystemMessages?: (() => void) | undefined;
+  tasksAllowed: boolean;
+  onOpenTasks?: (() => void) | undefined;
 }) {
   const list = useNotificationList(filter === 'Unread');
+  const openTasks = useOpenTaskCount(common.scope, tasksAllowed);
   const markRead = useMarkNotificationRead();
   const markAll = useMarkAllNotificationsRead();
   return (
@@ -200,6 +223,8 @@ function LiveNotificationsRoute({
       onSelectNotification={onSelectNotification}
       onOpenTarget={onOpenTarget}
       onOpenSystemMessages={onOpenSystemMessages}
+      onOpenTasks={onOpenTasks}
+      tasksSubtitle={taskEntrySubtitle(openTasks)}
       isLoading={list.isLoading}
       error={list.error}
       onRetry={list.refresh}
