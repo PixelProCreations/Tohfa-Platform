@@ -119,6 +119,7 @@
   "customer.account.settings.deleteConfirm": "Delete",
   "customer.account.settings.deleteSub": "Permanently remove your account and data.",
   "customer.account.settings.deleteTitle": "Delete account?",
+  "customer.account.settings.hasOtherRole": "This number is also your TOHFA farmer account, so it cannot be deleted here. Please contact TOHFA support.",
   "customer.account.settings.openOrders": "You have orders in progress. You can delete your account once they are delivered.",
   "customer.account.settings.privacy": "Privacy Policy",
   "customer.account.settings.privacySub": "Read more about how we handle data",

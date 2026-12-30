@@ -695,16 +695,18 @@ export function SuperAdminDashboardScreen({
   // the Staff & Admin Accounts activity screen it used to open: a row opens its own detail there.
   if (activeSubScreen === 'audit_log') {
     return (
-      <SystemSettingsFlow
-        can={activeCan}
-        role="SUPER_ADMIN"
-        initialScreen="audit_logs"
-        initialLog={auditEntry ?? undefined}
-        onBack={() => {
-          setAuditEntry(null);
-          setActiveSubScreen(null);
-        }}
-      />
+      <BackPage>
+        <SystemSettingsFlow
+          can={activeCan}
+          role="SUPER_ADMIN"
+          initialScreen="audit_logs"
+          initialLog={auditEntry ?? undefined}
+          onBack={() => {
+            setAuditEntry(null);
+            setActiveSubScreen(null);
+          }}
+        />
+      </BackPage>
     );
   }
 

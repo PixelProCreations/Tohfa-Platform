@@ -189,6 +189,10 @@ export interface WalletRepo {
     ownerId: string,
   ): Promise<WalletRow | null>;
 
+  /**
+   * The owner's wallet, opened if there is none. BR-339: when the same person already has one on
+   * their other side (farmer / customer), that wallet is shared instead of opening a second.
+   */
   createWallet(
     db: Executor,
     ownerType: 'CUSTOMER' | 'FARMER',
@@ -219,7 +223,7 @@ export const walletRepo: WalletRepo = {
     const query =
       ownerType === 'CUSTOMER'
         ? 'SELECT * FROM wallets WHERE customer_id = $1'
-        : 'SELECT * FROM wallets WHERE farmer_id = $1';
+        : 'SELECT * FROM wallets WHERE farmer_id = $1 AND merged_into_wallet_id IS NULL';
     const result = await db.query<WalletRow>(query, [ownerId]);
     return result.rows[0] ?? null;
   },
@@ -227,6 +231,35 @@ export const walletRepo: WalletRepo = {
   async createWallet(db, ownerType, ownerId) {
     const customerId = ownerType === 'CUSTOMER' ? ownerId : null;
     const farmerId = ownerType === 'FARMER' ? ownerId : null;
+
+    // BR-339: serialise on the person, so their two sides cannot open a wallet each at once.
+    // NO KEY UPDATE: rows that merely reference the user are not blocked.
+    await db.query(
+      `SELECT id FROM users
+        WHERE id = COALESCE((SELECT user_id FROM customers WHERE id = $1), (SELECT user_id FROM farmers WHERE id = $2))
+          FOR NO KEY UPDATE`,
+      [customerId, farmerId],
+    );
+    const own = await this.findWalletByOwner(db, ownerType, ownerId);
+    if (own !== null) return own;
+
+    // The person's other side may already have the wallet: share it. Its status is left alone, so a
+    // frozen wallet stays frozen for both sides.
+    const shared = await db.query<WalletRow>(
+      ownerType === 'CUSTOMER'
+        ? `UPDATE wallets w SET customer_id = c.id, owner_type = 'CUSTOMER'
+             FROM customers c JOIN farmers f ON f.user_id = c.user_id AND f.deleted_at IS NULL
+            WHERE c.id = $1 AND c.deleted_at IS NULL AND w.farmer_id = f.id
+              AND w.customer_id IS NULL AND w.merged_into_wallet_id IS NULL
+        RETURNING w.*`
+        : `UPDATE wallets w SET farmer_id = f.id
+             FROM farmers f JOIN customers c ON c.user_id = f.user_id AND c.deleted_at IS NULL
+            WHERE f.id = $1 AND f.deleted_at IS NULL AND w.customer_id = c.id AND w.farmer_id IS NULL
+        RETURNING w.*`,
+      [ownerId],
+    );
+    if (shared.rows[0] !== undefined) return shared.rows[0];
+
     const result = await db.query<WalletRow>(
       `INSERT INTO wallets (owner_type, customer_id, farmer_id, balance, currency, status)
        VALUES ($1, $2, $3, '0.00', 'INR', 'ACTIVE')

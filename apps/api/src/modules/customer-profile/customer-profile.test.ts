@@ -41,7 +41,7 @@ function aProfile(): CustomerProfileRecord {
   };
 }
 
-function setup(over: { walletBalance?: string; openOrders?: number; emailTaken?: boolean; configured?: boolean } = {}) {
+function setup(over: { hasOtherRole?: boolean; walletBalance?: string; openOrders?: number; emailTaken?: boolean; configured?: boolean } = {}) {
   const clock = { t: new Date('2026-11-16T10:00:00Z').getTime() };
   const times: Date[] = [];
   const profile = aProfile();
@@ -82,7 +82,11 @@ function setup(over: { walletBalance?: string; openOrders?: number; emailTaken?:
       profile.email = email;
       profile.emailVerified = true;
     },
-    deletionBlockers: async () => ({ walletBalance: over.walletBalance ?? '0.00', openOrders: over.openOrders ?? 0 }),
+    deletionBlockers: async () => ({
+      walletBalance: over.walletBalance ?? '0.00',
+      openOrders: over.openOrders ?? 0,
+      hasOtherRole: over.hasOtherRole ?? false,
+    }),
     anonymise,
   };
   const db = {
@@ -180,6 +184,12 @@ describe('BR-160: customer profile', () => {
     await expect(busy.svc.deleteAccount(scope)).rejects.toMatchObject({ code: 'CONFLICT' });
     expect(rich.anonymise).not.toHaveBeenCalled();
     expect(busy.anonymise).not.toHaveBeenCalled();
+  });
+
+  it('BR-160a: deletion is refused for an account that is also a farmer, so the farmer login is never wiped', async () => {
+    const farmer = setup({ hasOtherRole: true });
+    await expect(farmer.svc.deleteAccount(scope)).rejects.toMatchObject({ code: 'CONFLICT', meta: { reason: 'HAS_OTHER_ROLE' } });
+    expect(farmer.anonymise).not.toHaveBeenCalled();
   });
 
   it('BR-160: deletion anonymises with a non-routable placeholder mobile and audits without PII', async () => {

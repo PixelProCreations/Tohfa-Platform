@@ -13,8 +13,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import renderer, { act, type ReactTestInstance } from 'react-test-renderer';
 
+const back = vi.hoisted(() => ({ listeners: [] as (() => boolean)[] }));
 vi.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
+  BackHandler: {
+    addEventListener: (_e: string, fn: () => boolean) => {
+      back.listeners.push(fn);
+      return { remove: () => void back.listeners.splice(back.listeners.indexOf(fn), 1) };
+    },
+  },
   Modal: 'Modal',
   Platform: { OS: 'android', select: (o: Record<string, unknown>) => o['android'] ?? o['default'] },
   ScrollView: 'ScrollView',
@@ -74,8 +81,18 @@ const press = (root: ReactTestInstance, id: string) =>
     (byId(root, id)[0]!.props.onPress as () => void)();
   });
 
+/** What Android does: newest listener first, until one handles it; false closes the app. */
+const phoneBack = (): boolean => {
+  let handled = false;
+  act(() => {
+    handled = [...back.listeners].reverse().some((fn) => fn());
+  });
+  return handled;
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
+  back.listeners.length = 0;
   wh.useWarehouseOptions.mockReturnValue({ options: [MAIN, SUB, SUB_OFF], isLoading: false, error: null, refresh: vi.fn() });
 });
 
@@ -125,6 +142,34 @@ describe('DashboardSwitcherScreen', () => {
 });
 
 describe('DashboardViewAsHost', () => {
+  it.each([
+    { dashboard: 'TOHFA' as const },
+    { dashboard: 'FARMER_ADMIN' as const },
+    { dashboard: 'MAIN_WH' as const },
+    { dashboard: 'SUB_WH' as const, warehouse: { warehouseId: 'w-sub', warehouseName: 'Coonoor Sub' } },
+  ])('phone Back on the Home of $dashboard returns to the Super Admin, like Exit', (target) => {
+    const onExit = vi.fn();
+    render(<DashboardViewAsHost target={target} can={SA} onExit={onExit} onSignOut={vi.fn()} />);
+    expect(phoneBack()).toBe(true);
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it('phone Back belongs to the dashboard first: a page open inside it closes before the session ends', () => {
+    const onExit = vi.fn();
+    render(<DashboardViewAsHost target={{ dashboard: 'TOHFA' }} can={SA} onExit={onExit} onSignOut={vi.fn()} />);
+    let pageOpen = true;
+    // The real dashboards register from inside the host, so after its own listener.
+    back.listeners.push(() => {
+      const handled = pageOpen;
+      pageOpen = false;
+      return handled;
+    });
+    expect(phoneBack()).toBe(true);
+    expect(onExit).not.toHaveBeenCalled();
+    expect(phoneBack()).toBe(true);
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
   it('renders the chosen dashboard under a banner; Exit returns', () => {
     const onExit = vi.fn();
     const root = render(<DashboardViewAsHost target={{ dashboard: 'MAIN_WH' }} can={SA} onExit={onExit} onSignOut={vi.fn()} />);

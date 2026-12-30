@@ -48,7 +48,7 @@ export const fetchCustomerProfile = (signal?: AbortSignal): Promise<CustomerProf
 export const updateCustomerProfile = (input: UpdateCustomerProfileInput): Promise<CustomerProfile> =>
   api.patch<CustomerProfile>('/customers/me', input);
 
-/** `DELETE /customers/me` -> 204. 409 CONFLICT meta.reason WALLET_NOT_EMPTY | OPEN_ORDERS. */
+/** `DELETE /customers/me` -> 204. 409 CONFLICT meta.reason WALLET_NOT_EMPTY | OPEN_ORDERS | HAS_OTHER_ROLE. */
 export const deleteCustomerAccount = (): Promise<void> => api.delete<void>('/customers/me');
 
 export interface EmailOtpChallenge {

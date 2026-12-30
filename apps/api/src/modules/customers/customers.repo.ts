@@ -13,6 +13,7 @@
  * Every function takes an `Executor` first so the service can compose them in one transaction.
  * snake_case never leaves this file; values are always positional parameters.
  */
+import { walletRepo } from '../wallet/wallet.repo.js';
 import type { Executor } from '../../db/pool.js';
 import {
   toWalletTransactionResponse,
@@ -1484,14 +1485,13 @@ export const customersRepo: CustomersRepo = {
   },
 
   async createWallet(db, customerId) {
-    const res = await db.query<{ id: string }>(
-      `INSERT INTO wallets (owner_type, customer_id, balance, currency, status)
-       VALUES ('CUSTOMER', $1, 0, 'INR', 'ACTIVE')
-       ON CONFLICT (customer_id) WHERE customer_id IS NOT NULL DO UPDATE SET status = 'ACTIVE'
-       RETURNING id`,
+    // The customer's own earlier wallet is reactivated, as before; otherwise one is opened, or the
+    // same person's farmer wallet is shared with its status untouched (BR-339).
+    const own = await db.query<{ id: string }>(
+      `UPDATE wallets SET status = 'ACTIVE' WHERE customer_id = $1 RETURNING id`,
       [customerId],
     );
-    return res.rows[0]!.id;
+    return own.rows[0]?.id ?? (await walletRepo.createWallet(db, 'CUSTOMER', customerId)).id;
   },
 
   async findCustomerGstinConflict(db, gstin, excludeCustomerId) {

@@ -56,7 +56,7 @@ function challenge(overrides: Partial<OtpVerificationRow> = {}): OtpVerification
 }
 
 /** An in-memory world: users by mobile, one challenge, a customer-row counter. */
-function world(opts: { users?: UserRow[]; roles?: UserRoleRow[]; otp?: OtpVerificationRow } = {}) {
+function world(opts: { users?: UserRow[]; roles?: UserRoleRow[]; otp?: OtpVerificationRow; customerRoleEnded?: boolean } = {}) {
   const users = new Map<string, UserRow>((opts.users ?? []).map((u) => [u.mobile, u]));
   let otp: OtpVerificationRow | null = opts.otp ?? challenge();
   const customers = new Map<string, string>();
@@ -109,6 +109,8 @@ function world(opts: { users?: UserRow[]; roles?: UserRoleRow[]; otp?: OtpVerifi
       return customers.get(userId)!;
     }),
     onboardingFields: vi.fn(async () => ({ age: null, gender: null, harvestPreferences: [] as string[] })),
+    lockUserStatus: vi.fn(async () => [...users.values()][0]?.status ?? null),
+    grantCustomerRole: vi.fn(async () => opts.customerRoleEnded !== true),
   };
 
   const deps: Partial<CustomerOtpDeps> = {
@@ -197,14 +199,57 @@ describe('BR-153 passwordless customer sign-in', () => {
   });
 
   it.each([
-    ['CUSTOMER user type with no role assignment', userRow(), [{ role_code: 'FARMER' }]],
-    ['FARMER user type with only the FARMER role', userRow({ user_type: 'FARMER' }), [{ role_code: 'FARMER' }]],
+    ['FARMER role beside a staff admin role', userRow({ user_type: 'FARMER' }), [{ role_code: 'FARMER' }, { role_code: 'SUB_WH_ADMIN' }]],
     ['CUSTOMER role beside a staff admin role', userRow(), [{ role_code: 'CUSTOMER' }, { role_code: 'TOHFA_ADMIN' }]],
   ])('BR-153c: an account not holding CUSTOMER inside a BR-135 group (%s) is refused', async (_label, user, roles) => {
     const w = world({ users: [user], roles: roles as UserRoleRow[] });
     await expectAppError(w.service.verify(verifyInput), 'FORBIDDEN');
     expect(w.repo.createSession).not.toHaveBeenCalled();
     expect(w.customerRepo.ensureCustomerAndWallet).not.toHaveBeenCalled();
+    expect(w.customerRepo.grantCustomerRole).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['FARMER', userRow({ user_type: 'FARMER' }), [{ role_code: 'FARMER' }]],
+    ['FARMER_ADMIN', userRow({ user_type: 'ADMIN' }), [{ role_code: 'FARMER_ADMIN' }]],
+    ['FARMER + FARMER_ADMIN', userRow({ user_type: 'FARMER' }), [{ role_code: 'FARMER' }, { role_code: 'FARMER_ADMIN' }]],
+  ])('BR-153k: a %s account without CUSTOMER is given a customer side and signs in as a customer only', async (_label, user, roles) => {
+    const w = world({ users: [user], roles: roles as UserRoleRow[] });
+    const result = await w.service.verify(verifyInput);
+
+    expect(w.customerRepo.grantCustomerRole).toHaveBeenCalledTimes(1);
+    expect(w.customerRepo.ensureCustomerAndWallet).toHaveBeenCalledWith(fakeDb, user.id);
+    expect(w.repo.createCustomerUser).not.toHaveBeenCalled();
+    expect(w.repo.updateUserStatus).not.toHaveBeenCalled();
+    expect(result.isNewUser).toBe(false);
+    expect(result.user.id).toBe(user.id);
+    const payload = JSON.parse(Buffer.from(result.accessToken.split('.')[1]!, 'base64url').toString('utf8')) as {
+      roles: { code: string }[];
+      farmerId: string | null;
+    };
+    expect(payload.roles.map((r) => r.code)).toEqual(['CUSTOMER']);
+    expect(payload.farmerId).toBeNull();
+  });
+
+  it.each(['PENDING', 'SUSPENDED', 'DISABLED'] as const)('BR-153k: a %s farmer account is refused and gets no customer side', async (status) => {
+    const w = world({ users: [userRow({ user_type: 'FARMER', status: status as UserRow['status'] })], roles: [{ role_code: 'FARMER' }] as UserRoleRow[] });
+    await expectAppError(w.service.verify(verifyInput), 'FORBIDDEN');
+    expect(w.customerRepo.grantCustomerRole).not.toHaveBeenCalled();
+    expect(w.repo.updateUserStatus).not.toHaveBeenCalled();
+    expect(w.sessions).toHaveLength(0);
+  });
+
+  it('BR-153k: a CUSTOMER role that was ended is not brought back', async () => {
+    const w = world({ users: [userRow({ user_type: 'FARMER' })], roles: [{ role_code: 'FARMER' }] as UserRoleRow[], customerRoleEnded: true });
+    await expectAppError(w.service.verify(verifyInput), 'FORBIDDEN');
+    expect(w.customerRepo.ensureCustomerAndWallet).not.toHaveBeenCalled();
+    expect(w.sessions).toHaveLength(0);
+  });
+
+  it('BR-153k: a wrong OTP never adds a customer side', async () => {
+    const w = world({ users: [userRow({ user_type: 'FARMER' })], roles: [{ role_code: 'FARMER' }] as UserRoleRow[] });
+    await expectAppError(w.service.verify({ ...verifyInput, otp: '000000' }), 'OTP_INVALID');
+    expect(w.customerRepo.grantCustomerRole).not.toHaveBeenCalled();
   });
 
   it.each([

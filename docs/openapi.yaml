@@ -495,9 +495,11 @@ paths:
         - an account that holds CUSTOMER together with other roles of its BR-135 group
           (FARMER, FARMER_ADMIN) is signed in as a customer: the token carries CUSTOMER alone
           and no `farmerId` (BR-153c as amended 2026-11-24);
-        - a number whose account does not hold CUSTOMER (farmer-only, admin, staff), or holds it
-          beside a staff admin role, is refused with a generic 403 and is never signed in or
-          converted.
+        - an ACTIVE account that holds FARMER and/or FARMER_ADMIN but not CUSTOMER gets the
+          CUSTOMER role, a `customers` row and a wallet on the same number, keeps its other roles,
+          and is signed in as a customer (`isNewUser: false`, BR-153k);
+        - any other account (staff admin, a farmer account that is not ACTIVE, a CUSTOMER role an
+          admin ended) is refused with a generic 403 and is never signed in or converted.
         A session and a refresh token are created exactly as for `POST /auth/otp/verify`. A
         replayed or concurrent verify of the same challenge is 400 `OTP_INVALID` and never
         creates a second account (UNIQUE mobile + transaction).
@@ -16624,7 +16626,8 @@ paths:
         sessions are revoked. Orders, wallet transactions, status history and the audit log are
         append-only ledgers and are kept. Refused with 409 `CONFLICT` (`meta.reason`
         `WALLET_NOT_EMPTY` or `OPEN_ORDERS`) while the wallet holds money or an order is not yet
-        handed over.
+        handed over, and with `HAS_OTHER_ROLE` when the same login is also a farmer or Farmer
+        Admin (BR-160a), because its mobile and password are shared.
       x-permission: customer.account.delete_own
       x-business-rules: [BR-160]
       responses:
@@ -18609,9 +18612,9 @@ paths:
       tags: [Wallet]
       operationId: getMyWallet
       summary: Own wallet balance
-      description: The balance is derived from the append-only ledger, never edited directly. Also returns `topupLimits` (min and max per digital top-up, from system_config `topup_min_amount` / `topup_max_amount`, defaults 100.00 / 50000.00; BR-193) and `walletCode`, the caller's own public wallet ID (BR-327; null on a database without migration 0266).
+      description: The balance is derived from the append-only ledger, never edited directly. Also returns `topupLimits` (min and max per digital top-up, from system_config `topup_min_amount` / `topup_max_amount`, defaults 100.00 / 50000.00; BR-193) and `walletCode`, the caller's own public wallet ID (BR-327; null on a database without migration 0266). A person who is both a farmer and a customer has one wallet; `ownerType` is the side signed in (BR-339).
       x-permission: wallet.own.view
-      x-business-rules: [BR-36, BR-193, BR-327]
+      x-business-rules: [BR-36, BR-193, BR-327, BR-339]
       responses:
         '200':
           description: Wallet.

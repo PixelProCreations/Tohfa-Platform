@@ -173,6 +173,13 @@ describe('BR-160 delete account', () => {
     expect(text(tree)).toContain('You have orders in progress. You can delete your account once they are delivered.');
   });
 
+  it('409 HAS_OTHER_ROLE says the account is also used for farming', async () => {
+    apiDelete.mockRejectedValue(conflict('HAS_OTHER_ROLE'));
+    const tree = await open();
+    await press(tree, 'Delete');
+    expect(text(tree)).toContain('This number is also your TOHFA farmer account, so it cannot be deleted here. Please contact TOHFA support.');
+  });
+
   it('cancel does not call the API', async () => {
     const tree = await open();
     await press(tree, 'Cancel');
